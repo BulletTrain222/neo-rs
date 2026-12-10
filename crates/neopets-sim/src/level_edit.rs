@@ -434,6 +434,8 @@ pub enum Trigger {
     /// A minigame (part 39), by its id, ends won, or lost.
     Won(u32),
     Lost(u32),
+    /// A dig site (part 48), by its id, has been dug up: its dig is over and its reward dropped.
+    Dug(u32),
 }
 
 impl Trigger {
@@ -514,6 +516,24 @@ impl QuestIs {
     }
 }
 
+/// Where a dig site stands (part 48's `dig ID new|held|dug` test): its map not held yet, held and not dug, or dug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DigIs {
+    New,
+    Held,
+    Dug,
+}
+
+impl DigIs {
+    pub fn word(self) -> &'static str {
+        match self {
+            DigIs::New => "new",
+            DigIs::Held => "held",
+            DigIs::Dug => "dug",
+        }
+    }
+}
+
 /// A test an event waits for (all of an event's tests must hold).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Test {
@@ -547,6 +567,8 @@ pub enum Test {
     Clock { op: Op, s: i32 },
     /// A minigame's score (part 39; `GameKind` says what each counts).
     Score { id: u32, op: Op, n: i32 },
+    /// Where a dig site stands (part 48).
+    Dig { id: u32, is: DigIs },
 }
 
 /// What an event does, in order.
@@ -695,6 +717,9 @@ pub enum Action {
     /// A minigame started (the find and targets games set out again, the trial's clock ready at its gate, the wheel
     /// open, a delivery's item given), or (`on` false) stopped: its clock hidden, nothing won or lost.
     Game { id: u32, on: bool },
+    /// A dig site's map given (part 48), as the game gives a treasure map (SPEC-0021 Treasure maps: cue 159, and the
+    /// site's marker shows at once): dig `dig` of this world, or of world `world` (another of the user's).
+    Map { world: Option<u32>, dig: u32 },
     /// The start of a block (part 35; this build's own, as the rest of these block words): the actions up to its
     /// own `else` or `end` run only when all these tests hold, and those between its `else` and `end` when they don't.
     If(Vec<Test>),
@@ -1098,6 +1123,7 @@ pub enum Piece {
     Effect(Effect),
     Game(Game),
     MusicZone(MusicZone),
+    Dig(Dig),
 }
 
 impl Piece {
@@ -1130,6 +1156,7 @@ impl Piece {
             Piece::Effect(x) => &x.place,
             Piece::Game(x) => &x.place,
             Piece::MusicZone(x) => &x.place,
+            Piece::Dig(x) => &x.place,
         }
     }
 
@@ -1161,6 +1188,7 @@ impl Piece {
             Piece::Effect(x) => &mut x.place,
             Piece::Game(x) => &mut x.place,
             Piece::MusicZone(x) => &mut x.place,
+            Piece::Dig(x) => &mut x.place,
         }
     }
 }
@@ -1210,6 +1238,77 @@ pub enum ChestShot {
     Off,
     /// The user's cameras (`camera` lines): the first at the open, the second (when given) before the end.
     Cameras(u32, Option<u32>),
+}
+
+/// A dig site (docs/EDITOR-ROADMAP.md part 48): it looks like dig site `group` (a script group of kind 6) of world `pack`
+/// on the disc and is dug up as the game's are (SPEC-0051 section 10), once in the saved game. Undug, its marker shows
+/// while its map is held; the hero standing in its sphere with the map held digs it up (placed and held, the site's
+/// cameras, effects 4036 and 790, the camera shake, the site's clips, the hero's animation 186), and its `reward`
+/// drops toward him, the coins 0.4 s apart; afterwards it shows the dug look. Its map is given by an event's `map ID`
+/// action, or by picking up the added item `map` names (a Treasure Map, item 175, as the game's map pickups give
+/// theirs); the map isn't used up. Its place is where the disc site's object 0 stands, at the height of the site's
+/// locator (the ground the hero digs from; the object lies buried below it), turned so the hero digs facing along the
+/// place's turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dig {
+    pub pack: u32,
+    pub group: u32,
+    pub place: Place,
+    pub reward: Reward,
+    pub map: Option<u32>,
+}
+
+/// The game's Treasure Map item (SPEC-0021 Treasure maps): picked up, it gives a map, not an item.
+pub const TREASURE_MAP: u32 = 175;
+
+impl Dig {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = format!("{} {}{}", self.pack, self.group, reward_text(self.reward));
+        if let Some(m) = self.map {
+            let _ = write!(s, " map {m}");
+        }
+        s
+    }
+}
+
+/// A reward as a chest's or a dig's line writes it after its look: ` item ID COUNT`, ` money N`, or nothing.
+fn reward_text(r: Reward) -> String {
+    match r {
+        Reward::Nothing => String::new(),
+        Reward::Item { id, count } => format!(" item {id} {count}"),
+        Reward::Money(n) => format!(" money {n}"),
+    }
+}
+
+/// A reward read after a dig's look: `item ID COUNT`, `money N`, or nothing.
+fn read_reward(c: &mut Cursor) -> Result<Reward, String> {
+    Ok(match c.peek_bare() {
+        Some("item") => {
+            c.at += 1;
+            Reward::Item { id: c.number("the item")?, count: c.number("how many")? }
+        }
+        Some("money") => {
+            c.at += 1;
+            Reward::Money(c.number("the NeoPoints")?)
+        }
+        _ => Reward::Nothing,
+    })
+}
+
+/// A dig's line after its id, its place included.
+fn read_dig(c: &mut Cursor) -> Result<Dig, String> {
+    let (pack, group) = (c.number("the dig site's world")?, c.number("the dig site's group (--level-catalog dig)")?);
+    let reward = read_reward(c)?;
+    let map = if c.peek_bare() == Some("map") {
+        c.at += 1;
+        Some(c.number("the added item that is its map")?)
+    } else {
+        None
+    };
+    let place = c.place()?;
+    c.end()?;
+    Ok(Dig { pack, group, place, reward, map })
 }
 
 /// A breakable: it looks like breakable `index` (an entry of the type-29 placed-object chunk's second list) of world
@@ -3027,6 +3126,10 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        Piece::Dig(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -3054,6 +3157,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Hazard(_) => Piece::Hazard(read_hazard(&mut c)?),
         Piece::Effect(_) => Piece::Effect(read_effect(&mut c)?),
         Piece::Game(g) => Piece::Game(read_game(&mut c, g.kind.word())?),
+        Piece::Dig(_) => Piece::Dig(read_dig(&mut c)?),
         Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
@@ -3580,6 +3684,9 @@ impl Edits {
                     }
                     s.push_str(&place_text(&c.place, false));
                 }
+                Piece::Dig(d) => {
+                    let _ = write!(s, "dig {id} {}{}", d.settings(), place_text(&d.place, false));
+                }
                 Piece::Breakable(b) => {
                     let _ = write!(s, "breakable {id} {} {}", b.pack, b.index);
                     match b.reward {
@@ -3853,6 +3960,7 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Hit => "hit".into(),
         Trigger::Won(id) => format!("won {id}"),
         Trigger::Lost(id) => format!("lost {id}"),
+        Trigger::Dug(id) => format!("dug {id}"),
     }
 }
 
@@ -3874,6 +3982,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Movie { n, seen } => format!("movie {n} {}", if *seen { "seen" } else { "unseen" }),
         Test::Clock { op, s } => format!("clock {} {s}", op.word()),
         Test::Score { id, op, n } => format!("score {id} {} {n}", op.word()),
+        Test::Dig { id, is } => format!("dig {id} {}", is.word()),
     }
 }
 
@@ -3915,6 +4024,8 @@ pub fn action_text(a: &Action) -> String {
         Action::Clock(ClockDo::Go) => "clock go".into(),
         Action::Clock(ClockDo::Off) => "clock off".into(),
         Action::Game { id, on } => format!("game {id} {}", if *on { "start" } else { "stop" }),
+        Action::Map { world: None, dig } => format!("map {dig}"),
+        Action::Map { world: Some(w), dig } => format!("map {w} {dig}"),
         Action::If(tests) => format!("if {}", tests.iter().map(test_text).collect::<Vec<_>>().join(" and ")),
         Action::Else => "else".into(),
         Action::End => "end".into(),
@@ -4422,7 +4533,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "dig" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -4737,6 +4848,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 }
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
                 "effect" => Piece::Effect(read_effect(&mut c)?),
+                "dig" => Piece::Dig(read_dig(&mut c)?),
                 "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
@@ -4883,6 +4995,10 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Lost(c.number("the game's id")?), Shape::Box)
                         }
+                        Some("dug") => {
+                            c.at += 1;
+                            (Trigger::Dug(c.number("the dig site's id")?), Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -4904,7 +5020,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, dug, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -5127,7 +5243,17 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
         }
         "clock" => Ok(Test::Clock { op: op(c)?, s: c.number("the seconds")? }),
         "score" => Ok(Test::Score { id: c.number("the game's id")?, op: op(c)?, n: c.number("the number")? }),
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock or score)")),
+        "dig" => {
+            let id = c.number("the dig site's id")?;
+            let is = match c.bare("new, held or dug")?.as_str() {
+                "new" => DigIs::New,
+                "held" => DigIs::Held,
+                "dug" => DigIs::Dug,
+                w => return Err(format!("a dig site is new, held or dug, not \"{w}\"")),
+            };
+            Ok(Test::Dig { id, is })
+        }
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score or dig)")),
     }
 }
 
@@ -5235,6 +5361,13 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 w => return Err(format!("a game action is game ID start or game ID stop, not \"{w}\"")),
             };
             Ok(Action::Game { id, on })
+        }
+        "map" => {
+            let first = c.number("the dig site's id (or a world and its dig site's id)")?;
+            match c.peek_bare().map(str::parse::<u32>) {
+                Some(Ok(_)) => Ok(Action::Map { world: Some(first), dig: c.number("the dig site's id")? }),
+                _ => Ok(Action::Map { world: None, dig: first }),
+            }
         }
         "if" => {
             let mut tests = vec![read_test(c)?];
@@ -6131,6 +6264,8 @@ pub enum Happening {
     /// A minigame ended won, or lost (part 39).
     Won(u32),
     Lost(u32),
+    /// A dig site's dig is over (part 48).
+    Dug(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -6190,6 +6325,7 @@ impl EventRun {
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
                 Trigger::Won(t) => happened.contains(&Happening::Won(t)) && !spent && ok(id, e),
                 Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
+                Trigger::Dug(t) => happened.contains(&Happening::Dug(t)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in).
@@ -6320,6 +6456,12 @@ pub struct Progress {
     pub sold: BTreeMap<(u32, u32), u32>,
     /// The deliveries started (1) and done (2), by (world, id) (part 39).
     pub games: BTreeMap<(u32, u32), i32>,
+    /// Part 48: the dig sites whose maps are held, by (world, id) (dug ones are in `ran`); the added items picked up,
+    /// which stay gone, by (world, id); and the once-per-area items (SPEC-0021 Stat-up items) gained in the user's
+    /// worlds, by (world, item), since a save's once-per-area sets hold only the disc's worlds.
+    pub maps: std::collections::BTreeSet<(u32, u32)>,
+    pub taken: std::collections::BTreeSet<(u32, u32)>,
+    pub stats: std::collections::BTreeSet<(u32, u32)>,
 }
 
 /// The first line of a progress file.
@@ -6327,7 +6469,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty()
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -6388,6 +6530,15 @@ impl Progress {
         for ((pack, id), n) in &self.games {
             let _ = writeln!(s, "game {pack} {id} {n}");
         }
+        for (pack, id) in &self.maps {
+            let _ = writeln!(s, "map {pack} {id}");
+        }
+        for (pack, id) in &self.taken {
+            let _ = writeln!(s, "taken {pack} {id}");
+        }
+        for (pack, item) in &self.stats {
+            let _ = writeln!(s, "stat {pack} {item}");
+        }
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
@@ -6424,6 +6575,15 @@ impl Progress {
             "game" => {
                 let key = (c.number("the world")?, c.number("the game")?);
                 self.games.insert(key, c.number("the game's state")?);
+            }
+            "map" => {
+                self.maps.insert((c.number("the world")?, c.number("the dig site")?));
+            }
+            "taken" => {
+                self.taken.insert((c.number("the world")?, c.number("the item")?));
+            }
+            "stat" => {
+                self.stats.insert((c.number("the world")?, c.number("the item")?));
             }
             "world" => {
                 let pack = c.number("the world")?;
@@ -6569,7 +6729,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "dig"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -6633,6 +6793,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Plants(_) => "plants",
         Piece::Effect(_) => "effect",
         Piece::Game(g) => g.kind.word(),
+        Piece::Dig(_) => "dig",
         Piece::MusicZone(_) => "musiczone",
     }
 }
@@ -6879,6 +7040,11 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 err(&mut out, id, format!("event {id} waits for game {t} to end, but {} (won and lost name a wheel, trial, find, targets or delivery line)", what(t)));
             }
         }
+        if let Trigger::Dug(t) = e.trigger {
+            if !is(t, &["dig"]) {
+                err(&mut out, id, format!("event {id} waits for dig site {t} to be dug, but {} (dug names a dig line)", what(t)));
+            }
+        }
         if matches!(e.trigger, Trigger::Area | Trigger::When | Trigger::Enters(_)) && e.tests.iter().any(|t| matches!(t, Test::Chance(_))) {
             warn(&mut out, id, format!("event {id}'s chance is rolled again each tick it waits, so it runs soon anyway (roll it once with if chance N among its actions)"));
         }
@@ -6901,6 +7067,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Test::Score { id: t, .. } if !is(*t, &GAME_WORDS) => {
                     err(&mut out, id, format!("event {id} tests the score of {t}, but {} (score names a wheel, trial, find, targets or delivery line)", what(*t)))
                 }
+                Test::Dig { id: t, .. } if !is(*t, &["dig"]) => err(&mut out, id, format!("event {id} tests dig site {t}, but {} (dig names a dig line)", what(*t))),
                 _ => {}
             }
         }
@@ -6955,6 +7122,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
                     err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets or delivery line)", what(*t)))
                 }
+                Action::Map { world, dig } if world.is_none_or(|w| w == pack) && !is(*dig, &["dig"]) => {
+                    err(&mut out, id, format!("event {id} gives the map of dig site {dig}, but {} (map names a dig line)", what(*dig)))
+                }
                 Action::Checkpoint(p) | Action::Drop(p) if !is(*p, &["point"]) => {
                     err(&mut out, id, format!("event {id} puts the hero's start or fall at point {p}, but {} (add a point line: point {p} at X Y Z turn YAW 0 0)", what(*p)))
                 }
@@ -6983,6 +7153,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     for (&id, p) in &edits.pieces {
         match p {
             Piece::Added(a) => {
+                // A Treasure Map gives the map of the dig that names it (part 48).
+                if a.thing == (Thing::Item { id: TREASURE_MAP }) && !edits.pieces.values().any(|p| matches!(p, Piece::Dig(d) if d.map == Some(id))) {
+                    warn(&mut out, id, format!("item {id} is a Treasure Map, but no dig names it (map {id} on a dig line), so picking it up gives nothing"));
+                }
                 if let Some(w) = a.walks {
                     if !is(w, &["path"]) {
                         err(&mut out, id, format!("{id} walks path {w}, but {}", what(w)));
@@ -7001,6 +7175,20 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     for k in std::iter::once(a).chain(b).filter(|&k| !is(k, &["camera"])) {
                         err(&mut out, id, format!("chest {id} cuts to camera {k}, but {} (add a camera line, or write camera own or camera off)", what(k)));
                     }
+                }
+            }
+            // A dig site (part 48): its map an added item (the game's Treasure Map), and something that gives the map.
+            Piece::Dig(d) => {
+                match d.map {
+                    Some(m) if !is(m, &["item"]) => err(&mut out, id, format!("dig {id}'s map names {m}, but {} (map names an added item, a Treasure Map: add {m} item 175)", what(m))),
+                    Some(m) if !matches!(edits.pieces.get(&m), Some(Piece::Added(Added { thing: Thing::Item { id: TREASURE_MAP }, .. }))) => {
+                        warn(&mut out, id, format!("dig {id}'s map is added item {m}, which isn't the game's Treasure Map (item 175); picking it up still gives the map"))
+                    }
+                    _ => {}
+                }
+                let given = events.iter().flat_map(|(_, e)| &e.actions).any(|a| matches!(a, Action::Map { world, dig } if *dig == id && world.is_none_or(|w| w == pack)));
+                if d.map.is_none() && !given {
+                    warn(&mut out, id, format!("dig {id} has no map in this world: nothing gives it here (map ITEM on its line, or an event's map {id}); fine if another world's event gives it"));
                 }
             }
             Piece::Breakable(b) => {
@@ -7472,7 +7660,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "dig", "dug", "map", "taken"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -7537,6 +7725,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Music(_) => 65,
             Action::Sting(_) => 66,
             Action::Loop { .. } => 67,
+            Action::Map { .. } => 100,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -7569,6 +7758,7 @@ cut 4 at 900 0 900 size 2 2 2
             "music 1207",
             "sting 3",
             "sound 3 2 bank 405 loop",
+            "map 5",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -7660,6 +7850,79 @@ event 20 when if clock >= 30 and score 14 = 2 do clock stop; clock go; clock dow
         let (slots, errors) = Progress::parse_slots(&Progress::write_slots(&[(7, pr.clone())]));
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(slots, vec![(7, pr)]);
+    }
+
+    #[test]
+    fn digs_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 -30
+add 1 item 175 at 4 0 4
+dig 2 880 3 item 55 2 map 1 at 10 0 10 turn 90 0 0
+dig 3 886 1 money 4118 at -10 0 10
+event 4 dug 2 if dig 3 held do map 3; text \"Found it\"
+event 5 enter if dig 2 new do map 91001 7
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.pieces[&2], Piece::Dig(Dig { pack: 880, group: 3, place: Place { at: [10.0, 0.0, 10.0], turn: [90.0, 0.0, 0.0], size: [1.0; 3] }, reward: Reward::Item { id: 55, count: 2 }, map: Some(1) }));
+        assert!(matches!(&e.pieces[&3], Piece::Dig(d) if d.reward == Reward::Money(4118) && d.map.is_none() && d.group == 1));
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!(ev(4).trigger, Trigger::Dug(2));
+        assert_eq!(ev(4).tests, vec![Test::Dig { id: 3, is: DigIs::Held }]);
+        assert_eq!(ev(4).actions[0], Action::Map { world: None, dig: 3 });
+        assert_eq!(ev(5).tests, vec![Test::Dig { id: 2, is: DigIs::New }]);
+        assert_eq!(ev(5).actions, vec![Action::Map { world: Some(91001), dig: 7 }]);
+        // Written back the same, and read again the same.
+        let w = e.write();
+        assert_eq!(Edits::parse(&w).0.pieces, e.pieces, "{w}");
+        for line in ["dig 2 880 3 item 55 2 map 1 at 10 0 10 turn 90 0 0\n", "dig 3 886 1 money 4118 at -10 0 10\n", "dug 2 if dig 3 held do map 3;", "do map 91001 7\n"] {
+            assert!(w.contains(line), "{line}{w}");
+        }
+        assert_eq!(piece_word(&e.pieces[&2]), "dig");
+        assert_eq!(look_settings(&e.pieces[&2]).as_deref(), Some("880 3 item 55 2 map 1"));
+        let Ok(Piece::Dig(d)) = with_look_settings(&e.pieces[&3], "1091 0 item 174 1 map 1") else { panic!() };
+        assert_eq!((d.pack, d.group, d.reward, d.map, d.place.at), (1091, 0, Reward::Item { id: 174, count: 1 }, Some(1), [-10.0, 0.0, 10.0]));
+        for bad in ["dig 1 880", "dig 1 880 3 map", "event 1 enter do map", "event 1 enter if dig 2 sideways do heal", "event 1 dug do heal"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nadd 1 item 98\ndig 2 880 3 map 1\ndig 3 880 3 map 4\nevent 5 dug 6 if dig 1 new do map 1; map 91000 8\npoint 6\ndig 7 880 3\n", 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("dig 2's map is added item 1, which isn't the game's Treasure Map"), "{problems:?}");
+        assert!(said("dig 3's map names 4, but there is no piece 4"), "{problems:?}");
+        assert!(said("event 5 waits for dig site 6 to be dug, but piece 6 is a point"), "{problems:?}");
+        assert!(said("event 5 tests dig site 1, but piece 1 is an item"), "{problems:?}");
+        assert!(said("event 5 gives the map of dig site 1, but piece 1 is an item"), "{problems:?}");
+        assert!(said("event 5 gives the map of dig site 8, but there is no piece 8"), "{problems:?}");
+        assert!(said("dig 7 has no map in this world"), "{problems:?}");
+        assert!(!said("dig 2 has no map"), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1
+add 1 item 175
+", 91000, true);
+        assert!(problems.iter().any(|q| q.message.contains("item 1 is a Treasure Map, but no dig names it")), "{problems:?}");
+        // Copied and pasted, the map item, the dig's events and this world's map actions follow their new ids.
+        let mut copied = crate::prefab::Copied { from: 91000, ..Default::default() };
+        for id in [1, 2, 4] {
+            copied.pieces.insert(id, e.pieces[&id].clone());
+        }
+        let mut into = Edits::default();
+        into.pieces.insert(1, Piece::Point(Point { place: Place::default(), sound: None }));
+        let ids = copied.paste(&mut into, 91002, [0.0; 3]);
+        assert_eq!(ids, vec![2, 3, 4]);
+        assert!(matches!(&into.pieces[&3], Piece::Dig(d) if d.map == Some(2)), "{:?}", into.pieces[&3]);
+        assert!(matches!(&into.pieces[&4], Piece::Event(x) if x.trigger == Trigger::Dug(3) && x.actions[0] == Action::Map { world: None, dig: 3 }), "{:?}", into.pieces[&4]);
+        // Its progress is saved: maps held, items taken and the once-per-area items of the user's worlds.
+        let mut pr = Progress::default();
+        pr.maps.insert((91000, 2));
+        pr.taken.insert((91000, 1));
+        pr.stats.insert((91001, 19));
+        let (slots, errors) = Progress::parse_slots(&Progress::write_slots(&[(9, pr.clone())]));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(slots, vec![(9, pr)]);
     }
 
     #[test]
@@ -8510,7 +8773,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Dig { .. } => true,
                     })
             }
         };

@@ -744,6 +744,20 @@ TEST_LEVELS = {
                          'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
+    # Items and treasure (docs/EDITOR-ROADMAP.md part 48): a dig site like Crossroads' (880's group 0) giving 37 NP,
+    # the Treasure Map whose pickup gives its map, a potion, and two Red Neggs (once in an area); a box to a hall whose
+    # arrival sends the hero straight back.
+    'treasure': {909: 'event 1 enter once ever do go 91000 0',
+                 91000: 'name "Treasure"\nstart at 0 0 0\n'
+                        'dig 1 880 0 money 37 map 2 at 0 0 30 turn 0 0 0\n'
+                        'add 2 item 175 at 20 0 0\n'
+                        'add 3 item 51 at -20 0 0\n'
+                        'add 4 item 174 at -20 0 20\n'
+                        'add 5 item 174 at -40 0 20\n'
+                        'event 6 dug 1 do set dug 1\n'
+                        'event 8 when once if money >= 37 do set rich 1\n'
+                        'event 7 box at 60 0 -60 size 4 3 4 do go 91001 0',
+                 91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
 }
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
@@ -1827,6 +1841,54 @@ def waves_cleared(out):
     return None
 
 
+def treasure_kept(out):
+    """The user's dig and pickups across visits: on the first visit everything is put down, the Treasure Map's pickup
+    gives dig 1's map (its marker shows), walking into the site digs it (the marker goes, 37 NP drop and are picked
+    up, its `dug` event runs), and the map, the potion and one Red Negg are picked up for good; back from the hall
+    none of them is put down again, the second Red Negg is kept off by the once-in-an-area rule, and walking into the
+    dug site does nothing; after a new game all four are put down again, the map is new and the site digs again."""
+    before, quit, after = out.partition('Quit on tick')
+    if not quit:
+        return 'no Quit'
+    arrive = "went through a door to the user's world 91000"
+    visits = before.split(arrive)
+    if len(visits) != 3:
+        return f'2 visits wanted before the new game, not {len(visits) - 1}'
+    first, back = visits[1], visits[2]
+    for i in (2, 3, 4, 5):
+        if not re.search(rf'ADDED item {i} \(\d+\) of 91000 put down', first):
+            return f'item {i} not put down on the first visit'
+    steps = [r'MAP of dig 1 of world 91000 given on tick \d+\n', r'MARKER of dig 1 of 91000 on', r'DIG 1 of 91000 started',
+             r'MARKER of dig 1 of 91000 off', r'DIG 1 of 91000 reward Money\(37\) dropped', r'DIG 1 of 91000 dug', r'EVENT 6 of 91000']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(first, at)
+        if not m:
+            return f'no {p} after the one before on the first visit'
+        at = m.end()
+    if not re.search(r'EVENT 8 of 91000', first):
+        return "the dig's 37 NP weren't picked up"
+    for i in (2, 3, 4):
+        if not re.search(rf'TAKEN item {i} of 91000', first):
+            return f'item {i} not kept as taken'
+    if re.search(r'TAKEN item 5 ', before):
+        return 'the second Red Negg was taken'
+    if re.search(r'ADDED item [234] ', back):
+        return 'a taken item came back on the second visit'
+    if not re.search(r'ADDED item 5 \(174\) of 91000 vetoed', back):
+        return 'the second Red Negg was not kept off on the second visit'
+    if re.search(r'DIG 1 of 91000 started|MARKER of dig 1 of 91000 on', back):
+        return 'the dug site dug again or showed its marker on the second visit'
+    if arrive not in after:
+        return 'the new game never came to 91000'
+    for i in (2, 3, 4, 5):
+        if not re.search(rf'ADDED item {i} \(\d+\) of 91000 put down', after):
+            return f'item {i} not put down after the new game'
+    if not re.search(r'MAP of dig 1 of world 91000 given on tick \d+\n', after) or 'DIG 1 of 91000 started' not in after:
+        return "the new game's map or dig didn't come"
+    return None
+
+
 def minigames_played(out):
     """Each minigame of the user's from its start to its prize: the wheel's fee taken, a spin won and the go-on prompt
     answered no, paying the 758 copy's 45 NP; the trial's clock up from its gate to the finish (its time shown held);
@@ -2161,6 +2223,7 @@ SCENARIOS = [
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
     ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
+    ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
 ]
 
 

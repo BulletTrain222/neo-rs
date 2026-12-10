@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 7";
+const CATALOG_HEADER: &str = "neo-rs catalog 8";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -199,8 +199,10 @@ impl Catalog {
         let models = self.numbers("model", 2);
         let items: BTreeSet<u32> = self.numbers("item", 1).into_iter().map(|v| v[0]).collect();
         let mut unseen = Vec::new();
-        let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.ends_with("(shown in every world)")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
+        // Part 48: an item is shown in every world, its own model or its home world's; "no model" is seen nowhere.
+        let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.contains("(shown in every world")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
         let chests = self.numbers("chest", 2);
+        let digs = self.numbers("dig", 2);
         let foliage = self.numbers("foliage", 2);
         let effects: BTreeSet<i32> = self.numbers("effect", 1).into_iter().map(|v| v[0] as i32).collect();
         let breakables = self.numbers("breakable", 2);
@@ -267,10 +269,10 @@ impl Catalog {
                         err(id, format!("model {id} is object {object} of world {p}, which has no model there (--level-catalog model {p})"))
                     }
                     Thing::Item { id: i } if !item(i) => err(id, format!("item {id} is item {i}, which the disc doesn't have (--level-catalog item)")),
-                    Thing::Item { id: i } if crate::play::quests::is_user_world(pack) && !everywhere.contains(&i) => unseen.push(le::Problem {
+                    Thing::Item { id: i } if !everywhere.contains(&i) => unseen.push(le::Problem {
                         line: lines.get(&id).copied().unwrap_or(0),
                         error: false,
-                        message: format!("item {id} is item {i}, whose model is its own world's: it isn't seen in the user's worlds (--level-catalog item every lists the items seen everywhere)"),
+                        message: format!("item {id} is item {i}, which has no model on the disc: its pickup isn't seen (--level-catalog item every lists the items seen everywhere)"),
                     }),
                     _ => {}
                 },
@@ -291,6 +293,10 @@ impl Catalog {
                     err(id, format!("chest {id} looks like chest {} of world {}, which isn't one (--level-catalog chest)", c.group, c.pack))
                 }
                 Piece::Chest(c) if c.key > 0 && !items.contains(&c.key) => err(id, format!("chest {id}'s key is item {}, which the disc doesn't have (--level-catalog item)", c.key)),
+                // A dig site (part 48): one of the disc's.
+                Piece::Dig(d) if !digs.contains(&vec![d.pack, d.group]) => {
+                    err(id, format!("dig {id} looks like dig site {} of world {}, which isn't one (--level-catalog dig)", d.group, d.pack))
+                }
                 Piece::Breakable(b) if !breakables.contains(&vec![b.pack, b.index]) => {
                     err(id, format!("breakable {id} is breakable {} of world {}, which isn't one (--level-catalog breakable)", b.index, b.pack))
                 }
@@ -338,6 +344,7 @@ impl Catalog {
             let reward = match p {
                 Piece::Chest(c) => Some(c.reward),
                 Piece::Breakable(b) => Some(b.reward),
+                Piece::Dig(d) => Some(d.reward),
                 _ => None,
             };
             if let Some(le::Reward::Item { id: i, .. }) = reward {
@@ -504,6 +511,8 @@ fn build() -> Result<Vec<String>, String> {
             }
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        // Its dig sites (part 48).
+        tail.extend(w.digs.iter().map(|g| format!("dig {pack} {g} ({area})")));
         for &id in &w.effects {
             fx_areas.entry(id).or_default().push(area.clone());
         }
@@ -584,13 +593,22 @@ fn build() -> Result<Vec<String>, String> {
     let mut characters = Vec::new();
     crate::dev_spawn::scan(&mut disc, &index, |list| characters.extend(list));
     out.extend(characters.iter().map(|c| format!("character {} {} {} ({})", c.region, c.ordinal, c.name, c.group.word())));
-    // An item's model is the game's own (shown in every world) or its world's (none in the user's worlds): as the
-    // game finds it in a world that has no pack of its own.
+    // An item's model is the game's own (as the game finds it in a world that has no pack of its own), else its home
+    // world's (the first that has one; part 48), else none: shown in every world but the last.
     let mut boot = None;
+    let homes = crate::item_home_scan(&mut disc, &index, &crate::dev_menu::worlds(&play));
     for id in 0..1024u16 {
         let Some(name) = play.debug_item_name(id).filter(|n| !n.trim().is_empty()) else { continue };
-        let everywhere = matches!(crate::item_model(&mut disc, &index, &mut boot, id as u32, crate::play::quests::USER_WORLDS), Ok(Some(m)) if !m.parts.is_empty());
-        out.push(format!("item {id} {} ({})", name.trim(), if everywhere { "shown in every world" } else { "its own world's model" }));
+        let model = |disc: &mut neopets_data::Disc, boot: &mut _, pack: u32| matches!(crate::item_model(disc, &index, boot, id as u32, pack), Ok(Some(m)) if !m.parts.is_empty());
+        let own = model(&mut disc, &mut boot, crate::play::quests::USER_WORLDS);
+        let home = if own { None } else { homes.get(&(id as u32)).copied().filter(|&h| model(&mut disc, &mut boot, h)) };
+        let seen = match (own, home) {
+            (true, _) => "shown in every world".to_string(),
+            (false, Some(h)) if (565..=575).contains(&h) => format!("shown in every world; resource {h}'s model"),
+            (false, Some(h)) => format!("shown in every world; world {h}'s model"),
+            (false, None) => "no model".to_string(),
+        };
+        out.push(format!("item {id} {} ({seen})", name.trim()));
     }
     out.extend(tail);
     if let Ok(names) = neopets_data::archive::verified_boot_program(&mut disc).and_then(|b| neopets_data::movie::names(&b)) {
@@ -945,6 +963,31 @@ door 7 go 909 0 at 0 0 0 size 3 4 1
         assert!(has(8, "goes to world 91050"), "{problems:#?}");
         assert!(!problems.iter().any(|p| p.line == 9), "{problems:#?}");
         assert_eq!(cat.numbers("line", 2).len(), 2);
+    }
+
+    #[test]
+    fn the_catalogue_checks_dig_sites_and_items_seen_nowhere() {
+        let cat = Catalog {
+            lines: ["world 909 Farm", "item 135 Coin (shown in every world)", "item 33 Letter (shown in every world; world 880's model)", "item 40 Thing (no model)", "item 175 Treasure Map (shown in every world)", "dig 880 3 (Wood)"]
+                .map(str::to_string)
+                .to_vec(),
+        };
+        let text = "neo-rs level 1
+start at 0 0 0
+add 1 item 33 at 0 0 0
+add 2 item 40 at 0 0 0
+add 3 item 175 at 0 0 0
+dig 4 880 3 item 135 2 map 3 at 0 0 0
+dig 5 880 4 money 50 at 0 0 0
+event 6 enter do map 5
+";
+        let (edits, mut problems) = le::check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:#?}");
+        cat.problems(&edits, &le::piece_lines(text), 91000, &mut problems);
+        let has = |line: usize, words: &str| problems.iter().any(|p| p.line == line && p.message.contains(words));
+        assert!(has(4, "item 40, which has no model"), "{problems:#?}");
+        assert!(has(7, "dig site 4 of world 880"), "{problems:#?}");
+        assert_eq!(problems.len(), 2, "{problems:#?}");
     }
 
     #[test]

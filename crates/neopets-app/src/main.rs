@@ -330,6 +330,8 @@ fn load_game_from(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
     if play.progress.is_empty() {
         play.progress = play::quests::progress_for(&save_file_for(true), slot);
     }
+    // The once-per-area items gained in the user's worlds, kept with the progress (part 48).
+    play.once_from_progress();
     play.return_to_user_world();
     if let Some(trip) = play.land_trip.take() {
         play = land(disc, index, &play, trip)?;
@@ -384,6 +386,7 @@ fn carry_over(old: &play::Play, play: &mut play::Play) {
     play.options = old.options;
     play.cheats = old.cheats;
     play.progress = old.progress.clone();
+    play.carry_once(old);
 }
 
 /// Developer menu boss fight: a new game in the boss's world with its start flags (the stage
@@ -1283,7 +1286,7 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
-    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
+    app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_digs, added_view::sync_user_breakables, added_view::sync_line_sources, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
     // The play-test panel (part 37), after the frame's ticks.
     app.add_systems(Update, level_editor::test_panel::test_panel.after(play_frame));
@@ -5570,6 +5573,100 @@ fn item_model(
     Ok((!m.parts.is_empty()).then_some(m))
 }
 
+/// The fixed and world-item slots' resources, which register their models under their own ids (as the item gallery
+/// reads them).
+const ITEM_SLOT_RESOURCES: std::ops::RangeInclusive<u32> = 565..=575;
+
+/// Each item id's home on the disc (docs/EDITOR-ROADMAP.md part 48): the first of the slot resources, then of the world
+/// packs `packs` in order, that registers a model under it (a slot resource's model, a world's type-8 child; SPEC-0021
+/// Item model registry). An item whose world has no model of it is drawn with its home's (`item_model_anywhere`), so a
+/// story item shows in the user's worlds.
+pub(crate) fn item_home_scan(disc: &mut neopets_data::Disc, index: &neopets_data::archive::ArchiveIndex, packs: &[u32]) -> std::collections::HashMap<u32, u32> {
+    let mut out = std::collections::HashMap::new();
+    for pack in ITEM_SLOT_RESOURCES.chain(packs.iter().copied()) {
+        let Ok(bytes) = index.read(disc, pack) else { continue };
+        let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
+        let world = !ITEM_SLOT_RESOURCES.contains(&pack);
+        for t in neopets_data::model::find_trees(&bytes, &chain.chunks).0.iter().filter(|t| !world || t.depth > 0) {
+            if t.role_id <= 322 {
+                out.entry(t.role_id as u32).or_insert(pack);
+            }
+        }
+    }
+    out
+}
+
+static ITEM_HOMES: std::sync::OnceLock<std::collections::HashMap<u32, u32>> = std::sync::OnceLock::new();
+static ITEM_HOMES_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The items' homes once read (`item_home_scan` over the disc's worlds, `packs`); the first call starts the reading on
+/// a thread of its own with its own handle on the disc, and None is returned until it is done.
+pub(crate) fn item_homes(archive: &Archive, packs: impl FnOnce() -> Vec<u32>) -> Option<&'static std::collections::HashMap<u32, u32>> {
+    if let Some(h) = ITEM_HOMES.get() {
+        return Some(h);
+    }
+    if !ITEM_HOMES_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let packs = packs();
+        match archive.disc.reopen() {
+            Ok(mut disc) => {
+                let index = archive.index.clone();
+                std::thread::spawn(move || {
+                    let homes = item_home_scan(&mut disc, &index, &packs);
+                    let _ = ITEM_HOMES.set(homes);
+                });
+            }
+            Err(_) => {
+                let _ = ITEM_HOMES.set(Default::default());
+            }
+        }
+    }
+    None
+}
+
+/// An item's home, once the homes are read (a worker's wait, at most `limit`): None when it has none, or after the wait.
+pub(crate) fn item_home_wait(id: u32, limit: std::time::Duration) -> Option<u32> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(h) = ITEM_HOMES.get() {
+            return h.get(&id).copied();
+        }
+        if start.elapsed() > limit || !ITEM_HOMES_STARTED.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// An item's model in world `pack` (`item_model`), else its home's (part 48). Err(()) while the homes are still being
+/// read, so the caller asks again later.
+fn item_model_anywhere(
+    archive: &mut Archive,
+    boot: &mut Option<(Vec<u8>, Vec<neopets_data::resource::Chunk>)>,
+    id: u32,
+    pack: u32,
+    packs: impl FnOnce() -> Vec<u32>,
+) -> Result<Option<neopets_data::model::ModelData>, ()> {
+    let own = item_model(&mut archive.disc, &archive.index, boot, id, pack);
+    if let Ok(Some(m)) = own {
+        return Ok(Some(m));
+    }
+    let Some(homes) = item_homes(archive, packs) else { return Err(()) };
+    match homes.get(&id).copied().filter(|&h| h != pack) {
+        Some(home) => Ok(item_model(&mut archive.disc, &archive.index, boot, id, home).unwrap_or_else(|e| {
+            error!("item model {id} of world {home}: {e}");
+            None
+        })),
+        None => {
+            if let Err(e) = own {
+                if !play::quests::is_user_world(pack) {
+                    error!("item model {id}: {e}");
+                }
+            }
+            Ok(None)
+        }
+    }
+}
+
 /// A world item's parts, each with its own material so the item's life value can fade it.
 #[derive(Component)]
 struct ItemPart;
@@ -5725,8 +5822,12 @@ fn sync_items(
         let id = id as u32;
         let key = (id, if matches!(id, 50..=59 | 98..=190) { 0 } else { pack });
         if !models.contains_key(&key) {
+            // Part 48: an item its world has no model of is drawn with its home's, once the homes are read.
             let built = match archive.as_deref_mut() {
-                Some(Archive { disc, index }) => item_model(disc, index, &mut boot, id, pack).unwrap_or(None),
+                Some(a) => match item_model_anywhere(a, &mut boot, id, pack, || dev_menu::worlds(p)) {
+                    Ok(m) => m,
+                    Err(()) => continue,
+                },
                 None => None,
             };
             if let Some(m) = built.as_ref().filter(|m| m.min[1].is_finite() && m.max[1].is_finite()) {
@@ -5767,11 +5868,12 @@ fn sync_items(
             // Boot models and potions are global; other ids come from the spawning world.
             let key = (id, if matches!(id, 50..=59 | 98..=190) { 0 } else { pack });
             if !models.contains_key(&key) {
+                // Part 48: an item its world has no model of is drawn with its home's, once the homes are read.
                 let built = match archive.as_deref_mut() {
-                    Some(Archive { disc, index }) => item_model(disc, index, &mut boot, id, pack).unwrap_or_else(|e| {
-                        error!("item model {id}: {e}");
-                        None
-                    }),
+                    Some(a) => match item_model_anywhere(a, &mut boot, id, pack, || dev_menu::worlds(p)) {
+                        Ok(m) => m,
+                        Err(()) => continue,
+                    },
                     None => None,
                 };
                 if let Some(m) = built.as_ref().filter(|m| m.min[1].is_finite() && m.max[1].is_finite()) {
@@ -9230,6 +9332,8 @@ fn play_trace(
             let table = added_view::line_table(&mut archive.disc, &archive.index, p);
             play.line_sources.insert(p, table.map(std::sync::Arc::new));
         }
+        // The user's dig sites' disc sites (part 48), read as the window's `sync_digs` reads them.
+        added_view::read_dig_sources(archive, &mut play);
         // A door's go event to one of the editor's own worlds (or the racetrack) is entered in place, as the
         // window's frame enters it.
         if let Some((pack, point)) = play.edit_go.take() {

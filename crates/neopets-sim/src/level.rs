@@ -385,6 +385,9 @@ pub enum Action {
     ChestReward { group: u16 },
     /// The level editor's chest's reward (docs/LEVEL-EDITOR.md): the drop the play keeps for the chest being opened.
     UserChestReward,
+    /// The level editor's dig site's steps (docs/EDITOR-ROADMAP.md part 48; SPEC-0051 section 10, dig sequence) for
+    /// dig `id` of the current world: 8 (effect 790), 11 (the reward) and 13 (dug).
+    UserDigStep { id: u32, step: u8 },
     /// A dig site's steps (SPEC-0051 section 10, dig sequence) for script group g: 8 (effect
     /// 790 at P + 2.9 D facing D), 11 (the reward) and 13 (the collected entry).
     DigStep { group: u16, step: u8 },

@@ -533,7 +533,14 @@ fn drawing(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey
             Some(d)
         }
         PicKey::Item(id, pack) => {
-            let m = crate::item_model(disc, index, &mut cache.boot, id, pack).ok()??;
+            // An item this world has no model of: its home's (part 48), once the homes are read.
+            let m = match crate::item_model(disc, index, &mut cache.boot, id, pack).ok().flatten() {
+                Some(m) => m,
+                None => {
+                    let home = crate::item_home_wait(id, std::time::Duration::from_secs(120)).filter(|&h| h != pack)?;
+                    crate::item_model(disc, index, &mut cache.boot, id, home).ok()??
+                }
+            };
             let positions: Vec<Vec<[f32; 3]>> = m.parts.iter().map(|p| p.positions.clone()).collect();
             let colours = m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>();
             Some(Drawing { model: m, positions, colours, blend: false, size: [1.0; 3] })

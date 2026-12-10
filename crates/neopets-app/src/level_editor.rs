@@ -1078,6 +1078,7 @@ impl Editor {
                         Trigger::Hit => "when the hero's blow, shot or Mote power meets it".to_string(),
                         Trigger::Won(t) => format!("when game {t} is won"),
                         Trigger::Lost(t) => format!("when game {t} is lost"),
+                        Trigger::Dug(t) => format!("when dig site {t} is dug up"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1113,6 +1114,20 @@ impl Editor {
                         neopets_sim::level_edit::ChestShot::Off => "The view stays with the hero as it opens.".to_string(),
                         neopets_sim::level_edit::ChestShot::Cameras(a, None) => format!("The view cuts to camera {a} as it opens."),
                         neopets_sim::level_edit::ChestShot::Cameras(a, Some(b)) => format!("The view cuts to camera {a} as it opens, then to camera {b}."),
+                    }
+                ),
+                Some(Piece::Dig(d)) => format!(
+                    "Dig site {id}: dig site {} of world {} on the disc, dug up as the game's are: once the hero holds its map ({}), its marker shows, and walking onto it digs it up, once in the saved game; it gives {}.",
+                    d.group,
+                    d.pack,
+                    match d.map {
+                        Some(m) => format!("the level's Treasure Map {m}, or a Map action"),
+                        None => "a Map action gives it".to_string(),
+                    },
+                    match d.reward {
+                        neopets_sim::level_edit::Reward::Nothing => "nothing".to_string(),
+                        neopets_sim::level_edit::Reward::Item { id, count } => format!("{count} of item {id}"),
+                        neopets_sim::level_edit::Reward::Money(n) => format!("{n} NP"),
                     }
                 ),
                 Some(Piece::Breakable(b)) => format!(
@@ -2379,6 +2394,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Path(x) => x.width * 2.0,
         Piece::Door(d) => d.place.size[0] + 1.0,
         Piece::Chest(_) => 4.0,
+        Piece::Dig(_) => 5.0,
         Piece::Breakable(_) => 3.0,
         Piece::Hill(h) => h.place.size[0],
         Piece::Water(w) => w.place.size[0],
@@ -3264,6 +3280,23 @@ pub(crate) fn new_chest(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     ed.say(format!("Chest {id} added: opened as the game's chests are; set what it gives in the Inspector"));
 }
 
+/// A new dig site ahead of the camera, facing it (the hero digs looking along the view; part 48): the first dig site of
+/// the disc (the Inspector's Look picks another), giving nothing and with no map until the user sets them.
+pub(crate) fn new_dig(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, digs: &[(u32, u32, String)]) {
+    let Some(&(pack, group, _)) = digs.first() else {
+        ed.say("The disc's dig sites are still being read (the Project panel reads them): try again in a moment");
+        return;
+    };
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Dig(neopets_sim::level_edit::Dig { pack, group, place, reward: neopets_sim::level_edit::Reward::Nothing, map: None }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Dig site {id} added: dug up once the hero holds its map; set what it gives, and its map (Look settings: map ITEM), in the Inspector"));
+}
+
 /// A new breakable ahead of the camera, facing it: the first of the disc's (the Inspector's Look picks another),
 /// dropping nothing until the user sets its reward.
 pub(crate) fn new_breakable(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, breakables: &[(u32, u32, String)]) {
@@ -3689,6 +3722,43 @@ pub(crate) fn chest_look(ed: &mut Editor, play: &mut crate::play::Play, chests: 
     });
 }
 
+/// The picked dig site, by id (part 48).
+pub(crate) fn picked_dig(ed: &Editor) -> Option<(u32, neopets_sim::level_edit::Dig)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Dig(d) => Some((id, *d)),
+        _ => None,
+    }
+}
+
+/// The picked dig site's look: the next (or the one before) of the disc's dig sites.
+pub(crate) fn dig_look(ed: &mut Editor, play: &mut crate::play::Play, digs: &[(u32, u32, String)], back: bool) {
+    let Some((_, d)) = picked_dig(ed) else { return };
+    if digs.is_empty() {
+        ed.say("The disc's dig sites are still being read");
+        return;
+    }
+    let n = digs.len();
+    let at = digs.iter().position(|&(p, g, _)| (p, g) == (d.pack, d.group));
+    let k = match (at, back) {
+        (Some(k), false) => (k + 1) % n,
+        (Some(k), true) => (k + n - 1) % n,
+        (None, _) => 0,
+    };
+    let (pack, group, _) = digs[k];
+    piece_change(ed, play, |p| {
+        if let Piece::Dig(d) = p {
+            d.pack = pack;
+            d.group = group;
+        }
+    });
+}
+
+/// The level's first dig site (0 with none).
+pub(crate) fn first_dig(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Dig(_))).map_or(0, |(id, _)| *id)
+}
+
 /// A new walking path ahead of the camera: three points 6 units apart running away from it on the floor, 3 wide, of
 /// dirt (stone in a world of dirt). It is picked, so the handles move it; its points' squares pick each point.
 pub(crate) fn new_path(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
@@ -3804,7 +3874,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 20] = [
+pub(crate) const TRIGGERS: [&str; 21] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3825,6 +3895,7 @@ pub(crate) const TRIGGERS: [&str; 20] = [
     "Area hit",
     "Game won",
     "Game lost",
+    "Dig dug",
 ];
 
 /// The trigger button's position for an event.
@@ -3850,13 +3921,14 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Hit => 17,
         Trigger::Won(_) => 18,
         Trigger::Lost(_) => 19,
+        Trigger::Dug(_) => 20,
     }
 }
 
 /// An event set off by the trigger at position `k` of `TRIGGERS` (an area keeps its size; a new area is 4 by 3 by 4).
 pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     let target = match e.trigger {
-        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) => Some(t),
+        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) => Some(t),
         _ => None,
     };
     let town = if let Trigger::Town(n) = &e.trigger { n.clone() } else { String::new() };
@@ -3895,6 +3967,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
             };
             if k % TRIGGERS.len() == 18 { Trigger::Won(game) } else { Trigger::Lost(game) }
         }
+        // Part 48: the dig site it named, else the level's first.
+        20 => Trigger::Dug(target.filter(|t| matches!(ed.edits.pieces.get(t), Some(Piece::Dig(_)))).unwrap_or_else(|| first_dig(ed))),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -4060,6 +4134,7 @@ pub(crate) enum DoKind {
     Effect,
     Clock,
     Game,
+    Map,
     If,
     Else,
     End,
@@ -4123,6 +4198,7 @@ impl DoKind {
         DoKind::Effect,
         DoKind::Clock,
         DoKind::Game,
+        DoKind::Map,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -4186,6 +4262,7 @@ impl DoKind {
             EvAction::Effect { .. } => DoKind::Effect,
             EvAction::Clock(_) => DoKind::Clock,
             EvAction::Game { .. } => DoKind::Game,
+            EvAction::Map { .. } => DoKind::Map,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -4250,6 +4327,7 @@ impl DoKind {
             DoKind::Effect => "Effect",
             DoKind::Clock => "Clock",
             DoKind::Game => "Game",
+            DoKind::Map => "Map",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -4363,6 +4441,8 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 39: the HUD clock counting up; the first game started.
         DoKind::Clock => EvAction::Clock(neopets_sim::level_edit::ClockDo::Up(None)),
         DoKind::Game => EvAction::Game { id: first_game(ed), on: true },
+        // Part 48: the map of the level's first dig site.
+        DoKind::Map => EvAction::Map { world: None, dig: first_dig(ed) },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -4657,6 +4737,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Clock(_), false) => (rest_words(a), Words),
+        (EvAction::Map { .. }, false) => (rest_words(a), Words),
         (EvAction::If(_), false) => (rest_words(a), Words),
         (EvAction::Repeat(n), false) => (n.to_string(), Count),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
@@ -4842,6 +4923,10 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (x @ EvAction::Clock(_), false) => {
             *x = neopets_sim::level_edit::action_from_text(&format!("clock {v}")).map_err(|_| "up [SECONDS], down SECONDS, stop, go or off: up 600")?;
         }
+        // Part 48: a dig site's id, or a world then its id.
+        (x @ EvAction::Map { .. }, false) => {
+            *x = neopets_sim::level_edit::action_from_text(&format!("map {v}")).map_err(|_| "A dig site's id here, or a world then its id: 5, or 91001 5")?;
+        }
         // Part 35: an if's tests as on a level's line; a repeat's times.
         (x @ EvAction::If(_), false) => {
             *x = neopets_sim::level_edit::action_from_text(&format!("if {v}")).map_err(|_| "Tests joined by and, as on a level's line: value count >= 3 and hp hero < 5")?;
@@ -4895,7 +4980,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 15] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score"];
+pub(crate) const TEST_KINDS: [&str; 16] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Dig"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -4914,6 +4999,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Movie { .. } => 12,
         Test::Clock { .. } => 13,
         Test::Score { .. } => 14,
+        Test::Dig { .. } => 15,
     }
 }
 
@@ -4943,6 +5029,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         // Part 39: half a minute on the clock; the first game's score at least 1.
         13 => Test::Clock { op: Op::Ge, s: 30 },
         14 => Test::Score { id: first_game(ed), op: Op::Ge, n: 1 },
+        // Part 48: the level's first dig site dug.
+        15 => Test::Dig { id: first_dig(ed), is: neopets_sim::level_edit::DigIs::Dug },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -4962,7 +5050,7 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Item { id, .. }, false) => (id.to_string(), Count),
         (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => (n.to_string(), Signed),
         (Test::Quest { name, .. }, false) => (name.clone(), Words),
-        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => (id.to_string(), Count),
+        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. } | Test::Dig { id, .. }, false) => (id.to_string(), Count),
         (Test::Near { r, .. }, true) => (r.to_string(), Words),
         (Test::Chance(n), true) => (n.to_string(), Count),
         _ => return None,
@@ -4977,7 +5065,7 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Value { name, .. } | Test::Quest { name, .. }, false) => *name = v,
         (Test::Item { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => *n = v.parse().unwrap_or(0),
-        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. } | Test::Dig { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
         (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
         _ => {}
@@ -5003,6 +5091,14 @@ pub(crate) fn test_switch(t: &mut Test) {
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),
         Test::Movie { seen, .. } => *seen = !*seen,
+        Test::Dig { is, .. } => {
+            use neopets_sim::level_edit::DigIs;
+            *is = match is {
+                DigIs::New => DigIs::Held,
+                DigIs::Held => DigIs::Dug,
+                DigIs::Dug => DigIs::New,
+            }
+        }
         Test::Near { .. } | Test::Chance(_) => {}
     }
 }
@@ -5407,6 +5503,28 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let t = [pt(-a, h, -a), pt(a, h, -a), pt(a, h, a), pt(-a, h, a)];
             (0..4).flat_map(|i| [(k[i], k[(i + 1) % 4]), (t[i], t[(i + 1) % 4]), (k[i], t[i])]).collect()
         }
+        Piece::Dig(d) => {
+            // The ring where walking onto it digs (its disc site's sphere, moved with it; 4 round its place until read),
+            // and an arrow from where the hero stands to dig, the way he digs.
+            let src = play.treasure.sources.get(&(d.pack, d.group)).cloned().flatten();
+            let (centre, r) = src.as_ref().map_or((d.place.at, 4.0), |s| s.sphere(d));
+            const N: usize = 24;
+            let ring: Vec<Vec3> = (0..N)
+                .map(|k| {
+                    let a = k as f32 / N as f32 * std::f32::consts::TAU;
+                    Vec3::new(centre[0] + a.cos() * r, d.place.at[1] + 0.1, centre[2] + a.sin() * r)
+                })
+                .collect();
+            let mut v: Vec<(Vec3, Vec3)> = (0..N).map(|k| (ring[k], ring[(k + 1) % N])).collect();
+            if let Some(s) = src {
+                let (p, f) = s.locator(d);
+                let (p, f) = (Vec3::from(p) + Vec3::Y * 0.1, Vec3::from(f));
+                let from = p - f * 2.2;
+                let side = Vec3::new(f.z, 0.0, -f.x) * 0.5;
+                v.extend([(from, p), (p, p - f * 0.6 + side), (p, p - f * 0.6 - side)]);
+            }
+            v
+        }
         _ => Vec::new(),
     }
 }
@@ -5627,6 +5745,7 @@ pub fn editor_mouse(
     let now = time.elapsed_secs();
     // NEOPETS_EDITOR_TEST's actions for this frame (diagnostic).
     let chests = win.chests.clone();
+    let digs = win.digs.clone();
     let breakables = win.breakables.clone();
     if ed.line_world.is_none() {
         ed.line_world = win.lines.keys().next().copied();
@@ -5843,6 +5962,30 @@ pub fn editor_mouse(
                 }
             }
             ["chest"] => new_chest(&mut ed, play, cam_t, &chests),
+            // Part 48: a dig site, its look, what it gives and its map (an added item's id, or none).
+            ["dig"] => new_dig(&mut ed, play, cam_t, &digs),
+            ["dig", "look", way] => dig_look(&mut ed, play, &digs, *way == "back"),
+            ["dig", "gives", what, rest @ ..] => {
+                let n = |k: usize| rest.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+                let reward = match *what {
+                    "item" => neopets_sim::level_edit::Reward::Item { id: n(0), count: n(1) },
+                    "money" => neopets_sim::level_edit::Reward::Money(n(0)),
+                    _ => neopets_sim::level_edit::Reward::Nothing,
+                };
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Dig(d) = p {
+                        d.reward = reward;
+                    }
+                });
+            }
+            ["dig", "map", m] => {
+                let map = m.parse::<u32>().ok();
+                piece_change(&mut ed, play, |p| {
+                    if let Piece::Dig(d) = p {
+                        d.map = map;
+                    }
+                });
+            }
             ["chest", "look", way] => chest_look(&mut ed, play, &chests, *way == "back"),
             ["chest", "gives", what, rest @ ..] => {
                 let n = |k: usize| rest.get(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
@@ -6895,6 +7038,8 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Save(_) | Piece::Door(_) | Piece::Boss(_) => GAME_COLOR,
             // A chest or a breakable is drawn as itself; its box shows only while picked.
             Piece::Chest(_) | Piece::Breakable(_) => continue,
+            // A dig site lies buried until it's dug: its ring and arrow always show.
+            Piece::Dig(_) => GAME_COLOR,
             Piece::Hill(_) => LAND_COLOR,
             Piece::Water(_) => WATER_COLOR,
             Piece::Cut(_) => CUT_COLOR,
@@ -7575,6 +7720,12 @@ pub fn editor_script(
         ["games"] => {
             for l in play.game_report() {
                 println!("script: game {l}");
+            }
+        }
+        // Part 48: the dig sites and the pickups taken for good.
+        ["digs"] => {
+            for l in play.dig_report() {
+                println!("script: {l}");
             }
         }
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
