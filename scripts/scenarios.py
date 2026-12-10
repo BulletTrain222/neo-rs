@@ -1823,6 +1823,35 @@ def land_doors_taken(out):
         return f"leaving the house didn't bring the hero back to the land's door 8 in world 91000: {heroes[4]}"
     return None
 
+# Part 63: an event on a three-wave spawner set to each wave, then to one wave (at first the last) by the Inspector's
+# trigger choices.
+TEST_LEVELS['waves'] = {91000: 'name "Waves"\nspawner 4 character 772 3 waves 3 at 0 0 6 size 10 4 10\nevent 5 enter do heal'}
+EDITOR_SCRIPTS['waves'] = '''world open 91000
+wait 2
+pick 5
+event trigger 11
+wait 0.5
+hierarchy
+shot private/shots/p63_each_wave.png
+event trigger 26
+wait 0.5
+hierarchy
+shot private/shots/p63_one_wave.png
+wait 1
+'''
+
+
+def waves_said(out):
+    """Part 63: the trigger button's "Each wave cleared" writes `cleared 4` and "One wave cleared" writes `cleared 4 3`
+    (spawner 4's last of three waves); the Hierarchy names the event by each."""
+    rows = re.findall(r'script: row \d+ \S+ 5 "([^"]*)"', out)
+    if 'Event 5 (each wave cleared)' not in rows or 'Event 5 (one wave cleared)' not in rows:
+        return f"the event's rows were {rows}, not each wave then one wave"
+    text = open(os.path.join(LEVELS, 'waves', '91000.txt'), encoding='utf-8').read()
+    if not re.search(r'^event 5 cleared 4 3\b', text, re.M):
+        return 'the saved event is ' + repr([l for l in text.splitlines() if l.startswith('event 5')]) + ", not `cleared 4 3`"
+    return None
+
 # Part 62: Sir Aldwin (1031 0, who wanders the village's ways with `own`) standing at his place in 91001 (`own stay`),
 # and kept within 5 of it in 91000 (`own stay 5`), where event 3 walks him off to point 2 and sends him `home`. Meridell
 # Village's townsfolk have no talk routine in this build, so the talk is Oscar's (724 0) on Bogshot Village's land in
@@ -3873,6 +3902,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),

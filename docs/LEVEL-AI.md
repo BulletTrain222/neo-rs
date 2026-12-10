@@ -611,7 +611,9 @@ Triggers (what sets it off):
 - `timer NAME`: timer NAME runs out (a `timer` action starts it).
 - `cleared ID [WAVE]`: a wave of spawner ID is all down (with WAVE, from 1: only that wave). The last wave's
   `cleared` is the fight's end: without WAVE it runs after every wave, so to move a quest on when the whole fight
-  is won write `cleared ID W` with W its last wave (`--level-check` warns of a quest moved on by each wave).
+  is won write `cleared ID W` with W its last wave (`--level-check` warns of a quest moved on by each wave). In the
+  editor the Inspector's trigger button has both: "Each wave cleared" (no WAVE) and "One wave cleared" (WAVE, at
+  first the spawner's last; type another in its target).
 - `bought [ID]`: something is bought: anything (no ID), added item ID (one with a `price`), or anything from shop
   ID.
 - `died`, `died spare`: the hero dies (from a hit, a hazard's hurt, deadly ground or deep water; not a `kill`), as a

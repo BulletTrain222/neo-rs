@@ -1241,6 +1241,11 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **Own talk on a land:** a character with `own` on a disc world's land talks as the land's script has it (Square beside it). Meridell Village's townsfolk have no talk in this build yet; Bogshot Village's do.
    Verified: scripts/scenarios.py "townsfolk who stay" (Sir Aldwin on Meridell Village's land: standing for 15 seconds; within 7 for 25 seconds with `own stay 5`; walked off by an event and sent home; Oscar on Bogshot Village's land standing with his own talk); level_edit tests.
    Not verified: by hand; a walk back with something in the way; own talk in your file of a disc world itself.
+63. **Wave events said plainly** (roadmap part 63, built 2026-12-10; this build's own).
+   - **The trigger button** has two wave choices: "Each wave cleared" runs the event after every wave of the spawner (`cleared ID`); "One wave cleared" runs it after one wave only (`cleared ID W`), at first the spawner's last, so the fight's end is the plain choice. Type another wave after the spawner's id in the target to pick it.
+   - **The target** says which: "each of its 3 waves", "wave 3, its last", "wave 1 of 3".
+   Verified: app test `the_wave_triggers_are_each_wave_and_one_wave_at_first_the_last`; scripts/scenarios.py "wave events said plainly" (the Hierarchy names the event by each choice; the file says `cleared 4 3`).
+   Not verified: by hand.
 
 ## Toward the whole game
 

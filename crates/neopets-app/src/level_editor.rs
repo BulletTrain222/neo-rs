@@ -1245,7 +1245,7 @@ impl Editor {
                         Trigger::When => "when its tests come true".to_string(),
                         Trigger::Timer(n) => format!("when timer {n} runs out"),
                         Trigger::Broken(t) => format!("when breakable {t} breaks"),
-                        Trigger::Cleared { id: t, wave: None } => format!("when a wave of spawner {t} is cleared"),
+                        Trigger::Cleared { id: t, wave: None } => format!("when each wave of spawner {t} is cleared (every one, not only the last)"),
                         Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
                         Trigger::Bought(None) => "when anything is bought".to_string(),
                         Trigger::Bought(Some(t)) => format!("when {t} is bought (an item, or anything from a shop)"),
@@ -4317,7 +4317,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 26] = [
+pub(crate) const TRIGGERS: [&str; 27] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -4329,7 +4329,7 @@ pub(crate) const TRIGGERS: [&str; 26] = [
     "Tests come true",
     "Timer runs out",
     "Breakable broken",
-    "Wave cleared",
+    "Each wave cleared",
     "Something bought",
     "Hero died",
     "Hero died (spared)",
@@ -4344,6 +4344,7 @@ pub(crate) const TRIGGERS: [&str; 26] = [
     "Square pressed in area",
     "Puzzle piece switched",
     "Petpet joins",
+    "One wave cleared",
 ];
 
 /// The trigger button's position for an event.
@@ -4360,7 +4361,8 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::When => 8,
         Trigger::Timer(_) => 9,
         Trigger::Broken(_) => 10,
-        Trigger::Cleared { .. } => 11,
+        Trigger::Cleared { wave: None, .. } => 11,
+        Trigger::Cleared { wave: Some(_), .. } => 26,
         Trigger::Bought(_) => 12,
         Trigger::Died { spare: false } => 13,
         Trigger::Died { spare: true } => 14,
@@ -4402,8 +4404,15 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         8 => Trigger::When,
         // A broken event names the breakable it named, else the level's last (the end of a chain, if any).
         10 => Trigger::Broken(target.filter(|t| matches!(ed.edits.pieces.get(t), Some(Piece::Breakable(_)))).unwrap_or_else(|| last_breakable(ed))),
-        // A wave cleared names the level's first spawner, any wave.
-        11 => Trigger::Cleared { id: first_spawner(ed), wave: None },
+        // Part 63: each wave of the spawner it named (else the level's first), or one wave, at first its last.
+        11 | 26 => {
+            let id = if let Trigger::Cleared { id, .. } = e.trigger { id } else { first_spawner(ed) };
+            let last = match ed.edits.pieces.get(&id) {
+                Some(Piece::Spawner(x)) => x.waves.max(1),
+                _ => 1,
+            };
+            Trigger::Cleared { id, wave: (k % TRIGGERS.len() == 26).then_some(last) }
+        }
         // Something bought: anything, until a target is typed.
         12 => Trigger::Bought(None),
         13 => Trigger::Died { spare: false },
@@ -10066,6 +10075,7 @@ mod tests {
         use neopets_sim::level_edit::PET_ANY;
         assert_eq!(TEST_KINDS[21], "Petpet");
         assert_eq!(TRIGGERS[25], "Petpet joins");
+        assert_eq!(TRIGGERS[26], "One wave cleared");
         assert_eq!(test_kind(&Test::Petpet(None)), 21);
         let mut t = Test::Petpet(None);
         let mut seen = Vec::new();
@@ -10099,5 +10109,32 @@ mod tests {
         assert!(racetrack_own(&moved));
         let back = Edits::parse(&moved.write()).0;
         assert!(racetrack_own(&back) && back.pieces.len() == code.pieces.len() - 1);
+    }
+
+    /// Part 63: the trigger button's two wave choices, each wave (11) and one wave (26, at first the spawner's last);
+    /// the spawner an event named is kept across them.
+    #[test]
+    fn the_wave_triggers_are_each_wave_and_one_wave_at_first_the_last() {
+        let mut ed = Editor { edits: Edits::parse("neo-rs level 1\nspawner 4 character 772 3 waves 3 at 0 0 0\nspawner 6 character 772 3 at 9 0 0\nevent 5 enter do heal\n").0, ..Default::default() };
+        let Some(Piece::Event(mut e)) = ed.edits.pieces.get(&5).cloned() else { panic!() };
+        assert_eq!(TRIGGERS[11], "Each wave cleared");
+        set_trigger(&ed, &mut e, 11);
+        assert_eq!(e.trigger, Trigger::Cleared { id: 4, wave: None });
+        assert_eq!(trigger_index(&e), 11);
+        set_trigger(&ed, &mut e, 26);
+        assert_eq!(e.trigger, Trigger::Cleared { id: 4, wave: Some(3) });
+        assert_eq!(trigger_index(&e), 26);
+        // A wave typed in is still one wave; the spawner named is kept, and a one-wave spawner's last is 1.
+        e.trigger = Trigger::Cleared { id: 6, wave: Some(1) };
+        assert_eq!(trigger_index(&e), 26);
+        set_trigger(&ed, &mut e, 11);
+        assert_eq!(e.trigger, Trigger::Cleared { id: 6, wave: None });
+        set_trigger(&ed, &mut e, 26);
+        assert_eq!(e.trigger, Trigger::Cleared { id: 6, wave: Some(1) });
+        // Stepping on from one wave goes round to the first trigger.
+        ed.edits.pieces.insert(5, Piece::Event(e.clone()));
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::Area);
     }
 }

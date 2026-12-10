@@ -6059,10 +6059,22 @@ pub fn ui_show(
                 ),
                 (_, Some(Trigger::Petpet(None))) => ("any petpet (type a kind: 0, 1, 3, 6 or 7)".to_string(), DIM),
                 (_, Some(Trigger::Petpet(Some(k)))) => (format!("kind {k}"), TEXT),
-                (_, Some(Trigger::Cleared { id, wave })) => (
-                    format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
-                    TEXT,
-                ),
+                // Part 63: which wave, said plainly against the spawner's own waves.
+                (_, Some(Trigger::Cleared { id, wave })) => {
+                    let waves = match ed.edits.pieces.get(&id) {
+                        Some(Piece::Spawner(x)) => Some(x.waves),
+                        _ => None,
+                    };
+                    let which = match (wave, waves) {
+                        (None, Some(n)) if n > 1 => format!(", each of its {n} waves"),
+                        (None, _) => ", each wave".to_string(),
+                        (Some(w), Some(n)) if w == n => format!(", wave {w}, its last"),
+                        (Some(w), Some(n)) if w > n => format!(", wave {w}, but it has {n}"),
+                        (Some(w), Some(n)) => format!(", wave {w} of {n}"),
+                        (Some(w), None) => format!(", wave {w}"),
+                    };
+                    (format!("{id}{which}  {}", thing_name(ed, play, &win, id)), TEXT)
+                }
                 _ => (String::new(), DIM),
             },
             Txt::TestKind(k) => (event.and_then(|e| e.tests.get(k)).map_or("", |t| TEST_KINDS[test_kind(t)]).to_string(), TEXT),

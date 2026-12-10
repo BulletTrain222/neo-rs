@@ -415,3 +415,5 @@ user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
 63. **Wave events said plainly (workflow).** `cleared ID` without a wave runs after every wave, so the rebuild's
     quest ended after the first of two (`--level-check` warns of it now, part 58). The Inspector's trigger list could
     offer "each wave" and "the last wave" as two choices.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 63: "Each wave cleared" and "One wave cleared", the second
+    starting at the spawner's last wave; the target says "wave 3, its last" or "wave 1 of 3").
