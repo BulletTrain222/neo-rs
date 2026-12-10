@@ -6,7 +6,8 @@
 //! - `--level-catalog [KIND] [WORDS...]`: what the disc has to put in a level, with the numbers the file uses (read
 //!   from the disc once and kept in the levels folder as catalog.txt; `--level-catalog rebuild` reads it again).
 //! - `--level-scenery WORLD [X Z RADIUS]`: the pieces of a disc world's scenery (its trees, flowers, rocks, walls),
-//!   with the numbers `add N scenery` copies them by, their sizes and where they stand.
+//!   with the numbers `add N scenery` copies them by, their sizes and where they stand; `kits` those read as building
+//!   kit pieces (part 56), with what their surfaces are made of.
 //! - `--level-script FILE [--show]`: the game run with the editor's script commands, in a hidden window unless
 //!   `--show` (`level_editor::script_plan`).
 //! - `--level-import WORLD [--show]`: a new world of the user's built on a disc world's land, with the characters
@@ -32,7 +33,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 9";
+const CATALOG_HEADER: &str = "neo-rs catalog 10";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -206,6 +207,22 @@ impl Catalog {
             .collect();
         let items: BTreeSet<u32> = self.numbers("item", 1).into_iter().map(|v| v[0]).collect();
         let mut unseen = Vec::new();
+        // Part 56: the kit pieces (`kit PACK KIND scenery TREE LEAF PIECE ...` or `kit PACK KIND model OBJECT ...`), by
+        // their numbers, with their kinds.
+        let kits: BTreeMap<Vec<u32>, String> = self
+            .lines
+            .iter()
+            .filter_map(|l| {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                let n = |k: usize| w.get(k).and_then(|x| x.parse::<u32>().ok());
+                match w.get(..4)? {
+                    ["kit", _, kind, "scenery"] => Some((vec![n(1)?, n(4)?, n(5)?, n(6)?], kind.to_string())),
+                    ["kit", _, kind, "model"] => Some((vec![n(1)?, n(4)?], kind.to_string())),
+                    _ => None,
+                }
+            })
+            .collect();
+        let solid_models: BTreeSet<Vec<u32>> = self.lines.iter().filter(|l| l.starts_with("model ") && l.split_whitespace().any(|x| x == "solid")).filter_map(|l| l.split_whitespace().skip(1).take(2).map(|x| x.parse().ok()).collect::<Option<Vec<u32>>>()).collect();
         // Part 48: an item is shown in every world, its own model or its home world's; "no model" is seen nowhere.
         let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.contains("(shown in every world")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
         let chests = self.numbers("chest", 2);
@@ -294,6 +311,18 @@ impl Catalog {
                         line: lines.get(&id).copied().unwrap_or(0),
                         error: false,
                         message: format!("item {id} is item {i}, which has no model on the disc: its pickup isn't seen (--level-catalog item every lists the items seen everywhere)"),
+                    }),
+                    // A kit piece (part 56) that stops nothing: a scenery copy is only drawn unless it is `solid box`, a
+                    // model only stops the hero with walls and floors of its own or a box.
+                    Thing::Scenery { pack: p, tree, leaf, piece } if a.solid != le::Collide::Box && kits.contains_key(&vec![p, tree, leaf, piece]) => unseen.push(le::Problem {
+                        line: lines.get(&id).copied().unwrap_or(0),
+                        error: false,
+                        message: format!("scenery {id} is a kit {} of world {p} that stops nothing: the hero walks through it (end its line with solid box)", kits[&vec![p, tree, leaf, piece]]),
+                    }),
+                    Thing::Model { pack: p, object } if kits.contains_key(&vec![p, object]) && (a.solid == le::Collide::Off || (a.solid == le::Collide::Own && !solid_models.contains(&vec![p, object]))) => unseen.push(le::Problem {
+                        line: lines.get(&id).copied().unwrap_or(0),
+                        error: false,
+                        message: format!("model {id} is a kit {} of world {p} that stops nothing: the hero walks through it (end its line with solid box)", kits[&vec![p, object]]),
                     }),
                     _ => {}
                 },
@@ -533,6 +562,17 @@ fn build() -> Result<Vec<String>, String> {
                 None => format!("model {pack} {o}{solid}{clip} ({area})"),
             }
         }));
+        // Its building kit (part 56): the pieces whose shapes make them walls, floors, roofs, fences and stairs (this
+        // build's own grouping), the most used of each kind first.
+        tail.extend(w.kit.iter().map(|p| {
+            let what = match p.thing {
+                Thing::Scenery { tree, leaf, piece, .. } => format!("scenery {tree} {leaf} {piece}"),
+                Thing::Model { object, .. } => format!("model {object}"),
+                _ => String::new(),
+            };
+            let [x, y, z] = p.size;
+            format!("kit {pack} {} {what} about {x:.1} x {y:.1} x {z:.1}, {} there ({area})", p.kind.word(), p.copies)
+        }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
         // Its dig sites (part 48).
         tail.extend(w.digs.iter().map(|g| format!("dig {pack} {g} ({area})")));
@@ -689,7 +729,7 @@ fn catalog(rest: &[String]) -> i32 {
 fn scenery(rest: &[String]) -> i32 {
     let nums: Vec<f32> = rest.iter().filter_map(|w| w.parse::<f32>().ok()).collect();
     let Some(&pack) = nums.first() else {
-        eprintln!("--level-scenery WORLD [X Z RADIUS [parts] | points TREE LEAF PIECE | instances]");
+        eprintln!("--level-scenery WORLD [X Z RADIUS [parts] | points TREE LEAF PIECE | instances | kits [all]]");
         return 2;
     };
     let pack = pack as u32;
@@ -715,6 +755,45 @@ fn scenery(rest: &[String]) -> i32 {
         }
     };
     let (pieces, _) = scene.pieces();
+    // `kits` (part 56): each piece read as a kit piece, with what its surface is made of (this build's own rules,
+    // `neopets_sim::kit::classify`); `kits all` the others too.
+    if rest.iter().any(|w| w == "kits") {
+        let all = rest.iter().any(|w| w == "all");
+        for q in pieces {
+            let part = &scene.model.parts[q.part];
+            let tris = q.tris.iter().filter_map(|&t| part.indices.get(t as usize * 3..t as usize * 3 + 3)).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]);
+            let s = neopets_sim::kit::surface(&part.positions, tris);
+            let kind = neopets_sim::kit::classify(&s);
+            if kind.is_none() && (!all || s.area < 1.0) {
+                continue;
+            }
+            let at = q.pivot();
+            let share = |v: f32| v / s.area.max(1e-6);
+            out!(
+                "kit {pack} {} {} {} {} size {:.1} x {:.1} x {:.1} at {:.1} {:.1} {:.1}: flat {:.2} side {:.2} (facing {:.2}, fills {:.2}) slope {:.2} (planes {:.2}), covers {:.2} from above, {} levels, texture {}",
+                kind.map_or("none", |k| k.word()),
+                q.key.tree,
+                q.key.leaf,
+                q.key.piece,
+                s.size[0],
+                s.size[1],
+                s.size[2],
+                at.x,
+                at.y,
+                at.z,
+                share(s.flat),
+                share(s.side),
+                s.facing / s.side.max(1e-6),
+                s.fills,
+                share(s.slope),
+                s.planes,
+                s.cover,
+                s.levels.len(),
+                part.texture.map_or("none".to_string(), |t| t.to_string())
+            );
+        }
+        return 0;
+    }
     // `instances`: each mesh the world draws many times (SPEC-0004 Instanced meshes: a pine forest, a field of
     // corn), with its count; only its first copy has pieces of its own (`SceneModel::pieces`), so copy that one.
     if rest.iter().any(|w| w == "instances") {
@@ -1010,6 +1089,40 @@ event 6 enter do map 5
         let has = |line: usize, words: &str| problems.iter().any(|p| p.line == line && p.message.contains(words));
         assert!(has(4, "item 40, which has no model"), "{problems:#?}");
         assert!(has(7, "dig site 4 of world 880"), "{problems:#?}");
+        assert_eq!(problems.len(), 2, "{problems:#?}");
+    }
+
+    #[test]
+    fn the_catalogue_warns_of_kit_pieces_that_stop_nothing() {
+        let cat = Catalog {
+            lines: [
+                "world 909 Farm",
+                "model 909 4 about 8 x 5 x 1 (Farm)",
+                "model 909 5 about 8 x 5 x 1 solid (Farm)",
+                "kit 909 wall scenery 0 12 3 about 8.0 x 5.0 x 0.5, 4 there (Farm)",
+                "kit 909 wall model 4 about 8.0 x 5.0 x 1.0, 1 there (Farm)",
+                "kit 909 floor model 5 about 8.0 x 0.3 x 8.0, 1 there (Farm)",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+        };
+        let text = "neo-rs level 1
+start at 0 0 0
+add 1 scenery 909 0 12 3 at 0 0 0
+add 2 scenery 909 0 12 3 at 0 0 0 solid box
+add 3 model 909 4 at 0 0 0
+add 4 model 909 4 at 0 0 0 solid box
+add 5 model 909 5 at 0 0 0
+add 6 scenery 909 0 12 4 at 0 0 0
+";
+        let (edits, mut problems) = le::check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:#?}");
+        cat.problems(&edits, &le::piece_lines(text), 91000, &mut problems);
+        let has = |line: usize, words: &str| problems.iter().any(|p| p.line == line && p.message.contains(words) && !p.error);
+        // The kit wall copy with nothing solid, and the kit model with no walls of its own; a box, or a model's own
+        // walls and floors, stop the hero; scenery that isn't a kit piece isn't the kits' to say.
+        assert!(has(3, "scenery 1 is a kit wall of world 909 that stops nothing"), "{problems:#?}");
+        assert!(has(5, "model 3 is a kit wall of world 909 that stops nothing"), "{problems:#?}");
         assert_eq!(problems.len(), 2, "{problems:#?}");
     }
 

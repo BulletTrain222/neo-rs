@@ -7866,6 +7866,8 @@ fn play_trace(
     let mut voices = std::env::var_os("NEOPETS_TRACE_VOICES").map(|_| audio_view::EffectsLink::default());
     // NEOPETS_TRACE_SPREAD: (ticks, sum of helper distances to player 1, sum between helpers, pairs, ticks on the same target).
     let mut spread: (u64, f64, f64, u64, u64) = (0, 0.0, 0.0, 0, 0);
+    // The added things' models and scenery copies read so far (`read_added_solids`).
+    let mut added_store = added_view::AddedModels::default();
     for _ in 0..ticks {
         // The duel trace ends once every enemy it found has been fought (after a 600-tick
         // grace for regions to load).
@@ -9125,11 +9127,18 @@ fn play_trace(
                 }
             }
         }
-        // NEOPETS_TRACE_TOWARD="tick:x,z": from that tick the stick points at (x, z), through the camera (diagnostic).
+        // NEOPETS_TRACE_TOWARD="tick:x,z[;tick:x,z...]": from that tick (until the next one's) the stick points at
+        // (x, z), through the camera (diagnostic).
+        let now = play.ticks;
         if let Some((k, x, z)) = std::env::var("NEOPETS_TRACE_TOWARD").ok().as_deref().and_then(|v| {
-            let (k, p) = v.split_once(':')?;
-            let (x, z) = p.split_once(',')?;
-            Some((k.trim().parse::<u64>().ok()?, x.trim().parse::<f32>().ok()?, z.trim().parse::<f32>().ok()?))
+            v.split(';')
+                .filter_map(|e| {
+                    let (k, p) = e.split_once(':')?;
+                    let (x, z) = p.split_once(',')?;
+                    Some((k.trim().parse::<u64>().ok()?, x.trim().parse::<f32>().ok()?, z.trim().parse::<f32>().ok()?))
+                })
+                .filter(|e| e.0 <= now)
+                .last()
         }) {
             if play.ticks >= k {
                 let h = play.player.loco.position();
@@ -9337,6 +9346,9 @@ fn play_trace(
         }
         // The user's dig sites' disc sites (part 48), read as the window's `sync_digs` reads them.
         added_view::read_dig_sources(archive, &mut play);
+        // The added models' solid parts and the `solid box` things' boxes (part 56), read as the window's `sync_chests`
+        // reads them.
+        added_view::read_added_solids(archive, &mut play, &mut added_store);
         // A door's go event to one of the editor's own worlds (or the racetrack) is entered in place, as the
         // window's frame enters it.
         if let Some((pack, point)) = play.edit_go.take() {

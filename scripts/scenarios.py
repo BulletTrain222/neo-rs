@@ -532,6 +532,38 @@ def both(a, b):
     return test
 
 
+# Part 56 (building kits): a small house of one disc world's kit pieces (Market Town's, --level-catalog kit 684), each
+# `solid box`: a plain wall 9.2 long, 9 high and 0.8 thick (along its own x), a floor and a tiled roof, stretched to
+# cover it. Two walls with a door gap of KIT_GAP between them at the front (z below 0), one stretched across the back,
+# one turned a quarter at each side; the floor on the ground (a tray: its tile is at its box's bottom, so the hero
+# steps up onto its box's top), the roof on the walls.
+KIT_PACK = 684
+KIT_WALL = (0, 2095760, 0, 9.2, 9.0, 0.8)
+KIT_FLOOR = (0, 1881072, 4, 16.1, 0.4, 16.1)
+KIT_ROOF = (0, 909728, 0, 23.2, 5.8, 23.2)
+KIT_GAP = 3.5
+
+
+def kit_house():
+    """The house's lines, and its faces: the back wall's inner face (z), the side walls' inner and outer faces (x, either
+    side) and the front wall's outer face (z)."""
+    (wt, wl, wp, w, h, t), (ft, fl, fp, fx, fy, fz), (rt, rl, rp, rx, ry, rz) = KIT_WALL, KIT_FLOOR, KIT_ROOF
+    width, depth = 2 * w + KIT_GAP, w
+    r = lambda v: f'{v:.3f}'.rstrip('0').rstrip('.')
+    def add(i, piece, x, y, z, turn=0, size=None):
+        s = '' if size is None else f' size {r(size[0])} {r(size[1])} {r(size[2])}'
+        return f'add {i} scenery {KIT_PACK} {piece[0]} {piece[1]} {piece[2]} at {r(x)} {r(y)} {r(z)} turn {turn} 0 0{s} solid box'
+    lines = ['name "Kit house"', 'start at 0 0 -20',
+             add(1, (wt, wl, wp), -(KIT_GAP + w) / 2, 0, -depth / 2),
+             add(2, (wt, wl, wp), (KIT_GAP + w) / 2, 0, -depth / 2),
+             add(3, (wt, wl, wp), 0, 0, depth / 2, 0, (width / w, 1, 1)),
+             add(4, (wt, wl, wp), -width / 2, 0, 0, 90),
+             add(5, (wt, wl, wp), width / 2, 0, 0, 90),
+             add(6, (ft, fl, fp), 0, 0, 0, 0, (width / fx, 1, depth / fz)),
+             add(7, (rt, rl, rp), 0, h, 0, 0, ((width + 2) / rx, 1, (depth + 2) / rz))]
+    return '\n'.join(lines), {'back': depth / 2 - t / 2, 'side_in': width / 2 - t / 2, 'side_out': width / 2 + t / 2, 'front_out': -depth / 2 - t / 2, 'width': width}
+
+
 # The level editor's checks (docs/LEVEL-EDITOR.md) read their own test levels from here, written by `main`; every
 # other check runs without the user's own edits (NEOPETS_NO_EDITS; a --play-trace run leaves them out anyway).
 LEVELS = os.path.join('private', 'scen_levels')
@@ -817,6 +849,16 @@ TEST_LEVELS = {
                         'event 8 when once if money >= 37 do set rich 1\n'
                         'event 7 box at 60 0 -60 size 4 3 4 do go 91001 0',
                  91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
+    # Building kits (docs/EDITOR-ROADMAP.md part 56): the kit house (kit_house) in 91000, the hero sent there from 909;
+    # in 91001 four of the kit's walls: the second 0.6 off the first's end (and 0.3 up), a third far off, a fourth by the
+    # first's other end, its own end by the first's corner once it is turned a quarter.
+    'kits': {909: 'event 1 enter once ever do go 91000 0',
+             91000: kit_house()[0],
+             91001: 'name "Kit snaps"\nstart at 0 0 -30\n'
+                    f'add 1 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 0 0 0 solid box\n'
+                    f'add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {KIT_WALL[3] + 0.6:g} 0.3 0.05 solid box\n'
+                    f'add 3 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 40 0 0 solid box\n'
+                    f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
 }
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
@@ -1256,6 +1298,54 @@ wait 2
 party
 fire 7
 party
+''',
+    # Part 56: the kit walls of 91001 snapped by `kit snap`, a quarter turn and two small drags (one with kit snapping
+    # off), and a wall placed from the Project's Walls folder (the kit world's first) just past wall 2's end, which it
+    # snaps to; pictures of them and of the kit house.
+    'kits': f'''world open 91001
+view 0 14 -16 0 0 0
+wait 30
+kits
+pick 2
+kit snap
+pick 3
+kit snap
+pick 4
+quarter right
+kit snap
+pick 2
+focus
+tool move
+grab x
+down
+move 20 0
+up
+kit snap
+kit snap off
+grab x
+down
+move 20 0
+up
+kit snap
+kit snap on
+kit snap
+view {1.5 * KIT_WALL[3] + 1.5:g} 22 -30 {1.5 * KIT_WALL[3] + 1.5:g} 0 0
+project walls
+add world {KIT_PACK}
+add print
+add pick 0
+add choose
+view 8 20 -36 10 3 0
+wait 3
+shot private/shots/p56_snaps.png
+world open 91000
+wait 5
+view -20 13 -30 0 5 0
+wait 3
+shot private/shots/p56_house.png
+view 8 6 3.5 -4 1 -3.5
+wait 2
+shot private/shots/p56_house_inside.png
 ''',
 }
 
@@ -1979,6 +2069,104 @@ def gate_passed(out):
         return 'the gate broke with the Rock Mote'
 
 
+def kit_house_walked(out):
+    """The kit house of the user's (part 56): the hero walks in through the door gap at the front and is stopped by
+    the back wall (his middle stays at least 0.3 inside its face and he stands still against it); sent east, he is
+    stopped by the side wall inside; put outside the west wall and sent east, he is stopped by its outside face; inside
+    he stands on the floor's box (stepped up onto it at the door), and he is never on top of a wall."""
+    _, f = kit_house()
+    if "went through a door to the user's world 91000" not in out:
+        return 'never came to the kit house (91000)'
+    t = climb_ticks(out)
+    def span(a, b):
+        return [p for p in t if a <= p[0] < b]
+    # (He is put outside on tick 630: the trace's row for it is his place before.)
+    walk, side, outside = span(30, 300), span(330, 600), span(631, 900)
+    if not walk or not side or not outside:
+        return f'the trace has {len(walk)}, {len(side)} and {len(outside)} ticks in the three walks'
+    if any(p[2] > 1.0 for p in t if p[0] >= 30):
+        high = next(p for p in t if p[0] >= 30 and p[2] > 1.0)
+        return f'the hero rose to {high[2]:.2f} on tick {high[0]} (onto a wall or the roof)'
+    # In through the door: from in front of the front wall to inside it, between the door's walls.
+    if not (walk[0][3] < f['front_out'] and any(p[3] > f['front_out'] + 2 and abs(p[1]) < KIT_GAP / 2 for p in walk)):
+        return f"he didn't walk in through the door gap: from {walk[0][1:4]} to {walk[-1][1:4]}"
+    deepest = max(p[3] for p in walk)
+    if deepest > f['back'] - 0.3:
+        return f"he went to z {deepest:.2f}, through the back wall's face at {f['back']:.2f}"
+    end = [p[3] for p in walk[-40:]]
+    if max(end) - min(end) > 0.05 or deepest - max(end) > 0.3 or f['back'] - deepest > 1.5:
+        return f"he wasn't stopped at the back wall (its face at {f['back']:.2f}): his last z {end[0]:.2f} to {end[-1]:.2f}, deepest {deepest:.2f}"
+    low = [p for p in walk[-40:] + side if not 0.2 < p[2] < 1.0]
+    if low:
+        return f"he didn't stand on the floor's box inside: {low[0]}"
+    east = max(p[1] for p in side)
+    tail = [p[1] for p in side[-40:]]
+    if east > f['side_in'] - 0.3 or max(tail) - min(tail) > 0.05 or f['side_in'] - east > 1.5:
+        return f"he wasn't stopped by the east wall inside (its face at {f['side_in']:.2f}): to x {east:.2f}, last {tail[0]:.2f} to {tail[-1]:.2f}"
+    if not outside[0][1] < -f['side_out'] - 2:
+        return f'he was not put outside the west wall: {outside[0][1:4]}'
+    reach = max(p[1] for p in outside)
+    tail = [p[1] for p in outside[-40:]]
+    if reach > -f['side_out'] - 0.3 or max(tail) - min(tail) > 0.05 or -f['side_out'] - reach > 1.5:
+        return f"he wasn't stopped by the west wall outside (its face at {-f['side_out']:.2f}): to x {reach:.2f}, last {tail[0]:.2f} to {tail[-1]:.2f}"
+    return None
+
+
+def kits_snapped(out):
+    """Building kits in the editor (part 56): the Project's kits are read (the kit world's walls among them, each with
+    its picture key and size); a wall 0.6 off another's end snaps to meet it end to end; one far from any stays; one
+    turned a quarter by its neighbour's corner snaps corner to corner; a small drag of the snapped wall snaps back to
+    the same place, and with kit snapping off the same drag leaves it where it was let go; a wall placed from the
+    Project's Walls folder just past wall 2's end is `solid box`, square to the world and snapped end to end with it;
+    the file keeps the snapped places."""
+    w, t = KIT_WALL[3], KIT_WALL[5]
+    if not re.search(rf'script: kit {KIT_PACK} [^:]+: \d+ walls?', out):
+        return f"the kits printed don't have world {KIT_PACK}'s walls"
+    said = re.findall(r'script: kit: wall (\d+) (?:snapped by (\S+) (\S+) (\S+), now )?at (\S+) (\S+) (\S+) turn (-?[\d.]+)([^\n]*)', out)
+    if len(said) != 6:
+        return f'{len(said)} kit snap lines, not 6: {said}'
+    at = [(int(s[0]), float(s[4]), float(s[5]), float(s[6]), float(s[7]), s[1] != '', s[8]) for s in said]
+    # Exact where the snap points meet; to the catalogue's tenths where the kit's own sizes come in.
+    near = lambda a, b: abs(a - b) < 0.002
+    close = lambda a, b: abs(a - b) < 0.06
+    # Wall 2 snapped to wall 1's end.
+    if not (at[0][0] == 2 and at[0][5] and close(at[0][1], w) and near(at[0][2], 0) and near(at[0][3], 0)):
+        return f"wall 2 didn't snap to (W, 0, 0): {at[0]}"
+    if not (at[1][0] == 3 and not at[1][5] and 'near no other' in at[1][6]):
+        return f'wall 3 (far off) snapped: {at[1]}'
+    # Wall 4 turned a quarter: its end corner on wall 1's corner.
+    x4, z4 = -w / 2 + t / 2, -t / 2 - w / 2
+    if not (at[2][0] == 4 and near(abs(at[2][4]), 90) and close(at[2][1], x4) and close(at[2][3], z4)):
+        return f"wall 4 turned didn't meet wall 1's corner at ({x4}, {z4}): {at[2]}"
+    # A small drag snaps back; with snapping off it stays where it was let go.
+    if not (at[3][0] == 2 and near(at[3][1], at[0][1]) and near(at[3][3], 0)):
+        return f'wall 2 after a small drag is at {at[3]}, not back at (W, 0, 0)'
+    if not (at[4][0] == 2 and 'snapping is off' in at[4][6] and abs(at[4][1] - at[0][1]) > 0.05):
+        return f'wall 2 dragged with kit snapping off: {at[4]}'
+    if not (at[5][0] == 2 and at[5][5] and near(at[5][1], at[0][1])):
+        return f"wall 2 didn't snap back once kit snapping was on again: {at[5]}"
+    text = open(os.path.join(LEVELS, 'kits', '91001.txt'), encoding='utf-8').read()
+    placed = re.findall(rf'^add (\d+) scenery {KIT_PACK} (\d+) (\d+) (\d+) at \S+ \S+ \S+(?: turn (\S+) \S+ \S+)?[^\n]* solid box$', text, re.M)
+    new = [p for p in placed if int(p[0]) > 4]
+    if len(new) != 1:
+        return f'{len(new)} walls placed from the Project, not 1: {placed}'
+    if float(new[0][4] or 0) % 90 != 0:
+        return f'the placed wall is turned {new[0][4]}, not square to the world'
+    # Snapped end to end with wall 2 (the first wall of the kit, about 2.9 long): its end on wall 2's, its middle across
+    # within wall 2's thickness (a snap point of its end on one of wall 2's end).
+    put = re.search(rf'^add {new[0][0]} scenery [^\n]* at (\S+) \S+ (\S+)', text, re.M)
+    first = re.search(rf'add window: [^|\n]*: wall 1 \| wall of [^\n]*about (\S+) x \S+ x (\S+),', out)
+    if not put or not first:
+        return f"the placed wall's place or the Walls folder's first wall isn't there: {text}"
+    long = max(float(first[1]), float(first[2]))
+    if not (close(float(put[1]), at[0][1] + w / 2 + long / 2) and abs(float(put[2])) <= t / 2 + 0.01):
+        return f"the placed wall isn't snapped to wall 2's end ({at[0][1] + w / 2:.3f}): at {put[1]} {put[2]}, {long} long"
+    kept = re.search(rf'^add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at (\S+) (\S+) (\S+)', text, re.M)
+    if not kept or not (near(float(kept[1]), at[0][1]) and near(float(kept[2]), 0) and near(float(kept[3]), 0)):
+        return "the file doesn't keep wall 2 snapped at (W, 0, 0): " + text
+    return None
+
+
 def treasure_kept(out):
     """The user's dig and pickups across visits: on the first visit everything is put down, the Treasure Map's pickup
     gives dig 1's map (its marker shows), walking into the site digs it (the marker goes, 37 NP drop and are picked
@@ -2661,6 +2849,8 @@ SCENARIOS = [
     ("movers of the user's: the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens (roadmap part 45)", "SPEC-0040 item 6b (the platform constraint on the hero); the movers, their slide, turn and swing motions and their rigid carry (round a turn too) are this build's own level editor (docs/EDITOR-ROADMAP.md part 45; the game moves its own platforms by their objects' clips)", 3300, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_MOVERS': '1'}, movers_ridden),
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
+    ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
+    ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
 ]
 
 

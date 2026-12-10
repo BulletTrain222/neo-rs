@@ -113,7 +113,23 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   lists the meshes the world draws many times (only the first copy has pieces of its own: copy that one). A
   world's foliage (grass, bushes, the Farm Road's pines) is not scenery and is not listed. `at` puts the middle of the piece's
   bottom. Put a `solid` where it should stop the hero, or end the line with `solid box` (a box round what it draws,
-  as for a model).
+  as for a model). `--level-scenery PACK kits` lists the pieces read as kit pieces (below) with what their surfaces
+  are made of (`kits all`: every piece).
+- **Building kits** (part 56): `--level-catalog kit [PACK] [KIND]` lists each disc world's walls, floors, roofs,
+  fences and stairs as `kit PACK KIND scenery TREE LEAF PIECE about W x H x D, N there (AREA)` (or `kit PACK KIND
+  model OBJECT ...`), the most used of each kind first, at most 12 a kind. The disc names none of its pieces, so they
+  are found by their shapes (this build's own grouping, not the game's, and it errs: a banner or a drape can be a
+  wall, a bush's leaves a roof): a wall stands at least 2.5 high and is thin, its faces upright and filling its box
+  seen from the front (an arch, a frame or a beam doesn't); a fence is thin and from 0.6 to 2.5 high; a floor lies
+  flat and thin and covers its box seen from above; a roof slopes in a few planes over its whole box, with little
+  upright; stairs have three or more treads, each a step up and on from the one below. Put one in as `add ID scenery
+  PACK TREE LEAF PIECE at ... turn ... solid box` (a kit model: `add ID model PACK OBJECT ... solid box`, or leave
+  `solid` out when the catalogue marks the model `solid`): it is then solid by its box. W x H x D is its box: `at` is
+  the middle of its bottom, W along its own x and D along its own z, so two walls W wide stand W apart side by side,
+  a wall turned 90 runs along z, and a roof goes at the walls' height (`size` stretches it: a roof's box times its
+  size should cover the walls). Put a floor on the ground, not sunk into it (some are trays drawn at their box's
+  bottom; the hero steps up onto its box). Leave a gap of 3 or more between two walls for a door. `--level-check`
+  warns when a kit piece stops nothing. Market Town (684) has plain walls, floors and tiled roofs.
 - `add ID scenery PACK near X Z RADIUS at ... turn ... size ...`: a copy of every piece of that world's scenery within
   RADIUS (0.5 to 60) of the point X Z and no wider than twice RADIUS: a whole tree (its trunk, branches and every leaf
   layer), a rock with its moss. `at` puts the bottom of the lowest piece. A piece that fades at its edges (a leaf
@@ -974,6 +990,13 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - The sound names (part 41): `sound name BANK CUE NAME` gives a sound your own name (nothing after the cue takes it
   away), `sound names` prints them, `sound play BANK CUE` plays one as the Sounds folder does (its bank read first;
   a hidden window has no sound, so it says "not started"). `musiczone` adds a music zone ahead of the camera.
+- Building kits (part 56): `kits` prints each world's kit the Project has read so far (`kit WORLD AREA: 3 walls, 1
+  floor, ...`; it reads the disc's worlds when the editor first opens, so `wait` before it); `project kits` (or
+  `project walls`, `project floors`, `project roofs`, `project fences`, `project stairs`) shows them, `add world
+  PACK` keeps one world's kit, and `add pick K` with `add choose` places one (solid by its box, snapped to the kit
+  piece near it). `kit snap` snaps the picked kit piece to the kit pieces near it now (as a move of it does: its
+  nearest corner, edge middle or top middle onto one of theirs within 1.25) and prints where it went; `kit snap
+  off` and `kit snap on` turn kit snapping off and on.
 - `climb ladder|wall|ceiling|ledge|line|anchor` (part 46): adds that climbing piece ahead of the camera, its front
   toward the camera (a wall, ceiling or ledge solid), as the + menu does.
 - `defeat`: every enemy and boss of the current world is defeated at once (the developer menu's defeat, to try a

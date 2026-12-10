@@ -12,13 +12,15 @@ use std::sync::Arc;
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AddedRoot(pub u32, pub u32);
 
-/// A placed object read for drawing elsewhere: its model, the box of its points in its own frame, and its size on the
-/// disc (its rest matrix's scale: a new copy starts at it).
+/// A placed object read for drawing elsewhere: its model, the box of its points in its own frame, its size on the
+/// disc (its rest matrix's scale: a new copy starts at it), and what kind of kit piece it is at that size, if any (part
+/// 56, `level_add::model_kit`: a kit piece snaps to the others).
 pub struct Source {
     pub model: Arc<ModelData>,
     pub lo: Vec3,
     pub hi: Vec3,
     pub size: [f32; 3],
+    pub kit: Option<neopets_sim::kit::KitKind>,
 }
 
 /// The placed objects read so far by (pack, object); None for one with nothing to draw. Likewise the copies of disc
@@ -65,6 +67,12 @@ impl AddedModels {
     /// The boxes of the scenery copies read, in their own frames (the bottom middle at the origin).
     pub fn scenery_boxes(&self) -> impl Iterator<Item = (Look, (Vec3, Vec3))> + '_ {
         self.scenery.iter().filter_map(|(k, s)| s.as_ref().map(|s| (*k, (s.lo, s.hi))))
+    }
+
+    /// The kit pieces among the models and scenery copies read (part 56), by what they show, with their kinds.
+    pub fn kits(&self) -> impl Iterator<Item = (Look, neopets_sim::kit::KitKind)> + '_ {
+        let models = self.sources.iter().filter_map(|(&(p, o), s)| Some((Look::Model(p, o), s.as_ref()?.kit?)));
+        models.chain(self.scenery.iter().filter_map(|(k, s)| Some((*k, s.as_ref()?.kit?))))
     }
 
     /// A copy of a disc world's scenery (`Look::Scenery` or `Look::Near`), cut from its scene (read from the disc
@@ -115,7 +123,7 @@ pub fn read_scene(archive: &mut crate::Archive, pack: u32) -> Option<crate::leve
 /// Pieces of a scene as a model of their own: their triangles moved so that `at` (x, z), or else the middle of their
 /// box, at the bottom of their box is at the origin, with only the textures they use (renumbered). None when no
 /// piece is found.
-fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[SceneryKey], at: Option<[f32; 2]>) -> Option<Source> {
+pub(crate) fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[SceneryKey], at: Option<[f32; 2]>) -> Option<Source> {
     let (pieces, by_key) = scene.pieces();
     let chosen: Vec<&crate::level_editor::SceneryPiece> = keys.iter().filter_map(|k| by_key.get(k).map(|&i| &pieces[i])).collect();
     if chosen.is_empty() {
@@ -150,7 +158,9 @@ fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[SceneryKey], 
     }
     let (lo, hi) = (lo - pivot, hi - pivot);
     let model = ModelData { parts, textures, min: lo.to_array(), max: hi.to_array(), world: false, ..ModelData::default() };
-    Some(Source { model: Arc::new(model), lo, hi, size: [1.0; 3] })
+    // A copy of one piece can be a kit piece (part 56); the pieces near a point (a tree and its leaves) aren't.
+    let kit = if at.is_none() { crate::level_add::model_kit(&model, [1.0; 3]) } else { None };
+    Some(Source { model: Arc::new(model), lo, hi, size: [1.0; 3], kit })
 }
 
 /// What an added piece shows: a placed object of a disc world, a piece of one's scenery, or the pieces near a point
@@ -190,7 +200,8 @@ fn read_source(archive: &mut crate::Archive, pack: u32, object: u32, mask: u32) 
         hi = hi.max(Vec3::from(*p));
     }
     let size = neopets_sim::level_edit::Place::from_matrix(&obj.rest).size;
-    Some(Source { model: Arc::new(model), lo, hi, size })
+    let kit = crate::level_add::model_kit(&model, size);
+    Some(Source { model: Arc::new(model), lo, hi, size, kit })
 }
 
 /// A model's parts as children of a new root entity, drawn as the worlds draw their blocks (main.rs `sync_worlds`).
@@ -482,33 +493,9 @@ pub fn sync_chests(
             }
         }
     }
-    // The current world's added disc models: their solid parts, read once each; and the drawn boxes of those made solid
-    // by a box.
-    let models: Vec<(u32, u32)> = play.play.world.added.values().filter_map(|a| if let Thing::Model { pack, object } = a.thing { Some((pack, object)) } else { None }).collect();
-    let boxed: Vec<Look> = play.play.world.added.values().filter(|a| a.solid == neopets_sim::level_edit::Collide::Box).filter_map(|a| Look::of(&a.thing)).filter(|l| !play.play.drawn_boxes.contains_key(l)).collect();
     // Read the disc chests not read yet.
     if let Some(mut archive) = archive {
-        for key in models {
-            if !play.play.model_solids.contains_key(&key) {
-                let s = read_model_solid(&mut archive, key.0, key.1);
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                    let (boxes, cyls, floor, size) = s.as_ref().map_or((0, 0, false, [0.0; 3]), |s| {
-                        let v = s.header.as_ref().map_or(&[][..], |h| &h.volumes[..]);
-                        (v.iter().filter(|v| matches!(v.kind, 1 | 4 | 7)).count(), v.iter().filter(|v| v.kind == 3).count(), s.floor.is_some(), s.size)
-                    });
-                    // (part 45: and its size on the disc, the size an added copy keeps its walls and floors at).
-                    println!("      MODEL {} {}: {boxes} boxes and spheres, {cyls} cylinders, floors {floor}, size {:.3} {:.3} {:.3}", key.0, key.1, size[0], size[1], size[2]);
-                }
-                play.bypass_change_detection().play.model_solids.insert(key, s.map(Arc::new));
-            }
-        }
-        for look in boxed {
-            let source = match look {
-                Look::Model(pack, object) => store.load(&mut archive, pack, object),
-                Look::Scenery(..) | Look::Near(..) => store.load_scenery(&mut archive, look),
-            };
-            play.bypass_change_detection().play.drawn_boxes.insert(look, source.map(|s| (s.lo.to_array(), s.hi.to_array())));
-        }
+        read_added_solids(&mut archive, &mut play.bypass_change_detection().play, &mut store);
         for pack in play.play.wanted_looks() {
             if !play.play.world_looks.contains_key(&pack) {
                 let look = read_world_look(&mut archive, pack);
@@ -618,6 +605,35 @@ fn digs_unread(play: &crate::play::Play) -> Vec<(u32, u32)> {
     v.sort_unstable();
     v.dedup();
     v
+}
+
+/// The current world's added disc models' solid parts, and the drawn boxes of its added things made solid by a box
+/// (`solid box`), each read from the disc once (`sync_chests` each frame; part 56: the play trace's ticks too, so a kit
+/// piece stops the hero there as it does in a window).
+pub fn read_added_solids(archive: &mut crate::Archive, play: &mut crate::play::Play, store: &mut AddedModels) {
+    let models: Vec<(u32, u32)> = play.world.added.values().filter_map(|a| if let Thing::Model { pack, object } = a.thing { Some((pack, object)) } else { None }).collect();
+    let boxed: Vec<Look> = play.world.added.values().filter(|a| a.solid == neopets_sim::level_edit::Collide::Box).filter_map(|a| Look::of(&a.thing)).filter(|l| !play.drawn_boxes.contains_key(l)).collect();
+    for key in models {
+        if !play.model_solids.contains_key(&key) {
+            let s = read_model_solid(archive, key.0, key.1);
+            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                let (boxes, cyls, floor, size) = s.as_ref().map_or((0, 0, false, [0.0; 3]), |s| {
+                    let v = s.header.as_ref().map_or(&[][..], |h| &h.volumes[..]);
+                    (v.iter().filter(|v| matches!(v.kind, 1 | 4 | 7)).count(), v.iter().filter(|v| v.kind == 3).count(), s.floor.is_some(), s.size)
+                });
+                // (part 45: and its size on the disc, the size an added copy keeps its walls and floors at).
+                println!("      MODEL {} {}: {boxes} boxes and spheres, {cyls} cylinders, floors {floor}, size {:.3} {:.3} {:.3}", key.0, key.1, size[0], size[1], size[2]);
+            }
+            play.model_solids.insert(key, s.map(Arc::new));
+        }
+    }
+    for look in boxed {
+        let source = match look {
+            Look::Model(pack, object) => store.load(archive, pack, object),
+            Look::Scenery(..) | Look::Near(..) => store.load_scenery(archive, look),
+        };
+        play.drawn_boxes.insert(look, source.map(|s| (s.lo.to_array(), s.hi.to_array())));
+    }
 }
 
 /// The disc's dig sites the resident worlds' user digs look like, each read from its world once (`sync_digs` each frame;

@@ -237,7 +237,10 @@ Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z a
   Ctrl+P plays from here (Ctrl+P or Insert comes back), Insert closes the editor\n\
 Grid: the Scene bar's Grid draws it, its step button sets the step moves snap to, Snap makes moves and turns snap\n\
   without Ctrl (Ctrl then lets them go free), its turn button sets the turns' step. Several picked: a number typed\n\
-  sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row";
+  sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row\n\
+Kits: the Project's Kits folder has each world's walls, floors, roofs, fences and stairs (found by their shapes); a\n\
+  kit piece is solid by its box, and moved near another kit piece it snaps to it, corner to corner or edge to edge\n\
+  ([ and ] turn it a quarter; the Inspector's Kit turns snapping off)";
 
 /// A search box that can have the keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -512,6 +515,8 @@ pub(crate) enum Hit {
     Undo,
     Redo,
     ModelSolid,
+    /// The Model section's Kit: kit snapping on or off (part 56).
+    KitSnap,
     Star(usize),
     /// The animation names' and Try boxes (the Character section's and the World section's hero's; part 31).
     Anim(AnimBox),
@@ -647,6 +652,7 @@ pub(crate) enum Txt {
     Redo,
     ModelSolid,
     ModelHelp,
+    KitSnap,
     TalkWho,
     TalkOnce,
     NodeNum(usize),
@@ -1463,6 +1469,11 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         r.spawn((Text::new("Solid"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::ModelSolid, Some(Txt::ModelSolid));
                     });
+                    // Part 56: a kit piece's kind, and whether kit pieces snap.
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Kit"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::KitSnap, Some(Txt::KitSnap));
+                    });
                     t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::ModelHelp));
                 });
                 // A door's settings: where it goes and its prompt.
@@ -2231,7 +2242,8 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                     Thing::Model { pack, object } => (named.unwrap_or_else(|| format!("Object {object} of world {pack}")), Kind::Model),
                     Thing::Character { region, .. } => (named.unwrap_or_else(|| format!("A character of region {region}")), Kind::Character),
                     Thing::Item { id: item } => (named.or_else(|| play.debug_item_name(item as u16)).unwrap_or_else(|| format!("Item {item}")), Kind::Item),
-                    Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (named.unwrap_or_else(|| format!("Scenery of world {pack}")), Kind::Model),
+                    // A kit piece (part 56) by its kind while the Project hasn't named it.
+                    Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (named.or_else(|| ed.kit_kind(a).map(|k| format!("Kit {} of world {pack}", k.word()))).unwrap_or_else(|| format!("Scenery of world {pack}")), Kind::Model),
                 };
                 (name, kind, a.hidden)
             }
@@ -4451,6 +4463,7 @@ pub fn ui_input(
             }
         }
         Hit::ModelSolid => next_solid(&mut ed, play, rev),
+        Hit::KitSnap => kit_snap_click(&mut ed),
         Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Plant(s) => plant_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Texture(s) => texture_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
@@ -4523,6 +4536,7 @@ fn steps_back(h: Hit) -> bool {
             | Hit::TestOp(_)
             | Hit::ActKind(_)
             | Hit::ModelSolid
+            | Hit::KitSnap
             | Hit::Sculpt(SculptHit::Size | SculptHit::Strength | SculptHit::Spacing)
             | Hit::Plant(PlantHit::Size | PlantHit::Density | PlantHit::Apart | PlantHit::Scale)
             | Hit::Texture(TextureHit::Look | TextureHit::Repeat | TextureHit::Size | TextureHit::Strength)
@@ -4667,6 +4681,12 @@ fn own_solid(play: &crate::play::Play, a: &neopets_sim::level_edit::Added) -> (O
 fn picked_model(ed: &Editor) -> Option<(u32, &neopets_sim::level_edit::Added)> {
     let Some(Sel::Piece(id)) = ed.selected else { return None };
     ed.added(id).filter(|a| matches!(a.thing, Thing::Model { .. } | Thing::Scenery { .. } | Thing::SceneryNear { .. })).map(|a| (id, a))
+}
+
+/// The Model section's Kit (part 56): kit snapping off, or on again (for every kit piece; the editor's own, not kept).
+fn kit_snap_click(ed: &mut Editor) {
+    ed.kit_free = !ed.kit_free;
+    ed.say(if ed.kit_free { "Kit snapping off: kit pieces move freely" } else { "Kit snapping on: a kit piece moved near another snaps to it" });
 }
 
 /// The Model section's Solid set on the picked added model or scenery copy.
@@ -5613,8 +5633,18 @@ pub fn ui_show(
                         (Collide::Off, Some(true)) => ("No: walked through".to_string(), "Its own walls and floors are left out: the hero walks through it.".to_string()),
                         _ => ("No: a look only".to_string(), "The hero walks through it. Click for a box round it that stops him.".to_string()),
                     };
+                    // Part 56: a kit piece says so.
+                    let help = match ed.kit_kind(a) {
+                        Some(k) => format!("{help} A kit {} (this build's own grouping, by its shape): moved near another kit piece it snaps to it; [ and ] turn it a quarter.", k.word()),
+                        None => help,
+                    };
                     (if *t == Txt::ModelSolid { button } else { help }, if *t == Txt::ModelSolid { TEXT } else { DIM })
                 }
+                None => (String::new(), DIM),
+            },
+            Txt::KitSnap => match picked_model(ed).map(|(_, a)| ed.kit_kind(a)) {
+                Some(Some(k)) => (format!("{}: {}", k.name(), if ed.kit_free { "snapping off" } else { "snaps" }), TEXT),
+                Some(None) => ("Not a kit piece".to_string(), DIM),
                 None => (String::new(), DIM),
             },
             Txt::ActA(k) => ev_value(EvField::A(k), k, false),
@@ -5661,7 +5691,7 @@ pub fn ui_show(
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
-            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid => pressed(false),
+            Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid | Hit::KitSnap => pressed(false),
             // Greyed out with nothing to undo or redo.
             Hit::Undo | Hit::Redo => {
                 let (undo, redo) = ed.can_undo();

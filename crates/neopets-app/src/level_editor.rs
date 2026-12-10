@@ -749,6 +749,19 @@ pub struct Editor {
     /// program has it read again).
     file_time: Option<std::time::SystemTime>,
     file_check: f32,
+    /// Part 56 (building kits): the added models and scenery copies read so far that are kit pieces, by what they show,
+    /// with their kinds (`added_view::Source::kit`); and kit snapping turned off (the Inspector's Kit, a script's `kit
+    /// snap off`).
+    pub(crate) kit_kinds: HashMap<crate::added_view::Look, neopets_sim::kit::KitKind>,
+    pub(crate) kit_free: bool,
+}
+
+/// A place moved by `d`, its numbers kept to thousandths.
+fn shifted(mut p: Place, d: Vec3) -> Place {
+    for k in 0..3 {
+        p.at[k] = ((p.at[k] + d[k]) * 1000.0).round() / 1000.0;
+    }
+    p
 }
 
 impl Editor {
@@ -825,6 +838,47 @@ impl Editor {
         match self.edits.pieces.get(&id)? {
             Piece::Added(a) => Some(a),
             _ => None,
+        }
+    }
+
+    /// What kind of kit piece an added thing is (part 56), once its look has been read.
+    pub(crate) fn kit_kind(&self, a: &Added) -> Option<neopets_sim::kit::KitKind> {
+        crate::added_view::Look::of(&a.thing).and_then(|l| self.kit_kinds.get(&l).copied())
+    }
+
+    /// Part 56 (this build's own snapping): the move that makes kit piece `a` meet the kit pieces of the level near it
+    /// (its nearest snap point on one of theirs, within `kit::SNAP_REACH`; `kit::snap_points`), those in `except` and
+    /// those the view hides left out. None when it isn't a kit piece, none is near, or kit snapping is off.
+    pub(crate) fn kit_snap(&self, a: &Added, except: &[u32]) -> Option<Vec3> {
+        use neopets_sim::kit;
+        if self.kit_free {
+            return None;
+        }
+        self.kit_kind(a)?;
+        let points = |a: &Added| {
+            let (m, lo, hi) = self.added_box(a);
+            kit::snap_points(&m.to_cols_array(), lo.to_array(), hi.to_array())
+        };
+        let others: Vec<[f32; 3]> = self
+            .edits
+            .pieces
+            .iter()
+            .filter(|(id, _)| !except.contains(id) && !self.unseen(**id))
+            .filter_map(|(_, p)| match p {
+                Piece::Added(b) if self.kit_kind(b).is_some() => Some(points(b)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        kit::snap_offset(&points(a), &others, kit::SNAP_REACH).map(Vec3::from)
+    }
+
+    /// Kit piece `id` at `place`, snapped (part 56): the place moved on to meet the kit pieces near it, and the move.
+    fn kit_snapped(&self, id: u32, place: Place, except: &[u32]) -> (Place, Option<Vec3>) {
+        let Some(a) = self.added(id) else { return (place, None) };
+        match self.kit_snap(&Added { place, ..a.clone() }, except) {
+            Some(d) => (shifted(place, d), Some(d)),
+            None => (place, None),
         }
     }
 
@@ -1640,6 +1694,10 @@ pub fn editor_keys(
     if models.scenery_len() != ed.scenery_models.len() {
         ed.scenery_models = models.scenery_boxes().collect();
     }
+    // Part 56: the kit pieces among them.
+    if models.kits().count() != ed.kit_kinds.len() {
+        ed.kit_kinds = models.kits().collect();
+    }
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     // Not over the menus or a movie.
     let in_game = menu.as_deref().is_none_or(|m| m.flow.game_on) && !play.menu_open && !movies.as_deref().is_some_and(|m| m.playing());
@@ -2361,6 +2419,11 @@ pub(crate) fn quarter_turn(ed: &mut Editor, play: &mut crate::play::Play, deg: f
     let Some(sel) = ed.selected else { return };
     let Some(mut p) = ed.place_of(play, sel) else { return };
     p.turn[0] = wrap_degrees(p.turn[0] + deg);
+    // Part 56: a kit piece turned meets the kit pieces near it again (not those turned with it).
+    if let Sel::Piece(id) = sel {
+        let except: Vec<u32> = std::iter::once(id).chain(ed.picked().into_iter().filter_map(|s| if let Sel::Piece(i) = s { Some(i) } else { None })).collect();
+        p = ed.kit_snapped(id, p, &except).0;
+    }
     ed.place_picked(play, sel, p);
 }
 
@@ -3191,19 +3254,72 @@ pub(crate) fn drop_place(ed: &Editor, play: &crate::play::Play, camera: &Transfo
 
 /// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
 /// Project dragged into the scene), facing it (`level_add`), and picked. A model's own centre can be far from its mesh
-/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor.
+/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor. A kit piece
+/// (part 56: `kit`, its kind and what stops the hero at it: a box round it, or a solid model's own walls and floors)
+/// is solid so, and snaps to the kit pieces near it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
-    let place = drop_place(ed, play, camera, toward, size, bounds);
+pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str, kit: Option<(neopets_sim::kit::KitKind, neopets_sim::level_edit::Collide)>) {
+    let mut place = drop_place(ed, play, camera, toward, size, bounds);
     if let (Some((lo, hi)), Thing::Model { pack, object }) = (bounds, &thing) {
         ed.models.insert((*pack, *object), (lo, hi));
     }
+    let mut snapped = None;
+    if let (Some((kind, _)), Some(look)) = (kit, crate::added_view::Look::of(&thing)) {
+        // A kit piece is set square to the world (its turn to the nearest quarter), its box's bottom middle kept.
+        if let Some((lo, hi)) = bounds {
+            let mid = Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0);
+            let spot = Mat4::from_cols_array(&place.matrix()).transform_point3(mid);
+            place.turn[0] = wrap_degrees((place.turn[0] / 90.0).round() * 90.0);
+            let now = Mat4::from_cols_array(&place.matrix()).transform_point3(mid);
+            place.at = (Vec3::from(place.at) + spot - now).to_array().map(|v| (v * 100.0).round() / 100.0);
+        }
+        ed.kit_kinds.insert(look, kind);
+        if let (Some(b), Thing::Scenery { .. }) = (bounds, &thing) {
+            ed.scenery_models.insert(look, b);
+        }
+        let a = Added { thing: thing.clone(), place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own };
+        snapped = ed.kit_snap(&a, &[]);
+        if let Some(d) = snapped {
+            place = shifted(place, d);
+        }
+    }
+    let solid = kit.map_or(neopets_sim::level_edit::Collide::Own, |(_, c)| c);
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid }));
     });
     ed.pick_only(Sel::Piece(id));
-    ed.say(format!("{name} added ({id})"));
+    ed.say(match (kit, snapped) {
+        (Some((kind, _)), Some(_)) => format!("{name} added ({id}): a kit {}, snapped to the kit piece beside it", kind.word()),
+        (Some((kind, _)), None) => format!("{name} added ({id}): a kit {}; moved near another kit piece it snaps to it", kind.word()),
+        _ => format!("{name} added ({id})"),
+    });
+}
+
+/// The picked kit piece snapped to the kit pieces near it now (part 56; a script's `kit snap`), as a move of it does;
+/// what happened, printed.
+fn kit_snap_picked(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some(Sel::Piece(id)) = ed.selected else {
+        println!("script: kit: pick a kit piece first");
+        return;
+    };
+    let Some(a) = ed.added(id) else {
+        println!("script: kit: {id} isn't an added model or scenery copy");
+        return;
+    };
+    let Some(kind) = ed.kit_kind(a) else {
+        println!("script: kit: {id} isn't a kit piece (or its look isn't read yet)");
+        return;
+    };
+    let except: Vec<u32> = ed.picked().into_iter().filter_map(|s| if let Sel::Piece(i) = s { Some(i) } else { None }).collect();
+    match ed.kit_snapped(id, a.place, &except) {
+        (p, Some(d)) => {
+            ed.place_picked(play, Sel::Piece(id), p);
+            println!("script: kit: {} {id} snapped by {:.3} {:.3} {:.3}, now at {} {} {} turn {}", kind.word(), d.x, d.y, d.z, p.at[0], p.at[1], p.at[2], p.turn[0]);
+        }
+        (p, None) if ed.kit_free => println!("script: kit: {} {id} at {} {} {} turn {}: kit snapping is off", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
+        (p, None) => println!("script: kit: {} {id} at {} {} {} turn {} is near no other kit piece", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
+    }
 }
 
 /// A new solid ahead of the camera, standing on the floor there, turned to face away from it.
@@ -6627,6 +6743,9 @@ pub fn editor_mouse(
                 }
             }
             ["snap", v] => ed.grid.snap = *v == "on",
+            // Part 56: the picked kit piece snapped to the kit pieces near it now; kit snapping on or off.
+            ["kit", "snap"] => kit_snap_picked(&mut ed, play),
+            ["kit", "snap", v @ ("on" | "off")] => ed.kit_free = *v == "off",
             ["angle", v] => {
                 if let Some(v) = v.parse::<f32>().ok().filter(|v| (1.0..=180.0).contains(v)) {
                     ed.grid.angle = v;
@@ -7102,6 +7221,18 @@ pub fn editor_mouse(
         let p = change(&drag.start);
         let others: Vec<(Sel, Place)> = drag.others.iter().map(|(s, q)| (*s, change(q))).collect();
         let sel = drag.sel;
+        // Part 56: a kit piece moved (not turned or sized) snaps to the kit pieces near it (this build's own snapping):
+        // it and the others picked with it move on so that its nearest snap point meets one of theirs.
+        let (p, others) = match (sel, sized, drag.handle) {
+            (Sel::Piece(id), None, Grip::Axis(_) | Grip::Plane(_)) => {
+                let except: Vec<u32> = std::iter::once(id).chain(others.iter().filter_map(|(s, _)| if let Sel::Piece(i) = s { Some(*i) } else { None })).collect();
+                match ed.kit_snapped(id, p, &except) {
+                    (q, Some(d)) => (q, others.into_iter().map(|(s, o)| (s, shifted(o, d))).collect()),
+                    (q, None) => (q, others),
+                }
+            }
+            _ => (p, others),
+        };
         if p == drag.start && !drag.moved {
             return;
         }
@@ -8256,6 +8387,14 @@ pub fn editor_script(
             println!("script: particles {}", play.effects.live_particles());
         }
         ["fight"] => println!("script: {}", play.fight_report()),
+        // Part 56: the kits the Project has read so far (it reads the disc's worlds when the editor first opens).
+        ["kits"] => {
+            let (lines, reading) = add_win.kit_report();
+            for l in &lines {
+                println!("script: {l}");
+            }
+            println!("script: {} kits{}", lines.len(), if reading { " so far (the disc is still being read)" } else { "" });
+        }
         // Part 45: the hero and what he rides, the movers and the animated added models as they stand.
         ["movers"] => {
             for l in play.mover_report() {

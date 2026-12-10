@@ -11,6 +11,9 @@
 //! World filter the tiles, the Recent folder lists what was placed last (kept in the settings file), a tile the
 //! pointer rests on shows a bigger turning picture of its thing, a tile dragged into the scene shows a see-through
 //! ghost where it will go, and Stamp places the picked tile's thing at each click in the view.
+//! Part 56 (docs/EDITOR-ROADMAP.md, building kits): the Kits folder lists each disc world's walls, floors, roofs,
+//! fences and stairs (`world_kit`, found by their shapes: this build's own grouping), by kind in its own folders; a kit
+//! piece placed is solid by its box and snaps to the kit pieces near it (`level_editor::kit_snap`).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -28,7 +31,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 17] = [
+const FOLDERS: [(&str, usize); 23] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -46,6 +49,12 @@ const FOLDERS: [(&str, usize); 17] = [
     ("Recent", 1),
     ("Prefabs", 1),
     ("World files", 1),
+    ("Kits", 1),
+    ("Walls", 2),
+    ("Floors", 2),
+    ("Roofs", 2),
+    ("Fences", 2),
+    ("Stairs", 2),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
@@ -54,9 +63,13 @@ const PREFABS: usize = 15;
 const WORLD_FILES: usize = 16;
 /// The things placed or picked last (part 44), the latest first.
 const RECENT: usize = 14;
+/// The building kits (part 56): every kit's pieces, then a folder for each kind (`neopets_sim::kit::KitKind::ALL`'s
+/// order); their list.
+const KITS: usize = 17;
+const KIT_LIST: usize = 11;
 /// The folders a search across every folder looks in (part 44), in the tree's order: each thing once (not the
 /// Favourites, Recent or This world, whose things are in the others too).
-const SEARCHED: [usize; 9] = [2, 8, 9, PLANTS, EFFECTS, GROUND_TEXTURES, SOUNDS, PREFABS, WORLD_FILES];
+const SEARCHED: [usize; 10] = [2, 8, 9, PLANTS, EFFECTS, GROUND_TEXTURES, SOUNDS, PREFABS, WORLD_FILES, KITS];
 /// The game's effects (part 38): a tile places one.
 const EFFECTS: usize = 11;
 /// The disc worlds' ground textures (part 40): a tile picks the texture brush's look (or the picked paint's).
@@ -222,7 +235,7 @@ fn recent_path() -> Option<std::path::PathBuf> {
 fn stampable(e: &Entry) -> bool {
     match &e.file {
         Some(f) => !is_world_file(f),
-        None => e.plant.is_none() && e.ground.is_none() && (e.effect.is_some() || e.sound.is_some() || matches!(e.thing, Thing::Model { .. } | Thing::Character { .. } | Thing::Item { .. })),
+        None => e.plant.is_none() && e.ground.is_none() && (e.effect.is_some() || e.sound.is_some() || matches!(e.thing, Thing::Model { .. } | Thing::Character { .. } | Thing::Item { .. } | Thing::Scenery { .. })),
     }
 }
 
@@ -258,6 +271,7 @@ fn folder_list(f: usize) -> usize {
         EFFECTS => 7,
         GROUND_TEXTURES => 8,
         SOUNDS => 9,
+        KITS.. => KIT_LIST,
         _ => 2,
     }
 }
@@ -440,6 +454,66 @@ pub(crate) struct WorldObjects {
     /// Its objects with a model that have a clip of their own (a motion stream of two keys or more whose pose changes,
     /// SPEC-0028 section 7.1), each with the clip's seconds: an added copy's `animate` plays it (part 45).
     pub(crate) clips: std::collections::HashMap<u32, f32>,
+    /// Its building kit (part 56): its walls, floors, roofs, fences and stairs (`world_kit`).
+    pub(crate) kit: Vec<neopets_sim::kit::KitPiece<Thing>>,
+}
+
+/// What kind of kit piece a model is, at size `scale` (part 56; `neopets_sim::kit::classify` of all its parts'
+/// triangles), if any.
+pub(crate) fn model_kit(m: &neopets_data::model::ModelData, scale: [f32; 3]) -> Option<neopets_sim::kit::KitKind> {
+    let mut positions = Vec::new();
+    let mut tris = Vec::new();
+    for p in &m.parts {
+        let base = positions.len();
+        positions.extend(p.positions.iter().map(|q| [q[0] * scale[0], q[1] * scale[1], q[2] * scale[2]]));
+        tris.extend(p.indices.chunks_exact(3).map(|t| [base + t[0] as usize, base + t[1] as usize, base + t[2] as usize]));
+    }
+    neopets_sim::kit::classify(&neopets_sim::kit::surface(&positions, tris))
+}
+
+/// A world's building kit (docs/EDITOR-ROADMAP.md part 56; this build's own grouping, `neopets_sim::kit`): the pieces
+/// of its scene as the editor cuts them (`SceneModel::pieces`, from the scene an added scenery copy is cut from:
+/// `added_view::read_scene`) and its placed objects' models at their size in the level, each read by its shape; copies
+/// of one look counted (an instanced mesh's copies too), the most used of each kind kept.
+pub(crate) fn world_kit(bytes: &[u8], chunks: &[neopets_data::resource::Chunk], pack: u32) -> Vec<neopets_sim::kit::KitPiece<Thing>> {
+    use neopets_sim::kit::{classify, surface, Found};
+    let mut found = Vec::new();
+    // A look's number: FNV-1a over its words.
+    let look = |words: &[u64]| words.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x).wrapping_mul(0x100_0000_01b3));
+    if let Ok(m) = neopets_data::model::build_world_parts(bytes, chunks, 0, false) {
+        let scene = crate::level_editor::SceneModel::new(m);
+        // How many times the scene draws each tree and leaf in each texture (an instanced mesh's copies have no pieces
+        // of their own: only the first copy's are cut).
+        let mut drawn: std::collections::HashMap<(u32, u32, Option<usize>), usize> = std::collections::HashMap::new();
+        for p in &scene.model.parts {
+            *drawn.entry((p.tree as u32, p.leaf_offset as u32, p.texture)).or_default() += 1;
+        }
+        let (pieces, _) = scene.pieces();
+        for q in pieces {
+            let part = &scene.model.parts[q.part];
+            // A piece drawn with no texture (a shadow, or a sheet the game keeps unseen) is not one to build with.
+            if part.texture.is_none() {
+                continue;
+            }
+            let tris = q.tris.iter().filter_map(|&t| part.indices.get(t as usize * 3..t as usize * 3 + 3)).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]);
+            let s = surface(&part.positions, tris);
+            let Some(kind) = classify(&s) else { continue };
+            let copies = drawn.get(&(q.key.tree, q.key.leaf, part.texture)).copied().unwrap_or(1);
+            let thing = Thing::Scenery { pack, tree: q.key.tree, leaf: q.key.leaf, piece: q.key.piece };
+            found.push(Found { kind, size: s.size, look: look(&[1, part.texture.map_or(u64::MAX, |t| t as u64), part.group.map_or(u64::MAX, |g| g as u64), q.tris.len() as u64]), thing, copies });
+        }
+    }
+    for (i, o) in neopets_data::world::objects(bytes, chunks).iter().enumerate() {
+        let Some(o) = o else { continue };
+        let Some(tree) = o.tree.clone() else { continue };
+        let Ok(m) = neopets_data::model::build_tree(bytes, chunks, tree.clone(), 0) else { continue };
+        let size = neopets_sim::level_edit::Place::from_matrix(&o.rest).size;
+        let Some(kind) = model_kit(&m, size) else { continue };
+        let (lo, hi) = m.parts.iter().flat_map(|p| p.positions.iter()).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), q| (std::array::from_fn(|k| lo[k].min(q[k])), std::array::from_fn(|k| hi[k].max(q[k]))));
+        let box_size = std::array::from_fn(|k| ((hi[k] - lo[k]) * size[k]).abs());
+        found.push(Found { kind, size: box_size, look: look(&[2, tree.start as u64]), thing: Thing::Model { pack, object: i as u32 }, copies: 1 });
+    }
+    neopets_sim::kit::gather(found)
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -652,7 +726,8 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     let mut effects: Vec<i32> = neopets_data::effect::placed(&bytes, &chain.chunks).iter().map(|p| p.id).collect();
     effects.sort_unstable();
     effects.dedup();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips })
+    let kit = world_kit(&bytes, &chain.chunks, pack);
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips, kit })
 }
 
 #[derive(Resource)]
@@ -660,8 +735,8 @@ pub struct AddWindow {
     folder: usize,
     pub(crate) filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 11],
-    reading: [bool; 11],
+    lists: [Vec<Entry>; 12],
+    reading: [bool; 12],
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -744,6 +819,8 @@ pub struct AddWindow {
     /// folders more than the panel's height shows).
     tree_top: usize,
     tree_rows: usize,
+    /// The kit pieces read (part 56), by what they show: each one's kind and its world.
+    pub(crate) kit_kinds: std::collections::HashMap<crate::added_view::Look, (neopets_sim::kit::KitKind, u32)>,
 }
 
 impl Default for AddWindow {
@@ -752,7 +829,7 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 11],
+            reading: [false; 12],
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -802,6 +879,7 @@ impl Default for AddWindow {
             ghost: None,
             tree_top: 0,
             tree_rows: 0,
+            kit_kinds: Default::default(),
         }
     }
 }
@@ -841,9 +919,14 @@ impl AddWindow {
     fn matches(&self, f: usize, word: &str) -> Vec<usize> {
         let here = self.here;
         let list = &self.lists[folder_list(f)];
-        let mut view: Vec<usize> = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && (list[i].name.to_lowercase().contains(word) || list[i].detail.to_lowercase().contains(word)) && self.passes(&list[i])).collect();
+        let mut view: Vec<usize> = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && self.in_kit_folder(f, &list[i]) && (list[i].name.to_lowercase().contains(word) || list[i].detail.to_lowercase().contains(word)) && self.passes(&list[i])).collect();
         // The recent ones as they came, the latest first.
         if f == RECENT {
+            return view;
+        }
+        // The kits (part 56): this world's first, then as the worlds came, each kit's pieces by kind, the most used first.
+        if folder_list(f) == KIT_LIST {
+            view.sort_by_key(|&i| (self.kit_of(&list[i]).is_none_or(|(_, w)| w != here), i));
             return view;
         }
         // Models by world (this one first) and number; the rest by name.
@@ -866,6 +949,20 @@ impl AddWindow {
         (!self.solid || solid()) && self.world.is_none_or(|w| self.in_world(e, w))
     }
 
+    /// A kit piece's kind and world (part 56).
+    fn kit_of(&self, e: &Entry) -> Option<(neopets_sim::kit::KitKind, u32)> {
+        crate::added_view::Look::of(&e.thing).and_then(|l| self.kit_kinds.get(&l).copied())
+    }
+
+    /// Whether a kind's kit folder (part 56: Walls, Floors, Roofs, Fences, Stairs) shows an entry: one of its kind (the
+    /// other folders show every entry of their lists).
+    fn in_kit_folder(&self, f: usize, e: &Entry) -> bool {
+        match f.checked_sub(KITS + 1).and_then(|k| neopets_sim::kit::KitKind::ALL.get(k)) {
+            Some(&kind) => self.kit_of(e).is_some_and(|(k, _)| k == kind),
+            None => true,
+        }
+    }
+
     fn in_world(&self, e: &Entry, w: u32) -> bool {
         if e.file.is_some() || e.sound.is_some() {
             return false;
@@ -882,6 +979,8 @@ impl AddWindow {
         match e.thing {
             Thing::Model { pack, .. } => pack == w,
             Thing::Character { region, .. } => region == w || self.world_folk.get(&w).is_some_and(|f| f.iter().any(|n| n == e.name.trim())),
+            // A kit piece of that world's scenery (part 56).
+            Thing::Scenery { pack, .. } => pack == w,
             _ => false,
         }
     }
@@ -1103,6 +1202,33 @@ impl AddWindow {
         }
     }
 
+    /// Part 56: each world's kit read so far, as `kit WORLD AREA: N walls, N floors, ...` (a script's `kits`), and
+    /// whether the disc is still being read.
+    pub(crate) fn kit_report(&self) -> (Vec<String>, bool) {
+        let mut worlds: Vec<(u32, String, [usize; 5])> = Vec::new();
+        for e in &self.lists[KIT_LIST] {
+            let Some((kind, w)) = self.kit_of(e) else { continue };
+            let k = neopets_sim::kit::KitKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
+            let area = e.name.rsplit_once(": ").map_or(String::new(), |(a, _)| a.to_string());
+            match worlds.iter_mut().find(|x| x.0 == w) {
+                Some(x) => x.2[k] += 1,
+                None => {
+                    let mut n = [0; 5];
+                    n[k] = 1;
+                    worlds.push((w, area, n));
+                }
+            }
+        }
+        let lines = worlds
+            .iter()
+            .map(|(w, area, n)| {
+                let kinds: Vec<String> = neopets_sim::kit::KitKind::ALL.iter().zip(n).filter(|(_, c)| **c > 0).map(|(k, c)| format!("{c} {}", if *c == 1 { k.word().to_string() } else { k.folder().to_lowercase() })).collect();
+                format!("kit {w} {area}: {}", kinds.join(", "))
+            })
+            .collect();
+        (lines, self.reading[KIT_LIST])
+    }
+
     /// The first enemy the characters list has (what a new enemy spawner brings), as (region, record).
     pub(crate) fn first_enemy(&self) -> Option<(u32, u32)> {
         self.lists[0].iter().find(|e| e.group == Some(Group::Enemy)).and_then(|e| match e.thing {
@@ -1117,7 +1243,9 @@ impl AddWindow {
             Thing::Character { .. } => &self.lists[0],
             Thing::Model { .. } => &self.lists[1],
             Thing::Item { .. } => &self.lists[2],
-            Thing::Scenery { .. } | Thing::SceneryNear { .. } => return None,
+            // A kit piece of a world's scenery (part 56).
+            Thing::Scenery { .. } => &self.lists[KIT_LIST],
+            Thing::SceneryNear { .. } => return None,
         };
         list.iter().find(|e| e.thing == *t).map(|e| e.name.as_str())
     }
@@ -1191,7 +1319,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true, false, true, true, false];
+                self.reading = [true, true, false, false, false, false, true, false, true, true, false, true];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -1221,7 +1349,7 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 11];
+        let mut grew = [false; 12];
         // The sound banks (part 41): a tile for each sound, named for now by its cue (`name_sounds` gives the user's).
         if let Some(found) = self.sound_banks.as_ref().and_then(|f| f.lock().ok()) {
             loop {
@@ -1357,6 +1485,33 @@ impl AddWindow {
                             }
                             grew[7] = true;
                         }
+                        // Its building kit (part 56): each piece named by its kind and its place among them.
+                        let mut nth = std::collections::HashMap::new();
+                        for p in &w.kit {
+                            let n = nth.entry(p.kind).or_insert(0usize);
+                            *n += 1;
+                            let [x, y, z] = p.size;
+                            let what = match p.thing {
+                                Thing::Scenery { tree, leaf, piece, .. } => format!("scenery {tree} {leaf} {piece}"),
+                                Thing::Model { object, .. } => format!("object {object}"),
+                                _ => String::new(),
+                            };
+                            if let Some(l) = crate::added_view::Look::of(&p.thing) {
+                                self.kit_kinds.insert(l, (p.kind, w.pack));
+                            }
+                            self.lists[KIT_LIST].push(Entry {
+                                name: format!("{area}: {} {n}", p.kind.word()),
+                                detail: format!("{} of {area}'s kit (world {}), about {x:.1} x {y:.1} x {z:.1}, {} there; {what}", p.kind.word(), w.pack, p.copies),
+                                thing: p.thing.clone(),
+                                group: None,
+                                file: None,
+                                plant: None,
+                                effect: None,
+                                ground: None,
+                                sound: None,
+                            });
+                        }
+                        grew[KIT_LIST] |= !w.kit.is_empty();
                         // What the filters know of it (part 44).
                         self.solid_models.extend(w.solid.iter().map(|&i| (w.pack, i)));
                         self.world_names.push((w.pack, area.clone()));
@@ -1368,6 +1523,7 @@ impl AddWindow {
                         self.reading[1] = false;
                         self.reading[6] = false;
                         self.reading[8] = false;
+                        self.reading[KIT_LIST] = false;
                         break;
                     }
                 }
@@ -1729,7 +1885,12 @@ fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, ar
             }
         },
     };
-    crate::level_editor::add_thing(ed, play, camera, toward, e.thing.clone(), size, bounds, &e.name);
+    // A kit piece (part 56) is solid by its box (a model with walls and floors of its own keeps them) and snaps.
+    let kit = win.kit_of(&e).map(|(kind, _)| {
+        let own = matches!(e.thing, Thing::Model { pack, object } if win.solid_models.contains(&(pack, object)));
+        (kind, if own { neopets_sim::level_edit::Collide::Own } else { neopets_sim::level_edit::Collide::Box })
+    });
+    crate::level_editor::add_thing(ed, play, camera, toward, e.thing.clone(), size, bounds, &e.name, kit);
     win.note.clear();
     win.remember(&e);
 }
@@ -2557,7 +2718,7 @@ pub fn add_ghost(
     // character or an item on its own point.
     let t = match &drawing {
         Some((k, d)) => {
-            let model = matches!(k, crate::asset_pics::PicKey::Model(..));
+            let model = matches!(k, crate::asset_pics::PicKey::Model(..) | crate::asset_pics::PicKey::Scenery(..));
             let place = crate::level_editor::drop_place(&ed, &play.play, cam, Some(toward), if model { d.size } else { [1.0; 3] }, model.then(|| d.bounds()));
             Transform::from_matrix(Mat4::from_cols_array(&place.matrix()))
         }
@@ -2758,6 +2919,40 @@ mod tests {
         assert!(!w.searching && w.view.len() == 3);
         // The World list: any world, then the worlds by name.
         assert_eq!(w.world_choices(), [(None, "Any world".to_string()), (Some(934), "Brightvale (934)".to_string()), (Some(909), "Meridell (909)".to_string())]);
+    }
+
+    #[test]
+    fn the_kits_folders_show_each_kind_and_a_world_keeps_its_kit() {
+        use neopets_sim::kit::KitKind;
+        let mut w = AddWindow { here: 934, folder: FIRST, ..Default::default() };
+        let piece = |pack, leaf| Thing::Scenery { pack, tree: 0, leaf, piece: 0 };
+        w.lists[KIT_LIST] = vec![entry("Meridell: wall 1", piece(909, 1)), entry("Meridell: floor 1", piece(909, 2)), entry("Brightvale: wall 1", piece(934, 3)), entry("Brightvale: roof 1", Thing::Model { pack: 934, object: 7 })];
+        for (e, kind) in w.lists[KIT_LIST].clone().iter().zip([KitKind::Wall, KitKind::Floor, KitKind::Wall, KitKind::Roof]) {
+            let pack = match e.thing {
+                Thing::Scenery { pack, .. } | Thing::Model { pack, .. } => pack,
+                _ => 0,
+            };
+            w.kit_kinds.insert(crate::added_view::Look::of(&e.thing).unwrap(), (kind, pack));
+        }
+        let names = |w: &AddWindow| w.view.iter().map(|&i| w.list()[i].name.clone()).collect::<Vec<_>>();
+        // Every kit, this world's first.
+        assert!(w.open_folder("Kits"));
+        assert_eq!(names(&w), ["Brightvale: wall 1", "Brightvale: roof 1", "Meridell: wall 1", "Meridell: floor 1"]);
+        // A kind's folder.
+        assert!(w.open_folder("walls"));
+        assert_eq!(names(&w), ["Brightvale: wall 1", "Meridell: wall 1"]);
+        // The World filter keeps one world's kit.
+        w.set_world(Some(909));
+        assert_eq!(names(&w), ["Meridell: wall 1"]);
+        w.set_world(None);
+        assert!(w.open_folder("Stairs"));
+        assert!(w.view.is_empty());
+        // The scripts' report, by world.
+        assert_eq!(w.kit_report().0, ["kit 909 Meridell: 1 wall, 1 floor", "kit 934 Brightvale: 1 wall, 1 roof"]);
+        // A kit piece of scenery is stamped, has a picture, and the Hierarchy names it as the folder does.
+        assert!(stampable(&w.lists[KIT_LIST][0]));
+        assert_eq!(pic_of(&w.lists[KIT_LIST][0], 1), Some(crate::asset_pics::PicKey::Scenery(909, 0, 1, 0)));
+        assert_eq!(w.name_of(&piece(909, 2)), Some("Meridell: floor 1"));
     }
 
     #[test]
