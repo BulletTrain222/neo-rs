@@ -13,6 +13,8 @@ gui = []
 bevy.workspace = true
 neopets-data = { path = "../neopets-data" }
 neopets-sim = { path = "../neopets-sim" }
+# The level tools' answers for AIs as JSON (docs/EDITOR-ROADMAP.md part 67), already in Cargo.lock.
+serde_json = "1.0.151"
 
 # The player setup's file window, shortcuts and window icon (docs/RELEASE.md): Microsoft's
 # Windows bindings and the window handle type, both already in Cargo.lock through wgpu and winit.

@@ -17,6 +17,7 @@
 //!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
 //!   id written on it.
+//! - `--level-op WORLD [FILE.json|-]`: a batch of operations on a world (part 67, `level_op`), answered in JSON.
 //! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
 //!   when no file is named): its lines, its start, its worlds and the ways between them.
 
@@ -54,6 +55,7 @@ pub fn run() -> Option<i32> {
         "--level-shot" => shot(rest),
         "--level-import" => import(rest),
         "--level-export" => export(rest),
+        "--level-op" => crate::level_op::run(rest),
         "--campaign-check" => campaign_check(rest),
         _ => return None,
     })
@@ -217,6 +219,19 @@ fn summary(edits: &Edits, pack: u32) -> String {
     format!("World {pack}{name}: {}{}", if list.is_empty() { "nothing placed".to_string() } else { list.join(", ") }, if actions > 0 { format!(" ({actions} event actions)") } else { String::new() })
 }
 
+/// Part 67: a check of the disc's own things a level names (its characters, models, items, worlds, ...) against the
+/// catalogue the levels folder keeps, without reading the disc; None when there is none yet (`--level-catalog` makes
+/// it) or it is of an older form.
+pub(crate) fn kept_catalog_check() -> Option<impl Fn(&str, &Edits, u32) -> Vec<le::Problem>> {
+    let text = std::fs::read_to_string(folder().join("catalog.txt")).ok().filter(|t| t.lines().next() == Some(CATALOG_HEADER))?;
+    let cat = Catalog::with_user_worlds(text.lines().skip(1).map(str::to_string).collect());
+    Some(move |text: &str, edits: &Edits, pack: u32| {
+        let mut out = Vec::new();
+        cat.problems(edits, &le::piece_lines(text), pack, &mut out);
+        out
+    })
+}
+
 /// What the disc has to put in a level, one entry a line (`KIND NUMBERS... NAME`), as `--level-catalog` lists it.
 struct Catalog {
     lines: Vec<String>,
@@ -228,7 +243,7 @@ impl Catalog {
     fn get(rebuild: bool) -> Result<Catalog, String> {
         let file = folder().join("catalog.txt");
         let cached = std::fs::read_to_string(&file).ok().filter(|t| !rebuild && t.lines().next() == Some(CATALOG_HEADER));
-        let mut lines: Vec<String> = match cached {
+        let lines: Vec<String> = match cached {
             Some(text) => text.lines().skip(1).map(str::to_string).collect(),
             None => {
                 eprintln!("Reading the disc's worlds for the catalogue (once; kept in {})...", shown(&file));
@@ -241,9 +256,14 @@ impl Catalog {
                 lines
             }
         };
+        Ok(Catalog::with_user_worlds(lines))
+    }
+
+    /// The disc's entries with the user's worlds as they are now among the worlds.
+    fn with_user_worlds(mut lines: Vec<String>) -> Catalog {
         let at = lines.iter().position(|l| !l.starts_with("world ")).unwrap_or(lines.len());
         lines.splice(at..at, crate::level_editor::user_worlds().into_iter().map(|(p, name)| format!("userworld {p} {name}")));
-        Ok(Catalog { lines })
+        Catalog { lines }
     }
 
     /// The entries of a kind, each with its first `n` numbers.
