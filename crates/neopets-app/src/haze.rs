@@ -38,13 +38,16 @@ const FAR: f64 = 10_560.0;
 static SHADER: OnceLock<Handle<Shader>> = OnceLock::new();
 
 /// A world view's haze this frame: vector A's RGB (0 to 1, display space), its weight
-/// alpha_A / 128 (0: no haze), and k and c of the stored depth.
+/// alpha_A / 128 (0: no haze), and k and c of the stored depth. `sky` is the colour and weight
+/// laid over the pixels with no depth (the sky and the background): the haze's own, but a
+/// user's world that takes a disc world's sky (docs/EDITOR-ROADMAP.md part 52) takes that world's.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, ExtractComponent)]
 pub struct DepthHaze {
     pub colour: Vec3,
     pub weight: f32,
     pub k: f32,
     pub c: f32,
+    pub sky: Vec4,
 }
 
 /// The haze of the selected atmosphere (SPEC-0028 section 11: vector A and the depth range
@@ -55,7 +58,14 @@ pub fn haze_of(o: &neopets_sim::atmosphere::Output) -> DepthHaze {
     let k = FAR * (b - 1.0) / (FAR - 1.0);
     let c = (FAR - b) / (FAR - 1.0);
     let colour = Vec3::new(o.a[0], o.a[1], o.a[2]).clamp(Vec3::ZERO, Vec3::splat(255.0)) / 255.0;
-    DepthHaze { colour, weight, k: k as f32, c: c as f32 }
+    DepthHaze { colour, weight, k: k as f32, c: c as f32, sky: colour.extend(weight) }
+}
+
+/// A haze with the sky's colour and weight from another world's vector A (`sky PACK`, part 52).
+pub fn with_sky(mut h: DepthHaze, a: [f32; 4]) -> DepthHaze {
+    let weight = if std::env::var_os("NEOPETS_NO_ATMOS").is_some() { 0.0 } else { (a[3].round() / 128.0).clamp(0.0, 1.0) };
+    h.sky = (Vec3::new(a[0], a[1], a[2]).clamp(Vec3::ZERO, Vec3::splat(255.0)) / 255.0).extend(weight);
+    h
 }
 
 /// The shader's arithmetic, for the tests.
@@ -98,7 +108,16 @@ impl Plugin for HazePlugin {
 /// Each world view (the play cameras and the water mirror's, not the book's) gets the haze of the
 /// selected atmosphere while there is one, and a depth buffer the pass can read.
 fn sync(mut commands: Commands, state: Option<Res<crate::PlayState>>, mut cameras: Query<(Entity, &mut Camera3d, Option<&DepthHaze>), Without<crate::book_view::BookCamera>>) {
-    let want = state.map(|s| haze_of(&s.play.atmos_out)).filter(|h| h.weight > 0.0);
+    let want = state
+        .map(|s| {
+            let h = haze_of(&s.play.atmos_out);
+            // A disc world's sky over a user's world (part 52): its colour once that world is read.
+            match s.play.user_sky() {
+                Some((_, _, Some(a))) => with_sky(h, a),
+                _ => h,
+            }
+        })
+        .filter(|h| h.weight > 0.0 || h.sky.w > 0.0);
     for (e, mut camera, have) in &mut cameras {
         let usage = TextureUsages::from(camera.depth_texture_usages);
         if want.is_some() && !usage.contains(TextureUsages::TEXTURE_BINDING) {
@@ -130,8 +149,9 @@ struct HazeKey {
     multisampled: bool,
 }
 
-/// The uniform: view_from_clip (16 floats), A and its weight, k, c, the diagnostic and a spare.
-const UNIFORM_BYTES: u64 = 96;
+/// The uniform: view_from_clip (16 floats), A and its weight, k, c, the diagnostic and a spare,
+/// the sky's colour and weight.
+const UNIFORM_BYTES: u64 = 112;
 
 fn init_pipeline(mut commands: Commands, fullscreen: Res<FullscreenShader>) {
     let layout = |multisampled: bool| {
@@ -174,7 +194,7 @@ fn prepare(mut commands: Commands, cache: Res<PipelineCache>, mut pipelines: Res
 /// The pass: the picture copied aside, then drawn back hazed inside the view's viewport.
 fn depth_haze(view: ViewQuery<(&ViewTarget, &ViewDepthTexture, &ExtractedView, &DepthHaze, &HazePipelineId)>, pipeline: Res<HazePipeline>, cache: Res<PipelineCache>, mut ctx: RenderContext, mut copies: Local<HashMap<(u32, u32, TextureFormat), (Texture, TextureView)>>) {
     let (target, depth, extracted, haze, id) = view.into_inner();
-    if haze.weight <= 0.0 {
+    if haze.weight <= 0.0 && haze.sky.w <= 0.0 {
         return;
     }
     let Some(pipe) = cache.get_render_pipeline(id.0) else { return };
@@ -198,7 +218,7 @@ fn depth_haze(view: ViewQuery<(&ViewTarget, &ViewDepthTexture, &ExtractedView, &
     let mut words: Vec<f32> = extracted.clip_from_view.inverse().to_cols_array().to_vec();
     // NEOPETS_HAZE_WEIGHTS: the copy weight drawn as grey (white 1) instead of the haze (diagnostic).
     let show = if std::env::var_os("NEOPETS_HAZE_WEIGHTS").is_some() { 1.0 } else { 0.0 };
-    words.extend([haze.colour.x, haze.colour.y, haze.colour.z, haze.weight, haze.k, haze.c, show, 0.0]);
+    words.extend([haze.colour.x, haze.colour.y, haze.colour.z, haze.weight, haze.k, haze.c, show, 0.0, haze.sky.x, haze.sky.y, haze.sky.z, haze.sky.w]);
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let buffer = device.create_buffer_with_data(&BufferInitDescriptor { label: Some("depth_haze"), contents: &bytes, usage: BufferUsages::UNIFORM });
     let bind_group = device.create_bind_group(Some("depth_haze"), &cache.get_bind_group_layout(&pipeline.layouts[usize::from(id.1)]), &BindGroupEntries::sequential((&copy_view, depth.view(), buffer.as_entire_binding())));
@@ -219,6 +239,8 @@ struct Haze {
     colour: vec4<f32>,
     // k, c, the weights diagnostic.
     depth: vec4<f32>,
+    // The colour and weight over the pixels with no depth (the haze's own, or another world's sky).
+    sky: vec4<f32>,
 }
 
 @group(0) @binding(0) var scene: texture_2d<f32>;
@@ -246,7 +268,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let z = textureLoad(depth_buffer, p, 0);
     // No depth (the background, the blended sky dome): the original's clear depth 0, weight 1.
     var w = 1.0;
+    var colour = haze.sky;
     if z > 0.0 {
+        colour = haze.colour;
         let v = haze.view_from_clip * vec4<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0, z, 1.0);
         let d = -v.z / v.w;
         let stored = max(trunc(16.0 * (haze.depth.x / d + haze.depth.y)), 0.0);
@@ -259,12 +283,12 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if haze.depth.z > 0.5 {
         return vec4<f32>(decode(vec3<f32>(w)), 1.0);
     }
-    let k = haze.colour.w * w;
+    let k = colour.w * w;
     if k <= 0.0 {
         return s;
     }
     let c = encode(s.rgb);
-    return vec4<f32>(decode(c + (haze.colour.rgb - c) * k), s.a);
+    return vec4<f32>(decode(c + (colour.rgb - c) * k), s.a);
 }
 "#;
 
@@ -299,5 +323,10 @@ mod tests {
         assert_eq!((zone(60_000.0).colour * 255.0).round(), Vec3::new(73.0, 0.0, 113.0));
         assert_eq!(zone(60_000.0).weight, 1.0);
         assert_eq!(haze_of(&neopets_sim::atmosphere::Output::default()).weight, 0.0);
+        // The sky takes the haze's own colour and weight, unless another world's sky is laid on it.
+        let h = zone(60_000.0);
+        assert_eq!(h.sky, h.colour.extend(h.weight));
+        let s = with_sky(h, [255.0, 0.0, 0.0, 64.0]);
+        assert_eq!((s.sky, s.colour, s.weight), (Vec4::new(1.0, 0.0, 0.0, 0.5), h.colour, h.weight));
     }
 }

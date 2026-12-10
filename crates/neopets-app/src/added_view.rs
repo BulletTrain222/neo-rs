@@ -280,7 +280,9 @@ pub fn sync_added_models(
             for (&id, a) in &w.added {
                 let Some(look) = Look::of(&a.thing) else { continue };
                 let (mask, spin) = wheels.get(&(w.pack, id)).copied().unwrap_or((0, 0.0));
-                want.insert((w.pack, id), (look, a.place, a.hidden, mask, spin, w.added_posed.get(&id).copied()));
+                // A model a sign puts its words on is drawn by sign_view.rs, with them (part 50).
+                let signed = w.user_signs.values().any(|s| s.on == Some(id));
+                want.insert((w.pack, id), (look, a.place, a.hidden || signed, mask, spin, w.added_posed.get(&id).copied()));
             }
         }
     }

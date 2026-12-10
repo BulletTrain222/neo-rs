@@ -14,6 +14,9 @@ use bevy::window::PrimaryWindow;
 /// The Timeline, beside the Project along the bottom (part 31).
 #[path = "timeline.rs"]
 pub(crate) mod timeline;
+/// The flag browser, a third tab along the bottom (part 49).
+#[path = "flags_panel.rs"]
+pub(crate) mod flags_panel;
 
 pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const TAB_H: f32 = 22.0;
@@ -188,6 +191,8 @@ const ACTS: usize = 8;
 const TESTS: usize = 4;
 /// The conversation lines the Inspector shows.
 const NODES: usize = 10;
+/// The quest steps the Inspector lists (part 49; more can be typed in the level file).
+const STEPS: usize = 10;
 
 // Unity's dark theme.
 pub(crate) const BG: Color = Color::srgb(0.22, 0.22, 0.22);
@@ -272,6 +277,8 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Invisible wall", Hit::CreateWall),
     ("Save point", Hit::CreateSave),
     ("Door", Hit::CreateDoor),
+    ("Area exit (a walk-in door)", Hit::CreateExit),
+    ("Map icon", Hit::CreateMapIcon),
     ("Chest", Hit::CreateChest),
     ("Dig site", Hit::CreateDig),
     ("Breakable", Hit::CreateBreak),
@@ -283,6 +290,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Boss fight", Hit::CreateBoss),
     ("Lamp", Hit::CreateLamp),
     ("Haze zone", Hit::CreateHazeZone),
+    ("Light zone", Hit::CreateLightZone),
     ("Music zone", Hit::CreateMusicZone),
     ("Falls", Hit::CreateFall),
     ("Camera", Hit::CreateCamera),
@@ -292,6 +300,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Event (talk, pickup, ...)", Hit::CreateEventWhen),
     ("Entry point", Hit::CreatePoint),
     ("Conversation (talk)", Hit::CreateTalk),
+    ("Quest (journal)", Hit::CreateQuest),
     ("Enemy spawner", Hit::CreateSpawner),
     ("Shop", Hit::CreateShop),
     ("Hazard", Hit::CreateHazard),
@@ -302,16 +311,28 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Find game", Hit::CreateGame(2)),
     ("Targets", Hit::CreateGame(3)),
     ("Delivery", Hit::CreateGame(4)),
+    ("Petpet shrine (Mortog yard)", Hit::CreateGame(5)),
     ("Ladder", Hit::CreateClimb(0)),
     ("Climb wall", Hit::CreateClimb(1)),
     ("Climb ceiling", Hit::CreateClimb(2)),
     ("Ledge", Hit::CreateClimb(3)),
     ("Grab line", Hit::CreateClimb(4)),
     ("Rope Gun anchor", Hit::CreateClimb(5)),
+    ("Book station", Hit::CreateBook),
+    ("Sign", Hit::CreateSign),
+    ("Push block", Hit::CreatePuzzle(0)),
+    ("Pressure plate", Hit::CreatePuzzle(1)),
+    ("Hit switch", Hit::CreatePuzzle(2)),
+    ("Turning statue", Hit::CreatePuzzle(3)),
+    ("Gate (switches open it)", Hit::CreatePuzzle(4)),
+    ("Reaction object", Hit::CreatePuzzle(5)),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
+    ("Campaign: start in this world", Hit::CampaignStart),
+    ("Campaign: add this world", Hit::CampaignWorld),
+    ("Map picture of this world (plays)", Hit::MapPicture),
 ];
 
 /// Whether a hit is an entry of the + menu.
@@ -405,6 +426,11 @@ pub(crate) enum Hit {
     NodeLine(usize),
     NodeDel(usize),
     NodeAdd,
+    /// The + menu's quest; the Quest section's step k's words and its remove button, and the add button (part 49).
+    CreateQuest,
+    StepLine(usize),
+    StepDel(usize),
+    StepAdd,
     /// Its action k's kind button, first and second values and remove button; and the add button.
     ActKind(usize),
     ActA(usize),
@@ -424,6 +450,8 @@ pub(crate) enum Hit {
     WorldMusic,
     WorldLight,
     WorldHaze,
+    /// The World section's sun and ambient light, typed (part 52).
+    WorldSun,
     Rename,
     /// The + menu's invisible wall, and the Solid section's "Drawn in the game".
     CreateWall,
@@ -432,6 +460,11 @@ pub(crate) enum Hit {
     /// and prompt; the Chest section's look (back, on), what it gives and its two numbers.
     CreateSave,
     CreateDoor,
+    CreateExit,
+    CreateMapIcon,
+    CampaignStart,
+    CampaignWorld,
+    MapPicture,
     CreateChest,
     CreateDig,
     DoorBy,
@@ -454,6 +487,8 @@ pub(crate) enum Hit {
     WaterKind,
     WaterBack,
     WaterLook,
+    /// The Water section's flow (part 52).
+    WaterFlow,
     CutBack,
     /// The + menu's camera; the Camera section's field of view, Align with view and View through it.
     CreateCamera,
@@ -476,16 +511,23 @@ pub(crate) enum Hit {
     /// The + menu's lamp, haze zone and falls; the Looks section's settings (typed as the file has them).
     CreateLamp,
     CreateHazeZone,
+    /// The + menu's light zone (docs/EDITOR-ROADMAP.md part 52).
+    CreateLightZone,
     CreateMusicZone,
     CreateSpawner,
     CreateShop,
     CreateHazard,
     CreateEffect,
     CreateMover,
+    /// The + menu's book station and sign (part 50).
+    CreateBook,
+    CreateSign,
     /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
     CreateGame(u8),
     /// The + menu's climbing pieces (part 46), by `level_editor::CLIMB_KINDS`' order.
     CreateClimb(u8),
+    /// A puzzle piece (part 53), by its place in `PUZZLE_WORDS`.
+    CreatePuzzle(u8),
     CreateFall,
     LookSettings,
     GridShown,
@@ -517,6 +559,8 @@ pub(crate) enum Hit {
     Anim(AnimBox),
     /// The Timeline's parts (timeline.rs).
     Tl(timeline::TlHit),
+    /// The flag browser's parts (flags_panel.rs, part 49).
+    Fl(flags_panel::FlHit),
     /// The Terrain section's and the Scene bar's sculpting buttons (part 32).
     Sculpt(SculptHit),
     /// The Plants section's and the Scene bar's plant brush buttons (part 36).
@@ -603,6 +647,7 @@ pub(crate) enum Txt {
     WorldMusic,
     WorldLight,
     WorldHaze,
+    WorldSun,
     SolidSeen,
     DoorBy,
     DoorWorld,
@@ -620,6 +665,8 @@ pub(crate) enum Txt {
     WaterKind,
     WaterBack,
     WaterLook,
+    /// The Water section's flow (part 52).
+    WaterFlow,
     CutBack,
     CamFov,
     PointSound,
@@ -651,6 +698,8 @@ pub(crate) enum Txt {
     TalkOnce,
     NodeNum(usize),
     NodeLine(usize),
+    StepNum(usize),
+    StepLine(usize),
     Anim(AnimBox),
     /// The animations a character (false) or the hero (true) has.
     AnimHas(bool),
@@ -741,12 +790,18 @@ pub(crate) enum Bit {
     Talk,
     NodeRow(usize),
     NodeEmpty,
+    /// The Quest section (a quest picked, part 49), its step rows and the empty list's words.
+    Quest,
+    StepRow(usize),
+    StepEmpty,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum EvField {
     WorldName,
+    /// The user's world's sun and ambient (part 52).
+    WorldSun,
     /// The picked thing's name, and the picked path's width.
     Name,
     PathWidth,
@@ -772,6 +827,11 @@ pub(crate) enum EvField {
     Anim(AnimBox),
     /// A Hierarchy row's name typed in place (part 43): the piece's or the group's with this id.
     RowName(u32),
+    /// The picked quest's step k (typed whole), and a note of the flag browser's: a story flag's (by its number) or
+    /// listed value k's (part 49).
+    Step(usize),
+    FlagNote(u32),
+    ValueNote(usize),
 }
 
 /// The boxes for animations' names (`animname` lines) and for trying one: a character's (the picked one's) and the
@@ -921,6 +981,7 @@ pub(crate) const LAYER_NAMES: &[(&str, &str)] = &[
     ("camera", "Cameras"),
     ("lamp", "Lamps"),
     ("hazezone", "Haze zones"),
+    ("lightzone", "Light zones"),
     ("musiczone", "Music zones"),
     ("fall", "Falls"),
     ("effect", "Effects"),
@@ -1332,6 +1393,10 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         label(r, "Haze");
                         button(r, "", Hit::WorldHaze, Some(Txt::WorldHaze));
                     });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Sun");
+                        field(r, None, Hit::WorldSun, Txt::WorldSun);
+                    });
                     anim_rows(t, true);
                     t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
@@ -1578,6 +1643,10 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(line()).with_children(|r| {
                         label(r, "Looks like");
                         button(r, "", Hit::WaterLook, Some(Txt::WaterLook));
+                    });
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Flows");
+                        button(r, "", Hit::WaterFlow, Some(Txt::WaterFlow));
                     });
                 });
                 // A cut's pit: where the hero comes back after falling into it.
@@ -1832,6 +1901,37 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         TextColor(DIM),
                     ));
                 });
+                // A quest made of steps (part 49): its name, side, about and rewards are the Settings line above; its
+                // steps, each typed as the file has it.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Quest)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Quest steps"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn((Text::new("Steps (done in order, the lowest first)"), font(12.0), TextColor(TEXT), Node { margin: UiRect::top(px(4)), ..default() }));
+                    t.spawn((
+                        Node { flex_direction: FlexDirection::Column, row_gap: px(2), padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
+                        BackgroundColor(STRIP),
+                        BorderColor::all(EDGE),
+                    ))
+                    .with_children(|list| {
+                        list.spawn((Text::new("No steps"), font(12.0), TextColor(DIM), Bit::StepEmpty));
+                        for k in 0..STEPS {
+                            list.spawn((Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(2), ..default() }, Bit::StepRow(k))).with_children(|r| {
+                                r.spawn((Text::default(), font(12.0), TextColor(DIM), TextLayout::no_wrap(), Node { width: px(18), flex_shrink: 0.0, ..default() }, Txt::StepNum(k)));
+                                field(r, None, Hit::StepLine(k), Txt::StepLine(k));
+                                button(r, "-", Hit::StepDel(k), None);
+                            });
+                        }
+                    });
+                    t.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|r| {
+                        button(r, "+", Hit::StepAdd, None);
+                    });
+                    t.spawn((
+                        Text::new("A step: its words in quotes, then marker ID (the piece it points to: its place is the step's marker on the map) and reward money N, reward item ID N or reward flag N. An event's step \"NAME\" 1 starts the quest, step \"NAME\" next moves it on; past the last step it is done. The journal (D-pad Right in play) lists it."),
+                        font(11.0),
+                        TextColor(DIM),
+                    ));
+                });
                 body.spawn((Text::default(), font(12.0), TextColor(DIM), Node { margin: UiRect::top(px(8)), ..default() }, Txt::About));
                 body.spawn((Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, row_gap: px(4), margin: UiRect::top(px(8)), ..default() }, Bit::Picked)).with_children(|r| {
                     button(r, "Drop to floor  G", Hit::Floor, None);
@@ -1888,6 +1988,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
     }
     commands.spawn((Text::new("Persp"), font(11.0), TextColor(TEXT), abs(Some(0.0), None, Some(0.0), None), Bit::Persp, EditorPanel, GlobalZIndex(5004)));
     timeline::spawn(commands);
+    flags_panel::spawn(commands);
 }
 
 /// The rows for animations' names, trying one, and the numbers there are: a character's (`hero` false) or the
@@ -2261,7 +2362,8 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             ),
             Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
             Some(Piece::Save(_)) => (format!("Save point {id}"), Kind::Game, false),
-            Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
+            Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.touch { "walk-in" } else if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
+            Some(Piece::MapIcon(m)) => (format!("Map icon {id} ({})", if m.label.is_empty() { neopets_sim::level_edit::MAP_ICON_WORDS[m.kind.min(2) as usize] } else { m.label.as_str() }), Kind::Game, false),
             Some(Piece::Chest(c)) => (format!("Chest {id} ({} {})", c.pack, c.group), Kind::Game, false),
             Some(Piece::Dig(d)) => (format!("Dig site {id} ({} {})", d.pack, d.group), Kind::Game, false),
             Some(Piece::Breakable(b)) => (format!("Breakable {id} ({} {})", b.pack, b.index), Kind::Game, false),
@@ -2284,14 +2386,18 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Camera(_)) => (format!("Camera {id}"), Kind::Camera, false),
             Some(Piece::Lamp(l)) => (format!("Lamp {id}{}", if l.off { " (off)" } else { "" }), Kind::Land, false),
             Some(Piece::HazeZone(_)) => (format!("Haze zone {id}"), Kind::Land, false),
+            Some(Piece::LightZone(_)) => (format!("Light zone {id}"), Kind::Land, false),
             Some(Piece::MusicZone(z)) => (format!("Music zone {id} ({})", neopets_sim::level_edit::tune_text(z.tune)), Kind::Land, false),
             Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
             Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
+            Some(Piece::Quest(q)) => (format!("Quest {id} \"{}\" ({} steps)", q.name, q.steps.len()), Kind::Event, false),
             Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
             Some(Piece::Shop(x)) => (format!("Shop {id}{}", if x.off { " (shut)" } else { "" }), Kind::Game, false),
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
             Some(Piece::Plants(x)) => (format!("Plants {id} ({})", neopets_sim::foliage::key_name(x.key)), Kind::Land, false),
             Some(Piece::Effect(x)) => (format!("Effect {id} ({}){}", x.fx, if x.off { " (off)" } else if x.once { " (once)" } else { "" }), Kind::Land, false),
+            Some(Piece::Book(b)) => (format!("Book station {id} (book {})", b.book), Kind::Game, false),
+            Some(Piece::Sign(s)) => (format!("Sign {id} ({})", s.text.lines().next().unwrap_or("").chars().take(24).collect::<String>()), Kind::Game, false),
             Some(Piece::Mover(m)) => (
                 format!(
                     "Mover {id} ({}){}",
@@ -2314,6 +2420,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                         neopets_sim::level_edit::GameKind::Find { .. } => "Find game".to_string(),
                         neopets_sim::level_edit::GameKind::Targets { .. } => "Targets".to_string(),
                         neopets_sim::level_edit::GameKind::Delivery { item, .. } => format!("Delivery (item {item})"),
+                        neopets_sim::level_edit::GameKind::Shrine { need, .. } => format!("Petpet shrine ({need} Mortogs)"),
                     },
                     if g.off { " (off)" } else { "" }
                 ),
@@ -2325,6 +2432,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 (format!("Path {id} ({look})"), Kind::Path, false)
             }
             Some(Piece::Climb(x)) => (format!("{} {id}{}", crate::level_editor::climb_name(x.kind), if x.solid { " (solid)" } else { "" }), Kind::Game, false),
+            Some(Piece::Puzzle(x)) => (format!("{} {id}", crate::level_editor::puzzle_name(&x.kind)), Kind::Game, false),
             None => ("Nothing".to_string(), Kind::Solid, false),
         },
     }
@@ -2732,11 +2840,17 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
 fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
+        Piece::Book(_) => "BOOK: the game's book it holds, 1 to 88 (--level-catalog book lists their titles). Scale sizes its cylinder: x across, y high.".into(),
+        Piece::Sign(_) => "\"WORDS\" (in quotes, \\n a new line), on ID (an added model or scenery copy: a signpost of the disc whose board takes the words; left out, this build's plain board), reach R (how near the hero must be to examine it, 3 left out). Scale sizes the plain board.".into(),
+        Piece::MapIcon(_) => "main, side or treasure (the art of the game's main-quest, side-quest or treasure icon), then its label in double quotes (shown over it when the map page's cursor is on it). The world needs a map picture (the Create menu's Map picture).".into(),
+        Piece::Puzzle(x) => crate::level_editor::puzzle_help(&x.kind),
         Piece::Mover(_) => "slide X Y Z SECONDS (along its own axes; the Rotation turns them), turn DEGREES SECONDS (about its own up, through its middle) or swing DEGREES SECONDS (each way about its own x, there and back); then loop (on and on the same way), once (to its end and still: a door), pause P (seconds at each end), smooth (easing in and out), things ID ID ... (added models or scenery, solids, effects), off (still until an event's mover ID start). Left out: back and forth, no pause.".into(),
         Piece::Effect(_) => "EFFECT (its number: the Project's Effects folder and --level-catalog effect list them), then scale S (0.1 to 10, 1 left out: its sprites' size and how far its particles go), once (played through once when the hero comes in and at each start, not over and over), off (it starts off; an event's effect ID start starts it). The Rotation turns it.".into(),
         Piece::HazeZone(_) => {
             "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
         }
+        Piece::Quest(_) => "\"NAME\" (what the step, quest and done actions call it), then side (a side quest: grey in the journal), about \"WORDS\" (shown over the step) and reward money N, reward item ID N or reward flag N (given when it is done). Its steps are below.".into(),
+        Piece::LightZone(_) => "sun YAW PITCH [colour R G B] [strength S] (the way it shines: yaw about the up axis, pitch down from level, 90 straight down; 255 255 255 and 0.25 left out), ambient R G B (the light every side takes; 64 64 64 with a sun alone), light PACK (the characters lit as in disc world PACK), then fade F (how far around it the light comes in, 0 to 100, 5 left out). It needs a sun, an ambient or light sets.".into(),
         Piece::MusicZone(_) => "KEY (a disc world's music: --level-catalog music lists them; its area sounds come with it) or off (no music while the hero is in it). Scale sizes it; where zones overlap the smallest wins.".into(),
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
@@ -2748,6 +2862,7 @@ fn look_help(p: &Piece) -> String {
             neopets_sim::level_edit::GameKind::Find { .. } => "things ID ID ... (added items and characters to find), spots POINT POINT ... (each thing put at its own random one at the start), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
             neopets_sim::level_edit::GameKind::Targets { .. } => "things ID ID ... (added models or other added things), hits N (blows each takes, 1 left out), limit S (a clock counting down), off (only a game action starts it). Walking into its box starts it.".into(),
             neopets_sim::level_edit::GameKind::Delivery { .. } => "ITEM (what is carried), count N (1 left out), from ID (the character who gives it; left out, a game action), to ID (the character it goes to), off.".into(),
+            neopets_sim::level_edit::GameKind::Shrine { .. } => "need N (the Mortogs that must hold in its zone at once, 1 to 20; 4 left out, as the game's), hold MIN MAX (the seconds a Mortog holds, drawn between them; 25 30 left out, widened by 5 at each odd-numbered rise of the count), off (only a game action starts it; else it starts as the world does). Its zone is a disc as wide as its box (Scale's x); the Mortogs are the Project's (character 539 0).".into(),
         },
         Piece::Climb(x) => format!(
             "{}model ID (an added model or scenery that is its look; left out, it is drawn plain).{}",
@@ -2783,6 +2898,9 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if field == EvField::WorldName {
         return Some((ed.edits.level.as_ref().map_or(String::new(), |l| l.name.clone()), Typed::Words));
     }
+    if field == EvField::WorldSun {
+        return Some((ed.edits.level.as_ref().map_or(String::new(), |l| neopets_sim::level_edit::world_light_text(l.sun, l.ambient)), Typed::Words));
+    }
     if field == EvField::PathWidth {
         return picked_path(ed).map(|(_, _, x)| (number(x.width), Typed::Seconds));
     }
@@ -2807,6 +2925,16 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if let Some(v) = piece_number(ed, field) {
         return Some((v.to_string(), Typed::Count));
     }
+    // Part 49: a quest's step, typed whole; a flag browser's note.
+    if let (Some((_, q)), EvField::Step(k)) = (picked_quest(ed), field) {
+        return q.steps.values().nth(k).map(|s| (neopets_sim::level_edit::step_text(s), Typed::Words));
+    }
+    if let EvField::FlagNote(f) = field {
+        return Some((ed.fl.notes.flags.get(&f).cloned().unwrap_or_default(), Typed::Words));
+    }
+    if let EvField::ValueNote(k) = field {
+        return ed.fl.values.get(k).map(|v| (ed.fl.notes.values.get(v).cloned().unwrap_or_default(), Typed::Words));
+    }
     if let (Some((_, t)), EvField::TalkWho | EvField::Node(_)) = (picked_talk(ed), field) {
         return match field {
             EvField::TalkWho => Some(match &t.who {
@@ -2819,13 +2947,19 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) => None,
+        EvField::WorldName | EvField::WorldSun | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) | EvField::Step(_) | EvField::FlagNote(_) | EvField::ValueNote(_) => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             Trigger::Used { item, .. } => Some((item.map_or(String::new(), |t| t.to_string()), Typed::Count)),
+            Trigger::Switched { id, on } => Some((format!("{id}{}", match on {
+                None => "",
+                Some(true) => " on",
+                Some(false) => " off",
+            }), Typed::Words)),
+            Trigger::Petpet(k) => Some((k.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -2846,6 +2980,16 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     if field == EvField::WorldName {
         let name = text.trim().to_string();
         world_change(ed, play, |l, _| l.name = name);
+        return;
+    }
+    if field == EvField::WorldSun {
+        match neopets_sim::level_edit::world_light_from_text(&text) {
+            Ok((sun, ambient)) => world_change(ed, play, |l, _| {
+                l.sun = sun;
+                l.ambient = ambient;
+            }),
+            Err(e) => ed.say(format!("Sun: {e} (sun YAW PITCH [colour R G B] [strength S], ambient R G B, or empty for the game's own light)")),
+        }
         return;
     }
     // A Hierarchy row's name typed in place (part 43): left as it was shown, nothing changes.
@@ -2925,6 +3069,24 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if let EvField::Step(k) = field {
+        if let Err(e) = quest_set_step(ed, play, k, &text) {
+            ed.say(e);
+        }
+        return;
+    }
+    if let EvField::FlagNote(f) = field {
+        let said = flags_panel::note(ed, Some(f), None, &text);
+        ed.say(said);
+        return;
+    }
+    if let EvField::ValueNote(k) = field {
+        if let Some(v) = ed.fl.values.get(k).cloned() {
+            let said = flags_panel::note(ed, None, Some(&v), &text);
+            ed.say(said);
+        }
+        return;
+    }
     if field == EvField::Copies {
         if !text.trim().is_empty() {
             if let Err(e) = crate::level_editor::array_copies(ed, play, &text) {
@@ -2936,7 +3098,10 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     if field == EvField::LookSettings {
         let Some(p) = picked_piece(ed).cloned() else { return };
         match neopets_sim::level_edit::with_look_settings(&p, &text) {
-            Ok(q) if q != p => piece_change(ed, play, |x| *x = q),
+            Ok(q) if q != p => match quest_name_taken(ed, &q) {
+                Some(e) => ed.say(e),
+                None => piece_change(ed, play, |x| *x = q),
+            },
             Ok(_) => {}
             Err(e) => ed.say(format!("{e} ({})", look_help(&p))),
         }
@@ -2969,7 +3134,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) => None,
+            EvField::WorldName | EvField::WorldSun | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) | EvField::Step(_) | EvField::FlagNote(_) | EvField::ValueNote(_) => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -3006,6 +3171,26 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                 (Trigger::Used { item, .. }, v) => {
                     *item = v.ok();
                     if text.trim().is_empty() || item.is_some() { None } else { Some("An item's id, or nothing for any item used") }
+                }
+                // Part 53: a puzzle piece's id, then on or off if only that way.
+                (Trigger::Switched { id, on }, _) => {
+                    let w: Vec<&str> = text.split_whitespace().collect();
+                    match (w.first().and_then(|n| n.parse::<u32>().ok()), w.get(1).copied()) {
+                        (Some(n), None) => {
+                            (*id, *on) = (n, None);
+                            None
+                        }
+                        (Some(n), Some(s @ ("on" | "off"))) => {
+                            (*id, *on) = (n, Some(s == "on"));
+                            None
+                        }
+                        _ => Some("The puzzle piece's id, then on or off if only that way: 4 on"),
+                    }
+                }
+                // Part 54: a petpet's kind, or nothing for any petpet.
+                (Trigger::Petpet(k), v) => {
+                    *k = v.ok().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 9);
+                    if text.trim().is_empty() || k.is_some() { None } else { Some("A petpet's kind (a hero's is 0, 1, 3, 6 or 7), or nothing for any petpet") }
                 }
                 (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x) | Trigger::Dug(x), Ok(v)) => {
                     *x = v;
@@ -3159,11 +3344,14 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Heal, false) => ("health and magic full".to_string(), true),
         (EvAction::Save, false) => ("the save screen opens".to_string(), true),
         (EvAction::Quest { text, .. }, false) => words(text, "(click to type its step)"),
-        (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) => words(name, "(quest)"),
+        (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) | (EvAction::Step { name, .. }, true) => words(name, "(quest)"),
+        (EvAction::Step { to: Some(n), .. }, false) => (format!("step {n}"), false),
+        (EvAction::Step { to: None, .. }, false) => ("next step".to_string(), false),
         (EvAction::Wait(t), false) => (format!("{t} seconds"), false),
-        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (format!("world {pack}"), false),
+        (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. } | EvAction::Exit { pack, .. }, false) => (format!("world {pack}"), false),
         (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
-        (EvAction::Go { point, .. }, true) => (format!("point {point}"), false),
+        (EvAction::Go { point, .. } | EvAction::Exit { point, .. }, true) => (format!("point {point}"), false),
+        (EvAction::Credits, false) => ("the credits roll (then the title)".to_string(), true),
         (EvAction::Line { pack, .. }, false) => match win.lines.get(pack) {
             Some((area, _)) => (format!("{area} ({pack})"), false),
             None => (format!("world {pack}"), false),
@@ -3288,6 +3476,51 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             ),
             false,
         ),
+        // Part 53: the puzzle pieces worked.
+        (EvAction::Block { id, .. } | EvAction::Gate { id, .. } | EvAction::Flip { id, .. } | EvAction::Turn { id, .. } | EvAction::React { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Block { go, .. }, true) => (
+            match go {
+                neopets_sim::level_edit::BlockDo::Home => "put back where it was put".to_string(),
+                neopets_sim::level_edit::BlockDo::To(p) => format!("put on point {p}"),
+                neopets_sim::level_edit::BlockDo::Off => "taken out of play".to_string(),
+                neopets_sim::level_edit::BlockDo::On => "put back in play".to_string(),
+            },
+            false,
+        ),
+        (EvAction::Gate { go, wait, .. }, true) => (
+            format!(
+                "{}{}",
+                match go {
+                    neopets_sim::level_edit::GateDo::Open => "opened",
+                    neopets_sim::level_edit::GateDo::Shut => "shut",
+                    neopets_sim::level_edit::GateDo::Toggle => "sent the other way",
+                },
+                if *wait { ", waiting till it gets there" } else { "" }
+            ),
+            false,
+        ),
+        (EvAction::Flip { on, .. }, true) => (
+            match on {
+                Some(true) => "set on",
+                Some(false) => "set off",
+                None => "flipped",
+            }
+            .to_string(),
+            false,
+        ),
+        (EvAction::Turn { to, degrees, wait, .. }, true) => (
+            format!(
+                "{}{}",
+                match (to, degrees) {
+                    (true, Some(d)) => format!("round to face {d}"),
+                    (false, Some(d)) => format!("turned {d} degrees"),
+                    _ => "turned its step".to_string(),
+                },
+                if *wait { ", waiting" } else { "" }
+            ),
+            false,
+        ),
+        (EvAction::React { wait, .. }, true) => (format!("set off{}", if *wait { ", waiting till it is idle" } else { "" }), false),
         (EvAction::Animate { id, object: true, .. }, false) => (format!("the level's object {id}"), false),
         (EvAction::Animate { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Animate { how, wait, .. }, true) => (
@@ -3315,6 +3548,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
                 neopets_sim::level_edit::ClockDo::Stop => "held where it is".to_string(),
                 neopets_sim::level_edit::ClockDo::Go => "running again".to_string(),
                 neopets_sim::level_edit::ClockDo::Off => "hidden".to_string(),
+                neopets_sim::level_edit::ClockDo::Colour([r, g, b]) => format!("its colour {r} {g} {b}"),
             },
             false,
         ),
@@ -3399,6 +3633,25 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         },
         (EvAction::Ride { seconds, up, look, at, .. }, true) => (format!("over {seconds} s, {up} up{}", look_name(ed, play, win, *look, *at).map_or(String::new(), |l| format!(", {l}"))), false),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("to point {point} over {seconds} s{}", if *wait { ", waiting" } else { "" }), false),
+        // Part 50: the bar's character and name; a message's words and seconds; a prompt's words, button and seconds.
+        (EvAction::Bar { id: Some(id), .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Bar { id: None, .. }, false) => ("off".to_string(), false),
+        (EvAction::Bar { id: Some(_), name }, true) => name.as_ref().map_or(("its own name".to_string(), true), |n| (format!("named \"{n}\""), false)),
+        (EvAction::Message { text: Some(t), .. } | EvAction::Prompt { text: Some(t), .. }, false) => words(t, "(click to type the words)"),
+        (EvAction::Message { text: None, .. } | EvAction::Prompt { text: None, .. }, false) => ("off".to_string(), false),
+        (EvAction::Message { text: Some(_), seconds }, true) => (format!("for {seconds} s"), false),
+        (EvAction::Prompt { button, text, seconds }, true) => (
+            format!(
+                "{}{}",
+                neopets_sim::level_edit::PROMPT_BUTTONS.get(*button as usize).copied().unwrap_or("l1").to_uppercase(),
+                match (text, seconds) {
+                    (None, _) => String::new(),
+                    (Some(_), Some(s)) => format!(", for {s} s"),
+                    (Some(_), None) => ", until taken off".to_string(),
+                }
+            ),
+            false,
+        ),
         _ => (String::new(), true),
     }
 }
@@ -3499,6 +3752,16 @@ fn test_texts(t: &Test) -> [String; 3] {
             neopets_sim::level_edit::DigIs::New => "map not held".into(),
             neopets_sim::level_edit::DigIs::Held => "map held".into(),
             neopets_sim::level_edit::DigIs::Dug => "dug up".into(),
+        }],
+        Test::Step { name, op, n } => [format!("{name}'s step"), op.word().into(), n.to_string()],
+        // Part 53.
+        Test::Switch { id, on } => [format!("switch {id}"), "is".into(), (if *on { "on" } else { "off" }).into()],
+        Test::Gate { id, open } => [format!("gate {id}"), "is".into(), (if *open { "open" } else { "shut" }).into()],
+        Test::Facing { id, degrees } => [format!("statue {id}"), "faces".into(), format!("{degrees} degrees")],
+        Test::Petpet(k) => ["the hero's petpet".into(), "is".into(), match k {
+            None => "none".into(),
+            Some(neopets_sim::level_edit::PET_ANY) => "any".into(),
+            Some(k) => format!("kind {k}"),
         }],
     }
 }
@@ -3752,7 +4015,7 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_))) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::WorldSun | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::StepLine(_) | Hit::Anim(_))) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
@@ -3872,6 +4135,23 @@ pub fn ui_input(
             new_door(&mut ed, play, &camera);
             ui.menu = false;
         }
+        // Part 51: a walk-in door (an area exit) and a map icon.
+        Hit::CreateExit => {
+            crate::level_editor::new_exit(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateMapIcon => {
+            crate::level_editor::new_map_icon(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CampaignStart | Hit::CampaignWorld => {
+            crate::level_editor::campaign_here(&mut ed, hit == Hit::CampaignStart);
+            ui.menu = false;
+        }
+        Hit::MapPicture => {
+            crate::level_editor::map_picture(&mut ed);
+            ui.menu = false;
+        }
         Hit::CreateChest => {
             new_chest(&mut ed, play, &camera, &win.chests);
             ui.menu = false;
@@ -3935,6 +4215,10 @@ pub fn ui_input(
             crate::level_editor::new_haze_zone(&mut ed, play, &camera);
             ui.menu = false;
         }
+        Hit::CreateLightZone => {
+            crate::level_editor::new_light_zone(&mut ed, play, &camera);
+            ui.menu = false;
+        }
         Hit::CreateMusicZone => {
             crate::level_editor::new_music_zone(&mut ed, play, &camera, &win);
             ui.menu = false;
@@ -3959,12 +4243,25 @@ pub fn ui_input(
             crate::level_editor::new_mover(&mut ed, play, &camera);
             ui.menu = false;
         }
+        Hit::CreateBook => {
+            crate::level_editor::new_book(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateSign => {
+            crate::level_editor::new_sign(&mut ed, play, &camera);
+            ui.menu = false;
+        }
         Hit::CreateGame(k) => {
-            crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % 5]);
+            crate::level_editor::new_game(&mut ed, play, &camera, neopets_sim::level_edit::GAME_WORDS[k as usize % neopets_sim::level_edit::GAME_WORDS.len()]);
             ui.menu = false;
         }
         Hit::CreateClimb(k) => {
             crate::level_editor::new_climb(&mut ed, play, &camera, crate::level_editor::CLIMB_KINDS[k as usize % crate::level_editor::CLIMB_KINDS.len()]);
+            ui.menu = false;
+        }
+        Hit::CreatePuzzle(k) => {
+            let words = neopets_sim::level_edit::PUZZLE_WORDS;
+            crate::level_editor::new_puzzle(&mut ed, play, &camera, words[k as usize % words.len()]);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -4115,6 +4412,19 @@ pub fn ui_input(
                 w.deep = !w.deep;
             }
         }),
+        // Its flow (part 52): still, then 2, 6 and 12 units a second along its forward (the Rotation aims it; the file
+        // and the script take any speed and way), then still again.
+        Hit::WaterFlow => piece_change(&mut ed, play, |p| {
+            if let Piece::Water(w) = p {
+                let next = match w.flow.map(|f| f.speed) {
+                    None => Some(2.0),
+                    Some(s) if s < 6.0 => Some(6.0),
+                    Some(s) if s < 12.0 => Some(12.0),
+                    Some(_) => None,
+                };
+                w.flow = next.map(|speed| neopets_sim::level_edit::Flow { speed, turn: w.flow.map_or(0.0, |f| f.turn) });
+            }
+        }),
         // This build's own water, then each disc world with water, then this build's own again.
         Hit::WaterLook => {
             let keys: Vec<u32> = win.waters.iter().map(|(k, _)| *k).collect();
@@ -4159,9 +4469,14 @@ pub fn ui_input(
                 };
             }
         }),
+        // Enter, Exit, then a walk-in door (an area exit, part 51: no prompt), then Enter again.
         Hit::DoorPrompt => piece_change(&mut ed, play, |p| {
             if let Piece::Door(d) = p {
-                d.exit = !d.exit;
+                (d.exit, d.touch) = match (d.exit, d.touch) {
+                    (false, false) => (true, false),
+                    (true, false) => (false, true),
+                    _ => (false, false),
+                };
             }
         }),
         Hit::DoorWorld => ev_click(&mut ed, play, EvField::DoorWorld),
@@ -4227,11 +4542,12 @@ pub fn ui_input(
             ui.menu = false;
         }
         Hit::WorldName => ev_click(&mut ed, play, EvField::WorldName),
+        Hit::WorldSun => ev_click(&mut ed, play, EvField::WorldSun),
         Hit::WorldGround if ed.edits.level.as_ref().is_some_and(|l| l.base.is_some()) => {
             ed.say("This world is built on a world of the game: its ground, sky and lights are that world's own");
         }
         Hit::WorldGround => world_change(&mut ed, play, |l, _| l.ground = step_k(l.ground, neopets_sim::level_edit::GROUNDS.len() as u32, rev)),
-        Hit::WorldSky => world_change(&mut ed, play, |l, _| l.sky = step_k(l.sky.max(1) - 1, neopets_sim::level_edit::SKIES, rev) + 1),
+        Hit::WorldSky => next_sky(&mut ed, play, &win, rev),
         Hit::WorldStart => {
             let (at, yaw) = spot_ahead(&ed, play, &camera, None);
             world_change(&mut ed, play, |_, s| *s = Some(Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size: [1.0; 3] }));
@@ -4263,6 +4579,20 @@ pub fn ui_input(
             });
         }
         Hit::NodeDel(k) => talk_del_line(&mut ed, play, k),
+        Hit::CreateQuest => {
+            new_quest(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::StepLine(k) => ev_click(&mut ed, play, EvField::Step(k)),
+        Hit::StepDel(k) => quest_del_step(&mut ed, play, k),
+        Hit::StepAdd => {
+            if picked_quest(&ed).is_some_and(|(_, q)| q.steps.len() >= STEPS) {
+                ed.say(format!("The Inspector shows {STEPS} steps; more can be typed in the level file"));
+            } else if let Some(k) = quest_add_step(&mut ed, play) {
+                // Typed straight away.
+                ev_click(&mut ed, play, EvField::Step(k));
+            }
+        }
         Hit::NodeAdd => {
             if picked_talk(&ed).is_some_and(|(_, t)| t.nodes.len() >= NODES) {
                 ed.say(format!("The Inspector shows {NODES} lines; more can be typed in the level file"));
@@ -4454,7 +4784,7 @@ pub fn ui_input(
         Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Plant(s) => plant_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Texture(s) => texture_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
-        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) => {}
+        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) | Hit::Fl(_) => {}
     }
 }
 
@@ -4786,6 +5116,27 @@ pub(crate) fn next_light(ed: &mut Editor, play: &mut crate::play::Play, win: &cr
     ed.say(format!("Light: {name}"));
 }
 
+/// The World section's Sky button (part 52): domes 1 to 3, then the sky of each disc world with a haze of its own (its
+/// dome and the colour its haze lays over the sky), then dome 1 again; a right click steps the other way.
+pub(crate) fn next_sky(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow, back: bool) {
+    let keys: Vec<u32> = win.hazes.iter().map(|(k, _)| *k).filter(|k| neopets_sim::level_edit::sky_world(*k).is_some()).collect();
+    let now = ed.edits.level.as_ref().map_or(1, |l| l.sky);
+    // Every sky in the button's order: the domes, then the worlds' skies.
+    let ways: Vec<u32> = (1..=neopets_sim::level_edit::SKIES).chain(keys.iter().copied()).collect();
+    let at = match neopets_sim::level_edit::sky_world(now) {
+        None => ways.iter().position(|k| *k == now),
+        Some(m) => ways.iter().position(|k| *k == m),
+    }
+    .unwrap_or(0);
+    let next = ways[step_k(at as u32, ways.len() as u32, back) as usize];
+    world_change(ed, play, |l, _| l.sky = next);
+    let name = match neopets_sim::level_edit::sky_world(next) {
+        None => format!("dome {next}"),
+        Some(k) => win.hazes.iter().find(|(m, _)| *m == k).map_or(format!("world {k}'s"), |(_, a)| format!("like {a}")),
+    };
+    ed.say(format!("Sky: {name}"));
+}
+
 /// The World section's Haze: none, then each world with a whole-world haze the disc has been read for, in turn (a
 /// haze of the file's own colour is typed in the file).
 pub(crate) fn next_haze(ed: &mut Editor, play: &mut crate::play::Play, win: &crate::level_add::AddWindow, back: bool) {
@@ -5085,23 +5436,31 @@ pub fn ui_show(
                             Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
                             Some(Piece::Lamp(_)) => "Lamp (lights the characters, the ground and the models)".to_string(),
                             Some(Piece::HazeZone(_)) => "Haze zone (the haze changes while the camera is in it)".to_string(),
+                            Some(Piece::LightZone(_)) => "Light zone (the sun, the ambient and the characters' lights inside it)".to_string(),
                             Some(Piece::MusicZone(_)) => "Music zone (the music changes while the hero is in it)".to_string(),
                             Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
                             Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
+                            Some(Piece::Quest(q)) => format!("Quest{} (its steps in the journal, their markers on the map)", if q.side { ", a side one" } else { "" }),
                             Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
                             Some(Piece::Shop(_)) => "Shop (the items for sale in its box are its stock)".to_string(),
                             Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
                             Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
                             Some(Piece::Effect(_)) => "Effect (one of the game's effects: fire, smoke, sparkles, splashes)".to_string(),
                             Some(Piece::Mover(_)) => "Mover (moves things along a slide, a turn or a swing, carrying the hero; this build's own)".to_string(),
+                            Some(Piece::Book(_)) => "Book station (the game's own: Read Book and its reader)".to_string(),
+                            Some(Piece::Sign(_)) => "Sign (your own words on a board, examined as the game's signs; this build's own)".to_string(),
+                            Some(Piece::MapIcon(_)) => "Map icon (on this world's map page, in the game's icon art; this build's own)".to_string(),
                             Some(Piece::Game(g)) => match g.kind {
                                 neopets_sim::level_edit::GameKind::Wheel { .. } => "Prize wheel (the game's own wheel game)".to_string(),
                                 neopets_sim::level_edit::GameKind::Trial { .. } => "Time trial (a gate that starts the game's clock)".to_string(),
                                 neopets_sim::level_edit::GameKind::Find { .. } => "Find game (things to find in time; this build's own)".to_string(),
                                 neopets_sim::level_edit::GameKind::Targets { .. } => "Targets (things to knock down; this build's own)".to_string(),
                                 neopets_sim::level_edit::GameKind::Delivery { .. } => "Delivery (an item carried from one character to another; this build's own)".to_string(),
+                                neopets_sim::level_edit::GameKind::Shrine { .. } => "Petpet shrine (the game's Mortog yard: Mortogs chased into its zone hold there)".to_string(),
                             },
                             Some(Piece::Climb(x)) => format!("{} (climbed by the game's own climbing; its look is this build's own)", crate::level_editor::climb_name(x.kind)),
+                            Some(Piece::Puzzle(x)) if matches!(x.kind, neopets_sim::level_edit::PuzzleKind::Reaction { .. }) => "Reaction object (a puzzle piece: two added models, the game's reaction object)".to_string(),
+                            Some(Piece::Puzzle(x)) => format!("{} (a puzzle piece; its plain look is this build's own)", crate::level_editor::puzzle_name(&x.kind)),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -5233,7 +5592,17 @@ pub fn ui_show(
                 let name = neopets_sim::level_edit::GROUNDS.get(g).copied().unwrap_or("stone");
                 (format!("{}{}", name[..1].to_uppercase(), &name[1..]), TEXT)
             }
-            Txt::WorldSky => (format!("Sky {}", ed.edits.level.as_ref().map_or(1, |l| l.sky)), TEXT),
+            Txt::WorldSky => match ed.edits.level.as_ref().map_or(1, |l| l.sky) {
+                k if neopets_sim::level_edit::sky_world(k).is_none() => (format!("Sky {k}"), TEXT),
+                k => (win.hazes.iter().find(|(m, _)| *m == k).map_or(format!("World {k}'s"), |(_, area)| format!("Like {area}")), TEXT),
+            },
+            Txt::WorldSun => match &ed.ev_typing {
+                Some((EvField::WorldSun, text)) => (typing_shown(text), Color::WHITE),
+                _ => match ed.edits.level.as_ref().map(|l| neopets_sim::level_edit::world_light_text(l.sun, l.ambient)).filter(|t| !t.is_empty()) {
+                    Some(t) => (t, TEXT),
+                    None => ("The game's own".to_string(), DIM),
+                },
+            },
             Txt::WorldMusic => match ed.edits.level.as_ref().and_then(|l| l.music) {
                 None => ("The game's default".to_string(), TEXT),
                 Some(k) => (win.musics.iter().find(|(m, _)| *m == k).map_or(format!("Music {k}"), |(_, area)| format!("Like {area}")), TEXT),
@@ -5256,7 +5625,7 @@ pub fn ui_show(
                 TEXT,
             ),
             Txt::DoorWhereLabel => (if matches!(picked_door(ed).map(|(_, d)| d.to.clone()), Some(EvAction::Warp { .. })) { "Entry" } else { "Point" }.to_string(), TEXT),
-            Txt::DoorPrompt => (picked_door(ed).map_or("", |(_, d)| if d.exit { "Exit" } else { "Enter" }).to_string(), TEXT),
+            Txt::DoorPrompt => (picked_door(ed).map_or("", |(_, d)| if d.touch { "Walk in (no prompt)" } else if d.exit { "Exit" } else { "Enter" }).to_string(), TEXT),
             Txt::DoorWorld | Txt::DoorWhere | Txt::ChestA | Txt::ChestB => {
                 let field = match *t {
                     Txt::DoorWorld => EvField::DoorWorld,
@@ -5344,6 +5713,7 @@ pub fn ui_show(
                 match picked_piece(ed) {
                     Some(Piece::Lamp(_)) => "Lamp",
                     Some(Piece::HazeZone(_)) => "Haze zone",
+                    Some(Piece::LightZone(_)) => "Light zone",
                     Some(Piece::MusicZone(_)) => "Music zone",
                     Some(Piece::Fall(_)) => "Falls",
                     Some(Piece::Spawner(_)) => "Enemy spawner",
@@ -5352,8 +5722,12 @@ pub fn ui_show(
                     Some(Piece::Plants(_)) => "Plants",
                     Some(Piece::Effect(_)) => "Effect",
                     Some(Piece::Mover(_)) => "Mover",
+                    Some(Piece::MapIcon(_)) => "Map icon",
                     Some(Piece::Game(_)) => "Minigame",
                     Some(Piece::Climb(_)) => "Climbing",
+                    Some(Piece::Book(_)) => "Book",
+                    Some(Piece::Sign(_)) => "Sign",
+                    Some(Piece::Puzzle(_)) => "Puzzle",
                     Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
@@ -5372,6 +5746,17 @@ pub fn ui_show(
                 _ => (String::new(), DIM),
             },
             Txt::LookHelp => (picked_piece(ed).map_or(String::new(), look_help), DIM),
+            Txt::WaterFlow => match picked_piece(ed) {
+                Some(Piece::Water(w)) => (
+                    match w.flow {
+                        None => "Still (its look's own drift)".to_string(),
+                        Some(f) if f.turn == 0.0 => format!("{} a second, forward", f.speed),
+                        Some(f) => format!("{} a second, {} degrees from forward", f.speed, f.turn),
+                    },
+                    TEXT,
+                ),
+                _ => (String::new(), DIM),
+            },
             Txt::WaterLook => match picked_piece(ed) {
                 Some(Piece::Water(neopets_sim::level_edit::Water { look, .. }) | Piece::Fall(neopets_sim::level_edit::Fall { look, .. })) => (
                     match *look {
@@ -5553,6 +5938,12 @@ pub fn ui_show(
                 _ => (String::new(), DIM),
             },
             Txt::NodeNum(k) => (picked_talk(ed).and_then(|(_, t)| t.nodes.keys().nth(k)).map_or(String::new(), |n| n.to_string()), DIM),
+            Txt::StepNum(k) => (picked_quest(ed).and_then(|(_, q)| q.steps.keys().nth(k)).map_or(String::new(), |n| n.to_string()), DIM),
+            Txt::StepLine(k) => match (&ed.ev_typing, picked_quest(ed).and_then(|(_, q)| q.steps.values().nth(k))) {
+                (Some((EvField::Step(j), text)), _) if *j == k => (typing_shown(text), Color::WHITE),
+                (_, Some(s)) => (neopets_sim::level_edit::step_text(s), TEXT),
+                _ => (String::new(), DIM),
+            },
             Txt::NodeLine(k) => match (&ed.ev_typing, picked_talk(ed).and_then(|(_, t)| t.nodes.values().nth(k))) {
                 (Some((EvField::Node(j), text)), _) if *j == k => (typing_shown(text), Color::WHITE),
                 (_, Some(n)) => (neopets_sim::level_edit::node_text(n), TEXT),
@@ -5573,6 +5964,16 @@ pub fn ui_show(
                 (_, Some(Trigger::Bought(Some(t)))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Used { item: None, .. })) => ("any item (type an item's id)".to_string(), DIM),
                 (_, Some(Trigger::Used { item: Some(t), .. })) => (format!("item {t}  {}", play.item_label(u16::try_from(t).unwrap_or(u16::MAX))), TEXT),
+                (_, Some(Trigger::Switched { id, on })) => (
+                    format!("{id}  {}{}", thing_name(ed, play, &win, id), match on {
+                        None => ", either way",
+                        Some(true) => ", on",
+                        Some(false) => ", off",
+                    }),
+                    TEXT,
+                ),
+                (_, Some(Trigger::Petpet(None))) => ("any petpet (type a kind: 0, 1, 3, 6 or 7)".to_string(), DIM),
+                (_, Some(Trigger::Petpet(Some(k)))) => (format!("kind {k}"), TEXT),
                 (_, Some(Trigger::Cleared { id, wave })) => (
                     format!("{id}{}  {}", wave.map_or(", any wave".to_string(), |w| format!(", wave {w}")), thing_name(ed, play, &win, id)),
                     TEXT,
@@ -5633,7 +6034,7 @@ pub fn ui_show(
         let hover = ui.under == Some(*h);
         let pressed = |on: bool| if on { BUTTON_ON } else if hover { BUTTON_HOVER } else { BUTTON };
         let c = match *h {
-            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Tl(_) => continue,
+            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Tl(_) | Hit::Fl(_) => continue,
             Hit::Sculpt(SculptHit::On) => pressed(ed.sculpt.on),
             Hit::Sculpt(SculptHit::Brush(k)) => pressed(ed.sculpt.on && ed.sculpt.brush as usize == k),
             Hit::Sculpt(_) => pressed(false),
@@ -5662,7 +6063,7 @@ pub fn ui_show(
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
-            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
+            Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::WaterFlow | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
             Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid => pressed(false),
             // Greyed out with nothing to undo or redo.
             Hit::Undo | Hit::Redo => {
@@ -5671,12 +6072,14 @@ pub fn ui_show(
             }
             Hit::Star(_) => continue,
             Hit::Proj(_) => continue,
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_) => {
+            Hit::WorldName | Hit::WorldSun | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::StepLine(_) | Hit::Anim(_) => {
                 let field = match *h {
                     Hit::Anim(b) => EvField::Anim(b),
                     Hit::TalkWho => EvField::TalkWho,
                     Hit::NodeLine(k) => EvField::Node(k),
+                    Hit::StepLine(k) => EvField::Step(k),
                     Hit::WorldName => EvField::WorldName,
+                    Hit::WorldSun => EvField::WorldSun,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
                     Hit::CamFov => EvField::CamFov,
@@ -5781,7 +6184,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Dug(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -5807,7 +6210,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Dig(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Dig(_) | Piece::Quest(_) | Piece::Book(_) | Piece::Sign(_) | Piece::MapIcon(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
@@ -5819,6 +6222,9 @@ pub fn ui_show(
             Bit::Talk => picked_talk(ed).is_some(),
             Bit::NodeRow(k) => picked_talk(ed).is_some_and(|(_, t)| k < t.nodes.len()),
             Bit::NodeEmpty => picked_talk(ed).is_some_and(|(_, t)| t.nodes.is_empty()),
+            Bit::Quest => picked_quest(ed).is_some(),
+            Bit::StepRow(k) => picked_quest(ed).is_some_and(|(_, q)| k < q.steps.len()),
+            Bit::StepEmpty => picked_quest(ed).is_some_and(|(_, q)| q.steps.is_empty()),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

@@ -69,8 +69,16 @@ fn resource_entries(disc: &mut Disc, index: &ArchiveIndex, table: &neopets_data:
         if !seen.insert((pl.name.clone(), pl.monster_type, pl.variant)) {
             continue;
         }
-        let name = if pl.name.is_empty() { format!("Unnamed, type {} variant {}", pl.monster_type, pl.variant) } else { pl.name.clone() };
-        out.push(SpawnEntry { name, group: Group::of(table.row(pl.monster_type, pl.variant).and_then(|r| r.class)), region: resource, ordinal: pl.ordinal });
+        let class = table.row(pl.monster_type, pl.variant).and_then(|r| r.class);
+        let name = match (pl.name.is_empty(), class, neopets_sim::petpet::kind(pl.key as i32)) {
+            (false, ..) => pl.name.clone(),
+            // Part 54: the unnamed wild petpets (class 33 with a petpet's type, SPEC-0047 G1) and Mortogs (class 39,
+            // SPEC-0029 Behavior 3) by what they are.
+            (true, Some(33), Some(k)) => format!("Wild petpet, kind {k} (type {} variant {})", pl.monster_type, pl.variant),
+            (true, Some(39), _) => format!("Mortog (type {} variant {})", pl.monster_type, pl.variant),
+            _ => format!("Unnamed, type {} variant {}", pl.monster_type, pl.variant),
+        };
+        out.push(SpawnEntry { name, group: Group::of(class), region: resource, ordinal: pl.ordinal });
     }
     out
 }

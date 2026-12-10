@@ -3,7 +3,7 @@
 //! text, the ids they name among themselves changed to match where they are put, and a whole world of the user's in
 //! one file.
 
-use crate::level_edit::{Action, ChestShot, Clip, Edits, GameKind, HazardEnd, Piece, TalkWho, Test, Trigger, HEADER};
+use crate::level_edit::{Action, BlockDo, ChestShot, Clip, Edits, GameKind, HazardEnd, Piece, PuzzleKind, TalkWho, Test, Trigger, HEADER};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -49,17 +49,27 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         }
     };
     match a {
-        Action::Go { pack, point } => f(Ref::Go(pack, point)),
+        Action::Go { pack, point } | Action::Exit { pack, point } => f(Ref::Go(pack, point)),
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) => f(Ref::Id(t)),
         Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } => f(Ref::Id(id)),
         // Part 45: a mover; an added model's clip (a disc world's placed object is its own number).
         Action::Mover { id, .. } | Action::Animate { id, object: false, .. } => f(Ref::Id(id)),
+        // Part 53: the puzzle pieces, and a point a block is put on.
+        Action::Gate { id, .. } | Action::Flip { id, .. } | Action::Turn { id, .. } | Action::React { id, .. } => f(Ref::Id(id)),
+        Action::Block { id, go } => {
+            f(Ref::Id(id));
+            if let BlockDo::To(p) = go {
+                f(Ref::Id(p));
+            }
+        }
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         // A dig site's map (part 48): this world's dig, or another world's (as a go names its point).
         Action::Map { world: None, dig } => f(Ref::Id(dig)),
         Action::Map { world: Some(w), dig } => f(Ref::Go(w, dig)),
         Action::Hurt { from, .. } => opt(from, f),
+        // Part 50: the character the monster bar is on.
+        Action::Bar { id, .. } => opt(id, f),
         Action::If(tests) => {
             for t in tests {
                 test_refs(t, f);
@@ -98,7 +108,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
 }
 
 fn test_refs(t: &mut Test, f: &mut dyn FnMut(Ref)) {
-    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Dig { id, .. } = t {
+    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. } | Test::Dig { id, .. } = t {
         f(Ref::Id(id));
     }
 }
@@ -113,11 +123,17 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Dug(t) => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Switched { id: t, .. } | Trigger::Dug(t) => f(Ref::Id(t)),
                 _ => {}
             }
             for t in &mut e.tests {
                 test_refs(t, f);
+            }
+        }
+        // A user's quest's steps' markers (part 49).
+        Piece::Quest(q) => {
+            for m in q.steps.values_mut().filter_map(|s| s.marker.as_mut()) {
+                f(Ref::Id(m));
             }
         }
         Piece::Talk(t) => {
@@ -195,6 +211,23 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         Piece::Mover(m) => {
             for t in &mut m.things {
                 f(Ref::Id(t));
+            }
+        }
+        // Part 50: the disc sign a sign's words go on.
+        Piece::Sign(s) => {
+            if let Some(m) = &mut s.on {
+                f(Ref::Id(m));
+            }
+        }
+        // Part 53: a puzzle piece's looks, and the switches a gate's `by` names.
+        Piece::Puzzle(x) => {
+            for m in [&mut x.model, &mut x.other].into_iter().flatten() {
+                f(Ref::Id(m));
+            }
+            if let PuzzleKind::Gate { by, .. } = &mut x.kind {
+                for b in by {
+                    f(Ref::Id(b));
+                }
             }
         }
         Piece::Hazard(h) => {
@@ -357,6 +390,14 @@ impl Copied {
                 }
                 Ref::Warp(_) => {}
             });
+            // A quest's name is its own in a world (part 49): one put where its name is taken gets a number after it.
+            if let Piece::Quest(q) = &mut p {
+                let taken = |n: &str| edits.pieces.values().any(|x| matches!(x, Piece::Quest(o) if o.name == n));
+                if taken(&q.name) {
+                    let base = q.name.clone();
+                    q.name = (2..1000).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or(base);
+                }
+            }
             edits.pieces.insert(map[old], p);
         }
         for (id, n) in &self.names {
@@ -573,6 +614,26 @@ animname hero jig 9
         let Some(Piece::Event(ev)) = same.pieces.get(&14) else { panic!() };
         assert_eq!(ev.actions[2], Action::Go { pack: 91000, point: 12 });
         assert_eq!(ev.actions[3], Action::Go { pack: 91000, point: 9 });
+    }
+
+    #[test]
+    fn a_pasted_quest_points_to_the_copied_markers_and_keeps_a_name_of_its_own() {
+        let (e, errors) = Edits::parse("neo-rs level 1\npoint 4 at 8 0 2 turn 0 0 0\npoint 9 at 1 0 1 turn 0 0 0\nquest 5 \"Errand\" at 0 0 0\nstep 5 1 \"Go\" marker 4\nstep 5 2 \"Back\" marker 9\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = Copied::of(&e, 91000, &[4, 5]);
+        assert_eq!(Copied::read(&c.to_text()).as_ref(), Ok(&c));
+        // Into its own world: the copy's first step points to the copied point, its second to the one left behind,
+        // and its name is taken, so it gets a number after it.
+        let mut same = e.clone();
+        let new = c.paste(&mut same, 91000, [0.0; 3]);
+        assert_eq!(new, vec![10, 11]);
+        let Some(Piece::Quest(q)) = same.pieces.get(&11) else { panic!("{same:?}") };
+        assert_eq!(q.name, "Errand 2");
+        assert_eq!(q.steps.values().map(|s| s.marker).collect::<Vec<_>>(), vec![Some(10), Some(9)]);
+        // Into a world without it: the name stays.
+        let (mut other, _) = Edits::parse("neo-rs level 1\n");
+        c.paste(&mut other, 91001, [0.0; 3]);
+        assert!(other.pieces.values().any(|p| matches!(p, Piece::Quest(q) if q.name == "Errand")));
     }
 
     #[test]

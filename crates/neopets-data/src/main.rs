@@ -152,7 +152,7 @@ fn run() -> Result<(), String> {
         let tables = neopets_data::bink::Tables::read(&boot)?;
         let names = neopets_data::movie::names(&boot)?;
         let name = names.get(m).ok_or("No such movie index")?;
-        let file = disc.read(&neopets_data::movie::disc_path(name))?;
+        let file = disc.read_large(&neopets_data::movie::disc_path(name), neopets_data::movie::FILE_LIMIT)?;
         let mut mv = neopets_data::bink::Movie::open(&file)?;
         let n = mv.frames().min(limit);
         let out = root.join("private").join("movies");

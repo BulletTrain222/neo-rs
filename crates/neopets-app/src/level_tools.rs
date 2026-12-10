@@ -16,6 +16,8 @@
 //!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
 //!   id written on it.
+//! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
+//!   when no file is named): its lines, its start, its worlds and the ways between them.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -32,7 +34,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 9";
+const CATALOG_HEADER: &str = "neo-rs catalog 12";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -51,6 +53,7 @@ pub fn run() -> Option<i32> {
         "--level-shot" => shot(rest),
         "--level-import" => import(rest),
         "--level-export" => export(rest),
+        "--campaign-check" => campaign_check(rest),
         _ => return None,
     })
 }
@@ -128,6 +131,43 @@ fn check(rest: &[String]) -> i32 {
     }
     let errors = problems.iter().filter(|p| p.error).count();
     out!("{errors} errors, {} warnings. {}", problems.len() - errors, summary(&edits, pack));
+    i32::from(errors > 0)
+}
+
+/// `--campaign-check [FILE]`: the campaign's problems, by line (`neopets_sim::campaign::check`, with the user's worlds'
+/// level files from the levels folder), and what it holds.
+fn campaign_check(rest: &[String]) -> i32 {
+    let file = rest.first().map_or_else(crate::play::campaign::path, std::path::PathBuf::from);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{}: {e}", shown(&file));
+            return 2;
+        }
+    };
+    let (c, problems) = neopets_sim::campaign::check(&text, &|w| std::fs::read_to_string(path(w)).ok());
+    for p in &problems {
+        out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
+    }
+    let errors = problems.iter().filter(|p| p.error).count();
+    let pictures = c.worlds.iter().filter(|&&w| crate::play::campaign::map_png(w).exists()).count();
+    out!(
+        "{errors} errors, {} warnings. \"{}\": {} worlds ({pictures} with map pictures), starting in {}; {} flags, {} values, {} items, {} NP; {} credit lines {}",
+        problems.len() - errors,
+        c.name,
+        c.worlds.len(),
+        c.start.map_or("nowhere".to_string(), |(w, p)| format!("world {w}{}", p.map_or(String::new(), |p| format!(" at point {p}")))),
+        c.flags.len(),
+        c.values.len(),
+        c.items.len(),
+        c.money,
+        c.lines.len(),
+        match c.credits {
+            neopets_sim::campaign::CreditsMode::Before => "before the game's",
+            neopets_sim::campaign::CreditsMode::After => "after the game's",
+            neopets_sim::campaign::CreditsMode::Only => "in place of the game's",
+        }
+    );
     i32::from(errors > 0)
 }
 
@@ -214,6 +254,8 @@ impl Catalog {
         let effects: BTreeSet<i32> = self.numbers("effect", 1).into_iter().map(|v| v[0] as i32).collect();
         let breakables = self.numbers("breakable", 2);
         let music: BTreeSet<u32> = self.numbers("music", 1).into_iter().map(|v| v[0]).collect();
+        // The game's books (part 50).
+        let books: BTreeSet<u32> = self.numbers("book", 1).into_iter().map(|v| v[0]).collect();
         let mut line_counts: BTreeMap<u32, u32> = BTreeMap::new();
         for v in self.numbers("line", 2) {
             let c = line_counts.entry(v[0]).or_default();
@@ -239,10 +281,10 @@ impl Catalog {
             })
         };
         let way = |id: u32, a: &Action, err: &mut dyn FnMut(u32, String)| match *a {
-            Action::Warp { pack: p, .. } | Action::Go { pack: p, .. } if !world(p) => {
+            Action::Warp { pack: p, .. } | Action::Go { pack: p, .. } | Action::Exit { pack: p, .. } if !world(p) => {
                 err(id, format!("{} goes to world {p}, which isn't a world of the disc or one of the user's (--level-catalog world)", who(id)))
             }
-            Action::Go { pack: p, point } if p != pack && point != 0 && points_of(p).is_some_and(|s| !s.contains(&point)) => {
+            Action::Go { pack: p, point } | Action::Exit { pack: p, point } if p != pack && point != 0 && points_of(p).is_some_and(|s| !s.contains(&point)) => {
                 err(id, format!("{} goes to point {point} of world {p}, which has no point {point}", who(id)))
             }
             Action::Warp { pack: p, .. } if crate::play::quests::is_user_world(p) => {
@@ -375,6 +417,17 @@ impl Catalog {
                     err(id, format!("{} gives item {i}, which the disc doesn't have (--level-catalog item)", who(id)));
                 }
             }
+            // Part 49: a quest's rewards, and its steps'.
+            if let Piece::Quest(q) = p {
+                let prizes = q.rewards.iter().map(|r| (None, r)).chain(q.steps.iter().flat_map(|(n, s)| s.rewards.iter().map(move |r| (Some(*n), r))));
+                for (step, r) in prizes {
+                    if let le::Prize::Item { id: i, .. } = *r {
+                        if !item(i) {
+                            err(id, format!("quest {id}{} gives item {i}, which the disc doesn't have (--level-catalog item)", step.map_or(String::new(), |n| format!(" step {n}"))));
+                        }
+                    }
+                }
+            }
         }
         let lights: BTreeSet<u32> = self.numbers("light", 1).into_iter().map(|v| v[0]).collect();
         let hazes: BTreeSet<u32> = self.numbers("haze", 1).into_iter().map(|v| v[0]).collect();
@@ -426,6 +479,18 @@ impl Catalog {
             if let le::Piece::HazeZone(le::HazeZone { haze: le::Haze::From(w), .. }) = p {
                 if !hazes.contains(w) {
                     err(id, format!("haze zone {id} takes world {w}'s haze, which has none (--level-catalog haze)"));
+                }
+            }
+            // Part 50: a book station's book.
+            if let le::Piece::Book(b) = p {
+                if !books.is_empty() && !books.contains(&b.book) {
+                    err(id, format!("book {id} holds book {}, which the disc has none of (--level-catalog book)", b.book));
+                }
+            }
+            // Part 52: a light zone's light sets.
+            if let le::Piece::LightZone(le::LightZone { sets: Some(w), .. }) = p {
+                if !lights.contains(w) {
+                    err(id, format!("light zone {id} lights the characters as world {w}, which has no character lights (--level-catalog light)"));
                 }
             }
             // Part 41: a music zone's music, a point's or a fall's looping sound from a bank of its own.
@@ -488,6 +553,14 @@ impl Catalog {
         for (k, l) in edits.terrain.iter().flat_map(|t| t.layers.iter()) {
             if let Some((error, message)) = l.texture.and_then(|t| texture_problem(format!("layer {k}"), t)) {
                 out.push(le::Problem { line: 0, error, message });
+            }
+        }
+        // Part 52: a disc world's sky (its dome, and the colour of its haze if it has one).
+        if let Some(p) = edits.level.as_ref().and_then(|l| le::sky_world(l.sky)) {
+            if !disc.contains(&p) {
+                out.push(le::Problem { line: 0, error: true, message: format!("sky {p}: world {p} isn't a world of the disc (a sky is 1 to {}, or a disc world: --level-catalog sky)", le::SKIES) });
+            } else if !hazes.contains(&p) {
+                out.push(le::Problem { line: 0, error: false, message: format!("sky {p}: world {p} has no haze of its own, so its sky is only its dome (--level-catalog sky)") });
             }
         }
         if let Some(p) = edits.level.as_ref().and_then(|l| l.light).filter(|p| !lights.contains(p)) {
@@ -555,6 +628,9 @@ fn build() -> Result<Vec<String>, String> {
         if let Some(h) = &w.haze {
             out.push(format!("haze {pack} is {} ({area})", le::haze_text(h).trim_start_matches("haze ")));
         }
+        // Its sky (part 52: `sky PACK`): its area's dome (SPEC-0046 Sky domes), and its haze's colour over it.
+        let dome = neopets_data::area::dome_for_slot(play.boot.areas.slot_of(pack));
+        out.push(format!("sky {pack} dome {dome}{} ({area})", if w.haze.is_some() { " with its haze" } else { "" }));
         if w.water {
             out.push(format!("water look {pack} ({area})"));
         }
@@ -572,6 +648,16 @@ fn build() -> Result<Vec<String>, String> {
         tail.extend(w.lines.iter().enumerate().map(|(n, l)| format!("line {pack} {n} {}", l.replace('\n', " / "))));
     }
     out.extend(music.iter().map(|(k, area)| format!("music {k} ({area})")));
+    // The game's books (part 50): each book value a `book` station holds (the reader opens record value - 1,
+    // SPEC-0035 section 6.1), with its title (SPEC-0024).
+    if let Ok(bytes) = index.read(&mut disc, neopets_data::book::RESOURCE) {
+        for v in 1..=le::BOOK_MOST {
+            let Some(book) = play.book_entry(v as usize - 1).and_then(|e| neopets_data::book::read(&bytes, e)) else { continue };
+            let title: String = book.title.iter().map(|&c| if (b' '..=b'~').contains(&c) { c as char } else { ' ' }).collect();
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            out.push(format!("book {v} {}", if title.is_empty() { "(no title)" } else { &title }));
+        }
+    }
     // The game's effects (part 38): each definition of its one table, what its emitters draw, and the worlds that
     // place it (the rest are the game's own: hits, pickups, magic).
     let t = &play.effect_table;

@@ -320,6 +320,27 @@ pub fn journal_rows(quests: &[Quest], treasures: &[Treasure], f: &Flags) -> Vec<
     q.chain(t).collect()
 }
 
+/// A progress flag's gloss from the quest rows (SPEC-0049 Quest rows, titles and flag glosses): "done T" when it is
+/// the done flag of a row titled T, "start T" when it is a row's start flag, "done/start T" when it is both for the
+/// same title, the parts (done ones first) joined by ", "; none for a flag no row names. The titles are the disc's,
+/// read at run time.
+pub fn flag_gloss(quests: &[Quest], flag: i32) -> Option<String> {
+    let titles = |done: bool| {
+        let mut v: Vec<&[u8]> = Vec::new();
+        for q in quests.iter().filter(|q| if done { q.done == flag } else { q.start == flag }) {
+            if !v.contains(&&q.title[..]) {
+                v.push(&q.title[..]);
+            }
+        }
+        v
+    };
+    let (done, start) = (titles(true), titles(false));
+    let text = |t: &[u8]| t.iter().map(|&b| char::from(b)).collect::<String>().trim().to_string();
+    let mut parts: Vec<String> = done.iter().map(|t| format!("{} {}", if start.contains(t) { "done/start" } else { "done" }, text(t))).collect();
+    parts.extend(start.iter().filter(|t| !done.contains(t)).map(|t| format!("start {}", text(t))));
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// A row's area: the quest's scene, else the treasure's area; none when negative.
 pub fn area_of(t: Target, quests: &[Quest], treasures: &[Treasure]) -> Option<i32> {
     match t {
@@ -451,6 +472,18 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flag_glosses_come_from_the_rows_titles() {
+        let row = |start: i32, done: i32, title: &str| Quest { kind: 0, start, done, title: title.as_bytes().to_vec(), ..Quest::default() };
+        let rows = [row(10, 11, "Apples"), row(11, 12, "Apples"), row(12, 13, "Pears"), row(20, -1, "Plums")];
+        assert_eq!(flag_gloss(&rows, 10).as_deref(), Some("start Apples"));
+        assert_eq!(flag_gloss(&rows, 11).as_deref(), Some("done/start Apples"));
+        assert_eq!(flag_gloss(&rows, 12).as_deref(), Some("done Apples, start Pears"));
+        assert_eq!(flag_gloss(&rows, 13).as_deref(), Some("done Pears"));
+        assert_eq!(flag_gloss(&rows, 20).as_deref(), Some("start Plums"));
+        assert_eq!(flag_gloss(&rows, 5), None);
+    }
 
     #[test]
     fn projection_marker_and_pulses() {

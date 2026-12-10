@@ -521,6 +521,7 @@ pub enum Op {
     Placement { handle: usize, frame: Frame, at: V3 },
     HoldAge { handle: usize, age: f32 },
     Stretch { handle: usize, frame: Frame, length: f32, at: V3 },
+    Carry { handle: usize, at: V3 },
 }
 
 /// The handle a muted add returns: no object has it, so later operations on it do nothing.
@@ -713,7 +714,53 @@ impl Effects {
                     self.stretch_raw(h, frame, length, at);
                 }
             }
+            Op::Carry { handle, at } => {
+                if let Some(&h) = map.get(&handle) {
+                    self.carry_raw(h, at);
+                }
+            }
         }
+    }
+
+    /// Carry an object and everything it started to `p` (this build's, for the item use effect that goes with the
+    /// hero, the user's report 389): the object, every spawner it is the source of (kept in a slot or not, running
+    /// or draining) and every particle of those spawners move by the same step, so the effect keeps its shape round
+    /// the new place. Unlike `set_position`, the one-burst spawners and their particles come along too.
+    pub fn carry(&mut self, handle: usize, p: V3) {
+        if !self.own(handle) {
+            if self.share.mute {
+                return;
+            }
+            self.log(Op::Carry { handle, at: p });
+        }
+        self.carry_raw(handle, p)
+    }
+
+    fn carry_raw(&mut self, handle: usize, p: V3) {
+        let Some(Some(o)) = self.objects.get_mut(handle) else { return };
+        let d = [p[0] - o.position[0], p[1] - o.position[1], p[2] - o.position[2]];
+        o.position = p;
+        if d == [0.0; 3] {
+            return;
+        }
+        let mut moved = vec![false; self.spawners.len()];
+        for (i, s) in self.spawners.iter_mut().enumerate() {
+            if let Some(s) = s.as_mut().filter(|s| s.source == Some(handle)) {
+                s.position = v_add(s.position, d);
+                s.previous = v_add(s.previous, d);
+                moved[i] = true;
+            }
+        }
+        for q in self.particles.iter_mut().flatten() {
+            if moved.get(q.spawner).copied().unwrap_or(false) {
+                q.position = v_add(q.position, d);
+            }
+        }
+    }
+
+    /// Whether any spawner `handle` started is still running or draining.
+    pub fn started_any(&self, handle: usize) -> bool {
+        self.spawners.iter().flatten().any(|s| s.source == Some(handle))
     }
 
     /// The anchor chain's write to an object's model particles (SPEC-0034 19.1): from the next
@@ -778,6 +825,13 @@ impl Effects {
     fn add_object_raw(&mut self, o: EffectObject) -> usize {
         match self.objects.iter().position(|s| s.is_none()) {
             Some(i) => {
+                // A released object's spawners run on detached; they no longer name the handle once it is reused,
+                // so the new object isn't taken for their source (drawing, `carry`, `started_any`).
+                for s in self.spawners.iter_mut().flatten() {
+                    if s.source == Some(i) {
+                        s.source = None;
+                    }
+                }
                 self.objects[i] = Some(o);
                 i
             }
@@ -1439,6 +1493,60 @@ mod tests {
         fx.stop(&t, h);
         fx.tick(&t, &mut Midpoint);
         assert_eq!(fx.live_particles(), 0);
+    }
+
+    /// The user's report 389: a carried object brings everything it started, the slot-kept emitter and the
+    /// one-burst one (which `set_position` leaves behind) and all their particles; stopped, it is no longer live but
+    /// what it started runs on until its particles are gone.
+    #[test]
+    fn carry_brings_every_emitter_and_particle() {
+        let mut t = table(record_a(0.1, 1, 5.0, false), [1.0; 4]);
+        t.a.push(record_a(-1.0, 3, 5.0, false));
+        let mut node = t.nodes[0].clone();
+        node.a = 1;
+        t.nodes.push(node);
+        t.definitions[0].nodes = vec![0, 1];
+        let mut fx = Effects::new();
+        let h = fx.add_object(EffectObject::new(&t, 500, [0.0; 3], IDENTITY));
+        fx.update(&t, h, None, &mut Midpoint);
+        for _ in 0..3 {
+            fx.tick(&t, &mut Midpoint);
+        }
+        assert_eq!(fx.objects[h].as_ref().unwrap().slots.iter().flatten().count(), 1, "only the periodic emitter is kept");
+        assert_eq!(fx.live_spawners(), 2);
+        assert!(fx.live_particles() >= 4);
+        fx.carry(h, [10.0, 0.0, -2.0]);
+        assert!(fx.spawners.iter().flatten().all(|s| s.position == [10.0, 0.0, -2.0]), "both emitters carried");
+        assert!(fx.particles.iter().flatten().all(|p| p.position == [10.0, 0.0, -2.0]), "every particle carried");
+        fx.tick(&t, &mut Midpoint);
+        assert!(fx.particles.iter().flatten().all(|p| p.position == [10.0, 0.0, -2.0]), "no extra follow step after the carry");
+        fx.stop(&t, h);
+        assert!(!fx.objects[h].as_ref().unwrap().live());
+        assert!(fx.started_any(h), "its particles run on");
+        fx.carry(h, [11.0, 0.0, -2.0]);
+        assert!(fx.particles.iter().flatten().all(|p| p.position == [11.0, 0.0, -2.0]), "draining ones carried too");
+        for _ in 0..400 {
+            fx.tick(&t, &mut Midpoint);
+        }
+        assert!(!fx.started_any(h));
+        assert_eq!(fx.live_particles(), 0);
+    }
+
+    /// A reused handle doesn't take a released object's spawners that still run (report 389's carry).
+    #[test]
+    fn a_reused_handle_leaves_the_old_spawners_behind() {
+        let t = table(record_a(-1.0, 3, 5.0, false), [1.0; 4]);
+        let mut fx = Effects::new();
+        let old = fx.add_object(EffectObject::new(&t, 500, [0.0; 3], IDENTITY));
+        fx.update(&t, old, None, &mut Midpoint);
+        fx.tick(&t, &mut Midpoint);
+        fx.release(old);
+        assert!(fx.live_particles() > 0);
+        let h = fx.add_object(EffectObject::new(&t, 500, [0.0; 3], IDENTITY));
+        assert_eq!(h, old, "the handle is reused");
+        assert!(!fx.started_any(h), "the old object's spawner is not the new one's");
+        fx.carry(h, [5.0, 0.0, 0.0]);
+        assert!(fx.particles.iter().flatten().all(|p| p.position == [0.0; 3]), "the old particles stay");
     }
 
     /// Edge cases: a 0.1 s period bursts on ticks 1, 8, 14, 20 in single precision.

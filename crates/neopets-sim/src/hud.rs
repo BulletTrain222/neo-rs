@@ -516,9 +516,111 @@ impl MonsterBar {
     }
 }
 
+/// The most monster bars on screen at once with stacking: the current one and two stacked.
+pub const MAX_BARS: usize = 3;
+
+/// Stacked monster bars (this build's own, user report 399; SPEC-0023 section 10 has one bar): when another monster's
+/// bar is armed while one is still up and both may stack, the older bar is kept above the new one, newest first, at
+/// most `MAX_BARS - 1` of them. Each counts down on its own monster's health as the current bar does, and goes at T 0.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BarStack {
+    pub bars: Vec<MonsterBar>,
+    last: Option<MonsterBar>,
+}
+
+impl BarStack {
+    /// Each in-play tick, before the current bar's own tick. `stacks(id)`: whether that monster's bar may stack;
+    /// `health(id)`: its health and maximum. A bar still up when another monster's was armed goes on the stack when
+    /// both may stack (else the stack empties); the current monster's own stacked bar leaves it; and when the current
+    /// bar has run out, the newest stacked one takes its place.
+    pub fn step(&mut self, current: &mut MonsterBar, stacks: impl Fn(u64) -> bool, health: impl Fn(u64) -> (i32, i32), w: &MonsterWords) {
+        let now = current.target;
+        if let (Some(b), Some(id)) = (self.last.take(), now) {
+            if b.t != 0 && b.target.is_some_and(|t| t != id) {
+                if b.target.is_some_and(&stacks) && stacks(id) {
+                    self.bars.retain(|s| s.target != b.target);
+                    self.bars.insert(0, b);
+                } else {
+                    self.bars.clear();
+                }
+            }
+        }
+        if now.is_some() {
+            self.bars.retain(|s| s.target != now);
+        }
+        for s in &mut self.bars {
+            let (hp, max) = s.target.map_or((0, 1), &health);
+            s.tick(hp, max, w);
+        }
+        self.bars.retain(|s| s.t != 0);
+        self.bars.truncate(MAX_BARS - 1);
+        if current.t == 0 && !self.bars.is_empty() {
+            *current = self.bars.remove(0);
+        }
+    }
+
+    /// After the current bar's tick: kept for the next tick's test.
+    pub fn remember(&mut self, current: &MonsterBar) {
+        self.last = Some(current.clone());
+    }
+
+    pub fn clear(&mut self) {
+        self.bars.clear();
+        self.last = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars_stack_up_to_three_and_only_when_both_monsters_may() {
+        const W: MonsterWords = MonsterWords { divisor: 1.5, max: 250, min: 64, margin: 24, cap: -5, plate: -5 };
+        let (mut bar, mut stack) = (MonsterBar::default(), BarStack::default());
+        let health = |_: u64| (50, 100);
+        let tick = |bar: &mut MonsterBar, stack: &mut BarStack, may: &dyn Fn(u64) -> bool| {
+            stack.step(bar, may, health, &W);
+            bar.tick(50, 100, &W);
+            stack.remember(bar);
+        };
+        let all = |_: u64| true;
+        bar.arm(1, "Vanity", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &all);
+        bar.arm(2, "Spite", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &all);
+        assert_eq!(stack.bars.iter().map(|b| b.target).collect::<Vec<_>>(), [Some(1)]);
+        bar.arm(3, "Malice", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &all);
+        assert_eq!(stack.bars.iter().map(|b| b.target).collect::<Vec<_>>(), [Some(2), Some(1)], "newest first");
+        // Hitting a stacked one again makes it the current bar; three at most.
+        bar.arm(1, "Vanity", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &all);
+        assert_eq!(stack.bars.iter().map(|b| b.target).collect::<Vec<_>>(), [Some(3), Some(2)]);
+        bar.arm(4, "Minion", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &all);
+        assert_eq!(stack.bars.len(), MAX_BARS - 1);
+        assert_eq!(stack.bars[0].target, Some(1));
+        // A monster that may not stack replaces the bar as the original does, and the stack empties.
+        let sisters = |id: u64| id <= 3;
+        bar.arm(9, "Brute", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &sisters);
+        assert!(stack.bars.is_empty() && bar.target == Some(9));
+        // When the current bar runs out, the newest stacked bar takes its place.
+        bar.arm(1, "Vanity", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &sisters);
+        for _ in 0..100 {
+            tick(&mut bar, &mut stack, &sisters);
+        }
+        bar.arm(2, "Spite", 40, 50, 100, &W);
+        tick(&mut bar, &mut stack, &sisters);
+        bar.t = 1;
+        tick(&mut bar, &mut stack, &sisters);
+        assert_eq!(bar.t, 0);
+        tick(&mut bar, &mut stack, &sisters);
+        assert_eq!(bar.target, Some(1), "the stacked bar comes down");
+        assert!(stack.bars.is_empty());
+    }
 
     #[test]
     fn icon_tweens() {

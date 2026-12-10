@@ -267,6 +267,8 @@ pub struct MenuCache {
     pictures: HashMap<u32, Option<neopets_data::texture::Image>>,
     /// The map marker's image, redrawn each frame at the marker's angle.
     marker: Option<Handle<Image>>,
+    /// Picture files read (a user's world's map picture, part 51), by file and time.
+    files: HashMap<(std::path::PathBuf, u64), Option<Handle<Image>>>,
 }
 
 /// SPEC-0035 6.1 rules 10 and 11: the book's flat page, 448 x 448: the 128 x 128 paper picture
@@ -355,6 +357,9 @@ pub fn sync_menu(
     // This build: the Options page without its Controls item (its options are on the Keyboard
     // & Gamepad page).
     menus::hide_controls_item(&art.f, flow, &mut draws);
+    // Part 51: a user's world's map page shows its own picture; the title says which new game starts.
+    menus::user_map_picture(&art.f, flow, &mut draws);
+    draws.extend(menus::campaign_draws(&art.f, flow));
     // The mouse's rows (this build): the picker's and the journal's bars, the Options page's
     // added rows.
     let mut tagged: Vec<(usize, Hit)> = Vec::new();
@@ -440,7 +445,7 @@ pub fn sync_menu(
     let s = (aw / 512.0).min(ah / 448.0);
     let (ox, oy) = (ax + (aw - 512.0 * s) / 2.0, ay + (ah - 448.0 * s) / 2.0);
     let crate::hud_view::HudArtParts { f, mem } = art.parts();
-    let wide_pictures: Vec<bool> = draws.iter().map(|d| matches!(d, Draw::Sprite { w, .. } if *w >= WIDE)).collect();
+    let wide_pictures: Vec<bool> = draws.iter().map(|d| matches!(d, Draw::Sprite { w, .. } | Draw::Picture { w, .. } if *w >= WIDE)).collect();
     // Build what the draws need.
     let mut placed: Vec<Option<(Handle<Image>, f32, f32, f32, f32, Color)>> = Vec::with_capacity(draws.len());
     for d in &draws {
@@ -535,6 +540,18 @@ pub fn sync_menu(
                 };
                 let k = |v: u8| v as f32 / 128.0;
                 Some((handle, (x - N as f32 / 2.0).round(), (y - N as f32 / 2.0).round(), N as f32, N as f32, Color::srgba(k(colour[0]), k(colour[1]), k(colour[2]), k(colour[3]).min(1.0))))
+            }
+            Draw::Picture { path, stamp, x, y, w, h } => {
+                let key = (path, stamp);
+                if !cache.files.contains_key(&key) {
+                    use bevy::image::{CompressedImageFormats, ImageSampler, ImageType};
+                    let img = std::fs::read(&key.0).ok().and_then(|b| Image::from_buffer(&b, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::Default, bevy::asset::RenderAssetUsages::default()).ok());
+                    if img.is_none() {
+                        warn!("The map picture {} couldn't be read", key.0.display());
+                    }
+                    cache.files.insert(key.clone(), img.map(|i| images.add(i)));
+                }
+                cache.files[&key].clone().map(|h0| (h0, x, y, w, h, Color::WHITE))
             }
             Draw::Text { font, text, spacing, x, y, colour } => {
                 // The alpha is applied to the drawn image, so a fading row reuses its image.

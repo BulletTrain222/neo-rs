@@ -554,7 +554,7 @@ pub fn fit(text: &[u8], size: [f32; 2], measure: &dyn Fn(&[u8]) -> i32, wrap: &d
 
 /// The text drawn for a board of `size` (world units): the lines centred on a clear canvas of
 /// the board's shape in the marks' colour, at twice the font's pixels.
-fn draw(font: &Font, text: &[u8], size: [f32; 2], colour: [u8; 3]) -> Option<Image> {
+pub(crate) fn draw(font: &Font, text: &[u8], size: [f32; 2], colour: [u8; 3]) -> Option<Image> {
     let fnt = font.f.fonts.get(FONT)?;
     let up = fnt.glyphs.iter().map(|g| g.height as i32 - g.descent as i32).max().unwrap_or(0).max(fnt.line_height());
     let down = fnt.glyphs.iter().map(|g| g.descent as i32).max().unwrap_or(0).max(0);
