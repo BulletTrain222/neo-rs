@@ -854,6 +854,13 @@ TEST_LEVELS = {
                  91001: 'name "Glen"\nground grass\nstart at 0 0 0\npoint 5 at 0 0 8\n'
                         'door 6 go 91000 2 touch at 0 0 -6 size 6 4 1\n'
                         'event 7 box at 0 0 30 size 4 4 4 once do credits'},
+    # Skies, lights and water (docs/EDITOR-ROADMAP.md part 52): a dusk world with Fyora's Palace's sky, a warm low sun and
+    # a dim blue ambient; water flowing across its forward; a light zone with a noon sun and a red ambient, two boxes
+    # to see the light on (one in the zone); and a second file for the Ellis Family Farm with a light zone only.
+    'skies': {91000: 'name "Dusk"\nground grass\nsky 1335\nsun 30 40 colour 255 200 150 strength 0.5\nambient 40 40 60\n'
+                     'start at 0 0 0\npoint 9 at 0 0 0\nwater 1 wade flow 2 90 at 0 0.3 20 size 16 1 16\n'
+                     'lightzone 2 sun 0 90 ambient 200 120 120 fade 2 at 0 0 -30 size 12 6 12\n'
+                     'solid 3 box at 8 0 4 size 3 3 3\nsolid 4 box at 3 0 -30 size 3 3 3'},
 }
 
 # The campaign file a scenario's levels folder starts with (`campaign.txt`, part 51), by folder.
@@ -1038,6 +1045,26 @@ pick 1
 clip cut
 clip paste 0 0 20
 world import Camp
+''',
+    'skies': '''world open 91000
+view 0 14 -60 0 0 0
+wait 4
+sky
+shot private/shots/p52_dusk.png
+view 0 10 6 0 0 20
+wait 1
+shot private/shots/p52_water_a.png
+wait 1
+shot private/shots/p52_water_b.png
+play point 9
+wait 3
+lights
+hero to 0 0 -30
+wait 5
+lights
+hero to 0 0 0
+wait 5
+lights
 ''',
     'effects': '''world open 91000
 view 0 6 -8 0 2 20
@@ -1661,6 +1688,38 @@ def playtest_checked(out):
         return f'the enter event ran {sum("event 2 ran (enter)" in l for l in one)} times in the first test, not twice (before and after the reset)'
     if any('fired by hand' in l for l in two):
         return f'the second test\'s log kept the first\'s: {two}'
+    return None
+
+
+def skies_lit(out):
+    """A user's world's sky, sun and ambient, and a light zone (docs/EDITOR-ROADMAP.md part 52): the world takes Fyora's
+    Palace's sky (its area's dome 2 and its haze's colour, read from the disc); the hero is lit by the world's ambient in slot 0
+    and its sun (colour times strength) in slot 1; put in the light zone he takes its noon sun and red ambient (eased
+    in by the game's 5 percent a pass), and the trace says he went in; put back, the world's again and he is out."""
+    sky = re.findall(r'script: sky world (\d+) dome (\d+) colour \(([^)]*)\)', out)
+    if not sky or sky[-1][:2] != ('1335', '2') or sky[-1][2].split(', ')[-1] in ('0', ''):
+        return f'the sky printed is {sky}, not Fyora\'s Palace\'s (1335: dome 2 with its haze)'
+    lights = re.findall(r'script: hero lights (.*)', out)
+    if len(lights) != 3:
+        return f'the hero\'s lights were printed {len(lights)} times, not 3'
+    def slots(line):
+        return [(int(t), int(f), tuple(float(c) for c in rgb.split(', '))) for t, f, rgb in re.findall(r'\[t(\d) f(\d) w[\d.]+ \(([^)]*)\)\]', line)]
+    def near(a, b):
+        return all(abs(x - y) < 1.0 for x, y in zip(a, b))
+    want = [
+        ((40, 40, 60), (127.5, 100, 75), None, 'in the world'),
+        ((200, 120, 120), (63.75, 63.75, 63.75), 2, 'in light zone 2'),
+        ((40, 40, 60), (127.5, 100, 75), None, 'back in the world'),
+    ]
+    for line, (ambient, sun, zone, where) in zip(lights, want):
+        s = slots(line)
+        if len(s) < 2 or s[0][0] != 1 or not near(s[0][2], ambient) or s[1][:2] != (2, 1) or not near(s[1][2], sun):
+            return f'{where} the hero\'s lights are {line}, not ambient {ambient} and sun {sun}'
+        if (f'(light zone {zone})' in line) != (zone is not None) or (zone is None and 'light zone' in line):
+            return f'{where} the hero\'s light zone is wrong: {line}'
+    trace = re.findall(r'LIGHTS tick \d+: the hero is (in light zone \d+|out of the light zones)', out)
+    if trace != ['in light zone 2', 'out of the light zones']:
+        return f'the light zone trace is {trace}'
     return None
 
 
@@ -2922,6 +2981,7 @@ SCENARIOS = [
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("ground textures of the user's: the texture brush paints a layer of a floor look and one of a disc world's ground texture over it with a soft edge between them, erases, undoes and takes them away with the floor's look, a paint takes another world's texture, and all are read back from the files (roadmap part 40)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 40; Unity's Paint Texture, not the game's); the textures are the disc worlds' material groups' (SPEC-0003 textures, SPEC-0004 scene leaves' groups)", 0, 91000, ['--level-script', 'grounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grounds')}, grounds_painted),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
+    ("skies, lights and water of the user's: a world with a disc world's sky (its dome and its haze's colour), its own sun and ambient lighting the hero (slots 0 and 1) and the ground, flowing water, and a light zone the hero takes his light from while inside it (roadmap part 52)", "SPEC-0046 Sky domes (the dome by the area's row; the end-of-frame haze over the sky), Character lights and Light slots and the lit draw (slots 0 and 1, the 5 percent ease), Level water (UV mode 2 scroll, SPEC-0003); the sun on the ground, the light zone and the flow are this build's own level editor (docs/EDITOR-ROADMAP.md part 52)", 0, 91000, ['--level-script', 'skies'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'skies'), 'NEOPETS_TRACE_LIGHTS': '1'}, skies_lit),
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
     ("navigation mesh of the user's: a walled maze's meshes made from its solids, a hill and a ramp onto a box, the route round the walls, and Lucy walking it through both gaps, over the hill, never in a wall, then up the ramp onto the box (roadmap part 42)", "the mesh is this build's own, made from the user's pieces (docs/EDITOR-ROADMAP.md part 42); the walking on it is SPEC-0056 (navigation step, route table, confinement) and SPEC-0018 (the mesh's form)", 0, 91000, ['--level-script', 'navmesh'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'navmesh')}, navmesh_walked),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),

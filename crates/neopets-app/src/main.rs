@@ -4341,9 +4341,12 @@ fn sync_worlds(
         want.push(WorldPart::MaskTree(pack, m));
     }
     let slot = p.boot.areas.slot_of(p.world.pack);
+    // A user's world that takes a disc world's sky (`sky PACK`, docs/EDITOR-ROADMAP.md part 52): that world's dome,
+    // on a land too.
+    let user_sky = p.user_sky().map(|(_, dome, _)| dome);
     // NEOPETS_PERF_NODOME: no sky dome (diagnostic, to measure its cost).
     if std::env::var_os("NEOPETS_PERF_NODOME").is_none() {
-        want.push(WorldPart::Dome(neopets_data::area::dome_for_slot(slot)));
+        want.push(WorldPart::Dome(user_sky.unwrap_or(neopets_data::area::dome_for_slot(slot))));
     }
     // The test stage has no disc scene: its own floor under the default sky dome.
     if p.on_test_stage() {
@@ -4353,7 +4356,7 @@ fn sync_worlds(
             vec![WorldPart::Field, WorldPart::Dome(neopets_data::area::dome_for_slot(None))]
         } else if play::quests::is_user_world(p.world.pack) {
             let level = p.world.user_level.clone().unwrap_or_default();
-            vec![WorldPart::UserFloor(level.ground), WorldPart::Dome(level.sky)]
+            vec![WorldPart::UserFloor(level.ground), WorldPart::Dome(user_sky.unwrap_or(level.sky))]
         } else if p.storm_arena() {
             vec![WorldPart::Storm]
         } else {

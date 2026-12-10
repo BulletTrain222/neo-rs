@@ -1281,6 +1281,26 @@ impl Editor {
                     },
                     z.fade
                 ),
+                Some(Piece::LightZone(z)) => format!(
+                    "Light zone {id}: inside this box ({} by {}, {} high) {}; it comes in over {} around the box. A character at least half inside takes its light for his own.",
+                    z.place.size[0],
+                    z.place.size[2],
+                    z.place.size[1],
+                    {
+                        let mut what = Vec::new();
+                        if let Some(s) = z.sun {
+                            what.push(format!("the sun shines from yaw {} pitch {}", s.yaw, s.pitch));
+                        }
+                        if let Some([r, g, b]) = z.ambient {
+                            what.push(format!("the ambient light is {r} {g} {b}"));
+                        }
+                        if let Some(p) = z.sets {
+                            what.push(format!("the characters are lit as in world {p}"));
+                        }
+                        what.join(", ")
+                    },
+                    z.fade
+                ),
                 Some(Piece::Fall(f)) => format!(
                     "Falls {id}: water {} wide running down {} from the top of the box's back to the foot of its front, at {} a second, {}{}. It is a look only: put water at its foot and a solid behind it.",
                     f.place.size[0],
@@ -2496,6 +2516,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Cut(k) => k.place.size[0],
         Piece::Camera(_) | Piece::Lamp(_) | Piece::Effect(_) => 2.0,
         Piece::HazeZone(z) => z.place.size[0],
+        Piece::LightZone(z) => z.place.size[0],
         Piece::MusicZone(z) => z.place.size[0],
         Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
@@ -3642,7 +3663,7 @@ pub(crate) fn new_water(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let place = Place { at: [at[0], at[1] + 0.25, at[2]], turn: [0.0; 3], size: [10.0, 1.0, 10.0] };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Water(neopets_sim::level_edit::Water { look: None, place, deep: false, back: Some(0) }));
+        e.pieces.insert(id, Piece::Water(neopets_sim::level_edit::Water { look: None, place, deep: false, back: Some(0), flow: None }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Water {id} added: wading water (put it in a dip for a pond); the Inspector makes it the game's deep water"));
@@ -3676,6 +3697,19 @@ pub(crate) fn new_haze_zone(ed: &mut Editor, play: &mut crate::play::Play, camer
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(format!("Haze zone {id} added: while the camera is inside it the haze is its own, coming in over 50 around it (Scale sizes it; the Inspector's Settings give its haze)"));
+}
+
+/// A new light zone (part 52) ahead of the camera, 20 by 20 and 10 high on the floor: a dim blue shade with no sun (the
+/// Inspector's Settings give its sun, ambient, light sets and fade).
+pub(crate) fn new_light_zone(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [0.0; 3], size: [20.0, 10.0, 20.0] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::LightZone(neopets_sim::level_edit::LightZone { place, sun: None, ambient: Some([70, 80, 110]), sets: None, fade: neopets_sim::level_edit::LIGHT_FADE }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Light zone {id} added: inside it the ground, the models and the characters take its light, coming in over 5 around it (Scale sizes it; the Inspector's Settings give its sun, ambient and light sets)"));
 }
 
 /// A new music zone (part 41) ahead of the camera, 20 by 20 and 10 high on the floor: the first music of the disc's
@@ -5917,6 +5951,8 @@ pub(crate) const WATER_COLOR: Color = Color::srgb(0.35, 0.75, 0.95);
 pub(crate) const CUT_COLOR: Color = Color::srgb(0.95, 0.40, 0.30);
 /// Haze zones in the scene.
 pub(crate) const HAZE_COLOR: Color = Color::srgb(0.75, 0.75, 0.85);
+/// Light zones in the scene (part 52).
+pub(crate) const LIGHT_ZONE_COLOR: Color = Color::srgb(1.0, 0.85, 0.40);
 /// Cameras in the scene.
 pub(crate) const CAMERA_COLOR: Color = Color::srgb(0.88, 0.88, 0.88);
 /// The line along a walking path's middle in the editor.
@@ -6212,6 +6248,7 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             v
         }
         Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. })
+        | Piece::LightZone(neopets_sim::level_edit::LightZone { place: z, .. })
         | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. })
         | Piece::Shop(neopets_sim::level_edit::Shop { place: z, .. })
         | Piece::Game(neopets_sim::level_edit::Game { place: z, .. }) => {
@@ -6618,6 +6655,7 @@ pub fn editor_mouse(
             }
             ["lamp"] => new_lamp(&mut ed, play, cam_t),
             ["hazezone"] => new_haze_zone(&mut ed, play, cam_t),
+            ["lightzone"] => new_light_zone(&mut ed, play, cam_t),
             ["musiczone"] => new_music_zone(&mut ed, play, cam_t, &win),
             ["climb", which] => match CLIMB_KINDS.iter().position(|k| climb_script_word(*k) == *which) {
                 Some(k) => new_climb(&mut ed, play, cam_t, CLIMB_KINDS[k]),
@@ -6713,6 +6751,25 @@ pub fn editor_mouse(
                     }
                 });
             }
+            // The picked water's flow (part 52): S units a second along its forward turned D degrees, or `off`.
+            ["water", "flow", rest @ ..] => {
+                let flow = match rest {
+                    ["off"] => Ok(None),
+                    [s] | [s, _] => match (s.parse::<f32>(), rest.get(1).map_or(Ok(0.0), |d| d.parse::<f32>())) {
+                        (Ok(speed), Ok(turn)) => Ok(Some(neopets_sim::level_edit::Flow { speed: speed.clamp(neopets_sim::level_edit::FLOW_SPEEDS.0, neopets_sim::level_edit::FLOW_SPEEDS.1), turn })),
+                        _ => Err(()),
+                    },
+                    _ => Err(()),
+                };
+                match flow {
+                    Ok(flow) => piece_change(&mut ed, play, |p| {
+                        if let Piece::Water(w) = p {
+                            w.flow = flow;
+                        }
+                    }),
+                    Err(()) => println!("script: water flow SPEED [DEGREES] | off"),
+                }
+            }
             ["box"] => new_solid(&mut ed, play, cam_t, Shape::Box),
             ["ramp"] => new_solid(&mut ed, play, cam_t, Shape::Ramp),
             ["wall"] => new_wall(&mut ed, play, cam_t),
@@ -6784,9 +6841,20 @@ pub fn editor_mouse(
                 world_change(&mut ed, play, |l, _| l.ground = k % neopets_sim::level_edit::GROUNDS.len() as u32);
             }
         }
+        // A dome 1 to 3, or a disc world whose sky the world takes (part 52).
         ["world", "sky", k] => {
             if let Ok(k) = k.parse::<u32>() {
-                world_change(&mut ed, play, |l, _| l.sky = k.clamp(1, neopets_sim::level_edit::SKIES));
+                world_change(&mut ed, play, |l, _| l.sky = k.max(1));
+            }
+        }
+        // The world's sun or ambient light (part 52), as the file writes them; `off` for none.
+        ["world", which @ ("sun" | "ambient"), rest @ ..] => {
+            let text = rest.join(" ");
+            let sun = *which == "sun";
+            match (text.as_str(), neopets_sim::level_edit::world_light_from_text(&format!("{which} {text}"))) {
+                ("off", _) => world_change(&mut ed, play, |l, _| if sun { l.sun = None } else { l.ambient = None }),
+                (_, Ok((s, a))) => world_change(&mut ed, play, |l, _| if sun { l.sun = s } else { l.ambient = a }),
+                (_, Err(e)) => println!("script: world {which}: {e}"),
             }
         }
         ["world", "name", rest @ ..] => {
@@ -7848,6 +7916,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Camera(_) => CAMERA_COLOR,
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
+            Piece::LightZone(_) => LIGHT_ZONE_COLOR,
             Piece::Fall(_) => WATER_COLOR,
             Piece::Spawner(_) | Piece::Shop(_) | Piece::Game(_) | Piece::Book(_) | Piece::Sign(_) => GAME_COLOR,
             Piece::Hazard(_) => HAZARD_COLOR,
@@ -8611,6 +8680,12 @@ pub fn editor_script(
             println!("script: hero at {:.2} {:.2} {:.2}", p[0], p[1], p[2]);
         }
         ["haze"] => println!("script: haze {:?} from {} zones", play.atmos_out, play.world.atmos.len()),
+        // The sky a user's world takes from a disc world (part 52): its dome and its haze's colour (None until read).
+        ["sky"] => match play.user_sky() {
+            Some((p, dome, Some(a))) => println!("script: sky world {p} dome {dome} colour ({:.0}, {:.0}, {:.0}, {:.0})", a[0], a[1], a[2], a[3]),
+            Some((p, dome, None)) => println!("script: sky world {p} dome {dome} (its haze not read yet)"),
+            None => println!("script: sky its own"),
+        },
         // The wallet set (for tests of things that cost Neopoints), or shown.
         ["np", rest @ ..] => {
             if let Some(n) = rest.first().and_then(|v| v.parse::<i32>().ok()) {
@@ -8689,7 +8764,7 @@ pub fn editor_script(
                 println!("script: {l}");
             }
         }
-        ["lights"] => println!("script: hero lights {}", play.light_summary()),
+        ["lights"] => println!("script: hero lights {}{}", play.light_summary(), play.world.user_looks.hero_zone.map_or(String::new(), |id| format!(" (light zone {id})"))),
         // Part 50: the prompts, message, bar, Square caption, clock colour and book stations.
         ["story"] => {
             for l in play.story_report() {
