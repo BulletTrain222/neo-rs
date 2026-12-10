@@ -542,6 +542,8 @@ KIT_WALL = (0, 2095760, 0, 9.2, 9.0, 0.8)
 KIT_FLOOR = (0, 1881072, 4, 16.1, 0.4, 16.1)
 KIT_ROOF = (0, 909728, 0, 23.2, 5.8, 23.2)
 KIT_GAP = 3.5
+# Report 395: a boulder of Illusen's Glade (--level-scenery 706 kits: a rock about 10.1 x 4.8 x 9.9), and its width.
+ROCK = (706, 0, 511584, 0, 10.1)
 
 
 def kit_house():
@@ -916,6 +918,11 @@ TEST_LEVELS = {
                     f'add 2 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {KIT_WALL[3] + 0.6:g} 0.3 0.05 solid box\n'
                     f'add 3 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 40 0 0 solid box\n'
                     f'add 4 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at {-KIT_WALL[3] / 2 + KIT_WALL[5] / 2 + 0.2:g} 0 {-KIT_WALL[5] / 2 - KIT_WALL[3] / 2 - 0.1:g} solid box'},
+    # Rocks (report 395): one of the kit's walls, and a boulder of Illusen's Glade (ROCK) put just past its end, where a
+    # wall would snap to it.
+    'rocks': {91001: 'name "Rocks"\nstart at 0 0 -30\n'
+                     f'add 1 scenery {KIT_PACK} {KIT_WALL[0]} {KIT_WALL[1]} {KIT_WALL[2]} at 0 0 0 solid box\n'
+                     f'add 2 scenery {ROCK[0]} {ROCK[1]} {ROCK[2]} {ROCK[3]} at {KIT_WALL[3] / 2 + 0.3 + ROCK[4] / 2:g} 0 0 solid box'},
     # Petpets (docs/EDITOR-ROADMAP.md part 54): a wild petpet of kind 0 (its package's record), two Mortogs standing in
     # a shrine's zone that needs two, the petpet trigger and tests; a box to a hall whose arrival sends the hero back.
     'petpets': {909: 'event 1 enter once ever do go 91000 0',
@@ -1610,6 +1617,23 @@ shot private/shots/p56_house.png
 view 8 6 3.5 -4 1 -3.5
 wait 2
 shot private/shots/p56_house_inside.png
+''',
+    # Report 395: the kits read (rocks among them), the Project's Rocks folder with Illusen's Glade's rocks, and the
+    # boulder and the wall beside it each asked to snap.
+    'rocks': f'''world open 91001
+view 0 14 -16 0 0 0
+wait 30
+kits
+project rocks
+add world {ROCK[0]}
+add print
+pick 2
+kit snap
+pick 1
+kit snap
+view 6 12 -22 6 0 0
+wait 2
+shot private/shots/r395_rocks.png
 ''',
 }
 
@@ -2781,6 +2805,33 @@ def kits_snapped(out):
     return None
 
 
+def rocks_lie(out):
+    """Report 395 (a rocks and boulders tab): the kits read have rocks; the Project's Rocks folder lists Illusen's
+    Glade's, each a rock with its size; the boulder put just past a kit wall's end is a kit rock that doesn't snap, and
+    the wall doesn't snap to it."""
+    if not re.search(r'script: kit \d+ [^:\n]+: [^\n]*\b\d+ rocks?\b', out):
+        return 'no world of the kits printed has rocks'
+    if not re.search(r"add window: Illusen's Glade: rock 1 \| rock of [^\n]*about \S+ x \S+ x \S+,", out):
+        return "the Rocks folder doesn't list Illusen's Glade's rocks"
+    if not re.search(r"script: kit: rock 2 at [^\n]*: rocks don't snap", out):
+        return "the boulder isn't a kit rock that doesn't snap: " + '; '.join(re.findall(r'script: kit: [^\n]*', out))
+    if not re.search(r'script: kit: wall 1 at [^\n]* is near no other kit piece', out):
+        return 'the wall snapped to the boulder: ' + '; '.join(re.findall(r'script: kit: [^\n]*', out))
+    return None
+
+
+def cloud_cores(out):
+    """Reports 403 and 404: the 1300 clouds' scrolling parts fade to nothing at their foot; their cut cores (which write
+    depth) keep only the triangles solid at all three corners, so some cores are cut short, and none is empty."""
+    cores = [(int(p), int(n), int(m)) for p, n, m in re.findall(r'scroll core of 1300 part (\d+): (\d+) of (\d+) triangles', out)]
+    if not cores:
+        return 'no scroll cores of 1300 were traced'
+    cut = [c for c in cores if 0 < c[1] < c[2]]
+    if not cut:
+        return f'no scrolling part of 1300 has its core cut to its solid triangles: {cores[:12]}'
+    return None
+
+
 def treasure_kept(out):
     """The user's dig and pickups across visits: on the first visit everything is put down, the Treasure Map's pickup
     gives dig 1's map (its marker shows), walking into the site digs it (the marker goes, 37 NP drop and are picked
@@ -3595,6 +3646,7 @@ SCENARIOS = [
     ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1184: a Purple Juppie used from the quick panel plays one blue ribbon round the hero, not three colours (report 401)", "SPEC-0021 Use-request gate 1a (the use effect); key 2019 from the user's pictures of the original (reports 388 and 401) until R-0357", 120, 1184, ['--give', '149'], {'NEOPETS_TRACE_MP': '20', 'NEOPETS_TRACE_USE': '60:149', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2019 of item 149 at')),
+    ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
     ("an arena of the user's: three waves of spawned skeletons, cleared in turn with their drops, and gone for good after the hero leaves and comes back (roadmap part 28)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 28; the enemies are the game's own characters, summoned into agro as SPEC-0029 Behavior 31's start)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(150, 800, 25)), **STILL}, waves_cleared),
@@ -3649,6 +3701,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),
 ]
 

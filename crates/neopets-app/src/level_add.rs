@@ -12,8 +12,9 @@
 //! pointer rests on shows a bigger turning picture of its thing, a tile dragged into the scene shows a see-through
 //! ghost where it will go, and Stamp places the picked tile's thing at each click in the view.
 //! Part 56 (docs/EDITOR-ROADMAP.md, building kits): the Kits folder lists each disc world's walls, floors, roofs,
-//! fences and stairs (`world_kit`, found by their shapes: this build's own grouping), by kind in its own folders; a kit
-//! piece placed is solid by its box and snaps to the kit pieces near it (`level_editor::kit_snap`).
+//! fences, stairs and rocks (`world_kit`, found by their shapes: this build's own grouping; rocks since report 395), by
+//! kind in its own folders; a kit piece placed is solid by its box and snaps to the kit pieces near it
+//! (`level_editor::kit_snap`; not a rock).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
@@ -31,7 +32,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 23] = [
+const FOLDERS: [(&str, usize); 24] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -55,6 +56,7 @@ const FOLDERS: [(&str, usize); 23] = [
     ("Roofs", 2),
     ("Fences", 2),
     ("Stairs", 2),
+    ("Rocks", 2),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
@@ -468,7 +470,18 @@ pub(crate) fn model_kit(m: &neopets_data::model::ModelData, scale: [f32; 3]) -> 
         positions.extend(p.positions.iter().map(|q| [q[0] * scale[0], q[1] * scale[1], q[2] * scale[2]]));
         tris.extend(p.indices.chunks_exact(3).map(|t| [base + t[0] as usize, base + t[1] as usize, base + t[2] as usize]));
     }
-    neopets_sim::kit::classify(&neopets_sim::kit::surface(&positions, tris))
+    // A rock is kept only when its biggest part's picture looks like stone (report 395).
+    let biggest = m.parts.iter().max_by_key(|p| p.indices.len());
+    neopets_sim::kit::classify_look(&neopets_sim::kit::surface(&positions, tris), &biggest.map_or(neopets_sim::kit::Look::default(), |p| picture_look(m, p)))
+}
+
+/// What a part's picture looks like (`neopets_sim::kit::look`; report 395), its texture's texels; a part with no
+/// texture looks see-through.
+pub(crate) fn picture_look(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> neopets_sim::kit::Look {
+    match p.texture.and_then(|t| m.textures.get(t)) {
+        Some(t) => neopets_sim::kit::look(t.image.width as usize, &t.image.rgba),
+        None => neopets_sim::kit::Look { clear: 1.0, ..Default::default() },
+    }
 }
 
 /// A world's building kit (docs/EDITOR-ROADMAP.md part 56; this build's own grouping, `neopets_sim::kit`): the pieces
@@ -476,7 +489,7 @@ pub(crate) fn model_kit(m: &neopets_data::model::ModelData, scale: [f32; 3]) -> 
 /// `added_view::read_scene`) and its placed objects' models at their size in the level, each read by its shape; copies
 /// of one look counted (an instanced mesh's copies too), the most used of each kind kept.
 pub(crate) fn world_kit(bytes: &[u8], chunks: &[neopets_data::resource::Chunk], pack: u32) -> Vec<neopets_sim::kit::KitPiece<Thing>> {
-    use neopets_sim::kit::{classify, surface, Found};
+    use neopets_sim::kit::{classify_look, surface, Found};
     let mut found = Vec::new();
     // A look's number: FNV-1a over its words.
     let look = |words: &[u64]| words.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| (h ^ x).wrapping_mul(0x100_0000_01b3));
@@ -497,7 +510,8 @@ pub(crate) fn world_kit(bytes: &[u8], chunks: &[neopets_data::resource::Chunk], 
             }
             let tris = q.tris.iter().filter_map(|&t| part.indices.get(t as usize * 3..t as usize * 3 + 3)).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]);
             let s = surface(&part.positions, tris);
-            let Some(kind) = classify(&s) else { continue };
+            // A rock is kept only when its picture looks like stone (report 395: leaves, a white post).
+            let Some(kind) = classify_look(&s, &picture_look(&scene.model, part)) else { continue };
             let copies = drawn.get(&(q.key.tree, q.key.leaf, part.texture)).copied().unwrap_or(1);
             let thing = Thing::Scenery { pack, tree: q.key.tree, leaf: q.key.leaf, piece: q.key.piece };
             found.push(Found { kind, size: s.size, look: look(&[1, part.texture.map_or(u64::MAX, |t| t as u64), part.group.map_or(u64::MAX, |g| g as u64), q.tris.len() as u64]), thing, copies });
@@ -954,7 +968,7 @@ impl AddWindow {
         crate::added_view::Look::of(&e.thing).and_then(|l| self.kit_kinds.get(&l).copied())
     }
 
-    /// Whether a kind's kit folder (part 56: Walls, Floors, Roofs, Fences, Stairs) shows an entry: one of its kind (the
+    /// Whether a kind's kit folder (part 56: Walls, Floors, Roofs, Fences, Stairs; Rocks, report 395) shows an entry: one of its kind (the
     /// other folders show every entry of their lists).
     fn in_kit_folder(&self, f: usize, e: &Entry) -> bool {
         match f.checked_sub(KITS + 1).and_then(|k| neopets_sim::kit::KitKind::ALL.get(k)) {
@@ -1205,7 +1219,7 @@ impl AddWindow {
     /// Part 56: each world's kit read so far, as `kit WORLD AREA: N walls, N floors, ...` (a script's `kits`), and
     /// whether the disc is still being read.
     pub(crate) fn kit_report(&self) -> (Vec<String>, bool) {
-        let mut worlds: Vec<(u32, String, [usize; 5])> = Vec::new();
+        let mut worlds: Vec<(u32, String, [usize; neopets_sim::kit::KitKind::ALL.len()])> = Vec::new();
         for e in &self.lists[KIT_LIST] {
             let Some((kind, w)) = self.kit_of(e) else { continue };
             let k = neopets_sim::kit::KitKind::ALL.iter().position(|x| *x == kind).unwrap_or(0);
@@ -1213,7 +1227,7 @@ impl AddWindow {
             match worlds.iter_mut().find(|x| x.0 == w) {
                 Some(x) => x.2[k] += 1,
                 None => {
-                    let mut n = [0; 5];
+                    let mut n = [0; neopets_sim::kit::KitKind::ALL.len()];
                     n[k] = 1;
                     worlds.push((w, area, n));
                 }

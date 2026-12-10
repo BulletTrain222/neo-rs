@@ -941,7 +941,10 @@ impl Editor {
         if self.kit_free {
             return None;
         }
-        self.kit_kind(a)?;
+        // Rocks (report 395) lie where they are put, and nothing snaps to them.
+        if !self.kit_kind(a)?.snaps() {
+            return None;
+        }
         let points = |a: &Added| {
             let (m, lo, hi) = self.added_box(a);
             kit::snap_points(&m.to_cols_array(), lo.to_array(), hi.to_array())
@@ -952,7 +955,7 @@ impl Editor {
             .iter()
             .filter(|(id, _)| !except.contains(id) && !self.unseen(**id))
             .filter_map(|(_, p)| match p {
-                Piece::Added(b) if self.kit_kind(b).is_some() => Some(points(b)),
+                Piece::Added(b) if self.kit_kind(b).is_some_and(|k| k.snaps()) => Some(points(b)),
                 _ => None,
             })
             .flatten()
@@ -3464,6 +3467,8 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     ed.pick_only(Sel::Piece(id));
     ed.say(match (kit, snapped) {
         (Some((kind, _)), Some(_)) => format!("{name} added ({id}): a kit {}, snapped to the kit piece beside it", kind.word()),
+        // Report 395: a rock lies where it is put.
+        (Some((kind, _)), None) if !kind.snaps() => format!("{name} added ({id}): a {}, solid by its box; rocks don't snap", kind.word()),
         (Some((kind, _)), None) => format!("{name} added ({id}): a kit {}; moved near another kit piece it snaps to it", kind.word()),
         _ => format!("{name} added ({id})"),
     });
@@ -3490,6 +3495,7 @@ fn kit_snap_picked(ed: &mut Editor, play: &mut crate::play::Play) {
             ed.place_picked(play, Sel::Piece(id), p);
             println!("script: kit: {} {id} snapped by {:.3} {:.3} {:.3}, now at {} {} {} turn {}", kind.word(), d.x, d.y, d.z, p.at[0], p.at[1], p.at[2], p.turn[0]);
         }
+        (p, None) if !kind.snaps() => println!("script: kit: {} {id} at {} {} {} turn {}: rocks don't snap", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
         (p, None) if ed.kit_free => println!("script: kit: {} {id} at {} {} {} turn {}: kit snapping is off", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
         (p, None) => println!("script: kit: {} {id} at {} {} {} turn {} is near no other kit piece", kind.word(), p.at[0], p.at[1], p.at[2], p.turn[0]),
     }

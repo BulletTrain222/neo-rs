@@ -35,7 +35,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 13";
+const CATALOG_HEADER: &str = "neo-rs catalog 14";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -664,8 +664,8 @@ fn build() -> Result<Vec<String>, String> {
                 None => format!("model {pack} {o}{solid}{clip} ({area})"),
             }
         }));
-        // Its building kit (part 56): the pieces whose shapes make them walls, floors, roofs, fences and stairs (this
-        // build's own grouping), the most used of each kind first.
+        // Its building kit (part 56): the pieces whose shapes make them walls, floors, roofs, fences, stairs and rocks
+        // (this build's own grouping; rocks since report 395), the most used of each kind first.
         tail.extend(w.kit.iter().map(|p| {
             let what = match p.thing {
                 Thing::Scenery { tree, leaf, piece, .. } => format!("scenery {tree} {leaf} {piece}"),
@@ -878,14 +878,16 @@ fn scenery(rest: &[String]) -> i32 {
             let part = &scene.model.parts[q.part];
             let tris = q.tris.iter().filter_map(|&t| part.indices.get(t as usize * 3..t as usize * 3 + 3)).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]);
             let s = neopets_sim::kit::surface(&part.positions, tris);
-            let kind = neopets_sim::kit::classify(&s);
+            // Report 395: its picture's look (see-through share, colour, grain), which a rock's must pass.
+            let l = crate::level_add::picture_look(&scene.model, part);
+            let kind = neopets_sim::kit::classify_look(&s, &l);
             if kind.is_none() && (!all || s.area < 1.0) {
                 continue;
             }
             let at = q.pivot();
             let share = |v: f32| v / s.area.max(1e-6);
             out!(
-                "kit {pack} {} {} {} {} size {:.1} x {:.1} x {:.1} at {:.1} {:.1} {:.1}: flat {:.2} side {:.2} (facing {:.2}, fills {:.2}) slope {:.2} (planes {:.2}), covers {:.2} from above, {} levels, texture {}",
+                "kit {pack} {} {} {} {} size {:.1} x {:.1} x {:.1} at {:.1} {:.1} {:.1}: flat {:.2} side {:.2} (facing {:.2}, fills {:.2}) slope {:.2} (planes {:.2}), covers {:.2} from above, foot {:.2}, {} levels, texture {} (clear {:.2}, colour {:.2} {:.2} {:.2}, grain {:.3})",
                 kind.map_or("none", |k| k.word()),
                 q.key.tree,
                 q.key.leaf,
@@ -903,8 +905,14 @@ fn scenery(rest: &[String]) -> i32 {
                 share(s.slope),
                 s.planes,
                 s.cover,
+                s.foot,
                 s.levels.len(),
-                part.texture.map_or("none".to_string(), |t| t.to_string())
+                part.texture.map_or("none".to_string(), |t| t.to_string()),
+                l.clear,
+                l.colour[0],
+                l.colour[1],
+                l.colour[2],
+                l.grain
             );
         }
         return 0;

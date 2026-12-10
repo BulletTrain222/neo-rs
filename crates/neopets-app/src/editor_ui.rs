@@ -243,8 +243,9 @@ Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z a
 Grid: the Scene bar's Grid draws it, its step button sets the step moves snap to, Snap makes moves and turns snap\n\
   without Ctrl (Ctrl then lets them go free), its turn button sets the turns' step. Several picked: a number typed\n\
   sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row\n\
-Kits: the Project's Kits folder has each world's walls, floors, roofs, fences and stairs (found by their shapes); a\n\
-  kit piece is solid by its box, and moved near another kit piece it snaps to it, corner to corner or edge to edge\n\
+Kits: the Project's Kits folder has each world's walls, floors, roofs, fences, stairs and rocks (found by their\n\
+  shapes); a kit piece is solid by its box, and moved near another kit piece it snaps to it, corner to corner or\n\
+  edge to edge (rocks don't snap)\n\
   ([ and ] turn it a quarter; the Inspector's Kit turns snapping off)";
 
 /// A search box that can have the keys.

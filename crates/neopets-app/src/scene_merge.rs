@@ -637,10 +637,20 @@ pub fn spawn(
         // additive 0x48, opaque texels, vertex alpha 6 to 12) write no depth. Before, only the
         // texel was tested, and the rays became solid slabs that hid the windows behind them and
         // thinned the haze there (user reports 308, 309, 318, 340 and 341).
+        // The core is only the triangles solid at all three corners (`scroll_core`): Bevy's depth prepass does not see
+        // vertex alpha, so a core of the whole part wrote depth where the part fades out, and the main pass then drew
+        // nothing there. The 1300 clouds, whose sides fade to nothing at their foot, hid the cloud sea and the sky
+        // behind them and showed the empty background as a dark band (user reports 403 and 404).
         if let (true, None, Some(t), Some(speed)) = (scrolling, env, p.texture, p.scroll) {
-            if std::env::var_os("NEOPETS_NO_SCROLL_CORE").is_none() && scroll_core_passes(&m.textures[t].image.rgba, &p.raw_colors) {
+            let core_tris = scroll_core(p);
+            // NEOPETS_TRACE_SCROLLCORE: each scrolling part's cut core, its triangles out of the part's (diagnostic).
+            if std::env::var_os("NEOPETS_TRACE_SCROLLCORE").is_some() {
+                println!("scroll core of {pack} part {i}: {} of {} triangles", core_tris.len() / 3, p.indices.len() / 3);
+            }
+            if std::env::var_os("NEOPETS_NO_SCROLL_CORE").is_none() && !core_tris.is_empty() && scroll_core_passes(&m.textures[t].image.rgba, &p.raw_colors) {
                 let core = materials.add(StandardMaterial { base_color_texture: Some(images.add(model_texture(&m.textures[t]))), unlit: true, alpha_mode: AlphaMode::Mask(120.0 / 128.0), cull_mode: None, ..default() });
-                let mut c = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(core), Transform::IDENTITY, part, b.sigs[i], UvScroll(speed), bevy::light::NotShadowCaster));
+                let core_mesh = if core_tris.len() == p.indices.len() { mesh.clone() } else { meshes.add(part_mesh(&neopets_data::model::MeshPart { indices: core_tris, ..p.clone() })) };
+                let mut c = commands.spawn((Mesh3d(core_mesh), MeshMaterial3d(core), Transform::IDENTITY, part, b.sigs[i], UvScroll(speed), bevy::light::NotShadowCaster));
                 count += 1;
                 if let Some(z) = p.zone {
                     c.insert(ZoneGate(pack, z));
@@ -740,6 +750,16 @@ pub fn spawn(
 /// SPEC-0003 TEST for a scrolling part's cut core: some fragment passes at 120 of 128, the
 /// fragment's alpha being the texel's (255 = 128) times the part's largest vertex alpha
 /// (128 = 1.0). 986's window rays (opaque texels, vertex alpha 6 to 12) never pass.
+/// The triangles of a scrolling part's cut core (user reports 403 and 404): those whose three corners' vertex alpha
+/// passes the test (120 of 128), so that the core's depth prepass, which does not see vertex alpha, writes depth only
+/// where the main pass draws it; all of them when the part has no vertex colours.
+fn scroll_core(p: &neopets_data::model::MeshPart) -> Vec<u32> {
+    if p.colors.is_empty() {
+        return p.indices.clone();
+    }
+    split_fading(p).0
+}
+
 fn scroll_core_passes(rgba: &[u8], raw_colors: &[[u8; 4]]) -> bool {
     let vertex_alpha = raw_colors.iter().map(|c| u32::from(c[3])).max().unwrap_or(128);
     rgba.chunks_exact(4).any(|q| u32::from(q[3]) * vertex_alpha >= 240 * 128)
@@ -761,6 +781,19 @@ mod tests {
         // A texel just under the test with a full vertex alpha stays out; one at it passes.
         assert!(!scroll_core_passes(&[0, 0, 0, 239], &[[128; 4]]));
         assert!(scroll_core_passes(&[0, 0, 0, 240], &[[128; 4]]));
+    }
+
+    /// User reports 403 and 404: a scrolling cloud whose foot fades out keeps a cut core only where all three corners
+    /// are solid, so its depth is not written where it fades.
+    #[test]
+    fn a_fading_scrolling_part_keeps_its_core_where_it_is_solid() {
+        let mut p = strip(0.0, 0.0);
+        p.scroll = Some([0.001, 0.0]);
+        assert_eq!(scroll_core(&p), vec![0, 1, 2, 1, 3, 2]);
+        let solid = MeshPart { colors: vec![[1.0; 4]; p.positions.len()], ..p.clone() };
+        assert_eq!(scroll_core(&solid), solid.indices);
+        let bare = MeshPart { colors: Vec::new(), ..p };
+        assert_eq!(scroll_core(&bare), bare.indices);
     }
 
     /// A flat strip of two triangles at height `y` from `x` to `x + 8`, its corners solid, and a

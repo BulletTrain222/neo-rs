@@ -1,6 +1,7 @@
 //! Building kits (docs/EDITOR-ROADMAP.md part 56; this build's own, no spec covers it): the disc worlds' walls,
-//! floors, roofs, fences and stairs, found by their shapes and gathered into a kit for each world, and the snapping
-//! that clicks kit pieces together in the level editor.
+//! floors, roofs, fences and stairs, and their rocks and boulders (the user's report 395, "I want a rock/bounder tab"),
+//! found by their shapes and gathered into a kit for each world, and the snapping that clicks kit pieces together in
+//! the level editor (rocks don't snap).
 //!
 //! The disc names none of its scenery or placed objects by what they are (a placed object is a world's object by
 //! number, a piece of scenery a connected run of one material's triangles), so a piece's kind is read from its
@@ -24,10 +25,12 @@ pub enum KitKind {
     Roof,
     Fence,
     Stairs,
+    /// A rock or a boulder (report 395).
+    Rock,
 }
 
 impl KitKind {
-    pub const ALL: [KitKind; 5] = [KitKind::Wall, KitKind::Floor, KitKind::Roof, KitKind::Fence, KitKind::Stairs];
+    pub const ALL: [KitKind; 6] = [KitKind::Wall, KitKind::Floor, KitKind::Roof, KitKind::Fence, KitKind::Stairs, KitKind::Rock];
 
     /// Its word in the catalogue and the scripts.
     pub fn word(self) -> &'static str {
@@ -37,6 +40,7 @@ impl KitKind {
             KitKind::Roof => "roof",
             KitKind::Fence => "fence",
             KitKind::Stairs => "stairs",
+            KitKind::Rock => "rock",
         }
     }
 
@@ -54,7 +58,13 @@ impl KitKind {
             KitKind::Roof => "Roofs",
             KitKind::Fence => "Fences",
             KitKind::Stairs => "Stairs",
+            KitKind::Rock => "Rocks",
         }
+    }
+
+    /// Whether a piece of this kind snaps to the kit pieces near it (rocks lie where they are put).
+    pub fn snaps(self) -> bool {
+        self != KitKind::Rock
     }
 
     /// Its name on a tile ("Wall").
@@ -65,6 +75,7 @@ impl KitKind {
             KitKind::Roof => "Roof",
             KitKind::Fence => "Fence",
             KitKind::Stairs => "Stairs",
+            KitKind::Rock => "Rock",
         }
     }
 }
@@ -95,6 +106,25 @@ pub const FLOOR_LEAST: f32 = 0.1;
 pub const STEP_RISE: (f32, f32) = (0.1, 1.2);
 pub const LEAST_STEPS: usize = 3;
 pub const STAIRS_LONG: f32 = 24.0;
+/// A rock (report 395) is at least `ROCK_LOW` high and at most `ROCK_ACROSS` across, at least `ROCK_TALL` of its width
+/// high (lower and wider, it is a mound or a hill) and at most `ROCK_TALL.1` of it (taller, a pillar, a spire, a
+/// crystal or a stump),
+/// about as deep as it is wide (`ROCK_ROUND`: a long ridge is a wall of rock or a cliff's edge), and at least
+/// `ROCK_FOOT` as wide at its foot (`Surface::foot`: an upturned cone, a bowl or a tree's crown is narrow there).
+pub const ROCK_LOW: f32 = 0.6;
+pub const ROCK_ACROSS: f32 = 30.0;
+pub const ROCK_TALL: (f32, f32) = (0.4, 1.25);
+pub const ROCK_ROUND: f32 = 0.4;
+pub const ROCK_FOOT: f32 = 0.5;
+/// The share of a rock's surface that stands upright: at least `ROCK_SIDE.0` (a smooth mound, a bush's skirt or a
+/// tree's tier slopes all round with nothing steep), at most `ROCK_SIDE.1` (a block's or a barrel's sides).
+pub const ROCK_SIDE: (f32, f32) = (0.08, 0.45);
+/// A rock's picture (`Look`, `rock_look`): at most `ROCK_CLEAR` of it see-through (leaves are cut out), its colour at
+/// most `ROCK_BRIGHT` bright (a white painted post) and at most `ROCK_GREY` coloured (the share its strongest colour
+/// has over its weakest: a straw stack's yellow, a bush's green), and not green over both other colours.
+pub const ROCK_CLEAR: f32 = 0.02;
+pub const ROCK_BRIGHT: f32 = 0.75;
+pub const ROCK_GREY: f32 = 0.55;
 /// How near (in units) a kit piece's snap point must come to another's for it to snap.
 pub const SNAP_REACH: f32 = 1.25;
 /// The most pieces of one kind a kit keeps (the most copied in its world first).
@@ -119,6 +149,10 @@ pub struct Surface {
     pub cover: f32,
     pub fills: f32,
     pub levels: Vec<(f32, f32, [f32; 2])>,
+    /// How wide it is at its foot (report 395): the share of its box's width and of its depth (the less of the two)
+    /// that its corners in the lowest quarter of its height span (a rock or a mound sits on a wide foot; a cone on
+    /// its point, a bowl or a tree's crown on a narrow one).
+    pub foot: f32,
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -197,6 +231,14 @@ pub fn surface(positions: &[Vec3], tris: impl IntoIterator<Item = [usize; 3]>) -
         s.planes = held / s.slope;
     }
     s.cover = covered(&tris, [0, 2], lo, s.size);
+    let (mut flo, mut fhi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in tris.iter().flatten().filter(|p| p[1] <= lo[1] + 0.25 * s.size[1]) {
+        for (k, a) in [0, 2].into_iter().enumerate() {
+            flo[k] = flo[k].min(p[a]);
+            fhi[k] = fhi[k].max(p[a]);
+        }
+    }
+    s.foot = [0, 1].map(|k| if s.size[2 * k] > 1e-6 { (fhi[k] - flo[k]).max(0.0) / s.size[2 * k] } else { 1.0 }).into_iter().fold(1.0, f32::min);
     s.fills = covered(&tris, [2 - thin, 1], lo, s.size);
     flats.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (y, area, m) in flats {
@@ -274,6 +316,57 @@ fn stairs(s: &Surface) -> bool {
     treads.windows(2).all(|w| along(w[1].2) > along(w[0].2) + 0.05)
 }
 
+/// What a piece's picture looks like (report 395; this build's own measure, for telling a rock's stone from a bush's
+/// leaves or a painted post): the share of its texels that are see-through (`clear`: a leaf's cut-outs), its other
+/// texels' mean colour (0 to 1 each), and how much their brightness changes from one texel to the next (`grain`: a
+/// rock's grain is rough; a plain painted colour changes little).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    pub clear: f32,
+    pub colour: [f32; 3],
+    pub grain: f32,
+}
+
+/// The look of a picture `width` texels wide, its texels as red, green, blue and alpha bytes (alpha below 128 is
+/// see-through).
+pub fn look(width: usize, rgba: &[u8]) -> Look {
+    let n = rgba.len() / 4;
+    if width == 0 || n == 0 {
+        return Look::default();
+    }
+    let solid = |i: usize| rgba[4 * i + 3] >= 128;
+    let bright = |i: usize| (0.299 * rgba[4 * i] as f32 + 0.587 * rgba[4 * i + 1] as f32 + 0.114 * rgba[4 * i + 2] as f32) / 255.0;
+    let (mut clear, mut sum, mut grain, mut pairs) = (0usize, [0.0f32; 3], 0.0f32, 0usize);
+    for i in 0..n {
+        if !solid(i) {
+            clear += 1;
+            continue;
+        }
+        for k in 0..3 {
+            sum[k] += rgba[4 * i + k] as f32 / 255.0;
+        }
+        if (i + 1) % width != 0 && i + 1 < n && solid(i + 1) {
+            grain += (bright(i + 1) - bright(i)).abs();
+            pairs += 1;
+        }
+    }
+    let solid_n = (n - clear).max(1) as f32;
+    Look { clear: clear as f32 / n as f32, colour: sum.map(|c| c / solid_n), grain: grain / pairs.max(1) as f32 }
+}
+
+/// Whether a picture can be a rock's (report 395): stone-like, opaque and greyish (see `ROCK_CLEAR`).
+pub fn rock_look(l: &Look) -> bool {
+    let [r, g, b] = l.colour;
+    let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
+    let bright = 0.299 * r + 0.587 * g + 0.114 * b;
+    l.clear <= ROCK_CLEAR && bright <= ROCK_BRIGHT && (hi - lo) <= ROCK_GREY * hi.max(1e-6) && !(g > 1.1 * r && g > 1.1 * b)
+}
+
+/// `classify`, with a rock kept only when its picture looks like one (`rock_look`).
+pub fn classify_look(s: &Surface, l: &Look) -> Option<KitKind> {
+    classify(s).filter(|&k| k != KitKind::Rock || rock_look(l))
+}
+
 /// What kind of kit piece a surface is, if any (this build's own rules: see the module's words).
 pub fn classify(s: &Surface) -> Option<KitKind> {
     let [x, h, z] = s.size;
@@ -297,6 +390,21 @@ pub fn classify(s: &Surface) -> Option<KitKind> {
     }
     if (FENCE_LOW..WALL_LOW).contains(&h) && long >= 2.5 && thin <= 1.0f32.max(0.3 * long) && s.side >= 0.4 * s.area {
         return Some(KitKind::Fence);
+    }
+    // A rock or a boulder (report 395): a lump, mostly sloping, its slopes facing every way (a roof's lie in a few
+    // planes), little of it flat or upright (a block's or a barrel's sides), and solid-looking seen from above.
+    if h >= ROCK_LOW
+        && long <= ROCK_ACROSS
+        && (ROCK_TALL.0 * long..=ROCK_TALL.1 * long).contains(&h)
+        && thin >= ROCK_ROUND * long
+        && s.slope >= 0.45 * s.area
+        && s.flat <= 0.3 * s.area
+        && (ROCK_SIDE.0 * s.area..=ROCK_SIDE.1 * s.area).contains(&s.side)
+        && s.planes < 0.7
+        && s.cover >= 0.5
+        && s.foot >= ROCK_FOOT
+    {
+        return Some(KitKind::Rock);
     }
     None
 }
@@ -481,6 +589,117 @@ mod tests {
             t.push([0, 1 + k, 1 + (k + 1) % 24]);
         }
         assert_eq!(classify(&surface(&p, t)), None);
+    }
+
+    /// A lump: a sphere of `rings` x `round` faces, `w` wide, `h` high and `d` deep, its points pushed in and out a
+    /// little (a rock's knobbly sides).
+    fn lump(w: f32, h: f32, d: f32, rings: usize, round: usize) -> Option<KitKind> {
+        let mut p = Vec::new();
+        for i in 0..=rings {
+            let lat = std::f32::consts::PI * (i as f32 / rings as f32 - 0.5);
+            for j in 0..round {
+                let lon = std::f32::consts::TAU * j as f32 / round as f32;
+                let bump = 1.0 + 0.08 * ((i * 7 + j * 3) % 5) as f32 / 4.0;
+                p.push([0.5 * w * bump * lat.cos() * lon.cos(), 0.5 * h * (1.0 + lat.sin()), 0.5 * d * bump * lat.cos() * lon.sin()]);
+            }
+        }
+        let mut t = Vec::new();
+        for i in 0..rings {
+            for j in 0..round {
+                let (a, b) = (i * round + j, i * round + (j + 1) % round);
+                t.extend([[a, b, b + round], [a, b + round, a + round]]);
+            }
+        }
+        classify(&surface(&p, t))
+    }
+
+    /// Report 395: rocks and boulders, by their lumpy shapes.
+    #[test]
+    fn rocks_are_lumps_and_hills_blocks_and_barrels_are_not() {
+        // A boulder 4 wide, 3 high and 3.5 deep, and a big rock 12 by 6 by 9.
+        assert_eq!(lump(4.0, 3.0, 3.5, 8, 12), Some(KitKind::Rock));
+        assert_eq!(lump(12.0, 6.0, 9.0, 10, 16), Some(KitKind::Rock));
+        // A pebble too small to build with, a low mound (a hill), a long ridge (the roof rule may take it), a spire and
+        // a crystal half as tall again as it is wide are not rocks.
+        for (w, h, d) in [(1.0, 0.5, 1.0), (12.0, 2.0, 12.0), (20.0, 4.0, 3.0), (3.0, 9.0, 3.0), (2.6, 4.0, 2.6)] {
+            assert_ne!(lump(w, h, d, 8, 12), Some(KitKind::Rock), "{w} x {h} x {d}");
+        }
+        // A block (its sides upright, its top flat) and a barrel (a cylinder) are not.
+        assert_eq!(kind_of(&[([0.0; 3], [4.0, 4.0, 4.0])]), None);
+        let mut p = Vec::new();
+        let mut t = Vec::new();
+        for k in 0..16 {
+            let a = k as f32 / 16.0 * std::f32::consts::TAU;
+            p.push([1.5 * a.cos(), 0.0, 1.5 * a.sin()]);
+            p.push([1.5 * a.cos(), 3.0, 1.5 * a.sin()]);
+        }
+        for k in 0..16 {
+            let (a, b) = (2 * k, 2 * ((k + 1) % 16));
+            t.extend([[a, b, b + 1], [a, b + 1, a + 1]]);
+        }
+        assert_eq!(classify(&surface(&p, t)), None);
+        // An upturned cone (a bowl, a tree's crown on its trunk) stands on its point: not a rock.
+        let mut p = vec![[0.0, 0.0, 0.0]];
+        let mut t = Vec::new();
+        for k in 0..12 {
+            let a = k as f32 / 12.0 * std::f32::consts::TAU;
+            p.push([2.0 * a.cos(), 3.0, 2.0 * a.sin()]);
+            t.push([0, 1 + k, 1 + (k + 1) % 12]);
+        }
+        let s = surface(&p, t);
+        assert!(s.foot < 0.1, "{}", s.foot);
+        assert_ne!(classify(&s), Some(KitKind::Rock));
+        // The same cone standing on its foot (a bush's skirt, a tree's tier) slopes all round with nothing upright.
+        let mut p = vec![[0.0, 3.0, 0.0]];
+        let mut t = Vec::new();
+        for k in 0..12 {
+            let a = k as f32 / 12.0 * std::f32::consts::TAU;
+            p.push([2.0 * a.cos(), 0.0, 2.0 * a.sin()]);
+            t.push([0, 1 + k, 1 + (k + 1) % 12]);
+        }
+        let s = surface(&p, t);
+        assert!(s.foot > 0.9 && s.side == 0.0, "{s:?}");
+        assert_ne!(classify(&s), Some(KitKind::Rock));
+        // Rocks lie where they are put; the rest snap.
+        assert!(!KitKind::Rock.snaps() && KitKind::Wall.snaps());
+        assert_eq!(KitKind::from_word("rocks"), Some(KitKind::Rock));
+    }
+
+    #[test]
+    fn a_rock_looks_like_stone() {
+        // A grey-brown stone picture with some grain, opaque.
+        let stone: Vec<u8> = (0..64).flat_map(|i| {
+            let v = 110 + (i * 37 % 23) as u8;
+            [v, v - 8, v - 20, 255]
+        }).collect();
+        let l = look(8, &stone);
+        assert_eq!(l.clear, 0.0);
+        assert!(l.grain > 0.0 && rock_look(&l), "{l:?}");
+        // Leaves (cut out), a bush's green, a straw stack's yellow and a white post are not stone.
+        let leaves: Vec<u8> = (0..64).flat_map(|i| [90, 100, 80, if i % 3 == 0 { 0 } else { 255 }]).collect();
+        assert!(!rock_look(&look(8, &leaves)));
+        assert!(!rock_look(&look(1, &[60, 110, 50, 255])));
+        assert!(!rock_look(&look(1, &[160, 150, 60, 255])));
+        assert!(!rock_look(&look(1, &[215, 215, 210, 255])));
+        // The lump is kept as a rock only with a stone picture.
+        let mut p = Vec::new();
+        for i in 0..=8 {
+            let lat = std::f32::consts::PI * (i as f32 / 8.0 - 0.5);
+            for j in 0..12 {
+                let lon = std::f32::consts::TAU * j as f32 / 12.0;
+                p.push([2.0 * lat.cos() * lon.cos(), 1.5 * (1.0 + lat.sin()), 1.75 * lat.cos() * lon.sin()]);
+            }
+        }
+        let mut t = Vec::new();
+        for i in 0..8 {
+            for j in 0..12 {
+                let (a, b) = (i * 12 + j, i * 12 + (j + 1) % 12);
+                t.extend([[a, b, b + 12], [a, b + 12, a + 12]]);
+            }
+        }
+        let s = surface(&p, t);
+        assert_eq!(classify_look(&s, &l), Some(KitKind::Rock));
+        assert_eq!(classify_look(&s, &look(8, &leaves)), None);
     }
 
     #[test]
