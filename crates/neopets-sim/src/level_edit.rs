@@ -417,6 +417,19 @@ pub enum Trigger {
     /// (the callback's flag 1) skips the game's death: he stays standing at 0 HP, so its actions should heal him and
     /// put him somewhere; without it the game's death runs too, and its actions run while he is down.
     Died { spare: bool },
+    /// The hero walks out of the event's area (part 35; this build's own): not when a warp or a move takes him out.
+    Leave,
+    /// An added character, by its id, walks into the event's area (part 35; this build's own).
+    Enters(u32),
+    /// The hero's attack, shot or Mote power meets the event's area (part 35; this build's own).
+    Hit,
+}
+
+impl Trigger {
+    /// Whether the event has an area of its own (its shape and size count): walked into or out of, entered or hit.
+    pub fn has_area(&self) -> bool {
+        matches!(self, Trigger::Area | Trigger::Leave | Trigger::Enters(_) | Trigger::Hit)
+    }
 }
 
 /// How often an event runs.
@@ -507,6 +520,18 @@ pub enum Test {
     Alive { id: u32, op: Op, n: i32 },
     /// An added character's health (0 once it is down or gone).
     Hp { id: u32, op: Op, n: i32 },
+    /// The hero's health (part 35).
+    HeroHp { op: Op, n: i32 },
+    /// The hero's feet within `r` of a point or an added thing, by its id (part 35).
+    Near { id: u32, r: f32 },
+    /// Which hero is played (SPEC-0053's active hero: 0 Tor, 1 Roberta).
+    Hero(u32),
+    /// A roll of `n` in 100, made each time the test is looked at (part 35; this build's own).
+    Chance(u32),
+    /// The whole seconds since the hero came into the world.
+    Time { op: Op, s: i32 },
+    /// Whether movie `n` has played in this game (HasMoviePlayed's word, SPEC-0026 Movie queue) or not.
+    Movie { n: u32, seen: bool },
 }
 
 /// What an event does, in order.
@@ -633,6 +658,24 @@ pub enum Action {
     Drop(u32),
     /// A hazard switched on, or (`on` false) off.
     Hazard { id: u32, on: bool },
+    /// The start of a block (part 35; this build's own, as the rest of these block words): the actions up to its
+    /// own `else` or `end` run only when all these tests hold, and those between its `else` and `end` when they don't.
+    If(Vec<Test>),
+    /// An `if` block's other branch.
+    Else,
+    /// The end of an `if`, `repeat` or `meanwhile` block.
+    End,
+    /// The actions up to `end`, run `n` times over.
+    Repeat(u32),
+    /// The actions up to `end` run on their own beside the rest, which goes on at once: their waits hold only them.
+    Meanwhile,
+}
+
+impl Action {
+    /// Whether the action opens a block that an `end` closes (`if`, `repeat` or `meanwhile`).
+    pub fn opens(&self) -> bool {
+        matches!(self, Action::If(_) | Action::Repeat(_) | Action::Meanwhile)
+    }
 }
 
 /// The animation an `anim` action plays: one of the character's (or the hero's) own by number, one by a name the
@@ -2480,6 +2523,9 @@ impl Edits {
                         Trigger::Area => {
                             let _ = write!(s, "{}{}", shape_word(e.shape), place_text(&e.place, true));
                         }
+                        t if t.has_area() => {
+                            let _ = write!(s, "{} {}{}", trigger_text(t), shape_word(e.shape), place_text(&e.place, true));
+                        }
                         t => {
                             let _ = write!(s, "{}{}", trigger_text(t), place_text(&Place { size: [1.0; 3], ..e.place }, false));
                         }
@@ -2684,6 +2730,9 @@ fn trigger_text(t: &Trigger) -> String {
         Trigger::Bought(Some(id)) => format!("bought {id}"),
         Trigger::Died { spare: false } => "died".into(),
         Trigger::Died { spare: true } => "died spare".into(),
+        Trigger::Leave => "leave".into(),
+        Trigger::Enters(id) => format!("enters {id}"),
+        Trigger::Hit => "hit".into(),
     }
 }
 
@@ -2697,6 +2746,12 @@ pub fn test_text(t: &Test) -> String {
         Test::Quest { name, is } => format!("quest {} {}", quote(name), is.word()),
         Test::Alive { id, op, n } => format!("alive {id} {} {n}", op.word()),
         Test::Hp { id, op, n } => format!("hp {id} {} {n}", op.word()),
+        Test::HeroHp { op, n } => format!("hp hero {} {n}", op.word()),
+        Test::Near { id, r } => format!("near {id} {r}"),
+        Test::Hero(h) => format!("hero {}", if *h == 1 { "roberta" } else { "tor" }),
+        Test::Chance(n) => format!("chance {n}"),
+        Test::Time { op, s } => format!("time {} {s}", op.word()),
+        Test::Movie { n, seen } => format!("movie {n} {}", if *seen { "seen" } else { "unseen" }),
     }
 }
 
@@ -2730,6 +2785,11 @@ pub fn action_text(a: &Action) -> String {
         Action::Drop(p) => format!("drop {p}"),
         Action::Hazard { id, on: true } => format!("hazard {id}"),
         Action::Hazard { id, on: false } => format!("hazard {id} off"),
+        Action::If(tests) => format!("if {}", tests.iter().map(test_text).collect::<Vec<_>>().join(" and ")),
+        Action::Else => "else".into(),
+        Action::End => "end".into(),
+        Action::Repeat(n) => format!("repeat {n}"),
+        Action::Meanwhile => "meanwhile".into(),
         Action::Save => "save".into(),
         Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
         Action::Done(name) => format!("done {}", quote(name)),
@@ -2832,6 +2892,10 @@ pub fn value_name_ok(w: &str) -> bool {
 pub fn anim_name_ok(w: &str) -> bool {
     value_name_ok(w) && !matches!(w, "stop" | "loop" | "wait" | "hero")
 }
+
+/// The names a text shows the game's own numbers by (part 35), not quest values: `{money}` the hero's Neopoints,
+/// `{hp}` and `{maxhp}` his health and most health, `{time}` the seconds since he came into the world.
+pub const TEXT_NAMES: &[&str] = &["money", "hp", "maxhp", "time"];
 
 /// A text with each `{name}` put in as the quest value's number (`value`); a `{` with no name and `}` after it
 /// is kept as it is.
@@ -3617,8 +3681,20 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             }
                             (Trigger::Died { spare }, Shape::Box)
                         }
+                        Some("leave" | "enters" | "hit") => {
+                            let trigger = match c.bare("a trigger")?.as_str() {
+                                "leave" => Trigger::Leave,
+                                "hit" => Trigger::Hit,
+                                _ => Trigger::Enters(c.number("the character's id")?),
+                            };
+                            let shape = c.shape()?;
+                            if shape == Shape::Ramp {
+                                return Err("an event area is a box or a cylinder".into());
+                            }
+                            (trigger, shape)
+                        }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, talk, pickup, defeat, locked, broken, cleared, bought, died, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -3626,7 +3702,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         }
                     };
                     let mut place = c.place()?;
-                    if trigger != Trigger::Area {
+                    if !trigger.has_area() {
                         place.size = [1.0; 3];
                     }
                     let mut event = Event { trigger, shape, place, once: Once::Always, tests: Vec::new(), actions: Vec::new() };
@@ -3802,8 +3878,44 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             Ok(Test::Quest { name, is })
         }
         "alive" => Ok(Test::Alive { id: c.number("the spawner's or character's id")?, op: op(c)?, n: c.number("the number")? }),
-        "hp" => Ok(Test::Hp { id: c.number("the character's id")?, op: op(c)?, n: c.number("the number")? }),
-        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive or hp)")),
+        "hp" => {
+            if c.peek_bare() == Some("hero") {
+                c.at += 1;
+                return Ok(Test::HeroHp { op: op(c)?, n: c.number("the number")? });
+            }
+            Ok(Test::Hp { id: c.number("the character's id or hero")?, op: op(c)?, n: c.number("the number")? })
+        }
+        "near" => {
+            let id = c.number("the point's or added thing's id")?;
+            let r = c.float("how near")?;
+            if !(r > 0.0) {
+                return Err("near takes a distance above 0".into());
+            }
+            Ok(Test::Near { id, r })
+        }
+        "hero" => match c.bare("tor or roberta")?.as_str() {
+            "tor" => Ok(Test::Hero(0)),
+            "roberta" => Ok(Test::Hero(1)),
+            w => Err(format!("the hero is tor or roberta, not \"{w}\"")),
+        },
+        "chance" => {
+            let n: u32 = c.number("the chance in 100")?;
+            if n > 100 {
+                return Err("a chance is 0 to 100 (in 100)".into());
+            }
+            Ok(Test::Chance(n))
+        }
+        "time" => Ok(Test::Time { op: op(c)?, s: c.number("the seconds")? }),
+        "movie" => {
+            let n = c.number("the movie")?;
+            let seen = match c.bare("seen or unseen")?.as_str() {
+                "seen" => true,
+                "unseen" => false,
+                w => return Err(format!("a movie is seen or unseen, not \"{w}\"")),
+            };
+            Ok(Test::Movie { n, seen })
+        }
+        w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time or movie)")),
     }
 }
 
@@ -3880,6 +3992,24 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             };
             Ok(Action::Hazard { id, on })
         }
+        "if" => {
+            let mut tests = vec![read_test(c)?];
+            while c.peek_bare() == Some("and") {
+                c.at += 1;
+                tests.push(read_test(c)?);
+            }
+            Ok(Action::If(tests))
+        }
+        "else" => Ok(Action::Else),
+        "end" => Ok(Action::End),
+        "repeat" => {
+            let n: u32 = c.number("how many times")?;
+            if !(1..=REPEAT_MOST).contains(&n) {
+                return Err(format!("a repeat runs 1 to {REPEAT_MOST} times"));
+            }
+            Ok(Action::Repeat(n))
+        }
+        "meanwhile" => Ok(Action::Meanwhile),
         "save" => Ok(Action::Save),
         "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
         "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
@@ -4606,6 +4736,109 @@ pub fn in_area(cylinder: bool, place: &Place, point: Vec3) -> bool {
     }
 }
 
+/// The most times a `repeat` block runs.
+pub const REPEAT_MOST: u32 = 100;
+/// The most actions a queue holds after a `repeat` copies its block out (the block runs fewer times then, once at
+/// least).
+pub const QUEUE_MOST: usize = 10_000;
+
+/// An event's actions as they are queued (part 35): an `else` outside an `if` (or an `if`'s second one) and an
+/// `end` with no block open are left out, and the blocks still open at the end are closed, so each block in the
+/// queue ends in its own `end`.
+pub fn closed(actions: &[Action]) -> Vec<Action> {
+    let mut out = Vec::with_capacity(actions.len());
+    // Each open block: whether it is an `if`, and whether its `else` has come.
+    let mut open: Vec<(bool, bool)> = Vec::new();
+    for a in actions {
+        match a {
+            Action::Else => match open.last_mut() {
+                Some((true, other @ false)) => {
+                    *other = true;
+                    out.push(Action::Else);
+                }
+                _ => continue,
+            },
+            Action::End => {
+                if open.pop().is_some() {
+                    out.push(Action::End);
+                }
+            }
+            a => {
+                if a.opens() {
+                    open.push((matches!(a, Action::If(_)), false));
+                }
+                out.push(a.clone());
+            }
+        }
+    }
+    out.extend(open.iter().map(|_| Action::End));
+    out
+}
+
+/// The block whose opening word was just taken off the front of `queue`: where its own `else` is (an `if`'s) and
+/// its `end`, as places in the queue, the blocks inside it passed over; no end, when it runs to the queue's end.
+pub fn block_ends(queue: &std::collections::VecDeque<Action>) -> (Option<usize>, Option<usize>) {
+    let mut depth = 0usize;
+    let mut other = None;
+    for (i, a) in queue.iter().enumerate() {
+        match a {
+            Action::Else if depth == 0 && other.is_none() => other = Some(i),
+            Action::End if depth == 0 => return (other, Some(i)),
+            Action::End => depth -= 1,
+            a if a.opens() => depth += 1,
+            _ => {}
+        }
+    }
+    (other, None)
+}
+
+/// An `if` taken off the front of `queue`, whose tests hold (`holds`) or not: the branch that runs stays at the
+/// front, and the other goes, with the `else` and the `end`.
+pub fn branch(queue: &mut std::collections::VecDeque<Action>, holds: bool) {
+    let (other, end) = block_ends(queue);
+    let stop = end.map_or(queue.len(), |e| e + 1);
+    match (holds, other) {
+        (true, o) => {
+            queue.drain(o.or(end).unwrap_or(queue.len())..stop);
+        }
+        (false, Some(o)) => {
+            if let Some(e) = end {
+                queue.remove(e);
+            }
+            queue.drain(..=o);
+        }
+        (false, None) => {
+            queue.drain(..stop);
+        }
+    }
+}
+
+/// The block that a `meanwhile` or `repeat` just taken off the front of `queue` opens: taken out, with its `end`.
+pub fn take_block(queue: &mut std::collections::VecDeque<Action>) -> std::collections::VecDeque<Action> {
+    match block_ends(queue).1 {
+        Some(e) => {
+            let body = queue.drain(..e).collect();
+            queue.pop_front();
+            body
+        }
+        None => std::mem::take(queue),
+    }
+}
+
+/// A `repeat n` taken off the front of `queue`: its block put there `n` times over, then the rest (fewer times when
+/// the queue would hold more than `QUEUE_MOST` actions, but once at least).
+pub fn repeat(queue: &mut std::collections::VecDeque<Action>, n: u32) {
+    let body = take_block(queue);
+    if body.is_empty() {
+        return;
+    }
+    let room = (QUEUE_MOST.saturating_sub(queue.len()) / body.len()).max(1);
+    let times = (n as usize).min(room);
+    let mut out: std::collections::VecDeque<Action> = body.iter().cycle().take(body.len() * times).cloned().collect();
+    out.append(queue);
+    *queue = out;
+}
+
 /// Something that happened in play that can set events off.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happening {
@@ -4622,6 +4855,10 @@ pub enum Happening {
     Cleared(u32, u32),
     /// An added item was bought, from that shop if one holds it.
     Bought { item: u32, shop: Option<u32> },
+    /// The character an `enters` event names stands in its area now, by the event's id (looked at each tick).
+    Inside(u32),
+    /// The hero's attack, shot or Mote power met a `hit` event's area, by the event's id.
+    Hit(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -4681,6 +4918,38 @@ impl EventRun {
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
+                // Run as he walks out of the area he was in (from the first step, or after he walked in).
+                Trigger::Leave => {
+                    if e.contains(feet) {
+                        self.inside.insert(id);
+                        continue;
+                    }
+                    self.inside.remove(&id) && !spent && ok(id, e)
+                }
+                // As an area, for the character it names.
+                Trigger::Enters(_) => {
+                    if !happened.contains(&Happening::Inside(id)) {
+                        self.inside.remove(&id);
+                        continue;
+                    }
+                    if !self.started {
+                        self.inside.insert(id);
+                        continue;
+                    }
+                    if self.inside.contains(&id) || spent || !ok(id, e) {
+                        continue;
+                    }
+                    self.inside.insert(id);
+                    true
+                }
+                // Once a blow: not again until a tick with none on the area.
+                Trigger::Hit => {
+                    if !happened.contains(&Happening::Hit(id)) {
+                        self.inside.remove(&id);
+                        continue;
+                    }
+                    self.inside.insert(id) && !spent && ok(id, e)
+                }
                 Trigger::Enter => !self.started && !spent && ok(id, e),
                 Trigger::When => {
                     if !ok(id, e) {
@@ -4704,8 +4973,19 @@ impl EventRun {
     /// The hero put somewhere (a warp's arrival): the areas he stands in count as entered, so they don't run.
     pub fn arrived<'a>(&mut self, events: impl IntoIterator<Item = (u32, &'a Event)>, feet: Vec3) {
         for (id, e) in events {
-            if e.trigger == Trigger::Area && e.contains(feet) {
-                self.inside.insert(id);
+            match e.trigger {
+                Trigger::Area if e.contains(feet) => {
+                    self.inside.insert(id);
+                }
+                // He didn't walk out of a leave area he was taken out of.
+                Trigger::Leave => {
+                    if e.contains(feet) {
+                        self.inside.insert(id);
+                    } else {
+                        self.inside.remove(&id);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -5250,11 +5530,46 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         if e.trigger == (Trigger::Died { spare: true }) && !e.actions.iter().any(|a| matches!(a, Action::Heal | Action::HealBy(_))) {
             warn(&mut out, id, format!("event {id} spares the hero (died spare) but doesn't heal him, so he stands at 0 HP (add heal)"));
         }
-        if e.trigger == Trigger::Area && e.place.size.iter().any(|v| *v <= 0.01) {
+        if e.trigger.has_area() && e.place.size.iter().any(|v| *v <= 0.01) {
             err(&mut out, id, format!("event {id}'s area has no size (give it \"size W H D\")"));
         }
-        for t in &e.tests {
+        // Its blocks (part 35): each `if`, `repeat` and `meanwhile` closed by its own `end`, an `else` only in an `if`.
+        let mut open: Vec<(&str, bool)> = Vec::new();
+        for a in &e.actions {
+            match a {
+                Action::If(_) => open.push(("if", false)),
+                Action::Repeat(_) => open.push(("repeat", false)),
+                Action::Meanwhile => open.push(("meanwhile", false)),
+                Action::Else => match open.last_mut() {
+                    Some(("if", other)) if !*other => *other = true,
+                    Some(("if", _)) => err(&mut out, id, format!("event {id}'s if has two elses (one if has one else, before its end)")),
+                    _ => err(&mut out, id, format!("event {id} has an else that isn't in an if (if TEST; ...; else; ...; end)")),
+                },
+                Action::End => {
+                    if open.pop().is_none() {
+                        err(&mut out, id, format!("event {id} has an end that closes nothing (an end closes an if, repeat or meanwhile)"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (w, _) in &open {
+            warn(&mut out, id, format!("event {id}'s {w} has no end, so it runs to the end of the actions (add end)"));
+        }
+        if let Trigger::Enters(t) = e.trigger {
+            if !is(t, &["character"]) {
+                err(&mut out, id, format!("event {id} waits for character {t} to come into its area, but {} (enters names an added character)", what(t)));
+            }
+        }
+        if matches!(e.trigger, Trigger::Area | Trigger::When | Trigger::Enters(_)) && e.tests.iter().any(|t| matches!(t, Test::Chance(_))) {
+            warn(&mut out, id, format!("event {id}'s chance is rolled again each tick it waits, so it runs soon anyway (roll it once with if chance N among its actions)"));
+        }
+        let inner = e.actions.iter().flat_map(|a| if let Action::If(t) = a { t.as_slice() } else { &[] });
+        for t in e.tests.iter().chain(inner) {
             match t {
+                Test::Near { id: t, .. } if !is(*t, &["point", "model", "character", "item"]) => {
+                    err(&mut out, id, format!("event {id} tests how near the hero is to {t}, but {} (near names a point or an added model, character or item)", what(*t)))
+                }
                 Test::Quest { name, .. } if !started.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests quest \"{name}\", which no event starts (an action quest \"{name}\" \"...\" starts it)"))
                 }
@@ -5270,6 +5585,11 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         }
         for a in &e.actions {
             match a {
+                Action::Set { name, .. } | Action::Add { name, .. } if TEXT_NAMES.contains(&name.as_str()) => warn(
+                    &mut out,
+                    id,
+                    format!("event {id} sets value {name}, but {{{name}}} in a text shows the game's own number, not this value (name it something else to show it)"),
+                ),
                 Action::Show(t) | Action::Hide(t) if !is(*t, &["model", "character", "item", "boss", "lamp"]) => {
                     err(&mut out, id, format!("event {id} shows or hides {t}, but {} (show and hide name an added model, character, item or boss, or turn a lamp on or off)", what(*t)))
                 }
@@ -5323,7 +5643,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => {
                     for name in t.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(n, _)| n) {
-                        if value_name_ok(name) && !set.contains(name) {
+                        if value_name_ok(name) && !set.contains(name) && !TEXT_NAMES.contains(&name) {
                             warn(&mut out, id, format!("event {id}'s text shows {{{name}}}, a value no event sets (it shows 0)"));
                         }
                     }
@@ -5837,6 +6157,11 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Checkpoint(_) => 45,
             Action::Drop(_) => 46,
             Action::Hazard { .. } => 47,
+            Action::If(_) => 48,
+            Action::Else => 49,
+            Action::End => 50,
+            Action::Repeat(_) => 51,
+            Action::Meanwhile => 52,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -5858,6 +6183,11 @@ cut 4 at 900 0 900 size 2 2 2
             "checkpoint 2",
             "drop 2",
             "hazard 5 off",
+            "if money > 1 and chance 50",
+            "else",
+            "end",
+            "repeat 2",
+            "meanwhile",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -6718,6 +7048,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } => true,
                     })
             }
         };
@@ -7412,5 +7743,158 @@ event 7 enter do checkpoint 1; hazard 1; hurt 0 knock 1; hurt 1 from 99
         for w in ["`hazard ", "`died", "`hurt ", "`status ", "`checkpoint ", "`control ", "`drop ", "`kill"] {
             assert!(guide.contains(w), "the guide has no {w}");
         }
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_script_logic() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`leave ", "`enters ", "`hit ", "`hp hero", "`near ", "`hero tor", "`chance ", "`time ", "`movie N seen", "`if ", "`else`", "`end`", "`repeat ", "`meanwhile`", "`{money}`"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
+    }
+
+    const LOGIC: &str = "neo-rs level 1
+point 1 at 0 0 10
+add 2 character 754 0 at 5 0 5
+event 3 leave box at 0 0 0 size 4 3 4 do text \"bye\"
+event 4 enters 2 cylinder at 10 0 0 size 6 3 6 once do text \"in\"
+event 5 hit box at 0 0 20 size 2 2 2 if hero tor do if hp hero < 5 and near 1 3; heal; else; text \"fine\"; end; repeat 3; add n 1; end; meanwhile; wait 2; text \"later\"; end; text \"now {n}\"
+event 6 when if time >= 30 and movie 4 seen and chance 50 and hero roberta do text \"late\"
+";
+
+    #[test]
+    fn script_logic_reads_writes_and_checks() {
+        let (e, errors) = Edits::parse(LOGIC);
+        assert_eq!(errors, vec![]);
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(ev) => ev.clone(),
+            p => panic!("{p:?}"),
+        };
+        assert_eq!(ev(3).trigger, Trigger::Leave);
+        assert_eq!(ev(3).place.size, [4.0, 3.0, 4.0]);
+        assert_eq!((ev(4).trigger, ev(4).shape), (Trigger::Enters(2), Shape::Cylinder));
+        assert_eq!(ev(5).trigger, Trigger::Hit);
+        assert_eq!(ev(5).tests, vec![Test::Hero(0)]);
+        assert_eq!(ev(5).actions[0], Action::If(vec![Test::HeroHp { op: Op::Lt, n: 5 }, Test::Near { id: 1, r: 3.0 }]));
+        assert_eq!(ev(5).actions[2..5], [Action::Else, Action::Text("fine".into()), Action::End]);
+        assert_eq!(ev(5).actions[5], Action::Repeat(3));
+        assert_eq!(ev(5).actions[8], Action::Meanwhile);
+        assert_eq!(ev(6).tests, vec![Test::Time { op: Op::Ge, s: 30 }, Test::Movie { n: 4, seen: true }, Test::Chance(50), Test::Hero(1)]);
+        let text = e.write();
+        let (again, errors) = Edits::parse(&text);
+        assert_eq!(errors, vec![]);
+        assert_eq!(again, e);
+        assert!(text.contains("event 3 leave box size 4 3 4 do text \"bye\"\n"), "{text}");
+        assert!(text.contains("event 4 enters 2 cylinder at 10 0 0 size 6 3 6 once do"), "{text}");
+        assert!(text.contains("do if hp hero < 5 and near 1 3; heal; else; text \"fine\"; end; repeat 3; add n 1; end; meanwhile; wait 2;"), "{text}");
+        // The checker: a chance on a when is rolled each tick; nothing else is wrong.
+        let (_, problems) = check(LOGIC, 91000, true);
+        assert!(problems.iter().any(|q| !q.error && q.message.contains("chance is rolled again")), "{problems:?}");
+        assert!(!problems.iter().any(|q| q.error), "{problems:?}");
+        // Blocks that don't match, a character that isn't one, near nothing.
+        let bad = "neo-rs level 1\npoint 1 at 0 0 0\nevent 2 enters 1 box at 0 0 0 size 2 2 2 do else; end; if near 9 2; text \"a\"; else; else; end; repeat 2; heal\n";
+        let (_, problems) = check(bad, 91000, true);
+        let has = |error: bool, s: &str| problems.iter().any(|q| q.error == error && q.message.contains(s));
+        assert!(has(true, "enters names an added character"), "{problems:?}");
+        assert!(has(true, "else that isn't in an if"), "{problems:?}");
+        assert!(has(true, "end that closes nothing"), "{problems:?}");
+        assert!(has(true, "has two elses"), "{problems:?}");
+        assert!(has(true, "near names a point"), "{problems:?}");
+        assert!(has(false, "repeat has no end"), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nevent 1 enter do set hp 3; text \"{hp}\"\n", 91000, true);
+        assert!(problems.iter().any(|q| !q.error && q.message.contains("shows the game's own number")), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nevent 1 enter do text \"{money} {hp} {maxhp} {time} {coins}\"\n", 91000, true);
+        assert_eq!(problems.iter().filter(|q| q.message.contains("a value no event sets")).count(), 1, "{problems:?}");
+        assert!(problems.iter().any(|q| q.message.contains("{coins}")), "{problems:?}");
+        for line in ["do repeat 0", "do repeat 101", "if chance 101 do heal", "if near 1 0 do heal", "if hero bob do heal", "if movie 3 maybe do heal", "do if do heal"] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\nevent 1 when {line}\n"));
+            assert_eq!(errors.len(), 1, "{line}: {errors:?}");
+        }
+    }
+
+    /// The actions a queue runs as the game's runner takes them (its waits aside): each `if` by `holds`, each `repeat`
+    /// and `meanwhile` unfolded; a meanwhile's block is given back on its own, as its lane would run it.
+    fn unfold(actions: &[Action], holds: &dyn Fn(&[Test]) -> bool) -> (Vec<Action>, Vec<Vec<Action>>) {
+        let mut queue: std::collections::VecDeque<Action> = closed(actions).into();
+        let mut ran = Vec::new();
+        let mut lanes = Vec::new();
+        while let Some(a) = queue.pop_front() {
+            match a {
+                Action::If(t) => branch(&mut queue, holds(&t)),
+                Action::Repeat(n) => repeat(&mut queue, n),
+                Action::Meanwhile => {
+                    let body: Vec<Action> = take_block(&mut queue).into();
+                    lanes.push(unfold(&body, holds).0);
+                }
+                Action::Else | Action::End => {}
+                a => ran.push(a),
+            }
+        }
+        (ran, lanes)
+    }
+
+    #[test]
+    fn blocks_run_as_the_queue_unfolds_them() {
+        let t = |s: &str| Action::Text(s.into());
+        let flag = |f: u32| Action::If(vec![Test::Flag { flag: f, on: true }]);
+        let on = |flags: &'static [u32]| move |ts: &[Test]| ts.iter().all(|t| matches!(t, Test::Flag { flag, .. } if flags.contains(flag)));
+        // An if inside an if, each with its else.
+        let nested = [flag(1), t("a"), flag(2), t("b"), Action::Else, t("c"), Action::End, Action::Else, t("d"), Action::End, t("e")];
+        assert_eq!(unfold(&nested, &on(&[1, 2])).0, [t("a"), t("b"), t("e")]);
+        assert_eq!(unfold(&nested, &on(&[1])).0, [t("a"), t("c"), t("e")]);
+        assert_eq!(unfold(&nested, &on(&[2])).0, [t("d"), t("e")]);
+        // No else: the block is passed over.
+        assert_eq!(unfold(&[flag(1), t("a"), Action::End, t("b")], &on(&[])).0, [t("b")]);
+        // A repeat inside a repeat.
+        let add = Action::Add { name: "n".into(), n: 1 };
+        let (ran, _) = unfold(&[Action::Repeat(3), add.clone(), Action::Repeat(2), t("x"), Action::End, Action::End, t("done")], &on(&[]));
+        assert_eq!(ran.iter().filter(|a| **a == add).count(), 3);
+        assert_eq!(ran.iter().filter(|a| **a == t("x")).count(), 6);
+        assert_eq!(ran[..3], [add.clone(), t("x"), t("x")]);
+        assert_eq!(ran.last(), Some(&t("done")));
+        // A meanwhile's block runs on its own lane; the rest goes on at once.
+        let (ran, lanes) = unfold(&[t("a"), Action::Meanwhile, Action::Wait(2.0), t("b"), Action::End, t("c")], &on(&[]));
+        assert_eq!(ran, [t("a"), t("c")]);
+        assert_eq!(lanes, vec![vec![Action::Wait(2.0), t("b")]]);
+        // Queued blocks are closed: stray words go, open blocks end.
+        assert_eq!(
+            closed(&[Action::Else, t("a"), Action::End, flag(1), t("b"), Action::Else, t("c"), Action::Else, t("d")]),
+            [t("a"), flag(1), t("b"), Action::Else, t("c"), t("d"), Action::End]
+        );
+        // A repeat stops copying at the queue's most.
+        let mut q: std::collections::VecDeque<Action> = std::iter::repeat_n(t("x"), 200).chain([Action::End]).collect();
+        repeat(&mut q, 100);
+        assert_eq!(q.len(), QUEUE_MOST);
+    }
+
+    #[test]
+    fn leave_enters_and_hit_events_run_when_they_should() {
+        let (edits, _) = Edits::parse(LOGIC);
+        let events: Vec<(u32, &Event)> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).filter(|(id, _)| *id != 6).collect();
+        let mut run = EventRun::default();
+        let ok = |_: u32, _: &Event| true;
+        let here = [0.0, 0.0, 0.0];
+        let away = [10.0, 0.0, 40.0];
+        // The first step: he stands in the leave area and the character in its area; nothing runs.
+        assert!(run.step(events.iter().copied(), here, &[Happening::Inside(4)], ok).is_empty());
+        // The character steps out; then the hero leaves as it comes back in.
+        assert!(run.step(events.iter().copied(), here, &[], ok).is_empty());
+        assert_eq!(run.step(events.iter().copied(), away, &[Happening::Inside(4)], ok), vec![3, 4]);
+        assert!(run.step(events.iter().copied(), away, &[Happening::Inside(4)], ok).is_empty(), "not again while it stays");
+        run.step(events.iter().copied(), away, &[], ok);
+        assert!(run.step(events.iter().copied(), away, &[Happening::Inside(4)], ok).is_empty(), "event 4 runs once a visit");
+        // A hit on its area.
+        assert_eq!(run.step(events.iter().copied(), away, &[Happening::Hit(5)], ok), vec![5]);
+        assert!(run.step(events.iter().copied(), away, &[Happening::Hit(5)], ok).is_empty(), "not again in the same blow");
+        assert!(run.step(events.iter().copied(), away, &[Happening::Hit(3)], ok).is_empty());
+        assert_eq!(run.step(events.iter().copied(), away, &[Happening::Hit(5)], ok), vec![5], "a new blow");
+        // Walked in and taken out: not a leave. Walked in and out: a leave.
+        run.step(events.iter().copied(), here, &[], ok);
+        run.arrived(events.iter().copied(), away);
+        assert!(run.step(events.iter().copied(), away, &[], ok).is_empty());
+        run.step(events.iter().copied(), here, &[], ok);
+        assert_eq!(run.step(events.iter().copied(), away, &[], |_, _| false), Vec::<u32>::new(), "its tests fail as he leaves");
+        run.step(events.iter().copied(), here, &[], ok);
+        assert_eq!(run.step(events.iter().copied(), away, &[], ok), vec![3]);
     }
 }

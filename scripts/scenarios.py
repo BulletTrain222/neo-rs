@@ -604,6 +604,22 @@ TEST_LEVELS = {
                       'event 27 when once if value n = 7 do heal; drop 10\n'
                       'event 30 died do add deaths 1\n'
                       'event 31 died spare once if value n >= 6 do heal 10; drop 9'},
+    # Script logic (docs/EDITOR-ROADMAP.md part 35): two meanwhile lanes beside the enter event's actions (the hero's
+    # walk, two waits and a guard's walk), a repeat, ifs on the new tests, leave areas walked and lunged out of or left
+    # by a drop, a guard entering an area, a hit area struck once an attack with numbers in its text.
+    'logic': {909: 'event 1 enter once ever do go 91000 0',
+              91000: 'name "Logic"\nstart at 0 0 0\npoint 1 at 0 0 0\npoint 2 at 30 0 0\n'
+                     'add 4 character 754 5 at 60 0 10\npoint 5 at 60 0 -10\n'
+                     'event 6 enter once do meanwhile; walk hero 2 wait; add walked 1; end; meanwhile; wait 1; add lane 1; '
+                     'wait 1; add lane 1; walk 4 5; end; set main 1; repeat 3; add reps 1; end; '
+                     'if value reps = 3 and hero tor and time < 5 and hp hero > 0 and near 1 2; set iffy 1; else; set iffy 2; end; '
+                     'if movie 0 seen; set film 1; else; set film 2; end; if chance 0; set never 1; end; '
+                     'if chance 100; set always 1; end\n'
+                     'event 7 leave box at 0 0 0 size 6 3 6 do add left 1\n'
+                     'event 8 enters 4 cylinder at 60 0 -10 size 4 3 4 do add entered 1\n'
+                     'event 9 hit box at 30 0 6 size 8 3 16 do add hits 1; text "Hit {hits}! {money} NP, {hp} of {maxhp} HP, {time} s."\n'
+                     'event 10 when once if value hits >= 2 do drop 1\n'
+                     'event 11 leave box at 30 0 0 size 10 3 30 do add left2 1'},
     # A cutscene of the user's on a stage of three characters (docs/EDITOR-ROADMAP.md part 31): the bars, a fade in,
     # a camera looking at one, a walk, a named animation, a line, a shake, a hand-keyed track looking at another, a
     # white fade out and the bars away. The same stage twice: the game plays it, the editor's Timeline moves a key.
@@ -943,6 +959,42 @@ def hazards_hurt(out):
     k18 = hits.get(18, [])
     if len(k18) < 3 or k18[0][4] <= 0 or not any(g >= 20 for g in gaps(18)):
         return f'swinging log: {k18}'
+    return None
+
+
+def script_logic(out):
+    """Part 35: two meanwhile lanes started on the enter tick while the main actions go on at once (the lanes' waits
+    a second apart, the hero's walk after them), a repeat three times, an if on five tests at once, chance 0 and 100,
+    a leave area walked out of and lunged out of but not left by a drop, the guard entering its area, the hit area
+    struck once an attack (its text with the numbers in it), and the when event on the hits."""
+    lanes = re.findall(r'EVENT LANE on tick (\d+)', out)
+    if len(lanes) != 2 or len(set(lanes)) != 1:
+        return f'lanes: {lanes}'
+    start = int(lanes[0])
+    def tick_of(pattern):
+        m = re.search(r'EVENT ACTION ' + pattern + r' on tick (\d+)', out)
+        return int(m.group(1)) if m else None
+    main = tick_of(r'Set \{ name: "main", n: 1 \}')
+    lane = [int(t) for t in re.findall(r'EVENT ACTION Add \{ name: "lane", n: 1 \} on tick (\d+)', out)]
+    walked = tick_of(r'Add \{ name: "walked", n: 1 \}')
+    if main != start or len(lane) != 2 or lane[0] - start != 60 or lane[1] - start != 120 or not walked or walked <= lane[1]:
+        return f'lanes ran: main {main}, lane {lane}, walked {walked} (start {start})'
+    ifs = re.findall(r'EVENT IF (.*) on tick \d+: (\w+)', out)
+    want = [('value reps = 3 and hero tor and time < 5 and hp hero > 0 and near 1 2', 'true'), ('chance 0', 'false'), ('chance 100', 'true')]
+    if any(w not in ifs for w in want) or not any(t == 'movie 0 seen' for t, _ in ifs):
+        return f'ifs: {ifs}'
+    values = {}
+    for m in re.finditer(r'EVENT ACTION .* values \{([^}]*)\}', out):
+        values = {k: int(v) for k, v in re.findall(r'"(\w+)": (-?\d+)', m.group(1))}
+    want = {'main': 1, 'reps': 3, 'iffy': 1, 'always': 1, 'lane': 2, 'walked': 1, 'left': 2, 'entered': 1, 'hits': 2}
+    if any(values.get(k) != v for k, v in want.items()) or 'never' in values or 'left2' in values or values.get('film') not in (1, 2):
+        return f'values: {values}'
+    hits = re.findall(r'HIT areas \{9\} on tick (\d+)', out)
+    if len(hits) != 2:
+        return f'hits: {hits}'
+    texts = re.findall(r'TEXT on tick \d+: (.*)', out)
+    if len(texts) != 2 or not all(re.fullmatch(r'Hit [12]! \d+ NP, \d+ of \d+ HP, \d+ s\.', t.strip()) for t in texts):
+        return f'texts: {texts}'
     return None
 
 
@@ -1323,6 +1375,7 @@ SCENARIOS = [
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor prefabs: pieces copied as text and pasted into another world, a prefab saved and placed there, each copy's talk, walk and go naming its own pieces, a box cut and pasted elsewhere, and the world exported to one file and brought in again as a new world (roadmap part 33)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 33; Unity's copy and paste, prefabs and exported packages, not the game's)", 0, 91000, ['--level-script', 'prefab'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'prefab')}, prefab_pasted),
     ("hazards of the user's: spikes every half second, a poison cloud once, a vent's bursts, lava's death and the respawn at the checkpoint, a kill that stands the hero on a point a second later, a died event that spares him, and a swinging log (roadmap part 34)", "SPEC-0057 Behavior 1A (the trigger callbacks' runs), 5A and 5B (vents and timed hazards), SPEC-0055 sections 5 and 8A (the death callback, deadly ground and its respawn), SPEC-0036 (statuses); the hazard piece, cycle and swing are this build's own level editor (docs/EDITOR-ROADMAP.md part 34)", 1500, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hazard'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, hazards_hurt),
+    ("script logic of the user's: two meanwhile lanes beside the main actions, a repeat, ifs on hp hero, hero, time, near, movie and chance with an else, leave areas walked out of but not left by a drop, a guard entering an area, a hit area struck once an attack, and the game's numbers in a text (roadmap part 35)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 35); `hero` tests SPEC-0053's active hero, `movie` SPEC-0026's played words (HasMoviePlayed), `hit` the hero's melee window (SPEC-0036 Hit detection), shots and Mote powers", 900, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'logic'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_ATTACK': '300,420,540,660'}, script_logic),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
 ]

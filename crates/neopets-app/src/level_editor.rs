@@ -931,7 +931,7 @@ impl Editor {
                 },
                 Some(Piece::Event(e)) => {
                     let what = match e.trigger {
-                        Trigger::Area => format!("Event area {id} ({})", if e.shape == Shape::Cylinder { "cylinder" } else { "box" }),
+                        ref t if t.has_area() => format!("Event area {id} ({})", if e.shape == Shape::Cylinder { "cylinder" } else { "box" }),
                         _ => format!("Event {id}"),
                     };
                     let when = match &e.trigger {
@@ -951,6 +951,9 @@ impl Editor {
                         Trigger::Bought(Some(t)) => format!("when {t} is bought (an item, or anything from a shop)"),
                         Trigger::Died { spare: false } => "when the hero dies (while they run he's down; then the game's own death goes on)".to_string(),
                         Trigger::Died { spare: true } => "when the hero dies, sparing him (no game over: its actions should heal him and move him)".to_string(),
+                        Trigger::Leave => "when the hero walks out".to_string(),
+                        Trigger::Enters(t) => format!("when {t} walks in"),
+                        Trigger::Hit => "when the hero's blow, shot or Mote power meets it".to_string(),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -2432,7 +2435,7 @@ pub(crate) fn toggle_seen(ed: &mut Editor, play: &mut crate::play::Play) {
 /// right kind is picked (or the first such in the level).
 pub(crate) fn new_event(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, shape: Shape, trigger: Trigger) {
     let (at, yaw) = spot_ahead(ed, play, camera, None);
-    let size = if trigger == Trigger::Area { [4.0, 3.0, 4.0] } else { [1.0; 3] };
+    let size = if trigger.has_area() { [4.0, 3.0, 4.0] } else { [1.0; 3] };
     let place = Place { at, turn: [wrap_degrees(yaw), 0.0, 0.0], size };
     let trigger = match trigger {
         Trigger::Talk(_) => Trigger::Talk(target_for(ed, false)),
@@ -2979,7 +2982,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 15] = [
+pub(crate) const TRIGGERS: [&str; 18] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -2995,6 +2998,9 @@ pub(crate) const TRIGGERS: [&str; 15] = [
     "Something bought",
     "Hero died",
     "Hero died (spared)",
+    "Hero leaves area",
+    "Character enters area",
+    "Area hit",
 ];
 
 /// The trigger button's position for an event.
@@ -3015,13 +3021,16 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Bought(_) => 12,
         Trigger::Died { spare: false } => 13,
         Trigger::Died { spare: true } => 14,
+        Trigger::Leave => 15,
+        Trigger::Enters(_) => 16,
+        Trigger::Hit => 17,
     }
 }
 
 /// An event set off by the trigger at position `k` of `TRIGGERS` (an area keeps its size; a new area is 4 by 3 by 4).
 pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     let target = match e.trigger {
-        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some(t),
+        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) => Some(t),
         _ => None,
     };
     let town = if let Trigger::Town(n) = &e.trigger { n.clone() } else { String::new() };
@@ -3030,7 +3039,7 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         let chests = || ed.edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(c) = p { Some((id, c.key)) } else { None });
         chests().find(|c| c.1 > 0).or_else(|| chests().next()).map_or(0, |c| c.0)
     };
-    let was_area = e.trigger == Trigger::Area;
+    let was_area = e.trigger.has_area();
     e.trigger = match k % TRIGGERS.len() {
         0 | 1 => Trigger::Area,
         2 => Trigger::Talk(target.unwrap_or_else(|| target_for(ed, false))),
@@ -3048,6 +3057,10 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         12 => Trigger::Bought(None),
         13 => Trigger::Died { spare: false },
         14 => Trigger::Died { spare: true },
+        // Part 35: areas of their own, in the event's shape.
+        15 => Trigger::Leave,
+        16 => Trigger::Enters(target.unwrap_or_else(|| target_for(ed, false))),
+        17 => Trigger::Hit,
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -3064,9 +3077,9 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     } else if k % TRIGGERS.len() == 0 {
         e.shape = Shape::Box;
     }
-    if e.trigger == Trigger::Area && !was_area {
+    if e.trigger.has_area() && !was_area {
         e.place.size = [4.0, 3.0, 4.0];
-    } else if e.trigger != Trigger::Area {
+    } else if !e.trigger.has_area() {
         e.place.size = [1.0; 3];
     }
 }
@@ -3207,6 +3220,11 @@ pub(crate) enum DoKind {
     Checkpoint,
     Drop,
     Hazard,
+    If,
+    Else,
+    End,
+    Repeat,
+    Meanwhile,
 }
 
 impl DoKind {
@@ -3259,6 +3277,11 @@ impl DoKind {
         DoKind::Checkpoint,
         DoKind::Drop,
         DoKind::Hazard,
+        DoKind::If,
+        DoKind::Else,
+        DoKind::End,
+        DoKind::Repeat,
+        DoKind::Meanwhile,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -3311,6 +3334,11 @@ impl DoKind {
             EvAction::Checkpoint(_) => DoKind::Checkpoint,
             EvAction::Drop(_) => DoKind::Drop,
             EvAction::Hazard { .. } => DoKind::Hazard,
+            EvAction::If(_) => DoKind::If,
+            EvAction::Else => DoKind::Else,
+            EvAction::End => DoKind::End,
+            EvAction::Repeat(_) => DoKind::Repeat,
+            EvAction::Meanwhile => DoKind::Meanwhile,
         }
     }
 
@@ -3364,6 +3392,11 @@ impl DoKind {
             DoKind::Checkpoint => "Checkpoint",
             DoKind::Drop => "Drop",
             DoKind::Hazard => "Hazard",
+            DoKind::If => "If",
+            DoKind::Else => "Else",
+            DoKind::End => "End",
+            DoKind::Repeat => "Repeat",
+            DoKind::Meanwhile => "Meanwhile",
         }
     }
 
@@ -3463,6 +3496,12 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Checkpoint => EvAction::Checkpoint(point),
         DoKind::Drop => EvAction::Drop(point),
         DoKind::Hazard => EvAction::Hazard { id: first_hazard(ed), on: false },
+        // Part 35: an if on the editor's flag, a block run twice.
+        DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
+        DoKind::Else => EvAction::Else,
+        DoKind::End => EvAction::End,
+        DoKind::Repeat => EvAction::Repeat(2),
+        DoKind::Meanwhile => EvAction::Meanwhile,
     }
 }
 
@@ -3638,6 +3677,8 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::If(_), false) => (rest_words(a), Words),
+        (EvAction::Repeat(n), false) => (n.to_string(), Count),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
         (EvAction::Give { item, .. } | EvAction::Take { item, .. }, false) => (item.to_string(), Count),
         (EvAction::Give { n, .. } | EvAction::Take { n, .. }, true) => (n.to_string(), Count),
@@ -3803,6 +3844,17 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         }
         // The new kinds (part 31): their words read as on a level's line.
         (EvAction::Hazard { id, .. }, false) => *id = n(),
+        // Part 35: an if's tests as on a level's line; a repeat's times.
+        (x @ EvAction::If(_), false) => {
+            *x = neopets_sim::level_edit::action_from_text(&format!("if {v}")).map_err(|_| "Tests joined by and, as on a level's line: value count >= 3 and hp hero < 5")?;
+        }
+        (EvAction::Repeat(times), false) => {
+            *times = n();
+            if !(1..=neopets_sim::level_edit::REPEAT_MOST).contains(times) {
+                *times = (*times).clamp(1, neopets_sim::level_edit::REPEAT_MOST);
+                return Err("A repeat runs 1 to 100 times");
+            }
+        }
         // Part 34's: their words read as on a level's line, the kind kept.
         (x @ (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_)), false) => {
             let (word, bad) = match x {
@@ -3845,7 +3897,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 7] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP"];
+pub(crate) const TEST_KINDS: [&str; 13] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -3856,6 +3908,12 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Quest { .. } => 4,
         Test::Alive { .. } => 5,
         Test::Hp { .. } => 6,
+        Test::HeroHp { .. } => 7,
+        Test::Near { .. } => 8,
+        Test::Hero(_) => 9,
+        Test::Chance(_) => 10,
+        Test::Time { .. } => 11,
+        Test::Movie { .. } => 12,
     }
 }
 
@@ -3874,6 +3932,14 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
             op: Op::Gt,
             n: 0,
         },
+        // Part 35: the hero below 10 HP, within 3 of the level's first point, Tor, an even chance, half a minute in,
+        // movie 0 seen.
+        7 => Test::HeroHp { op: Op::Lt, n: 10 },
+        8 => Test::Near { id: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map_or(0, |(id, _)| *id), r: 3.0 },
+        9 => Test::Hero(0),
+        10 => Test::Chance(50),
+        11 => Test::Time { op: Op::Ge, s: 30 },
+        12 => Test::Movie { n: 0, seen: true },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -3891,9 +3957,11 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Flag { flag, .. }, false) => (flag.to_string(), Count),
         (Test::Value { name, .. }, false) => (name.clone(), Name),
         (Test::Item { id, .. }, false) => (id.to_string(), Count),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. }, true) => (n.to_string(), Signed),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. }, true) => (n.to_string(), Signed),
         (Test::Quest { name, .. }, false) => (name.clone(), Words),
-        (Test::Alive { id, .. } | Test::Hp { id, .. }, false) => (id.to_string(), Count),
+        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. }, false) => (id.to_string(), Count),
+        (Test::Near { r, .. }, true) => (r.to_string(), Words),
+        (Test::Chance(n), true) => (n.to_string(), Count),
         _ => return None,
     })
 }
@@ -3905,8 +3973,10 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Flag { flag, .. }, false) => *flag = v.parse().unwrap_or(0),
         (Test::Value { name, .. } | Test::Quest { name, .. }, false) => *name = v,
         (Test::Item { id, .. }, false) => *id = v.parse().unwrap_or(0),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. }, true) => *n = v.parse().unwrap_or(0),
-        (Test::Alive { id, .. } | Test::Hp { id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
+        (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
         _ => {}
     }
     Ok(())
@@ -3924,10 +3994,13 @@ pub(crate) fn test_switch(t: &mut Test) {
                 QuestIs::Done => QuestIs::New,
             }
         }
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } => {
             let i = Op::ALL.iter().position(|o| o == op).unwrap_or(0);
             *op = Op::ALL[(i + 1) % Op::ALL.len()];
         }
+        Test::Hero(h) => *h = 1 - (*h).min(1),
+        Test::Movie { seen, .. } => *seen = !*seen,
+        Test::Near { .. } | Test::Chance(_) => {}
     }
 }
 
@@ -4086,7 +4159,7 @@ const PATH_COLOR: Color = Color::srgba(0.95, 0.85, 0.6, 0.5);
 /// small diamond over its spot; an entry point, a post with an arrow along its facing and a ring at its foot.
 fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
     match p {
-        Piece::Event(e) if e.trigger == Trigger::Area => event_edges(e),
+        Piece::Event(e) if e.trigger.has_area() => event_edges(e),
         Piece::Event(e) => {
             let c = Vec3::from(e.place.at) + Vec3::Y * 1.5;
             let r = 0.6;
@@ -5969,7 +6042,7 @@ fn script_view(ed: &mut Editor, play: &crate::play::Play, dev: &mut DevMenu, cam
                 let place = p.place();
                 let reach = match p {
                     // An event with no area has no place.
-                    Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => continue,
+                    Piece::Event(e) if !e.trigger.has_area() => continue,
                     Piece::Solid(_) | Piece::Hill(_) | Piece::Water(_) | Piece::Cut(_) | Piece::Event(_) | Piece::Door(_) | Piece::Paint(_) => place.size[0].max(place.size[2]) * 0.5,
                     Piece::Boss(b) => b.near.max(3.0),
                     _ => 1.0,

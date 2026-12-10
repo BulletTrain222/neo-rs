@@ -138,7 +138,7 @@ spare` triggers. Not verified: control off with a real pad, the swing's look wit
 - **Checked by:** traces of each zone's damage and status, and a respawn at the checkpoint.
 
 ### 35. Script logic (story)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 35: `if`/`else`/`end`, `repeat`, `meanwhile` lanes, the tests `hp hero`, `near`, `hero`, `chance`, `time`, `movie`, `{money}` and the game's other numbers in text, the triggers `leave`, `enters`, `hit`; alive and an enemy's HP were part 28's). Not verified: a shot or Mote power on a hit area, `enters` on a chasing enemy.
 
 - **In events:**
   - else branches;

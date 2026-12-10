@@ -83,7 +83,72 @@ impl Play {
             Test::Quest { name, is } => self.progress.quest(name) == *is,
             Test::Alive { id, op, n } => op.holds(self.alive_count(*id), *n),
             Test::Hp { id, op, n } => op.holds(self.added_hp(*id), *n),
+            // Part 35.
+            Test::HeroHp { op, n } => op.holds(self.player.hero_hp, *n),
+            Test::Near { id, r } => {
+                let feet = self.player.loco.position();
+                self.user_place(*id).is_some_and(|p| (0..3).map(|k| (p[k] - feet[k]).powi(2)).sum::<f32>().sqrt() <= *r)
+            }
+            Test::Hero(h) => self.hero_index as u32 == *h,
+            Test::Chance(n) => self.chance(*n),
+            Test::Time { op, s } => op.holds((self.world.visit_tick / 60).min(i32::MAX as u64) as i32, *s),
+            Test::Movie { n, seen } => u16::try_from(*n).is_ok_and(|m| self.state.movies.contains(&m)) == *seen,
         }
+    }
+
+    /// A roll of `n` in 100 (the `chance` test): the world, the tick and the rolls made here before it pick it, so a
+    /// replay rolls the same.
+    fn chance(&self, n: u32) -> bool {
+        let k = self.world.chance_rolls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut x = (self.world.pack as u64) ^ self.ticks.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        x % 100 < n as u64
+    }
+
+    /// Where a point or an added thing of the level is: an added character where it stands now, an added model or
+    /// item at its place, a point at its own; None when there's no such thing here.
+    fn user_place(&self, id: u32) -> Option<[f32; 3]> {
+        self.added_position(id).map(|p| p.0).or_else(|| self.world.added.get(&id).map(|a| a.place.at)).or_else(|| self.world.user_points.get(&id).map(|p| p.at))
+    }
+
+    /// A number a text can show by name (part 35): `{money}`, `{hp}`, `{maxhp}` and `{time}` are the hero's
+    /// Neopoints, health, most health and the seconds since he came into the world; any other name is a quest value.
+    pub(super) fn text_value(&self, name: &str) -> i32 {
+        match name {
+            "money" => self.state.neopoints,
+            "hp" => self.player.hero_hp,
+            "maxhp" => self.player.hero_max,
+            "time" => (self.world.visit_tick / 60).min(i32::MAX as u64) as i32,
+            n => self.progress.value(n),
+        }
+    }
+
+    /// The hero's blow (his melee strike's edges, a shot's path this tick or a Mote power's reach), as segments: the
+    /// level's `hit` events whose areas one meets (looked at along it) are kept for this tick's events step. A melee
+    /// attack (`melee`) meets each area once, however its swing goes in and out.
+    pub(super) fn user_hit_segments(&mut self, segments: &[([f32; 3], [f32; 3])], melee: bool) {
+        if self.world.user_events.is_empty() {
+            return;
+        }
+        let met: Vec<u32> = self
+            .world
+            .user_events
+            .iter()
+            .filter(|(_, e)| e.trigger == le::Trigger::Hit)
+            .filter(|(_, e)| {
+                segments.iter().any(|&(a, b)| {
+                    (0..=8).any(|k| {
+                        let t = k as f32 / 8.0;
+                        e.contains([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
+                    })
+                })
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        let met = met.into_iter().filter(|id| !melee || self.world.blow_hits.insert(*id));
+        self.world.user_hits.extend(met.collect::<Vec<_>>());
     }
 
     /// Whether an event may run now: its tests hold, and a `once ever` event hasn't run in this game.
@@ -112,6 +177,7 @@ impl Play {
         if self.job.is_some() || self.load_trip.is_some() {
             return;
         }
+        self.world.visit_tick += 1;
         // The level's hazards (part 34) run while the hero is down too: a kill's move comes a second after it.
         self.hazards_step();
         // While he is down only a died event's actions run (SPEC-0055 section 5: the area's death callback).
@@ -127,6 +193,30 @@ impl Play {
             self.level_talk_step();
             if !self.world.user_events.is_empty() {
                 let feet = self.player.loco.position();
+                // Part 35: the characters `enters` events name that stand in their areas, and the hit areas.
+                for (&id, e) in &self.world.user_events {
+                    if let le::Trigger::Enters(c) = e.trigger {
+                        if self.added_position(c).is_some_and(|(p, _)| e.contains(p)) {
+                            happened.push(le::Happening::Inside(id));
+                        }
+                    }
+                }
+                if self.player.attack.is_none() && self.player.r_attack.is_none() {
+                    self.world.blow_hits.clear();
+                }
+                // A text box holds the hero's blow until it closes: the areas it met are held with it, so the rest of
+                // the blow doesn't count again.
+                let hits = if self.dialogue_open {
+                    self.world.held_hits.clone()
+                } else {
+                    let hits = std::mem::take(&mut self.world.user_hits);
+                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() && !hits.is_empty() {
+                        println!("      HIT areas {hits:?} on tick {}", self.ticks);
+                    }
+                    self.world.held_hits = hits.clone();
+                    hits
+                };
+                happened.extend(hits.into_iter().map(le::Happening::Hit));
                 let events = std::mem::take(&mut self.world.user_events);
                 let mut run = std::mem::take(&mut self.world.event_run);
                 let ids = run.step(events.iter().map(|(&id, e)| (id, e)), feet, &happened, |id, e| self.event_ok(id, e));
@@ -137,13 +227,79 @@ impl Play {
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }
-                    self.event_queue.extend(e.actions.iter().cloned());
+                    self.event_queue.extend(le::closed(&e.actions));
                     if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         println!("      EVENT {id} of {} ran on tick {} at {:?}: {:?}", self.edit_pack(), self.ticks, feet, e.actions);
                     }
                 }
             }
         }
+        self.lanes_step();
+        if !self.world.dying.is_empty() && self.event_queue.is_empty() && self.event_lanes.is_empty() && !self.dialogue_open && self.event_wait == 0 && self.event_walk.is_none() && self.event_anim.is_none() {
+            self.world.dying.clear();
+        }
+        // A shot of the editor's cameras ends with the actions: none left, no box up, no wait running. One the level's
+        // own script has replaced is the script's.
+        if self.user_shot {
+            if !self.cut.is_some_and(|c| Some(c.track) == self.world.user_track) {
+                self.user_shot = false;
+            } else if self.event_queue.is_empty() && self.event_lanes.is_empty() && !self.dialogue_open && self.event_wait == 0 {
+                self.end_user_shot();
+            }
+        }
+    }
+
+    /// The queued actions, then each `meanwhile` lane's in turn (part 35), each with its own queue, wait, walk and
+    /// animation; the lanes started meanwhile run from the next tick. A warp, trip or fight in any ends them all.
+    fn lanes_step(&mut self) {
+        self.lane_run();
+        if self.event_lanes.is_empty() {
+            return;
+        }
+        let lanes = std::mem::take(&mut self.event_lanes);
+        let cuts = self.lane_cuts;
+        let main = self.lane_swap(EventLane::default());
+        let mut kept = Vec::new();
+        for lane in lanes {
+            if self.lane_cuts != cuts {
+                break;
+            }
+            self.lane_swap(lane);
+            self.lane_run();
+            let lane = self.lane_swap(EventLane::default());
+            if !lane.done() {
+                kept.push(lane);
+            }
+        }
+        self.lane_swap(main);
+        if self.lane_cuts != cuts {
+            self.event_queue.clear();
+            self.event_lanes.clear();
+        } else {
+            kept.append(&mut self.event_lanes);
+            self.event_lanes = kept;
+        }
+    }
+
+    /// Puts `lane` in as the running actions, giving back those that were running.
+    fn lane_swap(&mut self, lane: EventLane) -> EventLane {
+        EventLane {
+            queue: std::mem::replace(&mut self.event_queue, lane.queue),
+            wait: std::mem::replace(&mut self.event_wait, lane.wait),
+            walk: std::mem::replace(&mut self.event_walk, lane.walk),
+            anim: std::mem::replace(&mut self.event_anim, lane.anim),
+        }
+    }
+
+    /// The warp, trip or fight that ends the actions: the lanes go too.
+    fn cut_lanes(&mut self) {
+        self.event_queue.clear();
+        self.event_lanes.clear();
+        self.lane_cuts = self.lane_cuts.wrapping_add(1);
+    }
+
+    /// The running actions, as far as they go this tick.
+    fn lane_run(&mut self) {
         while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() {
             if self.event_wait > 0 {
                 self.event_wait -= 1;
@@ -175,22 +331,37 @@ impl Play {
                 self.event_anim = None;
             }
             let Some(a) = self.event_queue.pop_front() else { break };
-            let shown = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some().then(|| format!("{a:?}"));
+            let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+            // Part 35's blocks: an if keeps the branch that runs, a repeat copies its block out, a meanwhile starts a
+            // lane of its own.
+            match &a {
+                Do::If(tests) => {
+                    let holds = tests.iter().all(|t| self.test_holds(t));
+                    le::branch(&mut self.event_queue, holds);
+                    if trace {
+                        println!("      EVENT IF {} on tick {}: {holds}", tests.iter().map(le::test_text).collect::<Vec<_>>().join(" and "), self.ticks);
+                    }
+                    continue;
+                }
+                Do::Repeat(n) => {
+                    le::repeat(&mut self.event_queue, *n);
+                    continue;
+                }
+                Do::Meanwhile => {
+                    let queue = le::take_block(&mut self.event_queue);
+                    if trace {
+                        println!("      EVENT LANE on tick {}: {queue:?}", self.ticks);
+                    }
+                    self.event_lanes.push(EventLane { queue, ..Default::default() });
+                    continue;
+                }
+                Do::Else | Do::End => continue,
+                _ => {}
+            }
+            let shown = trace.then(|| format!("{a:?}"));
             self.event_action(a);
             if let Some(a) = shown {
                 println!("      EVENT ACTION {a} on tick {}: {} NP, items {:?}, values {:?}", self.ticks, self.state.neopoints, self.state.items, self.progress.values);
-            }
-        }
-        if !self.world.dying.is_empty() && self.event_queue.is_empty() && !self.dialogue_open && self.event_wait == 0 && self.event_walk.is_none() && self.event_anim.is_none() {
-            self.world.dying.clear();
-        }
-        // A shot of the editor's cameras ends with the actions: none left, no box up, no wait running. One the level's
-        // own script has replaced is the script's.
-        if self.user_shot {
-            if !self.cut.is_some_and(|c| Some(c.track) == self.world.user_track) {
-                self.user_shot = false;
-            } else if self.event_queue.is_empty() && !self.dialogue_open && self.event_wait == 0 {
-                self.end_user_shot();
             }
         }
     }
@@ -259,14 +430,20 @@ impl Play {
 
     /// One event action.
     fn event_action(&mut self, a: Do) {
-        let fill = |p: &Play, t: &str| le::fill(t, |n| p.progress.value(n));
+        let fill = |p: &Play, t: &str| le::fill(t, |n| p.text_value(n));
         match a {
             Do::Text(t) => {
                 let t = fill(self, &t);
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      TEXT on tick {}: {t}", self.ticks);
+                }
                 self.open_text(b"", &box_bytes(&t));
             }
             Do::Say { who, text } => {
                 let t = fill(self, &text);
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      TEXT on tick {}: {who}: {t}", self.ticks);
+                }
                 self.open_text(&box_bytes(&who), &box_bytes(&t));
             }
             Do::Show(id) | Do::Hide(id) => {
@@ -289,10 +466,10 @@ impl Play {
                 } else {
                     self.edit_warp = Some((pack, entry));
                 }
-                self.event_queue.clear();
+                self.cut_lanes();
             }
             Do::Fight(id) => {
-                self.event_queue.clear();
+                self.cut_lanes();
                 self.fight_action(id);
             }
             Do::Go { pack, point } => {
@@ -304,7 +481,7 @@ impl Play {
                     } else {
                         self.edit_go = Some((pack, point));
                     }
-                    self.event_queue.clear();
+                    self.cut_lanes();
                 }
             }
             // A spawner started (it carries on from where it was stopped) or stopped (docs/EDITOR-ROADMAP.md part 28).
@@ -454,7 +631,7 @@ impl Play {
                 }
             }
             Do::Hurt { n, knock, from } => {
-                let at = from.and_then(|id| self.added_position(id).map(|p| p.0).or_else(|| self.world.added.get(&id).map(|a| a.place.at)).or_else(|| self.world.user_points.get(&id).map(|p| p.at)));
+                let at = from.and_then(|id| self.user_place(id));
                 let away = match at {
                     Some(p) => self.away_from(p),
                     None => {
@@ -481,6 +658,8 @@ impl Play {
             Do::Drop(p) => {
                 self.drop_hero(p);
             }
+            // Part 35's block words are taken by the runner (`lane_run`) before they get here.
+            Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile => {}
             Do::Hazard { id, on } => {
                 if on {
                     self.world.hazards_off.remove(&id);
@@ -860,7 +1039,7 @@ impl Play {
                 le::Speaker::Hero => (self.hero_name().to_vec(), self.hero_colour),
                 le::Speaker::Named(n) => (box_bytes(n), partner.map_or(self.hero_colour, |c| c.colour)),
             };
-            let mut text = box_bytes(&le::fill(&node.text, |n| self.progress.value(n)));
+            let mut text = box_bytes(&le::fill(&node.text, |n| self.text_value(n)));
             let asks = match &node.next {
                 le::NodeNext::Ask(c) => c.clone(),
                 _ => Vec::new(),
@@ -902,7 +1081,7 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      TALK {} node {} on tick {}: {:?}", run.talk, run.node, self.ticks, node.text);
             }
-            self.event_queue.extend(node.actions.iter().cloned());
+            self.event_queue.extend(le::closed(&node.actions));
             self.talk_run = Some(run);
             return;
         }
@@ -977,7 +1156,7 @@ impl Play {
     /// The quest list for the screen: each quest's name, its step's text with the values put in, and whether done;
     /// in the order they were started.
     pub fn quest_lines(&self) -> Vec<(String, String, bool)> {
-        self.progress.quests.iter().map(|q| (q.name.clone(), le::fill(&q.text, |n| self.progress.value(n)), q.done)).collect()
+        self.progress.quests.iter().map(|q| (q.name.clone(), le::fill(&q.text, |n| self.text_value(n)), q.done)).collect()
     }
 
     /// Each tick: the added characters given a walking path (`Added::walks`), other than enemies (which patrol it by
@@ -1166,6 +1345,7 @@ impl Play {
         self.characters.clear();
         self.added_here.clear();
         self.event_queue.clear();
+        self.event_lanes.clear();
         self.event_wait = 0;
         match (point, at) {
             (_, Some((p, yaw))) => {
@@ -1356,6 +1536,21 @@ pub struct AddedMove {
 /// carries it, and the respawn reads the World's `user_respawn` for it.
 pub(super) const USER_RESPAWN: u8 = 0xFE;
 
+/// A `meanwhile` block running on its own (part 35): its actions and what it waits for, as the main actions'.
+#[derive(Default)]
+pub(super) struct EventLane {
+    queue: std::collections::VecDeque<le::Action>,
+    wait: u32,
+    walk: Option<(u64, u32)>,
+    anim: Option<(u64, u32, u32)>,
+}
+
+impl EventLane {
+    fn done(&self) -> bool {
+        self.queue.is_empty() && self.wait == 0 && self.walk.is_none() && self.anim.is_none()
+    }
+}
+
 impl Play {
     /// The level's hazards (docs/EDITOR-ROADMAP.md part 34), a tick of the visit: each one's run on the hero's feet
     /// (SPEC-0057 Behavior 1A), its model carried by its swing and shown while it works. Runs while the hero is down
@@ -1498,7 +1693,7 @@ impl Play {
             if e.once == Once::Ever {
                 self.progress.ran.insert((self.edit_pack(), *id));
             }
-            self.event_queue.extend(e.actions.iter().cloned());
+            self.event_queue.extend(le::closed(&e.actions));
             if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      EVENT {id} of {} ran on tick {} (the hero died; spare {spare}): {:?}", self.edit_pack(), self.ticks, e.actions);
             }

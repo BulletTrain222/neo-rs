@@ -1294,7 +1294,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         list.spawn((Text::new("List is empty"), font(12.0), TextColor(DIM), Bit::ActEmpty));
                         for k in 0..ACTS {
                             list.spawn((Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(2), ..default() }, Bit::ActRow(k))).with_children(|r| {
-                                r.spawn(Node { width: px(50), flex_shrink: 0.0, ..default() }).with_children(|b| button(b, "", Hit::ActKind(k), Some(Txt::ActKind(k))));
+                                r.spawn(Node { width: px(64), flex_shrink: 0.0, ..default() }).with_children(|b| button(b, "", Hit::ActKind(k), Some(Txt::ActKind(k))));
                                 field(r, None, Hit::ActA(k), Txt::ActA(k));
                                 r.spawn((Node { width: px(84), flex_shrink: 0.0, ..default() }, Bit::ActB(k))).with_children(|v| field(v, Some(84.0), Hit::ActB(k), Txt::ActB(k)));
                                 button(r, "-", Hit::ActDel(k), None);
@@ -1574,7 +1574,7 @@ pub fn sync_id_labels(
             let place = p.place();
             let lift = match p {
                 // An event with no area has no place.
-                Piece::Event(e) if e.trigger != neopets_sim::level_edit::Trigger::Area => return None,
+                Piece::Event(e) if !e.trigger.has_area() => return None,
                 Piece::Added(a) => match a.thing {
                     neopets_sim::level_edit::Thing::Character { .. } => 3.2,
                     neopets_sim::level_edit::Thing::Item { .. } => 1.2,
@@ -1753,7 +1753,18 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
                 Kind::Solid,
                 false,
             ),
-            Some(Piece::Event(e)) => (if e.trigger == Trigger::Area { format!("Event area {id}") } else { format!("Event {id} ({})", TRIGGERS[trigger_index(e)].to_lowercase()) }, Kind::Event, false),
+            Some(Piece::Event(e)) => (
+                match &e.trigger {
+                    Trigger::Area => format!("Event area {id}"),
+                    // Short, so the row keeps its square.
+                    Trigger::Leave => format!("Event area {id} (leave)"),
+                    Trigger::Enters(t) => format!("Event area {id} ({t} enters)"),
+                    Trigger::Hit => format!("Event area {id} (hit)"),
+                    _ => format!("Event {id} ({})", TRIGGERS[trigger_index(e)].to_lowercase()),
+                },
+                Kind::Event,
+                false,
+            ),
             Some(Piece::Point(_)) => (format!("Entry point {id}"), Kind::Event, false),
             Some(Piece::Save(_)) => (format!("Save point {id}"), Kind::Game, false),
             Some(Piece::Door(d)) => (format!("Door {id} ({})", if d.exit { "Exit" } else { "Enter" }), Kind::Game, false),
@@ -1980,7 +1991,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     match field {
         EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) => None,
         EvField::Target => match &e.trigger {
-            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) => Some((t.to_string(), Typed::Count)),
+            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
@@ -2146,7 +2157,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                     *t = v.ok();
                     if text.trim().is_empty() || t.is_some() { None } else { Some("An item's or a shop's id, or nothing for anything bought") }
                 }
-                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x), Ok(v)) => {
+                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x), Ok(v)) => {
                     *x = v;
                     None
                 }
@@ -2373,6 +2384,12 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Hazard { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Hazard { on, .. }, true) => ((if *on { "on" } else { "off" }).to_string(), false),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
+        // Part 35's blocks.
+        (EvAction::If(tests), false) => (tests.iter().map(neopets_sim::level_edit::test_text).collect::<Vec<_>>().join(" and "), false),
+        (EvAction::Else, false) => ("or else, when the if's tests fail".to_string(), true),
+        (EvAction::End, false) => ("the block ends".to_string(), true),
+        (EvAction::Repeat(n), false) => (format!("{n} times, to its end"), false),
+        (EvAction::Meanwhile, false) => ("to its end, beside the rest".to_string(), true),
         (EvAction::Spawn { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Spawn { on, .. }, true) => ((if *on { "starts" } else { "stops" }).to_string(), false),
         (EvAction::Shop { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
@@ -2478,7 +2495,26 @@ fn action_two(a: &EvAction) -> bool {
             | EvAction::Control(_)
             | EvAction::Checkpoint(_)
             | EvAction::Drop(_)
+            | EvAction::If(_)
+            | EvAction::Else
+            | EvAction::End
+            | EvAction::Repeat(_)
+            | EvAction::Meanwhile
     )
+}
+
+/// How deep in blocks an action stands, after `before` (an `else` or `end` stands at its block's own depth): the
+/// Inspector marks it with as many `>`.
+fn block_depth(before: &[EvAction], a: &EvAction) -> usize {
+    let mut depth = 0usize;
+    for b in before {
+        if b.opens() {
+            depth += 1;
+        } else if *b == EvAction::End {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    if matches!(a, EvAction::Else | EvAction::End) { depth.saturating_sub(1) } else { depth }
 }
 
 /// A test's first value, its switch and its second value as the Inspector shows them.
@@ -2495,6 +2531,12 @@ fn test_texts(t: &Test) -> [String; 3] {
         }],
         Test::Alive { id, op, n } => [format!("of {id}"), op.word().into(), n.to_string()],
         Test::Hp { id, op, n } => [format!("of {id}"), op.word().into(), n.to_string()],
+        Test::HeroHp { op, n } => ["the hero's HP".into(), op.word().into(), n.to_string()],
+        Test::Near { id, r } => [format!("to {id}"), "within".into(), r.to_string()],
+        Test::Hero(h) => ["playing".into(), "as".into(), (if *h == 1 { "Roberta" } else { "Tor" }).into()],
+        Test::Chance(n) => ["a roll".into(), "of".into(), format!("{n} in 100")],
+        Test::Time { op, s } => ["seconds here".into(), op.word().into(), s.to_string()],
+        Test::Movie { n, seen } => [format!("movie {n}"), "is".into(), (if *seen { "seen" } else { "unseen" }).into()],
     }
 }
 
@@ -3650,7 +3692,7 @@ pub fn ui_show(
                             },
                             Some(Piece::Solid(s)) if s.invisible => "Invisible solid (walked on and pushed against; not drawn in the game)".to_string(),
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),
-                            Some(Piece::Event(e)) => if e.trigger == Trigger::Area { "Event area".to_string() } else { "Event (no area)".to_string() },
+                            Some(Piece::Event(e)) => if e.trigger.has_area() { "Event area".to_string() } else { "Event (no area)".to_string() },
                             Some(Piece::Point(_)) => "Entry point (where a Go action puts the hero)".to_string(),
                             Some(Piece::Path(_)) => "Walking path (drawn on the ground; characters can walk it)".to_string(),
                             Some(Piece::Save(_)) => "Save point (the game's own)".to_string(),
@@ -4047,7 +4089,7 @@ pub fn ui_show(
             }).to_string(), TEXT),
             Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger.clone())) {
                 (Some((EvField::Target, text)), _) => (typing_shown(text), Color::WHITE),
-                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
@@ -4075,7 +4117,7 @@ pub fn ui_show(
                     None => (event.and_then(|e| e.tests.get(k)).map_or(String::new(), |x| test_texts(x)[i].clone()), TEXT),
                 }
             }
-            Txt::ActKind(k) => (event.and_then(|e| e.actions.get(k)).map_or("", |a| DoKind::of(a).name()).to_string(), TEXT),
+            Txt::ActKind(k) => (event.and_then(|e| e.actions.get(k)).map_or(String::new(), |a| format!("{}{}", ">".repeat(block_depth(&event.map_or(&[][..], |e| &e.actions[..k]), a)), DoKind::of(a).name())), TEXT),
             Txt::Undo => ("Undo  Ctrl+Z".to_string(), if ed.can_undo().0 { TEXT } else { DISABLED_TEXT }),
             Txt::Redo => ("Redo  Ctrl+Y".to_string(), if ed.can_undo().1 { TEXT } else { DISABLED_TEXT }),
             Txt::ModelSolid | Txt::ModelHelp => match picked_model(ed) {
@@ -4237,7 +4279,7 @@ pub fn ui_show(
             Bit::Event => event.is_some(),
             Bit::World => ed.selected.is_none() && crate::play::quests::is_user_world(ed.pack),
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_))),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),

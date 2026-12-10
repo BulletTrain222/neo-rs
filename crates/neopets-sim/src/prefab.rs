@@ -55,6 +55,11 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } => f(Ref::Id(id)),
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         Action::Hurt { from, .. } => opt(from, f),
+        Action::If(tests) => {
+            for t in tests {
+                test_refs(t, f);
+            }
+        }
         Action::Camera { id, at, .. } => {
             f(Ref::Id(id));
             opt(at, f);
@@ -88,7 +93,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
 }
 
 fn test_refs(t: &mut Test, f: &mut dyn FnMut(Ref)) {
-    if let Test::Alive { id, .. } | Test::Hp { id, .. } = t {
+    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } = t {
         f(Ref::Id(id));
     }
 }
@@ -103,7 +108,7 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) => f(Ref::Id(t)),
                 _ => {}
             }
             for t in &mut e.tests {

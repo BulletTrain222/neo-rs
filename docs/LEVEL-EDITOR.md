@@ -856,7 +856,32 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    log carrying object 13 of world 909 into the hero and the rescue's text after lava. Not verified: `control off`
    with a real pad (a scripted walk still walks), Hurt, Heal+ and the other new kinds made in the event panel by
    hand, a hazard in a world of the disc.
-35. **Later:** the roadmap's parts 35 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+35. **Script logic** (roadmap part 35, built 2026-12-09; this build's own: the game's events have no blocks; `hero`
+   tests SPEC-0053's active hero, `movie` SPEC-0026's HasMoviePlayed, a melee `hit` the hero's strike window).
+   - **Blocks among an event's actions:** `if TEST [and TEST ...]` ... `[else` ...`]` `end` (an `if` can stand inside
+     another), `repeat N` ... `end` (1 to 100 times) and `meanwhile` ... `end` (its actions run on their own beside
+     the rest, which goes on at once: a `wait` or `walk ... wait` inside holds only them; a warp, a `go` to another
+     world or a `fight` ends them all). A missing `end` is put at the end of the actions; a stray `else` or `end` is
+     left out. A text box holds every block until it closes. The event panel lists If, Else, End, Repeat and
+     Meanwhile, and shows a `>` before an action for each block it stands in.
+   - **New tests:** `hp hero OP N`, `near ID R` (the hero's feet within R of a point or added thing, where it stands
+     now), `hero tor|roberta`, `chance N` (rolled each time it is looked at), `time OP S` (whole seconds in the world),
+     `movie N seen|unseen`. The Inspector's kinds Life, Near, Hero, Odds, Time and Movie.
+   - **Text values:** `{money}`, `{hp}`, `{maxhp}` and `{time}` show the game's own numbers in a text, a say, a
+     node's line and the quest page (the checker warns when a level names its own value so).
+   - **New triggers:** `leave SHAPE` (the hero walks out: not when a warp, a `go` or a `drop` takes him), `enters ID
+     SHAPE` (added character ID walks in; its Which row names it) and `hit SHAPE` (the hero's blow meets the area: a
+     swing's edges, a shot's path or a Mote power's reach; one swing runs it once, however it goes in and out).
+   - **The checker:** blocks (two elses, an else or end with nothing to close, a block with no end), `enters` and
+     `near` naming what isn't there, a `chance` test on an event that waits (it rolls again each tick).
+   Verified: sim tests (the words read, written and checked; the blocks unfolded as the game runs them; leave,
+   enters and hit run when they should, a hit once a blow), scripts/scenarios.py "script logic of the user's" (two
+   lanes beside the main actions, a repeat, ifs on the new tests, chance 0 and 100, leave walked and lunged out of but
+   not by a drop, the guard's enters, one hit for each of two attacks, the numbers in the text), the guide's recipe
+   checked with no warnings, pictures of the panel's blocks, the Which row, the Hierarchy's labels and the text in
+   play. Not verified: a shot or Mote power on a hit area, `enters` on a chasing enemy, Roberta's test in play, the
+   new kinds made in the panel by hand.
+36. **Later:** the roadmap's parts 36 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

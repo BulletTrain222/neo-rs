@@ -208,6 +208,14 @@ pub struct World {
     pub hazard_runs: std::collections::BTreeMap<u32, neopets_sim::level_edit::HazardRun>,
     pub hazards_off: std::collections::BTreeSet<u32>,
     pub hazard_tick: u64,
+    /// The ticks since the hero came into the world (part 35's `time` test), the `hit` events whose areas the hero's
+    /// blows met this tick, and the `chance` rolls made here (each one rolls differently).
+    pub visit_tick: u64,
+    pub user_hits: std::collections::BTreeSet<u32>,
+    pub held_hits: std::collections::BTreeSet<u32>,
+    /// The hit areas the hero's melee attack under way has met (an attack meets each once).
+    pub blow_hits: std::collections::BTreeSet<u32>,
+    pub chance_rolls: std::sync::atomic::AtomicU64,
     pub hazard_models: std::collections::BTreeMap<u32, neopets_sim::level_edit::Place>,
     /// The hero's start pose here (part 34: where he arrived, or a `checkpoint` action's point; SetHeroStartPos), the
     /// respawn a deadly hazard sends him to, whether a `control off` holds him, and the died events whose actions run.
@@ -468,6 +476,11 @@ impl World {
             hazard_runs: Default::default(),
             hazards_off: Default::default(),
             hazard_tick: 0,
+            visit_tick: 0,
+            user_hits: Default::default(),
+            held_hits: Default::default(),
+            blow_hits: Default::default(),
+            chance_rolls: Default::default(),
             hazard_models: Default::default(),
             user_start: None,
             user_respawn: None,
@@ -653,6 +666,11 @@ impl World {
             hazard_runs: Default::default(),
             hazards_off: Default::default(),
             hazard_tick: 0,
+            visit_tick: 0,
+            user_hits: Default::default(),
+            held_hits: Default::default(),
+            blow_hits: Default::default(),
+            chance_rolls: Default::default(),
             hazard_models: Default::default(),
             user_start: None,
             user_respawn: None,
@@ -3024,6 +3042,10 @@ pub struct Play {
     event_walk: Option<(u64, u32)>,
     /// An `anim ... wait`: the character (u64::MAX: the hero), its animation and the ticks left before going on.
     event_anim: Option<(u64, u32, u32)>,
+    /// The `meanwhile` blocks running beside the actions above (part 35), each with its own queue and waits; and a
+    /// count of the times a warp, a trip or a fight ended them all.
+    event_lanes: Vec<quests::EventLane>,
+    lane_cuts: u32,
     cut_walkers: std::collections::HashSet<u64>,
     /// The added enemies, by character id: the path each patrols as it was when its patrol was made (`path_walk_step`
     /// makes it again when the path changes, and brings the enemy in again when it is given one or loses it).
@@ -3905,6 +3927,8 @@ impl Play {
             path_walkers: HashMap::new(),
             event_walk: None,
             event_anim: None,
+            event_lanes: Vec::new(),
+            lane_cuts: 0,
             cut_walkers: Default::default(),
             enemy_paths: HashMap::new(),
             added_down: std::collections::HashSet::new(),
@@ -7482,6 +7506,10 @@ impl Play {
                     self.sound.play(neopets_sim::sound::WEAPON, cue, neopets_sim::sound::Play { emitter: Some(s.position), ..Default::default() });
                 }
                 continue;
+            }
+            // A hit area of the level editor's (part 35) meets the hero's shots.
+            if !s.hostile {
+                self.user_hit_segments(&[(before, s.position)], false);
             }
             // A hostile (deflected) shot tests the hero's body cylinder instead of the
             // characters: a guarding hero bounces it again (it stays hostile); otherwise the
@@ -11267,6 +11295,7 @@ impl Play {
         let tip = add(p0, scale(axis, l));
         let prev = d2.map_or(tip, |d| add(p0, scale(d, l)));
         self.breakable_walk(p0, tip, prev);
+        self.user_hit_segments(&[(p0, tip), (p0, prev), (tip, prev)], true);
         // SPEC-0036 Damage, take-hit: in the power step a status request of the word-2 Mote
         // also goes to the target (SPEC-0029 Behavior 27.1).
         let request = mote_id.filter(|_| sub == 10 && !roberta).and_then(|id| neopets_sim::mote::status_request(0, id, |k| self.design.attack_power(k)));
@@ -11586,6 +11615,9 @@ impl Play {
                 if let Some(r) = request {
                     self.character_status(i, r);
                 }
+            }
+            if let Some((a, b, _)) = o.segment() {
+                self.user_hit_segments(&[(a, b)], false);
             }
             // Then the breakable walk (Attack sweeps), by the family's kind.
             if let (Some((a, b, r)), Some(kind)) = (o.segment(), o.breakable_kind()) {
@@ -17257,6 +17289,7 @@ impl Play {
         self.slot_regions.insert((pack, EMBEDDED_SLOT), pack);
         self.added_here.clear();
         self.event_queue.clear();
+        self.event_lanes.clear();
         self.event_wait = 0;
         self.arrive_entry(0);
         self.activated();

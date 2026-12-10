@@ -295,6 +295,13 @@ Triggers (what sets it off):
   or a deadly ground's respawn). `died spare`: he is spared, with no death and no game over, and he stands at 0 HP:
   give it `heal` (or `heal N`) and move him somewhere safe at once (`drop`, `go`). While one's actions run, another
   death starts no more `died` events (and one whose actions run still spares him).
+- `leave box|cylinder` (with `at` and `size`): the hero walks out of its area (not when a warp, a `go` or a `drop`
+  takes him out).
+- `enters ID box|cylinder` (with `at` and `size`): added character ID walks into its area (on a walk, its path or a
+  chase).
+- `hit box|cylinder` (with `at` and `size`): the hero's blow meets its area: a swing, a shot or a Mote power. Once a
+  blow: one swing runs it once, however it goes in and out, and a shot or power that stays in it doesn't run it again. The area isn't solid; put a model in it to have something to
+  hit.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -305,10 +312,18 @@ Tests (all must hold):
 - `money OP N`: the hero's NeoPoints.
 - `quest "Name" new|active|done`.
 - `alive ID OP N`: how many of spawner ID's enemies stand now (an added character: 1 while it stands, 0 once down).
-- `hp ID OP N`: added character ID's health (0 once it is down or gone).
+- `hp ID OP N`: added character ID's health (0 once it is down or gone). `hp hero OP N`: the hero's.
+- `near ID R`: the hero's feet within R of point ID or added thing ID (a character where it stands now).
+- `hero tor|roberta`: which hero is played.
+- `chance N`: a roll of N in 100, made each time the test is looked at. An area, `enters` or `when` event rolls again
+  each tick it waits, so it runs soon anyway: roll once with `if chance N` among its actions.
+- `time OP SECONDS`: the whole seconds since the hero came into the world.
+- `movie N seen|unseen`: whether the game's movie N has played in this game (`--level-catalog movie`).
 
 Actions (in order):
-- `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME.
+- `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
+  `{money}`, `{hp}`, `{maxhp}` and `{time}` show the hero's NeoPoints, health, most health and the seconds he has
+  been in the world (so don't give your own values those names).
 - `line PACK N`: line N of disc world PACK's own text, as the game shows it (`--level-catalog line PACK`).
 - `show ID`, `hide ID`: an added model, character or item, or a boss (a hidden boss can't be fought); a lamp turns on or off.
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
@@ -381,6 +396,17 @@ Actions (in order):
   into the world).
 - `drop POINT`: the hero is put on point POINT, at its height, and falls from there (no fall hurts him).
 - `hazard ID`, `hazard ID off`: hazard ID works, or stops (a swinging one stops where it hangs, its model hidden).
+
+Blocks, among the actions (each word is an action of its own, between `;`):
+- `if TEST [and TEST ...]`, then actions, then `end`: they run only when all the tests hold (the tests above). With
+  `else` between: the actions after it run when they don't. An `if` can stand inside another.
+- `repeat N`, then actions, then `end`: they run N times over (1 to 100).
+- `meanwhile`, then actions, then `end`: they run on their own beside the rest, which goes on at once, so a `wait` or
+  a `walk ... wait` inside holds only them. A warp, a `go` to another world or a `fight` ends them all.
+
+Each block needs its own `end` (the checker says when one is missing, and the game ends it with the actions). A text
+box holds every block's actions until it closes. Example: `do add gong 1; if value gong >= 3; text "Done!"; else;
+text "{gong} of 3"; end`.
 
 ### Conversations
 
@@ -517,6 +543,22 @@ hazard 6 deadly hot at 0 -1 32 size 12 1.5 6
 hazard 7 hurt 4 knock 4 swing 50 3 model 3 at 0 0 60 size 3 6 2
 event 8 box at 0 0 40 size 8 3 2 once do checkpoint 2; text "Checkpoint!"
 event 9 died spare once do heal 10; drop 1; shake 0.5; text "A friend pulled you out!"
+```
+
+A guard who paces while the hero is greeted, a post to strike three times, a coin game that rolls, and goodbyes:
+
+```text
+neo-rs level 1
+start at 0 0 0
+point 1 at -6 0 12
+point 2 at 6 0 12
+add 3 character 754 5 at -6 0 12
+add 4 model 909 13 at 0 0 20
+event 5 enter once do meanwhile; repeat 3; walk 3 2 wait; walk 3 1 wait; end; end; text "That guard walks all day."
+event 6 hit box at 0 0 20 size 4 3 3 do add strikes 1; if value strikes >= 3; text "Third strike!"; money 30; set strikes 0; else; text "Thud. ({strikes} of 3)"; end
+event 7 box at 8 0 0 size 3 3 3 do if money < 5; text "You need 5 NP to play."; else; money -5; if chance 50; money 10; text "You win! You have {money} NP."; else; text "No luck. You have {money} NP."; end; end
+event 8 leave box at 0 0 0 size 6 3 6 once do say "Guard" "Off you go, then."
+event 9 enters 3 cylinder at 6 0 12 size 3 3 3 if near 3 6 do say "Guard" "Mind the post."
 ```
 
 ## Scripts
