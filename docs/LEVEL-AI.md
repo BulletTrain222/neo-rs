@@ -27,8 +27,13 @@ To build on the game's own land instead of a flat floor: `neopets-app --level-im
 yours on world 1023's land (Meridell Village here: `--level-catalog world` lists the disc's worlds), with the
 characters and items the game puts there written into its file as pieces, and prints its number and file. Its
 doors come too, as `door ID land N` pieces (the land's own doors, below), and so do its arrival spots: entry 0 and
-each entry record standing at a door, as points named "Entry N". Its pieces are yours to move, change or delete
-like any other. Its chests, save points and breakables come with the land itself.
+each entry record standing at a door, as points named "Entry N". Its shops come as the items the game has put out
+for sale there, each with the price it asks now (`price P`), and a `shop` piece named "Shop N" round each group of
+them, kept by the character brought in that stands nearest it (within 10). What the game doesn't put out at that
+moment isn't brought (equipment no better than the hero's, an item he holds as many of as he may), and a price the
+game has raised for now (the x4 of some Meridell shops before the Black Knight) is brought as it stands. Its pieces
+are yours to move, change or delete like any other. Its chests, save points and breakables come with the land
+itself.
 
 Pieces to reuse (part 33): a prefab is a file in the levels folder's `prefabs` folder (private/levels/prefabs),
 and the editor's clipboard is `clipboard.txt` beside the levels. Both are copied pieces' text: a first line

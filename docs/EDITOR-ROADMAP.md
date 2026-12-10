@@ -389,6 +389,9 @@ user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
 60. **Shops brought in (gameplay).** The import leaves out items for sale, so a disc shop's land (the Meridell
     village interiors, packs 855 to 859 and 984) comes empty. Bring a shop's stock in as `price`d items inside a
     `shop` piece, with its keeper, so its stock and prices are the game's (SPEC-0050 section 10).
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 60: the import brings the items the game has put out for sale
+    at the prices it asks, a shop piece round each group of them, kept by the nearest character brought in; what the
+    game doesn't put out at the import isn't brought, and a raised price comes as it stands).
 61. **Enemies on a disc world's land, second round (gameplay).** Part 58 brings a spawner's enemies where the land's
     walking mesh reaches in its box. But a disc world's meshes are its walkers' roads and paths, not all its floor:
     on open ground off them enemies still stand where they come, and a box over a house can bring one inside its

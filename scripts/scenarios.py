@@ -1823,6 +1823,50 @@ def land_doors_taken(out):
         return f"leaving the house didn't bring the hero back to the land's door 8 in world 91000: {heroes[4]}"
     return None
 
+# Part 60: Fyora's Palace Gardens (1300) brought in as a new world of the user's in an empty folder (its stalls' stock
+# as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
+TEST_LEVELS['shop_import'] = {}
+TEST_FRESH = ['shop_import']
+EDITOR_SCRIPTS['shop_import'] = '''world warp 1300
+wait 10
+editor
+world land
+wait 3
+play
+wait 2
+np 500
+hero to 197.44 1533 -20.5
+wait 1.5
+pad SQUARE
+wait 2
+np
+hero
+shot private/shots/p60_shop.png
+'''
+
+
+def shop_imported(out):
+    """Part 60: world 1300's land made into world 91000 with its stalls' stock: the potionmaker's three and the
+    shopkeeper's five items at their prices in two shop pieces, the first kept by the potionmaker; played, the Red
+    Juppie is bought for 25."""
+    if 'script: world 91000 is built on the land of world 1300' not in out:
+        return "world 1300's land wasn't made into world 91000"
+    try:
+        text = open(os.path.join(LEVELS, 'shop_import', '91000.txt'), encoding='utf-8').read()
+    except OSError:
+        return 'no 91000.txt written'
+    sale = sorted(re.findall(r'^add \d+ item (\d+) at .* price (\d+)$', text, re.M))
+    want = sorted([('56', '500'), ('52', '150'), ('51', '150'), ('150', '25'), ('146', '60'), ('149', '20'), ('157', '40'), ('153', '75')])
+    if sale != want:
+        return f'the items for sale brought in were {sale}, not {want}'
+    shops = re.findall(r'^shop \d+( keeper \d+)? at ', text, re.M)
+    if len(shops) != 2 or not shops[0]:
+        return f'the shops brought in were {shops}, not two (the first with its keeper)'
+    nps = re.findall(r'script: (\d+) NP', out)
+    if nps != ['500', '475']:
+        return f'the NeoPoints went {nps}, not 500 then 475 (a Red Juppie bought)'
+    return None
+
 
 def campaign_played(out):
     """Part 51: the map picture saved and the world's map page with its icons, the title offering the campaign and its
@@ -3706,6 +3750,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
     ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),
     ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),
 ]
@@ -3765,6 +3810,11 @@ def main():
             # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
             if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
                 os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
+    # Folders a scenario makes its world in (part 60's import): empty of the user's worlds at each run.
+    for folder in TEST_FRESH:
+        for f in os.listdir(os.path.join(LEVELS, folder)):
+            if re.fullmatch(r'9\d{4}\.(txt|land)', f):
+                os.remove(os.path.join(LEVELS, folder, f))
     for folder, text in TEST_SETTINGS.items():
         with open(os.path.join(LEVELS, folder, 'level-editor.txt'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)

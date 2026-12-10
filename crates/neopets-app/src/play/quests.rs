@@ -1855,7 +1855,10 @@ impl Play {
     /// (not a shop's). Its save points, breakables and chests, and the land itself, come with the land. Part 59: each
     /// of its upright doors as a door piece that is the land's own door (`land N`: its rectangle, its prompt, and where
     /// it goes by the game's rule), and each of its entry records as a point named "Entry N" (where the game puts the
-    /// hero arriving at that entry). With the names the pieces get.
+    /// hero arriving at that entry). Part 60: its shops (SPEC-0050 section 8: a shop's stock is the items for sale
+    /// placed in the world): each item the game has put out for sale, at the price it asks now, and a shop piece
+    /// round each group of them (items within 10 of each other), its keeper the nearest character brought in within
+    /// 10 of the group's box. With the names the pieces get.
     pub fn import_pieces(&self) -> Vec<(le::Piece, Option<String>)> {
         let pack = self.world.pack;
         let mut out = Vec::new();
@@ -1874,6 +1877,28 @@ impl Play {
             for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
                 let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
                 out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }), None));
+            }
+            // Part 60: the items for sale (flag byte 1, SPEC-0050 section 8), as the game has put them out now.
+            let sale: Vec<_> = pool.slots.iter().flatten().filter(|i| i.flag == 1 && !i.reserved).collect();
+            let characters: Vec<(u32, [f32; 3])> = out.iter().enumerate().filter_map(|(k, (p, _))| match p {
+                le::Piece::Added(a) if matches!(a.thing, le::Thing::Character { .. }) => Some((k as u32 + 1, a.place.at)),
+                _ => None,
+            }).collect();
+            for group in shop_groups(&sale.iter().map(|i| i.position).collect::<Vec<_>>()) {
+                let at: Vec<[f32; 3]> = group.iter().map(|&k| sale[k].position).collect();
+                for &k in &group {
+                    let it = sale[k];
+                    let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
+                    let price = if it.price == neopets_sim::shop::EXORBITANT { le::SALE_NEVER } else { it.price.clamp(le::SALE_PRICES.0, le::SALE_PRICES.1) };
+                    let sale = Some(le::Sale { price, stock: None });
+                    out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale }), None));
+                }
+                let (place, middle) = shop_box(&at);
+                // Across the ground from the box's edge.
+                let off = |p: [f32; 3]| ((p[0] - middle[0]).abs() - place.size[0] * 0.5).max(0.0).hypot(((p[2] - middle[2]).abs() - place.size[2] * 0.5).max(0.0));
+                let keeper = characters.iter().map(|&(id, p)| (id, off(p))).filter(|&(_, d)| d < 10.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id);
+                let shop = le::Shop { place, times: 1.0, keeper, off: false };
+                out.push((le::Piece::Shop(shop), Some(format!("Shop {}", out.iter().filter(|(p, _)| matches!(p, le::Piece::Shop(_))).count() + 1))));
             }
         }
         let mut doors = Vec::new();
@@ -3707,6 +3732,49 @@ impl Play {
 
 /// A user's door as the game's teleport plane: its bottom left corner, facing along the place's turn, `size[0]` wide
 /// and `size[1]` high.
+/// The groups of a world's items for sale (part 60): those within 10 of another of the group (across the ground), each
+/// group the indices of its items, in the order the items come.
+pub fn shop_groups(at: &[[f32; 3]]) -> Vec<Vec<usize>> {
+    let mut group: Vec<usize> = (0..at.len()).collect();
+    fn root(g: &mut [usize], mut k: usize) -> usize {
+        while g[k] != k {
+            g[k] = g[g[k]];
+            k = g[k];
+        }
+        k
+    }
+    for a in 0..at.len() {
+        for b in a + 1..at.len() {
+            if (at[a][0] - at[b][0]).hypot(at[a][2] - at[b][2]) < 10.0 {
+                let (ra, rb) = (root(&mut group, a), root(&mut group, b));
+                group[ra.max(rb)] = ra.min(rb);
+            }
+        }
+    }
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut first: std::collections::BTreeMap<usize, usize> = Default::default();
+    for k in 0..at.len() {
+        let r = root(&mut group, k);
+        let n = *first.entry(r).or_insert_with(|| {
+            out.push(Vec::new());
+            out.len() - 1
+        });
+        out[n].push(k);
+    }
+    out
+}
+
+/// A shop piece's box round items for sale (part 60): their ground extent and 2 more each way (the game's buy reach
+/// is 4 facing the item), from 1 under the lowest to 4 over the highest; and its middle.
+pub fn shop_box(at: &[[f32; 3]]) -> (le::Place, [f32; 3]) {
+    let lo = at.iter().fold([f32::MAX; 3], |m, p| [m[0].min(p[0]), m[1].min(p[1]), m[2].min(p[2])]);
+    let hi = at.iter().fold([f32::MIN; 3], |m, p| [m[0].max(p[0]), m[1].max(p[1]), m[2].max(p[2])]);
+    let r = |v: f32| (v * 100.0).round() / 100.0;
+    let middle = [r((lo[0] + hi[0]) * 0.5), r(lo[1] - 1.0), r((lo[2] + hi[2]) * 0.5)];
+    let size = [r(hi[0] - lo[0] + 4.0), r(hi[1] - lo[1] + 5.0), r(hi[2] - lo[2] + 4.0)];
+    (le::Place { at: middle, turn: [0.0; 3], size }, middle)
+}
+
 /// A disc world's door as a door piece's place (part 59; the other way from `door_plane`): its foot's middle, turned to
 /// face along the plane's normal, its width and height (1 deep). None for a door lying flat (SPEC-0006 Teleport
 /// landing's flat planes), which a door piece can't be.
@@ -4656,6 +4724,24 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Part 60: a world's items for sale fall into shops by nearness (within 10 across the ground, chained), each shop's
+    /// box holding its items with 2 to spare each way, from 1 under the lowest to 4 over the highest.
+    #[test]
+    fn items_for_sale_fall_into_shops() {
+        let at = [[0.0, 0.0, 0.0], [30.0, 1.0, 0.0], [4.0, 0.5, 0.0], [8.0, 0.0, 3.0], [39.0, 1.0, 2.0], [100.0, 0.0, 0.0]];
+        assert_eq!(shop_groups(&at), vec![vec![0, 2, 3], vec![1, 4], vec![5]]);
+        let (place, middle) = shop_box(&[at[0], at[2], at[3]]);
+        assert_eq!(middle, [4.0, -1.0, 1.5]);
+        assert_eq!(place.at, middle);
+        assert_eq!(place.size, [12.0, 5.5, 7.0]);
+        let shop = le::Shop { place, times: 1.0, keeper: None, off: false };
+        for p in [at[0], at[2], at[3]] {
+            assert!(shop.contains(p), "{p:?}");
+        }
+        assert!(!shop.contains(at[1]));
+        assert!(shop_groups(&[]).is_empty());
+    }
 
     /// Part 59: a disc world's upright door becomes a door piece that stands where the door does (its foot's middle,
     /// facing along its normal, its width and height), and the piece's own door is the same rectangle; a flat one
