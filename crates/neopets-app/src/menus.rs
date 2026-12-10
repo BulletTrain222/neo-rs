@@ -45,8 +45,19 @@ pub const ITEMS: usize = 6;
 /// The quest journal (record 22, state 25; code 0x1B8) and the map pages (record 31 + area,
 /// state 30; code 0x26C + 20 x area).
 pub const JOURNAL: usize = 22;
-/// The stage word marking a user's quest row in the journal's quest list.
-const USER_QUEST: u32 = u32::MAX;
+/// The done-flag word marking a user's quest row in the journal's quest list (no flag id of the game's is below -1).
+const USER_ROW: i32 = -2;
+
+/// A user's quest as the journal and the map show it (docs/EDITOR-ROADMAP.md parts 19 and 49; `Play::journal_quests`):
+/// its name, its words under it, whether done or a side quest, and its step's marker (map area, x, z).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserQuestRow {
+    pub name: String,
+    pub objective: String,
+    pub done: bool,
+    pub side: bool,
+    pub marker: Option<(i32, f32, f32)>,
+}
 /// The book reader (record 20, state 24; code 0x190).
 pub const BOOK: usize = 20;
 /// The box host (record 19, state 23; code 0x17C): play while the dialogue box is busy.
@@ -304,8 +315,8 @@ pub struct Flow {
     /// section 14.3).
     pub map_data: MapData,
     pub map_view: MapView,
-    /// The user's quests (name, step, done), listed after the game's in the journal.
-    pub user_quests: Vec<(String, String, bool)>,
+    /// The user's quests, listed after the game's in the journal, their markers on the map.
+    pub user_quests: Vec<UserQuestRow>,
     pub map: MapState,
     /// The loaded book with its page timer, and the timer's start and minimum words
     /// (0x2DB2E0, 0x2DB2E4).
@@ -793,6 +804,22 @@ impl Flow {
         let k = usize::try_from(area).ok().filter(|&k| k < mappage::AREAS)?;
         self.map.area = area;
         Some(MAPS + k)
+    }
+
+    /// The user's quests put after the game's quest rows (parts 19 and 49), replacing those put before: a main
+    /// quest's row gold and a side quest's or a done one's grey (the row kinds of SPEC-0035 section 14.3), its marker
+    /// (stage 1 the primary icon, 2 the secondary; SPEC-0051 section 2) in its area while it is under way. Their
+    /// start flag is -1, so the game's own lists never take them. Returns the first one's row index.
+    fn put_user_rows(&mut self) -> usize {
+        self.map_data.quests.retain(|q| q.done != USER_ROW);
+        let first = self.map_data.quests.len();
+        let latin = |t: &str| t.chars().map(|c| if c == '\n' { b'\n' } else { u8::try_from(u32::from(c)).unwrap_or(b'?') }).collect::<Vec<u8>>();
+        for q in &self.user_quests {
+            let (scene, x, z) = q.marker.filter(|_| !q.done).unwrap_or((i32::MIN, 0.0, 0.0));
+            let stage = if q.done { 0 } else if q.side { 2 } else { 1 };
+            self.map_data.quests.push(Quest { kind: u32::from(q.side || q.done), start: -1, done: USER_ROW, title: latin(&q.name), objective: latin(&q.objective), stage, x, z, scene });
+        }
+        first
     }
 
     /// Each journal row's objective line count (treasure rows have none), wrapped at the row
@@ -1292,17 +1319,12 @@ impl Flow {
             // SPEC-0035 section 14.3: the quest journal.
             25 => {
                 if self.pass == 0 {
-                    self.map_data.quests.retain(|q| q.stage != USER_QUEST);
+                    let first = self.put_user_rows();
                     let d = &self.map_data;
                     self.map.rows = self.map_view.with_flags(|f| mappage::journal_rows(&d.quests, &d.treasures, f));
-                    // The user's quests after the game's, as its rows: an open one gold with its step, a done one
-                    // grey; no map area (a scene no map shows) and no map marker.
-                    let latin = |t: &str| t.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).collect::<Vec<u8>>();
-                    for (name, step, done) in &self.user_quests {
-                        self.map.rows.push(Target::Quest(self.map_data.quests.len()));
-                        let objective = if *done { b"Done".to_vec() } else { latin(step) };
-                        self.map_data.quests.push(Quest { kind: u32::from(*done), start: -1, done: -1, title: latin(name), objective, stage: USER_QUEST, x: 0.0, z: 0.0, scene: i32::MIN });
-                    }
+                    // The user's quests after the game's, before the treasures.
+                    let at = self.map.rows.iter().take_while(|r| matches!(r, Target::Quest(_))).count();
+                    self.map.rows.splice(at..at, (first..self.map_data.quests.len()).map(Target::Quest));
                     let pending = self.map.pending.take();
                     self.map.journal.open(&self.map.rows, pending);
                 }
@@ -1334,14 +1356,21 @@ impl Flow {
             }
             // SPEC-0051 section 4: the map page of the selected area.
             30 => {
-                let d = &self.map_data;
                 if self.pass == 0 {
+                    let first = self.put_user_rows();
+                    let d = &self.map_data;
                     let area = self.map.area;
                     self.map.icons = self.map_view.with_flags(|f| mappage::icons(&d.quests, &d.treasures, area, f));
+                    // The user's quests' markers in this area after the game's quest icons (part 49), as its icons.
+                    let at = self.map.icons.iter().take_while(|i| matches!(i.target, Target::Quest(_))).count();
+                    let mine: Vec<Icon> = d.quests.iter().enumerate().skip(first).filter(|(_, q)| q.stage != 0 && q.scene == area).map(|(i, q)| Icon { x: q.x, z: q.z, kind: (q.stage - 1).min(1) as u8, target: Target::Quest(i) }).collect();
+                    self.map.icons.splice(at..at, mine);
+                    self.map.icons.truncate(mappage::ICONS);
                     let pending = self.map.pending.take();
                     self.map.cursor = pending.and_then(|p| self.map.icons.iter().position(|i| i.target == p)).unwrap_or(0);
                     self.map.pulses = Pulses::new(&d.pulse);
                 }
+                let d = &self.map_data;
                 self.map.pulses.step(&d.pulse);
                 self.map.cursor = mappage::map_cursor(self.map.cursor, self.map.icons.len(), edge & (UP | RIGHT) != 0, edge & (DOWN | LEFT) != 0);
                 let icon = self.map.icons.get(self.map.cursor).copied();

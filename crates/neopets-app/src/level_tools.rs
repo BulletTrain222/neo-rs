@@ -345,6 +345,17 @@ impl Catalog {
                     err(id, format!("{} gives item {i}, which the disc doesn't have (--level-catalog item)", who(id)));
                 }
             }
+            // Part 49: a quest's rewards, and its steps'.
+            if let Piece::Quest(q) = p {
+                let prizes = q.rewards.iter().map(|r| (None, r)).chain(q.steps.iter().flat_map(|(n, s)| s.rewards.iter().map(move |r| (Some(*n), r))));
+                for (step, r) in prizes {
+                    if let le::Prize::Item { id: i, .. } = *r {
+                        if !item(i) {
+                            err(id, format!("quest {id}{} gives item {i}, which the disc doesn't have (--level-catalog item)", step.map_or(String::new(), |n| format!(" step {n}"))));
+                        }
+                    }
+                }
+            }
         }
         let lights: BTreeSet<u32> = self.numbers("light", 1).into_iter().map(|v| v[0]).collect();
         let hazes: BTreeSet<u32> = self.numbers("haze", 1).into_iter().map(|v| v[0]).collect();

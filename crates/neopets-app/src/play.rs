@@ -206,6 +206,8 @@ pub struct World {
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
     /// The level's conversations (`talk` pieces, docs/EDITOR-ROADMAP.md part 27), and those had this visit (`once`).
     pub user_talks: std::collections::BTreeMap<u32, neopets_sim::level_edit::Talk>,
+    /// The level's quests made of steps (`quest` pieces, part 49), with their markers' places.
+    pub user_quests: Vec<quests::QuestDef>,
     pub talks_had: std::collections::BTreeSet<u32>,
     /// The level's enemy spawners (docs/EDITOR-ROADMAP.md part 28), their state this visit, and the character
     /// records they copy, by (region, record).
@@ -506,6 +508,7 @@ impl World {
             user_counters: Vec::new(),
             user_events: Default::default(),
             user_talks: Default::default(),
+            user_quests: Vec::new(),
             talks_had: Default::default(),
             user_spawners: Default::default(),
             spawn_runs: Default::default(),
@@ -715,6 +718,7 @@ impl World {
             user_counters: Vec::new(),
             user_events: Default::default(),
             user_talks: Default::default(),
+            user_quests: Vec::new(),
             talks_had: Default::default(),
             user_spawners: Default::default(),
             spawn_runs: Default::default(),
@@ -1340,6 +1344,7 @@ impl World {
         self.user_banks = edits.sound_banks();
         self.user_events = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e.clone())) } else { None }).collect();
         self.user_talks = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Talk(t) = p { Some((id, t.clone())) } else { None }).collect();
+        self.user_quests = quests::quest_defs(edits, self.land_of.unwrap_or(self.pack));
         self.user_spawners = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Spawner(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.user_shops = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Shop(x) = p { Some((id, x.clone())) } else { None }).collect();
         self.shops_shut = self.user_shops.iter().filter(|(_, s)| s.off).map(|(id, _)| *id).collect();
@@ -3387,6 +3392,10 @@ pub struct Play {
     pub save_open: bool,
     pub restart: Option<([f32; 3], [f32; 3])>,
     last_area: Option<i32>,
+    /// The user's quests made of steps in the other worlds' levels (part 49; `quests::quest_book`), and the map
+    /// area of each world the hero has been in this run (for their markers).
+    quest_book: Vec<quests::QuestDef>,
+    areas_seen: std::collections::BTreeMap<u32, i32>,
     pub snapshot: Option<neopets_sim::save::Slot>,
     pub reload_wanted: bool,
     /// The developer menu's cheats (a test tool of this build; no spec).
@@ -4403,6 +4412,8 @@ impl Play {
             save_open: false,
             restart: None,
             last_area: None,
+            quest_book: Vec::new(),
+            areas_seen: Default::default(),
             snapshot: None,
             reload_wanted: false,
             cheats: Cheats::default(),
@@ -5364,6 +5375,7 @@ impl Play {
         if let Some(m) = self.world.map_area {
             self.last_area = Some(m);
         }
+        self.quest_book_read();
     }
 
     /// Carry out a level handler's actions (SPEC-0030 host calls), in order.

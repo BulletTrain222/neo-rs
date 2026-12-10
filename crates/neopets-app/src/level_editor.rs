@@ -587,6 +587,8 @@ fn tidy(v: f32, snapped: bool, step: f32) -> f32 {
 pub struct Editor {
     /// The Timeline (part 31, editor_ui's `timeline`).
     pub(crate) tl: ui::timeline::Tl,
+    /// The flag browser (part 49, editor_ui's `flags_panel`).
+    pub(crate) fl: ui::flags_panel::Fl,
     /// The animation being tried in the view (an Inspector Try box): whose (None the hero), which, what was picked
     /// then (it stops when that changes) and the hero's animation before it.
     anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
@@ -1297,6 +1299,14 @@ impl Editor {
                     if x.waves > 1 { format!(", {} s between waves", x.rest) } else { String::new() },
                     if x.fight == neopets_sim::level_edit::Fight::default() { "they drop nothing".to_string() } else { format!("each falls with:{}", neopets_sim::level_edit::fight_text(&x.fight)) },
                     if x.off { " (it's off: a spawn action starts it)" } else { "" }
+                ),
+                Some(Piece::Quest(q)) => format!(
+                    "Quest {id} \"{}\": {} steps{}. An event's step \"{}\" 1 starts it and step \"{}\" next moves it on; the journal (D-pad Right in play) lists it, its step's marker on the map",
+                    q.name,
+                    q.steps.len(),
+                    if q.side { ", a side quest" } else { "" },
+                    q.name,
+                    q.name
                 ),
                 Some(Piece::Talk(t)) => format!(
                     "Talk {id}: a conversation with {}, {} lines. Its tests (if TEST and TEST) are typed in the level file.",
@@ -2389,7 +2399,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
         Piece::Paint(p) => p.place.size[0],
-        Piece::Talk(_) => 2.0,
+        Piece::Talk(_) | Piece::Quest(_) => 2.0,
         Piece::Spawner(x) => x.place.size[0],
         Piece::Shop(x) => x.place.size[0],
         Piece::Hazard(x) => x.place.size[0],
@@ -4019,6 +4029,7 @@ pub(crate) enum DoKind {
     Heal,
     Quest,
     Done,
+    Step,
     Wait,
     Warp,
     Go,
@@ -4082,6 +4093,7 @@ impl DoKind {
         DoKind::Heal,
         DoKind::Quest,
         DoKind::Done,
+        DoKind::Step,
         DoKind::Wait,
         DoKind::Warp,
         DoKind::Go,
@@ -4145,6 +4157,7 @@ impl DoKind {
             EvAction::Heal => DoKind::Heal,
             EvAction::Quest { .. } => DoKind::Quest,
             EvAction::Done(_) => DoKind::Done,
+            EvAction::Step { .. } => DoKind::Step,
             EvAction::Wait(_) => DoKind::Wait,
             EvAction::Warp { .. } => DoKind::Warp,
             EvAction::Go { .. } => DoKind::Go,
@@ -4209,6 +4222,7 @@ impl DoKind {
             DoKind::Heal => "Heal",
             DoKind::Quest => "Quest",
             DoKind::Done => "Done",
+            DoKind::Step => "Step",
             DoKind::Wait => "Wait",
             DoKind::Warp => "Warp",
             DoKind::Go => "Go",
@@ -4268,15 +4282,28 @@ impl DoKind {
     }
 }
 
-/// The quest a new Quest or Done action (or test) names: the last one any event of the level starts, else "Quest".
+/// A picked quest's new settings naming it as another quest of the level is named (part 49): what to say, if so (a
+/// level's quests are told apart by their names).
+pub(crate) fn quest_name_taken(ed: &Editor, p: &Piece) -> Option<String> {
+    let (Piece::Quest(q), Some(Sel::Piece(me))) = (p, ed.selected) else { return None };
+    ed.edits
+        .pieces
+        .iter()
+        .find(|(id, x)| **id != me && matches!(x, Piece::Quest(o) if o.name == q.name))
+        .map(|(id, _)| format!("Quest {id} is called \"{}\" already: each quest of a level has a name of its own", q.name))
+}
+
+/// The quest a new Quest, Step or Done action (or test) names: the last one any event of the level starts, else the
+/// level's last quest made of steps (part 49), else "Quest".
 fn last_quest(ed: &Editor) -> String {
     ed.edits
         .pieces
         .values()
         .filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None })
         .flat_map(|e| e.actions.iter())
-        .filter_map(|a| if let EvAction::Quest { name, .. } = a { Some(name.clone()) } else { None })
+        .filter_map(|a| if let EvAction::Quest { name, .. } | EvAction::Step { name, .. } = a { Some(name.clone()) } else { None })
         .last()
+        .or_else(|| ed.edits.pieces.values().filter_map(|p| if let Piece::Quest(q) = p { Some(q.name.clone()) } else { None }).last())
         .unwrap_or_else(|| "Quest".into())
 }
 
@@ -4313,6 +4340,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Save => EvAction::Save,
         DoKind::Quest => EvAction::Quest { name: last_quest(ed), text: String::new() },
         DoKind::Done => EvAction::Done(last_quest(ed)),
+        DoKind::Step => EvAction::Step { name: last_quest(ed), to: None },
         DoKind::Wait => EvAction::Wait(1.0),
         DoKind::Warp => EvAction::Warp { pack: ed.pack, entry: 0 },
         DoKind::Go => EvAction::Go { pack: ed.pack, point },
@@ -4666,6 +4694,8 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Quest { text, .. }, false) => (text.clone(), Words),
         (EvAction::Quest { name, .. }, true) => (name.clone(), Words),
         (EvAction::Done(name), false) => (name.clone(), Words),
+        (EvAction::Step { to, .. }, false) => (to.map_or("next".to_string(), |n| n.to_string()), Words),
+        (EvAction::Step { name, .. }, true) => (name.clone(), Words),
         (EvAction::Wait(t), false) => (t.to_string(), Seconds),
         (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (pack.to_string(), Count),
         (EvAction::Warp { entry: v, .. } | EvAction::Go { point: v, .. }, true) => (v.to_string(), Count),
@@ -4726,7 +4756,14 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
     let i = || v.parse::<i32>().unwrap_or(0);
     match (a, second) {
         (EvAction::Text(t) | EvAction::Say { text: t, .. } | EvAction::Quest { text: t, .. }, false) => *t = v,
-        (EvAction::Say { who: t, .. } | EvAction::Quest { name: t, .. }, true) | (EvAction::Done(t), false) => *t = v,
+        (EvAction::Say { who: t, .. } | EvAction::Quest { name: t, .. } | EvAction::Step { name: t, .. }, true) | (EvAction::Done(t), false) => *t = v,
+        // Part 49: a step's number, or next.
+        (EvAction::Step { to, .. }, false) => {
+            *to = match v.trim() {
+                "next" | "" => None,
+                t => Some(t.parse::<u32>().ok().filter(|n| (1..=neopets_sim::level_edit::QUEST_STEPS + 1).contains(n)).ok_or("A step's number (1 to 99; one past the last finishes the quest), or next")?),
+            }
+        }
         (EvAction::Show(id) | EvAction::Hide(id), false) => *id = n(),
         (EvAction::Flag { flag, .. }, false) => *flag = n(),
         (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => *name = v,
@@ -4895,7 +4932,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 15] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score"];
+pub(crate) const TEST_KINDS: [&str; 16] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Step"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -4914,6 +4951,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Movie { .. } => 12,
         Test::Clock { .. } => 13,
         Test::Score { .. } => 14,
+        Test::Step { .. } => 15,
     }
 }
 
@@ -4943,6 +4981,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         // Part 39: half a minute on the clock; the first game's score at least 1.
         13 => Test::Clock { op: Op::Ge, s: 30 },
         14 => Test::Score { id: first_game(ed), op: Op::Ge, n: 1 },
+        // Part 49: the level's last quest on its second step or later.
+        15 => Test::Step { name: last_quest(ed), op: Op::Ge, n: 2 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -4960,8 +5000,8 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Flag { flag, .. }, false) => (flag.to_string(), Count),
         (Test::Value { name, .. }, false) => (name.clone(), Name),
         (Test::Item { id, .. }, false) => (id.to_string(), Count),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => (n.to_string(), Signed),
-        (Test::Quest { name, .. }, false) => (name.clone(), Words),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. } | Test::Step { n, .. }, true) => (n.to_string(), Signed),
+        (Test::Quest { name, .. } | Test::Step { name, .. }, false) => (name.clone(), Words),
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => (id.to_string(), Count),
         (Test::Near { r, .. }, true) => (r.to_string(), Words),
         (Test::Chance(n), true) => (n.to_string(), Count),
@@ -4974,9 +5014,9 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
     let v = read_typed(text, how)?;
     match (t, second) {
         (Test::Flag { flag, .. }, false) => *flag = v.parse().unwrap_or(0),
-        (Test::Value { name, .. } | Test::Quest { name, .. }, false) => *name = v,
+        (Test::Value { name, .. } | Test::Quest { name, .. } | Test::Step { name, .. }, false) => *name = v,
         (Test::Item { id, .. }, false) => *id = v.parse().unwrap_or(0),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. } | Test::Step { n, .. }, true) => *n = v.parse().unwrap_or(0),
         (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
         (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
@@ -4997,7 +5037,7 @@ pub(crate) fn test_switch(t: &mut Test) {
                 QuestIs::Done => QuestIs::New,
             }
         }
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } | Test::Step { op, .. } => {
             let i = Op::ALL.iter().position(|o| o == op).unwrap_or(0);
             *op = Op::ALL[(i + 1) % Op::ALL.len()];
         }
@@ -5084,6 +5124,80 @@ pub(crate) fn talk_set_line(ed: &mut Editor, play: &mut crate::play::Play, k: us
         t.nodes.insert(n, node);
     });
     Ok(())
+}
+
+/// The picked quest made of steps, if one is (docs/EDITOR-ROADMAP.md part 49).
+pub(crate) fn picked_quest(ed: &Editor) -> Option<(u32, &neopets_sim::level_edit::UserQuest)> {
+    let Some(Sel::Piece(id)) = ed.selected else { return None };
+    match ed.edits.pieces.get(&id)? {
+        Piece::Quest(q) => Some((id, q)),
+        _ => None,
+    }
+}
+
+/// The picked quest changed by `f`, as one change (as `talk_change`).
+pub(crate) fn quest_change(ed: &mut Editor, play: &mut crate::play::Play, f: impl FnOnce(&mut neopets_sim::level_edit::UserQuest)) -> bool {
+    let Some((id, q)) = picked_quest(ed) else { return false };
+    let mut new = q.clone();
+    f(&mut new);
+    if new != *q {
+        ed.change(play, |x| {
+            x.pieces.insert(id, Piece::Quest(new));
+        });
+    }
+    true
+}
+
+/// A step added after the picked quest's last, pointing where the last one does: its place in the list.
+pub(crate) fn quest_add_step(ed: &mut Editor, play: &mut crate::play::Play) -> Option<usize> {
+    let (_, q) = picked_quest(ed)?;
+    let n = q.steps.keys().next_back().map_or(1, |m| m + 1).min(neopets_sim::level_edit::QUEST_STEPS);
+    if q.steps.contains_key(&n) {
+        return None;
+    }
+    let marker = q.steps.values().next_back().and_then(|s| s.marker);
+    let k = q.steps.len();
+    quest_change(ed, play, |q| {
+        q.steps.insert(n, neopets_sim::level_edit::QuestStep { text: "What to do next".into(), marker, rewards: Vec::new() });
+    });
+    Some(k)
+}
+
+/// The picked quest's step k (in the list) taken away.
+pub(crate) fn quest_del_step(ed: &mut Editor, play: &mut crate::play::Play, k: usize) {
+    quest_change(ed, play, |q| {
+        if let Some(n) = q.steps.keys().nth(k).copied() {
+            q.steps.remove(&n);
+        }
+    });
+}
+
+/// The picked quest's step k (in the list) set from its words as the file has them.
+pub(crate) fn quest_set_step(ed: &mut Editor, play: &mut crate::play::Play, k: usize, text: &str) -> Result<(), String> {
+    let Some(n) = picked_quest(ed).and_then(|(_, q)| q.steps.keys().nth(k).copied()) else { return Err(format!("No step {}", k + 1)) };
+    let step = neopets_sim::level_edit::read_step_text(text).map_err(|e| format!("Step {n}: {e} (as: \"Find the key\" marker 4 reward money 50)"))?;
+    quest_change(ed, play, |q| {
+        q.steps.insert(n, step);
+    });
+    Ok(())
+}
+
+/// The + menu's Quest (part 49): a quest of the level's own name ("Quest", else "Quest 2" and on) ahead of the
+/// camera, with a first step pointing to the level's first point if it has one.
+pub(crate) fn new_quest(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    use neopets_sim::level_edit::{QuestStep, UserQuest};
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let taken = |n: &str| ed.edits.pieces.values().any(|p| matches!(p, Piece::Quest(q) if q.name == n));
+    let name = std::iter::once("Quest".to_string()).chain((2..1000).map(|k| format!("Quest {k}"))).find(|n| !taken(n)).unwrap_or_else(|| "Quest".into());
+    let marker = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| *id);
+    let step = QuestStep { text: "What to do first".into(), marker, rewards: Vec::new() };
+    let quest = UserQuest { name: name.clone(), side: false, about: String::new(), rewards: Vec::new(), place: Place { at: [at[0], at[1] + 2.0, at[2]], ..Place::default() }, steps: [(1, step)].into() };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Quest(quest));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Quest {id} \"{name}\" added: its Settings line gives its name and rewards, + under its steps adds a step; an event's step \"{name}\" 1 starts it"));
 }
 
 /// A new conversation with the picked character (else the level's first), shown over its head, with one line.
@@ -5325,6 +5439,13 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         }
         // A music zone (part 41): its box.
         Piece::MusicZone(z) => area_edges(&z.place, false),
+        // A quest (part 49): a small flag, a pole and its pennant.
+        Piece::Quest(q) => {
+            let at = Vec3::from(q.place.at);
+            let top = at + Vec3::Y * 1.5;
+            let tip = at + Vec3::Y * 1.2 + Vec3::X * 0.8;
+            vec![(at, top), (top, tip), (tip, at + Vec3::Y * 0.9)]
+        }
         // An effect (part 38): a small cross and an arrow up its own up (where most send their particles).
         Piece::Effect(x) => {
             let at = Vec3::from(x.place.at);
@@ -5747,7 +5868,13 @@ pub fn editor_mouse(
                 let text = rest.join(" ");
                 let picked = ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id).cloned() } else { None });
                 match picked.map(|p| neopets_sim::level_edit::with_look_settings(&p, &text)) {
-                    Some(Ok(p)) => piece_change(&mut ed, play, |q| *q = p),
+                    Some(Ok(p)) => match quest_name_taken(&ed, &p) {
+                        Some(e) => {
+                            println!("script: {e}");
+                            ed.say(e);
+                        }
+                        None => piece_change(&mut ed, play, |q| *q = p),
+                    },
                     Some(Err(e)) => ed.say(e),
                     None => ed.say("Pick a piece first"),
                 }
@@ -5898,6 +6025,26 @@ pub fn editor_mouse(
             if let Ok(k) = k.parse::<usize>() {
                 let rest = act.trim_start().splitn(4, char::is_whitespace).nth(3).unwrap_or("").to_string();
                 if let Err(e) = talk_set_line(&mut ed, play, k.saturating_sub(1), &rest) {
+                    println!("script: {e}");
+                }
+            }
+        }
+        // Quests made of steps (part 49): `quest new`, and on the picked one `quest add` (a step), `quest del K` and
+        // `quest step K WORDS` (step K, from 1 in the list, typed as the file has it), as the Quest section's; its
+        // name, side, about and rewards are its Settings line (`settings WORDS`).
+        ["quest", "new"] => new_quest(&mut ed, play, cam_t),
+        ["quest", "add"] => {
+            quest_add_step(&mut ed, play);
+        }
+        ["quest", "del", k] => {
+            if let Ok(k) = k.parse::<usize>() {
+                quest_del_step(&mut ed, play, k.saturating_sub(1));
+            }
+        }
+        ["quest", "step", k, _, ..] => {
+            if let Ok(k) = k.parse::<usize>() {
+                let rest = act.trim_start().splitn(4, char::is_whitespace).nth(3).unwrap_or("").to_string();
+                if let Err(e) = quest_set_step(&mut ed, play, k.saturating_sub(1), &rest) {
                     println!("script: {e}");
                 }
             }
@@ -6926,6 +7073,16 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
                 }
             }
         }
+        // A picked quest (part 49): a line from its flag to each step's marker, and a ring round the marker.
+        if let (true, Piece::Quest(q)) = (picked, p) {
+            let from = Vec3::from(q.place.at) + Vec3::Y * 1.2;
+            for m in q.steps.values().filter_map(|s| s.marker) {
+                if let Some(to) = ed.edits.pieces.get(&m).map(|x| Vec3::from(x.place().at)) {
+                    gizmos.line(from, to + Vec3::Y * 0.5, EVENT_COLOR);
+                    gizmos.circle(Isometry3d::new(to + Vec3::Y * 0.1, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), 1.2, EVENT_COLOR);
+                }
+            }
+        }
     }
     // The walking paths: a line along the middle (gold while the path or one of its points is picked).
     for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)) {
@@ -7600,7 +7757,10 @@ pub fn editor_script(
                 println!("script: the Project panel has no folder {name}");
             }
         }
-        ["timeline"] => ed.tl.shown = true,
+        ["timeline"] => {
+            ed.tl.shown = true;
+            ed.fl.shown = false;
+        }
         ["timeline", "off"] => ed.tl.shown = false,
         ["timeline", "at", s] => {
             ed.tl.shown = true;
@@ -7621,6 +7781,54 @@ pub fn editor_script(
         ["timeline", "keys"] => {
             for l in ui::timeline::report(&ed, play) {
                 println!("script: {l}");
+            }
+        }
+        // The flag browser (part 49): its tab in front (or not), which flags it lists (used or noted, on in the game,
+        // all) and its page; a note on a flag or a value (kept in the levels folder's flags.txt; no words take it
+        // away), and what it lists printed.
+        ["flags"] => {
+            ed.fl.shown = true;
+            ed.tl.shown = false;
+        }
+        ["flags", "off"] => ed.fl.shown = false,
+        ["flags", "show", m] => {
+            ed.fl.mode = match *m {
+                "used" => 0,
+                "on" => 1,
+                _ => 2,
+            };
+            ed.fl.page = 0;
+            ed.fl.shown = true;
+            ed.tl.shown = false;
+        }
+        ["flags", "page", n] => {
+            if let Ok(n) = n.parse::<usize>() {
+                ed.fl.page = n.saturating_sub(1);
+            }
+        }
+        ["flags", "print"] => {
+            for l in ui::flags_panel::report(&mut ed, play) {
+                println!("script: {l}");
+            }
+        }
+        ["flag", "note", n, rest @ ..] => match n.parse::<u32>() {
+            Ok(f) => {
+                let said = ui::flags_panel::note(&mut ed, Some(f), None, &rest.join(" "));
+                println!("script: {said}");
+            }
+            Err(_) => println!("script: flag note N WORDS"),
+        },
+        ["value", "note", name, rest @ ..] => {
+            let said = ui::flags_panel::note(&mut ed, None, Some(name), &rest.join(" "));
+            println!("script: {said}");
+        }
+        // The user's quests as the game has them now (part 49): each one's step and state, and the journal's rows.
+        ["quests"] => {
+            for q in &play.progress.quests {
+                println!("script: quest \"{}\" {} step {}", q.name, if q.done { "done" } else { "under way" }, q.step);
+            }
+            for r in play.journal_quests() {
+                println!("script: journal \"{}\"{}{}: {} marker {:?}", r.name, if r.side { " (side)" } else { "" }, if r.done { " (done)" } else { "" }, r.objective.replace('\n', " / "), r.marker);
             }
         }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a

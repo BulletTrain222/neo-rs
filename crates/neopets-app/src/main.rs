@@ -1267,11 +1267,13 @@ fn main() {
             level_editor::ui::ui_pointer,
             level_editor::ui::ui_input,
             level_editor::ui::timeline::tl_input,
+            level_editor::ui::flags_panel::fl_input,
             level_add::add_input,
             level_editor::ui::editor_view,
             level_editor::editor_mouse,
             level_editor::ui::ui_show,
             level_editor::ui::timeline::tl_show,
+            level_editor::ui::flags_panel::fl_show,
             level_add::add_show,
             level_add::add_pictures,
             level_add::add_preview,
@@ -1942,7 +1944,7 @@ fn step_sim(
                 let grid = m.flow.grid_ids;
                 m.flow.view = play.play.as_menu_player(|p| p.item_view(&grid));
                 m.flow.map_view = play.play.map_view();
-                m.flow.user_quests = play.play.quest_lines();
+                m.flow.user_quests = play.play.journal_quests();
                 // Item screens set to Keep playing (coop.rs `live_page`): the open page is its
                 // player's alone. Another player's is worked by that player's controller (its
                 // seat's menu words), and player 1's presses stay with player 1's hero; player
@@ -2983,7 +2985,7 @@ fn step_sim(
                         play.play.save_open = true;
                     } else if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                         m.flow.map_view = play.play.map_view();
-                        m.flow.user_quests = play.play.quest_lines();
+                        m.flow.user_quests = play.play.journal_quests();
                         m.flow.trace_open(&a.f, &page);
                     }
                 }

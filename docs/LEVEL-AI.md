@@ -409,6 +409,8 @@ Tests (all must hold):
 - `item ITEM OP N`: how many of an item the hero carries.
 - `money OP N`: the hero's NeoPoints.
 - `quest "Name" new|active|done`.
+- `step "NAME" OP N`: the step quest NAME is on (0 before it starts; past its last step once done; see Quests
+  below).
 - `alive ID OP N`: how many of spawner ID's enemies stand now (an added character: 1 while it stands, 0 once down).
 - `hp ID OP N`: added character ID's health (0 once it is down or gone). `hp hero OP N`: the hero's.
 - `near ID R`: the hero's feet within R of point ID or added thing ID (a character where it stands now).
@@ -429,6 +431,9 @@ Actions (in order):
 - `flag N on|off`, `set NAME N`, `add NAME N` (N may be below 0).
 - `give ITEM N`, `take ITEM N`, `money N` (NeoPoints, below 0 takes), `heal` (health and magic full).
 - `quest "Name" "What to do"`: starts a quest or changes its step (shown on the screen); `done "Name"` ends it.
+- `step "NAME" N`: quest NAME (a `quest` line's, here or in another of your levels) goes to step N; `step "NAME"
+  next` on to its next step (a quest not started starts on its first). Past its last step it is done. See Quests
+  below.
 - `wait SECONDS`: the next action waits.
 - `warp PACK ENTRY`, `go PACK POINT`: to another world or a point (another world of the disc loads as the game's
   doors load one: black, the spinner, then the world fades in).
@@ -556,6 +561,59 @@ are an event's.
 
 Choices that do something: put the actions on the node the choice goes to.
 
+### Quests and the journal
+
+A quest made of steps is a `quest` piece with `step` lines under it: what the hero has to do, one step after
+another, each pointing to a place. The game's journal (D-pad Right in play, or the pause menu's quest page) lists it
+after the game's own quests, as the game lists its own: the name over its words, a main quest's row gold and a side
+quest's grey. While it is under way its step's marker shows on the map page (D-pad Left) with the game's quest
+markers, and Cross on its row opens that map. These quests are this build's own; the game's journal has no steps
+or rewards of its own to copy.
+
+`quest ID "NAME" [side] [about "WORDS"] [reward money N | reward item ITEM [N] | reward flag N]... [at X Y Z]`:
+- `"NAME"`: what the actions and tests call it, and the journal's title. Two quests of a level can't share a name.
+- `side`: a side quest (its row grey, its marker the game's secondary marker). Left out: a main quest (gold, the
+  primary marker).
+- `about "WORDS"`: a line over the step in the journal (`{NAME}` shows value NAME).
+- `reward ...`: given when the quest is done, as the `money`, `give` and `flag` actions give them: `money N`
+  NeoPoints, `item ITEM [N]` (N of the item, 1 left out), `flag N` (one of the game's story flags turned on). The
+  journal names the NeoPoints and items to come ("Quest reward: 50 NP, Speckled Negg"), not the flags.
+- `at` is only where the editor shows it.
+
+`step QUEST N "WORDS" [marker ID] [reward money N | reward item ITEM [N] | reward flag N]...`:
+- `QUEST` is the quest's id, `N` the step's number (1 to 99). The step lines come after their quest's line. The
+  steps go in their numbers' order; numbers may skip.
+- `"WORDS"`: what to do, shown in the journal as "Step 2 of 3: WORDS" (`\n` a new line, `{NAME}` a value).
+- `marker ID`: the piece the step points to (a point, an added character or item, a chest, ...): its place is the
+  step's marker on the map. The map is a disc world's: a marker shows in a world of the disc, or in one of yours
+  built on a disc world's land (`base`); a flat world of yours has no map, so its markers don't show.
+- `reward ...`: given when the step is done (the quest moves past it), and listed under it in the journal
+  ("Reward: 20 NP").
+
+How a quest goes: an event's (or a conversation's) `step "NAME" 1` starts it on step 1, `step "NAME" next` moves it
+to its next step, and `step "NAME" N` to step N (back too; passing steps gives their rewards). Past its last step it
+is done: "Quest complete" shows, its rewards are given, and the journal lists it grey as "Done" with them. `done
+"NAME"` ends it at once (the steps it skips give theirs too). `if quest "NAME" active` and `if step "NAME" >= 2` test
+it. The saved game keeps each quest's step by its name, so a quest may start in one of your worlds and go on in
+another (each level's quest lines are read when a world is entered). The banner at the top says "New quest", "Quest
+updated" or "Quest complete".
+
+A quest started with `quest "NAME" "WORDS"` (no `quest` line) still works as before: its words in the journal, no
+steps, no marker.
+
+The editor: the + menu's Quest (journal) adds one; the Inspector's Settings line types its name, `side`, `about`
+and rewards as the file has them, and its Quest steps list types each step (+ adds one, - takes it away). An
+event's Step action (its first value the step's number or `next`, its second the quest's name) and Step test name
+the level's last quest.
+
+The flag browser: the editor's Flags tab, beside the Project and the Timeline along the bottom, lists the game's
+story flags (0 to 742): whether each is on in the game now, what the disc's quest rows say of it ("done T" when it
+is the done flag of the game's quest T, "start T" when it starts it), where this level uses it ("event 6 tests it",
+"quest 3 step 2 gives it") and your own note on it; and beside them the level's values with their numbers now,
+their uses and your notes. Its button lists the flags this level uses or you noted, those on
+in the game now, or all; < and > turn its pages. Click a note to type it. The notes are yours, kept in the levels
+folder's `flags.txt` (`flag N "NOTE"` and `value NAME "NOTE"` lines), not in a level.
+
 ## Recipes
 
 The numbers of characters, items and chests in these recipes are examples from the disc's catalogue: look up your
@@ -591,6 +649,31 @@ camera 2 at 0 8 -14 turn 0 20 0
 camera 3 fov 35 at 18 4 20 turn -90 0 0
 event 4 enter once ever do camera 2; wait 1.5; text "A strange stone..."; glide 3 2.5; wait 1; camera 2 look; wait 1
 ```
+
+A three-step quest with a marker for each step and rewards, on Meridell Village's land (`base 1023`, so the map
+page has its area; the item and character numbers are examples):
+
+```text
+neo-rs level 1
+name "Quest land"
+base 1023
+start at -40 27.5 600
+add 1 character 1026 3 at -109.8 27.5 540.5 turn -13.9 0 0 own
+name 1 "Lucy"
+point 2 at -60 27.5 620 turn 0 0 0
+add 3 item 153 at -20 27.5 640
+quest 4 "Lucy's errand" about "Lucy needs a hand." reward money 50 reward item 153
+step 4 1 "Go to the old well" marker 2 reward money 10
+step 4 2 "Find the speckled negg" marker 3
+step 4 3 "Take it back to Lucy" marker 1 reward flag 600
+event 5 talk 1 if quest "Lucy's errand" new do say "Lucy" "Could you help me?"; step "Lucy's errand" 1
+event 6 box at -60 27.5 620 size 6 4 6 if step "Lucy's errand" = 1 do text "The well."; step "Lucy's errand" next
+event 7 pickup 3 if step "Lucy's errand" = 2 do step "Lucy's errand" next
+event 8 talk 1 if step "Lucy's errand" = 3 do say "Lucy" "Thank you!"; step "Lucy's errand" next
+```
+
+Flag 600 is only an example: pick a flag no game quest uses (the Flags tab shows each one's quest rows), or use
+values for your own story.
 
 Two worlds joined by doors (world 91001's file has a door back to point 3 here):
 
@@ -856,7 +939,17 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `measure` turns the measuring tool on or off (then `at` and `down` `up` twice set its ends) and `measure say`
   prints what it measured. `talk new` adds a conversation for the picked character; on the picked conversation, `talk add` adds
   a line, `talk del K` takes line K away and `talk line K WORDS` sets line K (counted from 1 down the Inspector's
-  list) to WORDS, typed as a `node` line has them after its number.
+  list) to WORDS, typed as a `node` line has them after its number. `quest new` adds a quest ahead of the camera;
+  on the picked quest, `quest add` adds a step, `quest del K` takes step K away and `quest step K WORDS` sets step K
+  (counted from 1 down the Inspector's list) to WORDS, typed as a `step` line has them after its number; `settings
+  WORDS` sets its name, `side`, `about` and rewards.
+- The flag browser (part 49): `flags` puts its tab in front (`flags off` the Project again), `flags show
+  used|on|all` lists the flags this level uses or you noted, those on in the game, or all, `flags page N` turns to
+  page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", note "..."` and `value NAME
+  = N: level "...", note "..."`). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
+- `quests` (in play): prints each quest of the saved game (`quest "NAME" under way|done step N`) and the journal's
+  rows of yours (their words and marker). The journal and the map in a picture: `pad RIGHT` opens the journal,
+  `pad LEFT` the map.
 - The Hierarchy (part 43): `hierarchy` prints its rows, one `row DEPTH KIND ID "NAME"` each (the world at depth 0,
   KIND `world`, `object`, `scenery`, `group` or the piece's line word), with `hide` or `lock` for the row's own,
   `hidden` or `locked` for a group's (or the kind's layer), `shut` for a folded group and `picked`. `search WORDS`

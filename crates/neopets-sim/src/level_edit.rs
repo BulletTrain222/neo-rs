@@ -527,6 +527,9 @@ pub enum Test {
     Money { op: Op, n: i32 },
     /// Where a quest stands.
     Quest { name: String, is: QuestIs },
+    /// A quest's step (part 49): 0 before it starts, its step's number while it is under way, and once it is done
+    /// one more than its last step (`UserQuest::done_step`).
+    Step { name: String, op: Op, n: i32 },
     /// How many of a spawner's enemies stand now (an added character: 1 while it stands, else 0).
     Alive { id: u32, op: Op, n: i32 },
     /// An added character's health (0 once it is down or gone).
@@ -579,6 +582,9 @@ pub enum Action {
     Quest { name: String, text: String },
     /// Finish a quest.
     Done(String),
+    /// A user's quest moved to step `to` (part 49), or (None, `next`) on to its next step; past its last step it is
+    /// done. A quest not started yet starts. The steps it passes give their rewards, and finishing it its own.
+    Step { name: String, to: Option<u32> },
     /// Wait this many seconds before the next action.
     Wait(f32),
     /// The game's save screen opened, as a save point opens it (the user's worlds have none of the disc's).
@@ -831,6 +837,151 @@ pub fn sound_names_text(names: &BTreeMap<(u32, u32), String>) -> String {
     s
 }
 
+/// The user's own notes on the story flags and on the levels' values (part 49's flag browser; this build's own file,
+/// kept beside the levels as the sound names are): its first line `FLAG_NOTES_HEADER`, then one line a note,
+/// `flag N "NOTE"` or `value NAME "NOTE"`. Lines it can't read are passed over; a note given twice keeps its last.
+pub const FLAG_NOTES_HEADER: &str = "neo-rs flags 1";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FlagNotes {
+    pub flags: BTreeMap<u32, String>,
+    pub values: BTreeMap<String, String>,
+}
+
+pub fn read_flag_notes(text: &str) -> FlagNotes {
+    let mut out = FlagNotes::default();
+    for line in text.lines() {
+        let Ok(w) = words(line) else { continue };
+        let mut c = Cursor { words: w, at: 0 };
+        match c.peek_bare() {
+            Some("flag") => {
+                c.at += 1;
+                if let (Ok(n), Ok(note)) = (c.number::<u32>("the flag"), c.quoted("the note")) {
+                    if c.end().is_ok() && !note.trim().is_empty() {
+                        out.flags.insert(n, note.trim().to_string());
+                    }
+                }
+            }
+            Some("value") => {
+                c.at += 1;
+                if let (Ok(name), Ok(note)) = (value_name(&mut c), c.quoted("the note")) {
+                    if c.end().is_ok() && !note.trim().is_empty() {
+                        out.values.insert(name, note.trim().to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn flag_notes_text(notes: &FlagNotes) -> String {
+    let mut s = format!("{FLAG_NOTES_HEADER}\n");
+    for (n, note) in &notes.flags {
+        let _ = writeln!(s, "flag {n} {}", quote(note));
+    }
+    for (name, note) in &notes.values {
+        let _ = writeln!(s, "value {name} {}", quote(note));
+    }
+    s
+}
+
+/// What a level does with each story flag and each value it names (part 49's flag browser), a few words a use:
+/// "event 4 sets it on", "talk 6 tests it", "quest 9 step 2 gives it".
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Uses {
+    pub flags: BTreeMap<u32, Vec<String>>,
+    pub values: BTreeMap<String, Vec<String>>,
+}
+
+impl Uses {
+    fn flag(&mut self, f: u32, what: String) {
+        let v = self.flags.entry(f).or_default();
+        if !v.contains(&what) {
+            v.push(what);
+        }
+    }
+
+    fn value(&mut self, name: &str, what: String) {
+        let v = self.values.entry(name.to_string()).or_default();
+        if !v.contains(&what) {
+            v.push(what);
+        }
+    }
+
+    fn test(&mut self, who: &str, t: &Test) {
+        match t {
+            Test::Flag { flag, on } => self.flag(*flag, format!("{who} tests it {}", if *on { "on" } else { "off" })),
+            Test::Value { name, .. } => self.value(name, format!("{who} tests it")),
+            _ => {}
+        }
+    }
+
+    fn action(&mut self, who: &str, a: &Action) {
+        match a {
+            Action::Flag { flag, on } => self.flag(*flag, format!("{who} {}", if *on { "sets it on" } else { "clears it" })),
+            Action::Set { name, .. } => self.value(name, format!("{who} sets it")),
+            Action::Add { name, .. } => self.value(name, format!("{who} adds to it")),
+            Action::Counter { name, .. } => self.value(name, format!("{who} shows it as a counter")),
+            Action::If(tests) => tests.iter().for_each(|t| self.test(who, t)),
+            Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => self.shown(who, t),
+            _ => {}
+        }
+    }
+
+    fn shown(&mut self, who: &str, text: &str) {
+        for name in text.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(n, _)| n) {
+            if value_name_ok(name) && !TEXT_NAMES.contains(&name) {
+                self.value(name, format!("{who} shows it"));
+            }
+        }
+    }
+
+    fn prizes(&mut self, who: &str, prizes: &[Prize]) {
+        for p in prizes {
+            if let Prize::Flag(f) = p {
+                self.flag(*f, format!("{who} gives it"));
+            }
+        }
+    }
+}
+
+impl Edits {
+    /// The story flags and values the level's events, talks and quests use, and how.
+    pub fn uses(&self) -> Uses {
+        let mut u = Uses::default();
+        for (&id, p) in &self.pieces {
+            match p {
+                Piece::Event(e) => {
+                    let who = format!("event {id}");
+                    e.tests.iter().for_each(|t| u.test(&who, t));
+                    e.actions.iter().for_each(|a| u.action(&who, a));
+                }
+                Piece::Talk(t) => {
+                    let who = format!("talk {id}");
+                    t.tests.iter().for_each(|x| u.test(&who, x));
+                    for node in t.nodes.values() {
+                        u.shown(&who, &node.text);
+                        node.actions.iter().for_each(|a| u.action(&who, a));
+                    }
+                }
+                Piece::Quest(q) => {
+                    u.prizes(&format!("quest {id}"), &q.rewards);
+                    u.shown(&format!("quest {id}"), &q.about);
+                    for (n, s) in &q.steps {
+                        let who = format!("quest {id} step {n}");
+                        u.prizes(&who, &s.rewards);
+                        u.shown(&who, &s.text);
+                    }
+                }
+                _ => {}
+            }
+        }
+        u
+    }
+}
+
 impl Edits {
     /// The sound banks the level's sounds name (part 41: its points', its falls' and its actions'), each once: the
     /// game holds them in sound slots while the world is up.
@@ -976,6 +1127,63 @@ pub enum NodeNext {
 /// The most choices a node asks.
 pub const MOST_CHOICES: usize = 4;
 
+/// A user's quest (docs/EDITOR-ROADMAP.md part 49; this build's own: the game's own quests are the rows of its quest
+/// table, SPEC-0049 Quest rows): the name its actions and tests give (the `quest`, `step` and `done` actions, the
+/// `quest` and `step` tests), whether it is a side quest, a line about it, its steps by number (from 1, done in
+/// order), and what finishing it gives. Once started it is listed in the game's journal as the game lists its own
+/// quests (SPEC-0035 section 14.3: a main quest's row gold, a side quest's grey) and its step's marker shows on the
+/// map page (SPEC-0051's quest icons). `place.at` is where the editor shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserQuest {
+    pub name: String,
+    pub side: bool,
+    pub about: String,
+    pub rewards: Vec<Prize>,
+    pub place: Place,
+    pub steps: BTreeMap<u32, QuestStep>,
+}
+
+/// A step of a user's quest: what the hero is to do (shown in the journal and the quest list on the screen), the
+/// piece of the level it points to (its marker on the map), and what passing it gives.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestStep {
+    pub text: String,
+    pub marker: Option<u32>,
+    pub rewards: Vec<Prize>,
+}
+
+/// What passing a quest's step, or finishing the quest, gives: NeoPoints, some of an item, or a story flag set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prize {
+    Money(u32),
+    Item { id: u32, n: u32 },
+    Flag(u32),
+}
+
+/// The highest number a quest's step has.
+pub const QUEST_STEPS: u32 = 99;
+
+impl UserQuest {
+    /// The step after step `n` (0: the first), if there is one.
+    pub fn step_after(&self, n: u32) -> Option<u32> {
+        self.steps.range(n + 1..).next().map(|(k, _)| *k)
+    }
+
+    /// Where a quest stands as a step test reads it, for a quest at step `at` (0 not started) or done: its last
+    /// step's number and one more once done (1 for a quest with no steps).
+    pub fn done_step(&self) -> u32 {
+        self.steps.keys().next_back().map_or(1, |k| k + 1)
+    }
+
+    /// The prizes of the steps from `from` up to (not taking in) `to`: the steps passed going from one to the other.
+    pub fn passed(&self, from: u32, to: u32) -> Vec<Prize> {
+        if to <= from {
+            return Vec::new();
+        }
+        self.steps.range(from.max(1)..to).flat_map(|(_, s)| s.rewards.iter().copied()).collect()
+    }
+}
+
 /// An entry point: where a `go` action puts the hero, facing along its turn. It can also be a looping sound's place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -1098,6 +1306,7 @@ pub enum Piece {
     Effect(Effect),
     Game(Game),
     MusicZone(MusicZone),
+    Quest(UserQuest),
 }
 
 impl Piece {
@@ -1130,6 +1339,7 @@ impl Piece {
             Piece::Effect(x) => &x.place,
             Piece::Game(x) => &x.place,
             Piece::MusicZone(x) => &x.place,
+            Piece::Quest(x) => &x.place,
         }
     }
 
@@ -1161,6 +1371,7 @@ impl Piece {
             Piece::Effect(x) => &mut x.place,
             Piece::Game(x) => &mut x.place,
             Piece::MusicZone(x) => &mut x.place,
+            Piece::Quest(x) => &mut x.place,
         }
     }
 }
@@ -3027,6 +3238,11 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // A user's quest (part 49): its name, side, about and rewards; its steps are lines of their own.
+        Piece::Quest(q) => {
+            s.push(' ');
+            s.push_str(&quest_settings(q));
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -3064,6 +3280,11 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
             let p = read_plants(&mut c)?;
             c.end()?;
             Piece::Plants(Plants { spots: old.spots.clone(), ..p })
+        }
+        Piece::Quest(old) => {
+            let q = read_quest(&mut c)?;
+            c.end()?;
+            Piece::Quest(UserQuest { steps: old.steps.clone(), ..q })
         }
         _ => return Err("this piece has no such settings".into()),
     };
@@ -3545,6 +3766,12 @@ impl Edits {
                         let _ = write!(s, "\nnode {id} {n} {}", node_text(node));
                     }
                 }
+                Piece::Quest(q) => {
+                    let _ = write!(s, "quest {id} {}{}", quest_settings(q), place_text(&Place { size: [1.0; 3], ..q.place }, false));
+                    for (n, step) in &q.steps {
+                        let _ = write!(s, "\nstep {id} {n} {}", step_text(step));
+                    }
+                }
                 Piece::Point(p) => {
                     let _ = write!(s, "point {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                     if let Some(snd) = &p.sound {
@@ -3864,6 +4091,7 @@ pub fn test_text(t: &Test) -> String {
         Test::Item { id, op, n } => format!("item {id} {} {n}", op.word()),
         Test::Money { op, n } => format!("money {} {n}", op.word()),
         Test::Quest { name, is } => format!("quest {} {}", quote(name), is.word()),
+        Test::Step { name, op, n } => format!("step {} {} {n}", quote(name), op.word()),
         Test::Alive { id, op, n } => format!("alive {id} {} {n}", op.word()),
         Test::Hp { id, op, n } => format!("hp {id} {} {n}", op.word()),
         Test::HeroHp { op, n } => format!("hp hero {} {n}", op.word()),
@@ -3923,6 +4151,8 @@ pub fn action_text(a: &Action) -> String {
         Action::Save => "save".into(),
         Action::Quest { name, text } => format!("quest {} {}", quote(name), quote(text)),
         Action::Done(name) => format!("done {}", quote(name)),
+        Action::Step { name, to: Some(n) } => format!("step {} {n}", quote(name)),
+        Action::Step { name, to: None } => format!("step {} next", quote(name)),
         Action::Wait(t) => format!("wait {t}"),
         Action::Line { pack, n } => format!("line {pack} {n}"),
         Action::Camera { id, look, at } => format!("camera {id}{}", look_text(*look, *at)),
@@ -4422,7 +4652,24 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" => {
+        // A user's quest's step (part 49), after its quest's line.
+        "step" => {
+            let quest: u32 = c.number("the quest's id")?;
+            let n: u32 = c.number("the step's number")?;
+            if !(1..=QUEST_STEPS).contains(&n) {
+                return Err(format!("a quest's steps are numbered 1 to {QUEST_STEPS}"));
+            }
+            let step = read_step(&mut c)?;
+            c.end()?;
+            let Some(Piece::Quest(q)) = edits.pieces.get_mut(&quest) else {
+                return Err(format!("step {n} is for quest {quest}, but there is no quest {quest} before this line"));
+            };
+            if q.steps.contains_key(&n) {
+                return Err(format!("quest {quest} has step {n} twice"));
+            }
+            q.steps.insert(n, step);
+        }
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "quest" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -4739,6 +4986,13 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "effect" => Piece::Effect(read_effect(&mut c)?),
                 "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
+                "quest" => {
+                    let mut q = read_quest(&mut c)?;
+                    q.place = c.place()?;
+                    q.place.size = [1.0; 3];
+                    c.end()?;
+                    Piece::Quest(q)
+                }
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
@@ -5061,6 +5315,117 @@ pub fn node_text(n: &Node) -> String {
     s
 }
 
+/// Prizes as a line writes them: ` reward money N`, ` reward item ID N`, ` reward flag N`, each with its own `reward`.
+pub fn prizes_text(prizes: &[Prize]) -> String {
+    let mut s = String::new();
+    for p in prizes {
+        let _ = match p {
+            Prize::Money(n) => write!(s, " reward money {n}"),
+            Prize::Item { id, n } => write!(s, " reward item {id} {n}"),
+            Prize::Flag(f) => write!(s, " reward flag {f}"),
+        };
+    }
+    s
+}
+
+/// A prize after its `reward`: `money N`, `item ID [N]` (one when N is left out) or `flag N`.
+fn read_prize(c: &mut Cursor) -> Result<Prize, String> {
+    match c.bare("money, item or flag")?.as_str() {
+        "money" => {
+            let n: u32 = c.number("the NeoPoints")?;
+            if n == 0 {
+                return Err("a reward of money is 1 NeoPoint or more".into());
+            }
+            Ok(Prize::Money(n))
+        }
+        "item" => {
+            let id = c.number("the item")?;
+            let n = if c.peek_bare().is_some_and(|w| w.parse::<u32>().is_ok()) { c.number("how many")? } else { 1 };
+            if n == 0 {
+                return Err("a reward of an item gives 1 or more".into());
+            }
+            Ok(Prize::Item { id, n })
+        }
+        "flag" => Ok(Prize::Flag(c.number("the flag number")?)),
+        w => Err(format!("a reward is money N, item ID N or flag N, not \"{w}\"")),
+    }
+}
+
+/// A user's quest's settings as its line writes them between its id and its place (what the Inspector types whole):
+/// `"NAME" [side] [about "TEXT"] [reward ...]...`.
+pub fn quest_settings(q: &UserQuest) -> String {
+    let mut s = quote(&q.name);
+    if q.side {
+        s.push_str(" side");
+    }
+    if !q.about.is_empty() {
+        let _ = write!(s, " about {}", quote(&q.about));
+    }
+    s.push_str(&prizes_text(&q.rewards));
+    s
+}
+
+/// A quest's settings (`quest_settings`), its place and steps left empty.
+fn read_quest(c: &mut Cursor) -> Result<UserQuest, String> {
+    let name = c.quoted("the quest's name")?;
+    if name.trim().is_empty() {
+        return Err("a quest's name has some words in it".into());
+    }
+    let mut q = UserQuest { name, side: false, about: String::new(), rewards: Vec::new(), place: Place::default(), steps: BTreeMap::new() };
+    loop {
+        match c.peek_bare() {
+            Some("side") => {
+                c.at += 1;
+                q.side = true;
+            }
+            Some("about") => {
+                c.at += 1;
+                q.about = c.quoted("the words about the quest")?;
+            }
+            Some("reward") => {
+                c.at += 1;
+                q.rewards.push(read_prize(c)?);
+            }
+            _ => return Ok(q),
+        }
+    }
+}
+
+/// A step as its line writes it after `step QUEST N `: `"TEXT" [marker ID] [reward ...]...`.
+pub fn step_text(s: &QuestStep) -> String {
+    let mut t = quote(&s.text);
+    if let Some(m) = s.marker {
+        let _ = write!(t, " marker {m}");
+    }
+    t.push_str(&prizes_text(&s.rewards));
+    t
+}
+
+fn read_step(c: &mut Cursor) -> Result<QuestStep, String> {
+    let mut s = QuestStep { text: c.quoted("the step's words")?, ..QuestStep::default() };
+    loop {
+        match c.peek_bare() {
+            Some("marker") => {
+                c.at += 1;
+                s.marker = Some(c.number("the id of the piece the step points to")?);
+            }
+            Some("reward") => {
+                c.at += 1;
+                s.rewards.push(read_prize(c)?);
+            }
+            _ => return Ok(s),
+        }
+    }
+}
+
+/// A step read from its words as `step_text` writes them (the editor's Inspector types a step's line whole).
+pub fn read_step_text(text: &str) -> Result<QuestStep, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let s = read_step(&mut c)?;
+    c.end()?;
+    Ok(s)
+}
+
 fn value_name(c: &mut Cursor) -> Result<String, String> {
     let w = c.bare("a value's name")?;
     if value_name_ok(&w) { Ok(w) } else { Err(format!("\"{w}\" can't name a value (letters, digits and _, not first a digit)")) }
@@ -5087,6 +5452,7 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             };
             Ok(Test::Quest { name, is })
         }
+        "step" => Ok(Test::Step { name: c.quoted("the quest's name")?, op: op(c)?, n: c.number("the step")? }),
         "alive" => Ok(Test::Alive { id: c.number("the spawner's or character's id")?, op: op(c)?, n: c.number("the number")? }),
         "hp" => {
             if c.peek_bare() == Some("hero") {
@@ -5257,6 +5623,20 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "save" => Ok(Action::Save),
         "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
         "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
+        "step" => {
+            let name = c.quoted("the quest's name")?;
+            let to = if c.peek_bare() == Some("next") {
+                c.at += 1;
+                None
+            } else {
+                let n: u32 = c.number("the step (or next)")?;
+                if !(1..=QUEST_STEPS + 1).contains(&n) {
+                    return Err(format!("a quest's steps are numbered 1 to {QUEST_STEPS}"));
+                }
+                Some(n)
+            };
+            Ok(Action::Step { name, to })
+        }
         "wait" => {
             let t = c.float("the seconds")?;
             if (0.0..=600.0).contains(&t) { Ok(Action::Wait(t)) } else { Err("wait 0 to 600 seconds".into()) }
@@ -6303,6 +6683,9 @@ pub struct Quest {
     /// Its step's text, as the last `quest` action gave it (with `{value}`s still in it).
     pub text: String,
     pub done: bool,
+    /// The step of a quest the level makes of steps (part 49; a `quest` line): 0 for a quest without steps, else its
+    /// step's number, and once done one more than its last.
+    pub step: u32,
 }
 
 /// What the events keep in a saved game: quest values, quests (in the order they were started) and the `once ever`
@@ -6351,7 +6734,28 @@ impl Progress {
                 false
             }
             None => {
-                self.quests.push(Quest { name: name.to_string(), text: text.to_string(), done: false });
+                self.quests.push(Quest { name: name.to_string(), text: text.to_string(), done: false, step: 0 });
+                true
+            }
+        }
+    }
+
+    /// A quest's step as a `step` test reads it: 0 when it isn't started.
+    pub fn step(&self, name: &str) -> u32 {
+        self.quests.iter().find(|q| q.name == name).map_or(0, |q| q.step)
+    }
+
+    /// A quest made of steps (part 49) put on step `step` (`done`: finished, its step one more than its last), its
+    /// text emptied so the step's own shows. Returns whether it is new.
+    pub fn set_step(&mut self, name: &str, step: u32, done: bool) -> bool {
+        match self.quests.iter_mut().find(|q| q.name == name) {
+            Some(q) => {
+                (q.step, q.done) = (step, done);
+                q.text.clear();
+                false
+            }
+            None => {
+                self.quests.push(Quest { name: name.to_string(), text: String::new(), done, step });
                 true
             }
         }
@@ -6362,7 +6766,7 @@ impl Progress {
         match self.quests.iter_mut().find(|q| q.name == name) {
             Some(q) => !std::mem::replace(&mut q.done, true),
             None => {
-                self.quests.push(Quest { name: name.to_string(), text: String::new(), done: true });
+                self.quests.push(Quest { name: name.to_string(), text: String::new(), done: true, step: 0 });
                 true
             }
         }
@@ -6374,7 +6778,8 @@ impl Progress {
             let _ = writeln!(s, "value {name} {n}");
         }
         for q in &self.quests {
-            let _ = writeln!(s, "quest {} {} {}", quote(&q.name), if q.done { "done" } else { "active" }, quote(&q.text));
+            let step = if q.step > 0 { format!(" step {}", q.step) } else { String::new() };
+            let _ = writeln!(s, "quest {} {} {}{step}", quote(&q.name), if q.done { "done" } else { "active" }, quote(&q.text));
         }
         for (pack, id) in &self.ran {
             let _ = writeln!(s, "ran {pack} {id}");
@@ -6408,8 +6813,14 @@ impl Progress {
                     w => return Err(format!("a saved quest is active or done, not \"{w}\"")),
                 };
                 let text = c.quoted("the step")?;
+                let step = if c.peek_bare() == Some("step") {
+                    c.at += 1;
+                    c.number("the step's number")?
+                } else {
+                    0
+                };
                 self.quests.retain(|q| q.name != name);
-                self.quests.push(Quest { name, text, done });
+                self.quests.push(Quest { name, text, done, step });
             }
             "ran" => {
                 self.ran.insert((c.number("the world")?, c.number("the event")?));
@@ -6569,7 +6980,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "quest"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -6634,6 +7045,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Effect(_) => "effect",
         Piece::Game(g) => g.kind.word(),
         Piece::MusicZone(_) => "musiczone",
+        Piece::Quest(_) => "quest",
     }
 }
 
@@ -6799,12 +7211,55 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     // Quests started and values set or added anywhere.
     let events: Vec<(u32, &Event)> =
         edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(e) = p { Some((id, e)) } else { None }).chain(talk_events.iter().map(|(id, e)| (*id, e))).collect();
-    let started: std::collections::BTreeSet<&str> = events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Quest { name, .. } = a { Some(name.as_str()) } else { None }).collect();
+    let started: std::collections::BTreeSet<&str> = events
+        .iter()
+        .flat_map(|(_, e)| &e.actions)
+        .filter_map(|a| match a {
+            Action::Quest { name, .. } | Action::Step { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The level's quests made of steps (part 49), by name (the first of a name).
+    let mut quests: BTreeMap<&str, (u32, &UserQuest)> = BTreeMap::new();
+    for (&id, p) in &edits.pieces {
+        if let Piece::Quest(q) = p {
+            quests.entry(q.name.as_str()).or_insert((id, q));
+        }
+    }
     let set: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } = a { Some(name.as_str()) } else { None }).collect();
     let point_ok = |p: u32, n: u32| p != pack || n == 0 || is(n, &["point"]);
     let timers: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Timer { name, seconds: Some(_), .. } = a { Some(name.as_str()) } else { None }).collect();
+    let mut quest_names: BTreeMap<&str, u32> = BTreeMap::new();
+    for (&id, p) in &edits.pieces {
+        let Piece::Quest(q) = p else { continue };
+        let name = q.name.as_str();
+        if let Some(first) = quest_names.insert(name, id) {
+            err(&mut out, id, format!("quest {id} has the name of quest {first} (\"{name}\"): each quest needs a name of its own"));
+        }
+        if q.steps.is_empty() {
+            warn(&mut out, id, format!("quest {id} has no steps, so the journal shows only its name (add: step {id} 1 \"What to do\")"));
+        }
+        if !started.contains(name) {
+            warn(&mut out, id, format!("quest {id} (\"{name}\") is never started (an action step \"{name}\" 1 starts it)"));
+        }
+        for (n, s) in &q.steps {
+            match s.marker {
+                Some(m) if !edits.pieces.contains_key(&m) => err(&mut out, id, format!("step {n} of quest {id} points to {m}, but there is no piece {m} (marker names a point or another piece of this level)")),
+                Some(m) if is(m, &["quest"]) => err(&mut out, id, format!("step {n} of quest {id} points to quest {m}, which has no place in the world (marker names a point or another piece of this level)")),
+                _ => {}
+            }
+            if s.text.trim().is_empty() {
+                warn(&mut out, id, format!("step {n} of quest {id} has no words, so the journal shows none for it"));
+            }
+            for v in s.text.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(v, _)| v) {
+                if value_name_ok(v) && !set.contains(v) && !TEXT_NAMES.contains(&v) {
+                    warn(&mut out, id, format!("step {n} of quest {id} shows {{{v}}}, a value no event sets (it shows 0)"));
+                }
+            }
+        }
+    }
     for (id, e) in &events {
         let id = *id;
         match e.trigger {
@@ -6891,6 +7346,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Test::Quest { name, .. } if !started.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests quest \"{name}\", which no event starts (an action quest \"{name}\" \"...\" starts it)"))
                 }
+                Test::Step { name, .. } if !started.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} tests the step of quest \"{name}\", which no event starts (an action step \"{name}\" 1 starts it)"))
+                }
                 Test::Value { name, .. } if !set.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests value {name}, which no event sets or adds to (it stays 0)"))
                 }
@@ -6965,6 +7423,15 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 }
                 Action::Done(name) if !started.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} finishes quest \"{name}\", which no event starts"))
+                }
+                Action::Step { name, .. } if !quests.contains_key(name.as_str()) => warn(
+                    &mut out,
+                    id,
+                    format!("event {id} moves quest \"{name}\" on a step, but no quest line of this level gives it steps (fine if another of the user's levels has its quest line; else add: quest ID \"{name}\" and its step lines)"),
+                ),
+                Action::Step { name, to: Some(n) } if quests.get(name.as_str()).is_some_and(|(_, q)| !q.steps.contains_key(n) && *n < q.done_step()) => {
+                    let q = quests[name.as_str()].0;
+                    warn(&mut out, id, format!("event {id} puts quest \"{name}\" on step {n}, but quest {q} has no step {n} (step \"{name}\" next goes on to the next)"))
                 }
                 Action::Go { pack: p, point } if !point_ok(*p, *point) => {
                     err(&mut out, id, format!("event {id} goes to point {point} of this world, but {}", what(*point)))
@@ -7493,6 +7960,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Heal => 12,
             Action::Quest { .. } => 13,
             Action::Done(_) => 14,
+            Action::Step { .. } => 105,
             Action::Wait(_) => 15,
             Action::Save => 16,
             Action::Line { .. } => 17,
@@ -7541,6 +8009,7 @@ cut 4 at 900 0 900 size 2 2 2
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
             "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
+            "step \"a\" next",
             "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
             "fight 1",
             "break 2",
@@ -7579,6 +8048,93 @@ cut 4 at 900 0 900 size 2 2 2
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
         assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
+    }
+
+    #[test]
+    fn user_quests_read_write_and_check() {
+        let text = "neo-rs level 1
+point 1 at 10 0 10
+add 2 item 98 at -5 0 5
+quest 3 \"The Lost Key\" about \"Wymond lost his key.\" reward money 100 reward item 12 at 0 2 0
+step 3 1 \"Find the key in the field\" marker 2 reward money 20
+step 3 2 \"Bring it to Wymond ({keys} found)\" marker 1 reward item 7 2 reward flag 742
+step 3 3 \"Talk to the guard\"
+quest 4 \"Errand\" side
+event 5 enter once do step \"The Lost Key\" 1
+event 6 pickup 2 if step \"The Lost Key\" = 1 do step \"The Lost Key\" next; add keys 1
+event 7 box at 10 0 10 size 4 4 4 if step \"The Lost Key\" >= 2 do step \"The Lost Key\" next; step \"The Lost Key\" 5; step \"Other\" next
+event 8 enter if step \"Errand\" > 0 do done \"Errand\"
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Quest(q)) = edits.pieces.get(&3) else { panic!() };
+        assert_eq!((q.name.as_str(), q.side, q.about.as_str()), ("The Lost Key", false, "Wymond lost his key."));
+        assert_eq!(q.rewards, vec![Prize::Money(100), Prize::Item { id: 12, n: 1 }]);
+        assert_eq!(q.place.at, [0.0, 2.0, 0.0]);
+        assert_eq!(q.steps.len(), 3);
+        assert_eq!(q.steps[&2], QuestStep { text: "Bring it to Wymond ({keys} found)".into(), marker: Some(1), rewards: vec![Prize::Item { id: 7, n: 2 }, Prize::Flag(742)] });
+        assert_eq!((q.step_after(0), q.step_after(1), q.step_after(3), q.done_step()), (Some(1), Some(2), None, 4));
+        // Going from step 1 to done passes steps 1 to 3; from 2 to 3 only step 2.
+        assert_eq!(q.passed(1, 4), vec![Prize::Money(20), Prize::Item { id: 7, n: 2 }, Prize::Flag(742)]);
+        assert_eq!(q.passed(2, 3), vec![Prize::Item { id: 7, n: 2 }, Prize::Flag(742)]);
+        assert!(q.passed(3, 2).is_empty());
+        assert!(matches!(&edits.pieces[&4], Piece::Quest(q) if q.side && q.steps.is_empty()));
+        let Some(Piece::Event(e)) = edits.pieces.get(&6) else { panic!() };
+        assert_eq!(e.tests, vec![Test::Step { name: "The Lost Key".into(), op: Op::Eq, n: 1 }]);
+        assert_eq!(e.actions[0], Action::Step { name: "The Lost Key".into(), to: None });
+        // Written and read back the same.
+        let again = Edits::parse(&edits.write()).0;
+        assert_eq!(again, edits);
+        assert!(edits.write().contains("step 3 2 \"Bring it to Wymond ({keys} found)\" marker 1 reward item 7 2 reward flag 742\n"));
+        // The Inspector's settings line: the steps kept.
+        assert_eq!(look_settings(&edits.pieces[&3]).unwrap(), "\"The Lost Key\" about \"Wymond lost his key.\" reward money 100 reward item 12 1");
+        let Ok(Piece::Quest(n)) = with_look_settings(&edits.pieces[&3], "\"Lost Key\" side reward flag 5") else { panic!() };
+        assert_eq!((n.name.as_str(), n.side, n.rewards.clone(), n.steps.len(), n.place.at), ("Lost Key", true, vec![Prize::Flag(5)], 3, [0.0, 2.0, 0.0]));
+        assert_eq!(read_step_text("\"Go\" marker 1 reward money 5").unwrap(), QuestStep { text: "Go".into(), marker: Some(1), rewards: vec![Prize::Money(5)] });
+        assert!(read_step_text("\"Go\" reward gold 5").is_err());
+        // Lines that can't be read.
+        for (bad, says) in [("step 9 1 \"x\"", "no quest 9"), ("quest 9 \"\"", "some words"), ("quest 3 \"A\"\nstep 3 0 \"x\"", "numbered 1"), ("quest 3 \"A\"\nstep 3 1 \"x\"\nstep 3 1 \"y\"", "twice"), ("quest 3 \"A\" reward money 0", "1 NeoPoint")] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(errors.iter().any(|e| e.message.contains(says)), "{bad}: {errors:?}");
+        }
+        // The checker: a step past the last finishes (no word), a step the quest hasn't, a quest no level line makes, a
+        // value never set, a quest never started with no steps.
+        let (_, problems) = check(text, 91000, true);
+        let has = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        assert!(has("{keys}") == false, "{problems:?}");
+        assert!(has("quest \"Other\" on a step, but no quest line"), "{problems:?}");
+        assert!(has("quest 4 has no steps"), "{problems:?}");
+        assert!(has("quest 4 (\"Errand\") is never started"), "{problems:?}");
+        assert!(!has("step 5"), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\nquest 1 \"A\"\nstep 1 1 \"Go {far}\" marker 9\nstep 1 3 \"x\" marker 1\nquest 2 \"A\"\nevent 3 enter do step \"A\" 2\n", 91000, true);
+        let has = |w: &str| problems.iter().any(|p| p.message.contains(w));
+        assert!(has("there is no piece 9"), "{problems:?}");
+        assert!(has("points to quest 1"), "{problems:?}");
+        assert!(has("the name of quest 1"), "{problems:?}");
+        assert!(has("{far}"), "{problems:?}");
+        assert!(has("has no step 2"), "{problems:?}");
+        // The flag browser's uses and notes.
+        let u = edits.uses();
+        assert_eq!(u.flags[&742], vec!["quest 3 step 2 gives it".to_string()]);
+        assert_eq!(u.values["keys"], vec!["quest 3 step 2 shows it".to_string(), "event 6 adds to it".to_string()]);
+        let notes = read_flag_notes("neo-rs flags 1\nflag 742 \"the key quest's end\"\nvalue keys \"keys found\"\nflag x \"bad\"\nflag 3 \" \"\n");
+        assert_eq!(notes.flags, BTreeMap::from([(742, "the key quest's end".to_string())]));
+        assert_eq!(notes.values, BTreeMap::from([("keys".to_string(), "keys found".to_string())]));
+        assert_eq!(read_flag_notes(&flag_notes_text(&notes)), notes);
+        // A saved game keeps a quest's step.
+        let mut p = Progress::default();
+        assert!(p.set_step("The Lost Key", 2, false));
+        assert!(!p.set_step("The Lost Key", 4, true));
+        assert_eq!((p.step("The Lost Key"), p.quest("The Lost Key"), p.step("None")), (4, QuestIs::Done, 0));
+        p.set_quest("Plain", "Walk");
+        let saved = Progress::write_slots(&[(1, p.clone())]);
+        assert!(saved.contains("quest \"The Lost Key\" done \"\" step 4\n") && saved.contains("quest \"Plain\" active \"Walk\"\n"), "{saved}");
+        assert_eq!(Progress::parse_slots(&saved).0, vec![(1, p)]);
+        // The guide has the words.
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`quest ID", "`step QUEST", "`step \"NAME\" N", "`step \"NAME\" OP N", "`side`", "`about", "`reward", "`marker", "flags.txt"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
     }
 
     #[test]
@@ -8506,6 +9062,7 @@ event 11 enter once do flag 742 on
                     && e.tests.iter().all(|t| match t {
                         Test::Value { name, op, n } => op.holds(p.value(name), *n),
                         Test::Quest { name, is } => p.quest(name) == *is,
+                        Test::Step { name, op, n } => op.holds(p.step(name) as i32, *n),
                         Test::Item { op, n, .. } => op.holds(0, *n),
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,

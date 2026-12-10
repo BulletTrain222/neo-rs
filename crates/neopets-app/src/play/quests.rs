@@ -30,6 +30,62 @@ fn box_bytes(t: &str) -> Vec<u8> {
     t.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c as u8 } else { b'?' }).collect()
 }
 
+/// A user's quest made of steps as play keeps it (docs/EDITOR-ROADMAP.md part 49): the world whose level holds it,
+/// the quest, and where each step's marker stands (its piece's place in that world), by step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuestDef {
+    pub pack: u32,
+    pub quest: le::UserQuest,
+    pub markers: std::collections::BTreeMap<u32, [f32; 3]>,
+}
+
+/// A level's quests made of steps (`quest` pieces), for world `pack`.
+pub fn quest_defs(edits: &le::Edits, pack: u32) -> Vec<QuestDef> {
+    edits
+        .pieces
+        .values()
+        .filter_map(|p| if let le::Piece::Quest(q) = p { Some(q) } else { None })
+        .map(|q| QuestDef { pack, quest: q.clone(), markers: q.steps.iter().filter_map(|(&n, s)| Some((n, edits.pieces.get(&s.marker?)?.place().at))).collect() })
+        .collect()
+}
+
+/// The quests made of steps of every level file but world `skip`'s, as `quest_defs` gives them (part 49): a quest is
+/// kept by name in the saved game, so another world's events may move it on and the journal shows its steps
+/// wherever the hero is. Only files with a `quest` line are read.
+pub fn quest_book(skip: u32) -> Vec<QuestDef> {
+    if !crate::level_editor::edits_on() {
+        return Vec::new();
+    }
+    let Ok(dir) = std::fs::read_dir(crate::level_editor::folder()) else { return Vec::new() };
+    let mut files: Vec<(u32, std::path::PathBuf)> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+        .filter_map(|p| Some((p.file_stem()?.to_str()?.parse::<u32>().ok()?, p)))
+        .filter(|(pack, _)| *pack != skip)
+        .collect();
+    files.sort();
+    let mut out = Vec::new();
+    for (pack, path) in files {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        if text.lines().any(|l| l.trim_start().starts_with("quest ")) {
+            out.extend(quest_defs(&le::Edits::parse(&text).0, pack));
+        }
+    }
+    out
+}
+
+/// A prize as the journal names it: NeoPoints, or an item's name (from the design tables) and how many; a story flag
+/// isn't named (it is the story's own state, not something the hero is given).
+fn prize_words(p: &le::Prize, item: &dyn Fn(u32) -> String) -> Option<String> {
+    match *p {
+        le::Prize::Money(n) => Some(format!("{n} NP")),
+        le::Prize::Item { id, n: 1 } => Some(item(id)),
+        le::Prize::Item { id, n } => Some(format!("{} x{n}", item(id))),
+        le::Prize::Flag(_) => None,
+    }
+}
+
 /// The file beside a save file that keeps its games' quest progress.
 pub fn progress_file(save_file: &str) -> String {
     format!("{save_file}.quests.txt")
@@ -81,6 +137,7 @@ impl Play {
             }
             Test::Money { op, n } => op.holds(self.state.neopoints, *n),
             Test::Quest { name, is } => self.progress.quest(name) == *is,
+            Test::Step { name, op, n } => op.holds(self.progress.step(name).min(i32::MAX as u32) as i32, *n),
             Test::Alive { id, op, n } => op.holds(self.alive_count(*id), *n),
             Test::Hp { id, op, n } => op.holds(self.added_hp(*id), *n),
             // Part 35.
@@ -701,12 +758,34 @@ impl Play {
                 if self.progress.set_quest(&name, &text) {
                     self.quest_banner = Some((format!("New quest: {name}"), BANNER_TICKS));
                 }
-            }
-            Do::Done(name) => {
-                if self.progress.finish(&name) {
-                    self.quest_banner = Some((format!("Quest complete: {name}"), BANNER_TICKS));
+                // A quest made of steps (part 49) starts on its first step, its words shown in place of the step's.
+                let first = self.quest_def(&name).map(|d| (d.quest.step_after(0).unwrap_or(1), d.quest.done_step()));
+                if let (Some((first, end)), Some(q)) = (first, self.progress.quests.iter_mut().find(|q| q.name == name)) {
+                    if q.step == 0 || q.step >= end {
+                        q.step = first;
+                    }
                 }
             }
+            Do::Done(name) => {
+                let (from, was) = (self.progress.step(&name), self.progress.quest(&name));
+                let def = self.quest_def(&name).map(|d| d.quest.clone());
+                let newly = match &def {
+                    Some(q) => {
+                        self.progress.set_step(&name, q.done_step(), true);
+                        was != le::QuestIs::Done
+                    }
+                    None => self.progress.finish(&name),
+                };
+                if newly {
+                    self.quest_banner = Some((format!("Quest complete: {name}"), BANNER_TICKS));
+                    if let Some(q) = def {
+                        let mut prizes = q.passed(from, q.done_step());
+                        prizes.extend(q.rewards.iter().copied());
+                        self.quest_prizes(&name, from, q.done_step(), &prizes);
+                    }
+                }
+            }
+            Do::Step { name, to } => self.quest_step(&name, to),
             Do::Wait(s) => {
                 self.event_wait = (s * 60.0).round().max(0.0) as u32;
             }
@@ -1247,9 +1326,140 @@ impl Play {
     }
 
     /// The quest list for the screen: each quest's name, its step's text with the values put in, and whether done;
-    /// in the order they were started.
+    /// in the order they were started. A quest made of steps shows its step's own words unless a `quest` action
+    /// gave it some.
     pub fn quest_lines(&self) -> Vec<(String, String, bool)> {
-        self.progress.quests.iter().map(|q| (q.name.clone(), le::fill(&q.text, |n| self.text_value(n)), q.done)).collect()
+        self.progress.quests.iter().map(|q| (q.name.clone(), self.quest_words(q), q.done)).collect()
+    }
+
+    /// A saved quest's words: the `quest` action's, else its step's (part 49), with the values put in.
+    fn quest_words(&self, q: &le::Quest) -> String {
+        let step = || self.quest_def(&q.name).and_then(|d| d.quest.steps.get(&q.step)).map(|s| s.text.clone());
+        let text = if q.text.is_empty() { step().unwrap_or_default() } else { q.text.clone() };
+        le::fill(&text, |n| self.text_value(n))
+    }
+
+    /// A user's quest made of steps by its name (part 49): this world's own first, else one of another world's level.
+    pub(crate) fn quest_def(&self, name: &str) -> Option<&QuestDef> {
+        self.world.user_quests.iter().find(|d| d.quest.name == name).or_else(|| self.quest_book.iter().find(|d| d.quest.name == name))
+    }
+
+    /// The quests made of steps of the other worlds' levels read again (part 49), and the map area of the world the
+    /// hero is in kept for their markers; when a world is made current.
+    pub(super) fn quest_book_read(&mut self) {
+        let pack = self.edit_pack();
+        if let Some(m) = self.world.map_area {
+            self.areas_seen.insert(pack, m);
+        }
+        self.quest_book = quest_book(pack);
+    }
+
+    /// The map area a quest's markers are on: its world's, when the hero is there or has been this run (a user's flat
+    /// world has none; one built on a disc world's land has that world's).
+    fn quest_area(&self, d: &QuestDef) -> Option<i32> {
+        if d.pack == self.edit_pack() { self.world.map_area } else { self.areas_seen.get(&d.pack).copied() }
+    }
+
+    /// A user's quest moved to step `to`, or on to its next (part 49): a quest not started starts, past its last step
+    /// it is done, a done one is left alone by `next` (a number puts it back on that step). The steps it passes give
+    /// their rewards, and finishing it the quest's. A quest no level gives steps goes on by one, and never ends so.
+    fn quest_step(&mut self, name: &str, to: Option<u32>) {
+        let def = self.quest_def(name).map(|d| d.quest.clone());
+        let (now, was) = (self.progress.step(name), self.progress.quest(name));
+        if was == le::QuestIs::Done && to.is_none() {
+            return;
+        }
+        let target = match (to, &def) {
+            (Some(n), _) => n,
+            (None, Some(q)) => q.step_after(now).unwrap_or_else(|| q.done_step()),
+            (None, None) => now + 1,
+        };
+        let end = def.as_ref().map(|q| q.done_step());
+        let finish = end.is_some_and(|e| target >= e);
+        let step = if finish { end.unwrap_or(target) } else { target };
+        let from = if was == le::QuestIs::Done { step } else { now };
+        let mut prizes = def.as_ref().map_or_else(Vec::new, |q| q.passed(from, step));
+        if finish && was != le::QuestIs::Done {
+            prizes.extend(def.as_ref().map_or(&[][..], |q| &q.rewards[..]).iter().copied());
+        }
+        let new = self.progress.set_step(name, step, finish);
+        self.quest_banner = if finish && was != le::QuestIs::Done {
+            Some((format!("Quest complete: {name}"), BANNER_TICKS))
+        } else if new || was == le::QuestIs::Done {
+            Some((format!("New quest: {name}"), BANNER_TICKS))
+        } else if step != now {
+            Some((format!("Quest updated: {name}"), BANNER_TICKS))
+        } else {
+            self.quest_banner.take()
+        };
+        self.quest_prizes(name, from, step, &prizes);
+    }
+
+    /// A quest's step change written to the test log (and NEOPETS_TRACE_EVENTS), and its prizes given as the `money`,
+    /// `give` and `flag` actions give them.
+    fn quest_prizes(&mut self, name: &str, from: u32, to: u32, prizes: &[le::Prize]) {
+        let done = self.progress.quest(name) == le::QuestIs::Done;
+        let words: Vec<String> = prizes.iter().map(|p| le::prizes_text(std::slice::from_ref(p)).trim_start().trim_start_matches("reward ").to_string()).collect();
+        let line = format!("quest \"{name}\" step {from} to {to}{}{}", if done { " (done)" } else { "" }, if words.is_empty() { String::new() } else { format!(", given {}", words.join(", ")) });
+        self.test_note(format!("  {line}"));
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      QUEST {line} on tick {}", self.ticks);
+        }
+        for p in prizes {
+            match *p {
+                le::Prize::Money(n) => self.event_action(Do::Money(i32::try_from(n).unwrap_or(i32::MAX))),
+                le::Prize::Item { id, n } => self.event_action(Do::Give { item: id, n }),
+                le::Prize::Flag(f) => self.event_action(Do::Flag { flag: f, on: true }),
+            }
+        }
+    }
+
+    /// The user's quests as the journal lists them (part 49; SPEC-0035 section 14.3's rows, this build's own
+    /// quests): in the order they were started, each with its name, its words (the quest's line about it, the step
+    /// and how far along it is, the rewards to come; "Done" and the quest's rewards once done), whether it is a side
+    /// quest, and its step's marker on the map (area, x, z) while it is under way.
+    pub fn journal_quests(&self) -> Vec<crate::menus::UserQuestRow> {
+        let item = |id: u32| u16::try_from(id).ok().and_then(|i| self.design.item_name(i)).map_or_else(|| format!("item {id}"), |n| n.iter().map(|&b| char::from(b)).collect());
+        let list = |p: &[le::Prize]| p.iter().filter_map(|x| prize_words(x, &item)).collect::<Vec<_>>().join(", ");
+        self.progress
+            .quests
+            .iter()
+            .map(|q| {
+                let def = self.quest_def(&q.name);
+                let mut lines = Vec::new();
+                let mut marker = None;
+                match def {
+                    Some(d) if q.done => {
+                        lines.push("Done".to_string());
+                        let r = list(&d.quest.rewards);
+                        if !r.is_empty() {
+                            lines.push(format!("Reward: {r}"));
+                        }
+                    }
+                    Some(d) => {
+                        if !d.quest.about.is_empty() {
+                            lines.push(le::fill(&d.quest.about, |n| self.text_value(n)));
+                        }
+                        let at = d.quest.steps.keys().position(|k| *k == q.step).map_or(0, |k| k + 1);
+                        lines.push(format!("Step {at} of {}: {}", d.quest.steps.len(), self.quest_words(q)));
+                        if let Some(s) = d.quest.steps.get(&q.step) {
+                            let r = list(&s.rewards);
+                            if !r.is_empty() {
+                                lines.push(format!("Reward: {r}"));
+                            }
+                        }
+                        let r = list(&d.quest.rewards);
+                        if !r.is_empty() {
+                            lines.push(format!("Quest reward: {r}"));
+                        }
+                        marker = d.markers.get(&q.step).and_then(|at| Some((self.quest_area(d)?, at[0], at[2])));
+                    }
+                    None if q.done => lines.push("Done".to_string()),
+                    None => lines.push(self.quest_words(q)),
+                }
+                crate::menus::UserQuestRow { name: q.name.clone(), objective: lines.join("\n"), done: q.done, side: def.is_some_and(|d| d.quest.side), marker }
+            })
+            .collect()
     }
 
     /// Each tick: the added characters given a walking path (`Added::walks`), other than enemies (which patrol it by
@@ -1426,6 +1636,7 @@ impl Play {
         let edits = crate::level_editor::stored(user);
         self.world.land_of = Some(user);
         self.world.apply_edits(&edits);
+        self.quest_book_read();
         if let Some(start) = edits.start {
             let f = start.axes()[2];
             self.world.entries.insert(0, (start.at, [f[0], 0.0, f[2]]));
@@ -2205,7 +2416,7 @@ impl Play {
             format!("World {}, here {:.1} s", self.edit_pack(), self.world.visit_tick as f32 / 60.0),
             format!("Hero at {:.1} {:.1} {:.1}, HP {}/{}, {} NP", at[0], at[1], at[2], self.player.hero_hp, self.player.hero_max, self.state.neopoints),
             format!("Values: {}", list(self.progress.values.iter().map(|(k, v)| format!("{k} = {v}")).collect())),
-            format!("Quests: {}", list(self.progress.quests.iter().map(|q| format!("{} ({})", q.name, if q.done { "done" } else { "started" })).collect())),
+            format!("Quests: {}", list(self.progress.quests.iter().map(|q| format!("{} ({}{})", q.name, if q.done { "done" } else { "started" }, if q.step > 0 { format!(", step {}", q.step) } else { String::new() })).collect())),
             format!("Timers: {}", list(timers)),
             format!("Counters: {}", list(self.counter_lines())),
             format!("Spawners: {}", list(spawners)),

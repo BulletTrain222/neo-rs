@@ -14,6 +14,9 @@ use bevy::window::PrimaryWindow;
 /// The Timeline, beside the Project along the bottom (part 31).
 #[path = "timeline.rs"]
 pub(crate) mod timeline;
+/// The flag browser, a third tab along the bottom (part 49).
+#[path = "flags_panel.rs"]
+pub(crate) mod flags_panel;
 
 pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const TAB_H: f32 = 22.0;
@@ -30,6 +33,8 @@ const ACTS: usize = 8;
 const TESTS: usize = 4;
 /// The conversation lines the Inspector shows.
 const NODES: usize = 10;
+/// The quest steps the Inspector lists (part 49; more can be typed in the level file).
+const STEPS: usize = 10;
 
 // Unity's dark theme.
 pub(crate) const BG: Color = Color::srgb(0.22, 0.22, 0.22);
@@ -130,6 +135,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Event (talk, pickup, ...)", Hit::CreateEventWhen),
     ("Entry point", Hit::CreatePoint),
     ("Conversation (talk)", Hit::CreateTalk),
+    ("Quest (journal)", Hit::CreateQuest),
     ("Enemy spawner", Hit::CreateSpawner),
     ("Shop", Hit::CreateShop),
     ("Hazard", Hit::CreateHazard),
@@ -234,6 +240,11 @@ pub(crate) enum Hit {
     NodeLine(usize),
     NodeDel(usize),
     NodeAdd,
+    /// The + menu's quest; the Quest section's step k's words and its remove button, and the add button (part 49).
+    CreateQuest,
+    StepLine(usize),
+    StepDel(usize),
+    StepAdd,
     /// Its action k's kind button, first and second values and remove button; and the add button.
     ActKind(usize),
     ActA(usize),
@@ -340,6 +351,8 @@ pub(crate) enum Hit {
     Anim(AnimBox),
     /// The Timeline's parts (timeline.rs).
     Tl(timeline::TlHit),
+    /// The flag browser's parts (flags_panel.rs, part 49).
+    Fl(flags_panel::FlHit),
     /// The Terrain section's and the Scene bar's sculpting buttons (part 32).
     Sculpt(SculptHit),
     /// The Plants section's and the Scene bar's plant brush buttons (part 36).
@@ -473,6 +486,8 @@ pub(crate) enum Txt {
     TalkOnce,
     NodeNum(usize),
     NodeLine(usize),
+    StepNum(usize),
+    StepLine(usize),
     Anim(AnimBox),
     /// The animations a character (false) or the hero (true) has.
     AnimHas(bool),
@@ -562,6 +577,10 @@ pub(crate) enum Bit {
     Talk,
     NodeRow(usize),
     NodeEmpty,
+    /// The Quest section (a quest picked, part 49), its step rows and the empty list's words.
+    Quest,
+    StepRow(usize),
+    StepEmpty,
 }
 
 /// One of the picked event area's values that can be typed: its flag test's number, or action k's first or second.
@@ -593,6 +612,11 @@ pub(crate) enum EvField {
     Anim(AnimBox),
     /// A Hierarchy row's name typed in place (part 43): the piece's or the group's with this id.
     RowName(u32),
+    /// The picked quest's step k (typed whole), and a note of the flag browser's: a story flag's (by its number) or
+    /// listed value k's (part 49).
+    Step(usize),
+    FlagNote(u32),
+    ValueNote(usize),
 }
 
 /// The boxes for animations' names (`animname` lines) and for trying one: a character's (the picked one's) and the
@@ -1614,6 +1638,37 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         TextColor(DIM),
                     ));
                 });
+                // A quest made of steps (part 49): its name, side, about and rewards are the Settings line above; its
+                // steps, each typed as the file has it.
+                body.spawn((Node { flex_direction: FlexDirection::Column, row_gap: px(3), margin: UiRect::top(px(8)), ..default() }, Bit::Quest)).with_children(|t| {
+                    t.spawn((Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(6)), ..default() }, BackgroundColor(TAB))).with_children(|h| {
+                        h.spawn((Text::new("Quest steps"), font(13.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    });
+                    t.spawn((Text::new("Steps (done in order, the lowest first)"), font(12.0), TextColor(TEXT), Node { margin: UiRect::top(px(4)), ..default() }));
+                    t.spawn((
+                        Node { flex_direction: FlexDirection::Column, row_gap: px(2), padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
+                        BackgroundColor(STRIP),
+                        BorderColor::all(EDGE),
+                    ))
+                    .with_children(|list| {
+                        list.spawn((Text::new("No steps"), font(12.0), TextColor(DIM), Bit::StepEmpty));
+                        for k in 0..STEPS {
+                            list.spawn((Node { height: px(20), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(2), ..default() }, Bit::StepRow(k))).with_children(|r| {
+                                r.spawn((Text::default(), font(12.0), TextColor(DIM), TextLayout::no_wrap(), Node { width: px(18), flex_shrink: 0.0, ..default() }, Txt::StepNum(k)));
+                                field(r, None, Hit::StepLine(k), Txt::StepLine(k));
+                                button(r, "-", Hit::StepDel(k), None);
+                            });
+                        }
+                    });
+                    t.spawn(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::FlexEnd, ..default() }).with_children(|r| {
+                        button(r, "+", Hit::StepAdd, None);
+                    });
+                    t.spawn((
+                        Text::new("A step: its words in quotes, then marker ID (the piece it points to: its place is the step's marker on the map) and reward money N, reward item ID N or reward flag N. An event's step \"NAME\" 1 starts the quest, step \"NAME\" next moves it on; past the last step it is done. The journal (D-pad Right in play) lists it."),
+                        font(11.0),
+                        TextColor(DIM),
+                    ));
+                });
                 body.spawn((Text::default(), font(12.0), TextColor(DIM), Node { margin: UiRect::top(px(8)), ..default() }, Txt::About));
                 body.spawn((Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, row_gap: px(4), margin: UiRect::top(px(8)), ..default() }, Bit::Picked)).with_children(|r| {
                     button(r, "Drop to floor  G", Hit::Floor, None);
@@ -1669,6 +1724,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
     }
     commands.spawn((Text::new("Persp"), font(11.0), TextColor(TEXT), abs(Some(0.0), None, Some(0.0), None), Bit::Persp, EditorPanel, GlobalZIndex(5004)));
     timeline::spawn(commands);
+    flags_panel::spawn(commands);
 }
 
 /// The rows for animations' names, trying one, and the numbers there are: a character's (`hero` false) or the
@@ -2059,6 +2115,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::MusicZone(z)) => (format!("Music zone {id} ({})", neopets_sim::level_edit::tune_text(z.tune)), Kind::Land, false),
             Some(Piece::Fall(_)) => (format!("Falls {id}"), Kind::Land, false),
             Some(Piece::Talk(t)) => (format!("Talk {id} ({} lines)", t.nodes.len()), Kind::Event, false),
+            Some(Piece::Quest(q)) => (format!("Quest {id} \"{}\" ({} steps)", q.name, q.steps.len()), Kind::Event, false),
             Some(Piece::Spawner(x)) => (format!("Enemy spawner {id} ({} x {})", x.waves, x.count), Kind::Game, false),
             Some(Piece::Shop(x)) => (format!("Shop {id}{}", if x.off { " (shut)" } else { "" }), Kind::Game, false),
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
@@ -2477,6 +2534,7 @@ fn look_help(p: &Piece) -> String {
         Piece::HazeZone(_) => {
             "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
         }
+        Piece::Quest(_) => "\"NAME\" (what the step, quest and done actions call it), then side (a side quest: grey in the journal), about \"WORDS\" (shown over the step) and reward money N, reward item ID N or reward flag N (given when it is done). Its steps are below.".into(),
         Piece::MusicZone(_) => "KEY (a disc world's music: --level-catalog music lists them; its area sounds come with it) or off (no music while the hero is in it). Scale sizes it; where zones overlap the smallest wins.".into(),
         Piece::Fall(_) => "look PACK (a disc world's water), speed S (units a second, 0 to 100, 8 left out), sound CUE radius R [inner R0] [volume V]. Scale's x is its width, y its height, z how far forward its foot is.".into(),
         Piece::Spawner(_) => "character REGION RECORD, count N (a wave, 3 left out), alive M (most standing at once), every S (seconds between, 2), waves W (1), rest S (seconds between waves, 3), off (only a spawn action starts it); then drop ITEM [CHANCE%], money N, alarm G, stays (once cleared, never again). Scale sizes its area; walking in starts it.".into(),
@@ -2530,6 +2588,16 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     if let Some(v) = piece_number(ed, field) {
         return Some((v.to_string(), Typed::Count));
     }
+    // Part 49: a quest's step, typed whole; a flag browser's note.
+    if let (Some((_, q)), EvField::Step(k)) = (picked_quest(ed), field) {
+        return q.steps.values().nth(k).map(|s| (neopets_sim::level_edit::step_text(s), Typed::Words));
+    }
+    if let EvField::FlagNote(f) = field {
+        return Some((ed.fl.notes.flags.get(&f).cloned().unwrap_or_default(), Typed::Words));
+    }
+    if let EvField::ValueNote(k) = field {
+        return ed.fl.values.get(k).map(|v| (ed.fl.notes.values.get(v).cloned().unwrap_or_default(), Typed::Words));
+    }
     if let (Some((_, t)), EvField::TalkWho | EvField::Node(_)) = (picked_talk(ed), field) {
         return match field {
             EvField::TalkWho => Some(match &t.who {
@@ -2542,7 +2610,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     }
     let (_, e) = picked_event(ed)?;
     match field {
-        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) => None,
+        EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) | EvField::Step(_) | EvField::FlagNote(_) | EvField::ValueNote(_) => None,
         EvField::Target => match &e.trigger {
             Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) => Some((n.clone(), Typed::Words)),
@@ -2647,6 +2715,24 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
         }
         return;
     }
+    if let EvField::Step(k) = field {
+        if let Err(e) = quest_set_step(ed, play, k, &text) {
+            ed.say(e);
+        }
+        return;
+    }
+    if let EvField::FlagNote(f) = field {
+        let said = flags_panel::note(ed, Some(f), None, &text);
+        ed.say(said);
+        return;
+    }
+    if let EvField::ValueNote(k) = field {
+        if let Some(v) = ed.fl.values.get(k).cloned() {
+            let said = flags_panel::note(ed, None, Some(&v), &text);
+            ed.say(said);
+        }
+        return;
+    }
     if field == EvField::Copies {
         if !text.trim().is_empty() {
             if let Err(e) = crate::level_editor::array_copies(ed, play, &text) {
@@ -2658,7 +2744,10 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     if field == EvField::LookSettings {
         let Some(p) = picked_piece(ed).cloned() else { return };
         match neopets_sim::level_edit::with_look_settings(&p, &text) {
-            Ok(q) if q != p => piece_change(ed, play, |x| *x = q),
+            Ok(q) if q != p => match quest_name_taken(ed, &q) {
+                Some(e) => ed.say(e),
+                None => piece_change(ed, play, |x| *x = q),
+            },
             Ok(_) => {}
             Err(e) => ed.say(format!("{e} ({})", look_help(&p))),
         }
@@ -2691,7 +2780,7 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
     let mut err = None;
     event_change(ed, play, |e| {
         err = match field {
-            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) => None,
+            EvField::WorldName | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) | EvField::Step(_) | EvField::FlagNote(_) | EvField::ValueNote(_) => None,
             EvField::Target => match (&mut e.trigger, text.trim().parse::<u32>()) {
                 (Trigger::Timer(n), _) => {
                     if neopets_sim::level_edit::value_name_ok(text.trim()) {
@@ -2876,7 +2965,9 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Heal, false) => ("health and magic full".to_string(), true),
         (EvAction::Save, false) => ("the save screen opens".to_string(), true),
         (EvAction::Quest { text, .. }, false) => words(text, "(click to type its step)"),
-        (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) => words(name, "(quest)"),
+        (EvAction::Quest { name, .. }, true) | (EvAction::Done(name), false) | (EvAction::Step { name, .. }, true) => words(name, "(quest)"),
+        (EvAction::Step { to: Some(n), .. }, false) => (format!("step {n}"), false),
+        (EvAction::Step { to: None, .. }, false) => ("next step".to_string(), false),
         (EvAction::Wait(t), false) => (format!("{t} seconds"), false),
         (EvAction::Warp { pack, .. } | EvAction::Go { pack, .. }, false) => (format!("world {pack}"), false),
         (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
@@ -3133,6 +3224,7 @@ fn test_texts(t: &Test) -> [String; 3] {
         Test::Movie { n, seen } => [format!("movie {n}"), "is".into(), (if *seen { "seen" } else { "unseen" }).into()],
         Test::Clock { op, s } => ["the clock's seconds".into(), op.word().into(), s.to_string()],
         Test::Score { id, op, n } => [format!("score of {id}"), op.word().into(), n.to_string()],
+        Test::Step { name, op, n } => [format!("{name}'s step"), op.word().into(), n.to_string()],
     }
 }
 
@@ -3345,7 +3437,7 @@ pub fn ui_input(
     if ed.typing.is_some() && !matches!(hit, Some(Hit::Value(_))) {
         commit_typing(&mut ed, play);
     }
-    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_))) {
+    if ed.ev_typing.is_some() && !matches!(hit, Some(Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::StepLine(_) | Hit::Anim(_))) {
         commit_ev_typing(&mut ed, play);
     }
     if ed.search.is_some() && !matches!(hit, Some(Hit::HierSearch | Hit::ProjSearch)) {
@@ -3840,6 +3932,20 @@ pub fn ui_input(
             });
         }
         Hit::NodeDel(k) => talk_del_line(&mut ed, play, k),
+        Hit::CreateQuest => {
+            new_quest(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::StepLine(k) => ev_click(&mut ed, play, EvField::Step(k)),
+        Hit::StepDel(k) => quest_del_step(&mut ed, play, k),
+        Hit::StepAdd => {
+            if picked_quest(&ed).is_some_and(|(_, q)| q.steps.len() >= STEPS) {
+                ed.say(format!("The Inspector shows {STEPS} steps; more can be typed in the level file"));
+            } else if let Some(k) = quest_add_step(&mut ed, play) {
+                // Typed straight away.
+                ev_click(&mut ed, play, EvField::Step(k));
+            }
+        }
         Hit::NodeAdd => {
             if picked_talk(&ed).is_some_and(|(_, t)| t.nodes.len() >= NODES) {
                 ed.say(format!("The Inspector shows {NODES} lines; more can be typed in the level file"));
@@ -4024,7 +4130,7 @@ pub fn ui_input(
         Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Plant(s) => plant_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Texture(s) => texture_click(&mut ed, s, keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
-        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) => {}
+        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) | Hit::Fl(_) => {}
     }
 }
 
@@ -4592,6 +4698,7 @@ pub fn ui_show(
                             Some(Piece::MusicZone(_)) => "Music zone (the music changes while the hero is in it)".to_string(),
                             Some(Piece::Fall(_)) => "Falls (water running down; a look only)".to_string(),
                             Some(Piece::Talk(_)) => "Talk (a conversation with a character: its lines and choices)".to_string(),
+                            Some(Piece::Quest(q)) => format!("Quest{} (its steps in the journal, their markers on the map)", if q.side { ", a side one" } else { "" }),
                             Some(Piece::Spawner(_)) => "Enemy spawner (a disc character's copies come in waves, in its area)".to_string(),
                             Some(Piece::Shop(_)) => "Shop (the items for sale in its box are its stock)".to_string(),
                             Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
@@ -5026,6 +5133,12 @@ pub fn ui_show(
                 _ => (String::new(), DIM),
             },
             Txt::NodeNum(k) => (picked_talk(ed).and_then(|(_, t)| t.nodes.keys().nth(k)).map_or(String::new(), |n| n.to_string()), DIM),
+            Txt::StepNum(k) => (picked_quest(ed).and_then(|(_, q)| q.steps.keys().nth(k)).map_or(String::new(), |n| n.to_string()), DIM),
+            Txt::StepLine(k) => match (&ed.ev_typing, picked_quest(ed).and_then(|(_, q)| q.steps.values().nth(k))) {
+                (Some((EvField::Step(j), text)), _) if *j == k => (typing_shown(text), Color::WHITE),
+                (_, Some(s)) => (neopets_sim::level_edit::step_text(s), TEXT),
+                _ => (String::new(), DIM),
+            },
             Txt::NodeLine(k) => match (&ed.ev_typing, picked_talk(ed).and_then(|(_, t)| t.nodes.values().nth(k))) {
                 (Some((EvField::Node(j), text)), _) if *j == k => (typing_shown(text), Color::WHITE),
                 (_, Some(n)) => (neopets_sim::level_edit::node_text(n), TEXT),
@@ -5104,7 +5217,7 @@ pub fn ui_show(
         let hover = ui.under == Some(*h);
         let pressed = |on: bool| if on { BUTTON_ON } else if hover { BUTTON_HOVER } else { BUTTON };
         let c = match *h {
-            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Tl(_) => continue,
+            Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Tl(_) | Hit::Fl(_) => continue,
             Hit::Sculpt(SculptHit::On) => pressed(ed.sculpt.on),
             Hit::Sculpt(SculptHit::Brush(k)) => pressed(ed.sculpt.on && ed.sculpt.brush as usize == k),
             Hit::Sculpt(_) => pressed(false),
@@ -5142,11 +5255,12 @@ pub fn ui_show(
             }
             Hit::Star(_) => continue,
             Hit::Proj(_) => continue,
-            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::Anim(_) => {
+            Hit::WorldName | Hit::EvTarget | Hit::TestA(_) | Hit::TestB(_) | Hit::ActA(_) | Hit::ActB(_) | Hit::Rename | Hit::PathWidth | Hit::CamFov | Hit::PointSound | Hit::LookSettings | Hit::Copies | Hit::DoorWorld | Hit::DoorWhere | Hit::ChestA | Hit::ChestB | Hit::TalkWho | Hit::NodeLine(_) | Hit::StepLine(_) | Hit::Anim(_) => {
                 let field = match *h {
                     Hit::Anim(b) => EvField::Anim(b),
                     Hit::TalkWho => EvField::TalkWho,
                     Hit::NodeLine(k) => EvField::Node(k),
+                    Hit::StepLine(k) => EvField::Step(k),
                     Hit::WorldName => EvField::WorldName,
                     Hit::Rename => EvField::Name,
                     Hit::PathWidth => EvField::PathWidth,
@@ -5273,7 +5387,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Quest(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),
@@ -5285,6 +5399,9 @@ pub fn ui_show(
             Bit::Talk => picked_talk(ed).is_some(),
             Bit::NodeRow(k) => picked_talk(ed).is_some_and(|(_, t)| k < t.nodes.len()),
             Bit::NodeEmpty => picked_talk(ed).is_some_and(|(_, t)| t.nodes.is_empty()),
+            Bit::Quest => picked_quest(ed).is_some(),
+            Bit::StepRow(k) => picked_quest(ed).is_some_and(|(_, q)| k < q.steps.len()),
+            Bit::StepEmpty => picked_quest(ed).is_some_and(|(_, q)| q.steps.is_empty()),
             Bit::Walks => ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }).is_some_and(|a| matches!(a.thing, Thing::Character { .. })),
             Bit::Marquee => match ed.marquee {
                 Some((a, b)) => {

@@ -115,6 +115,12 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
                 test_refs(t, f);
             }
         }
+        // A user's quest's steps' markers (part 49).
+        Piece::Quest(q) => {
+            for m in q.steps.values_mut().filter_map(|s| s.marker.as_mut()) {
+                f(Ref::Id(m));
+            }
+        }
         Piece::Talk(t) => {
             if let TalkWho::Added(c) = &mut t.who {
                 f(Ref::Id(c));
@@ -337,6 +343,14 @@ impl Copied {
                 }
                 Ref::Warp(_) => {}
             });
+            // A quest's name is its own in a world (part 49): one put where its name is taken gets a number after it.
+            if let Piece::Quest(q) = &mut p {
+                let taken = |n: &str| edits.pieces.values().any(|x| matches!(x, Piece::Quest(o) if o.name == n));
+                if taken(&q.name) {
+                    let base = q.name.clone();
+                    q.name = (2..1000).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or(base);
+                }
+            }
             edits.pieces.insert(map[old], p);
         }
         for (id, n) in &self.names {
@@ -553,6 +567,26 @@ animname hero jig 9
         let Some(Piece::Event(ev)) = same.pieces.get(&14) else { panic!() };
         assert_eq!(ev.actions[2], Action::Go { pack: 91000, point: 12 });
         assert_eq!(ev.actions[3], Action::Go { pack: 91000, point: 9 });
+    }
+
+    #[test]
+    fn a_pasted_quest_points_to_the_copied_markers_and_keeps_a_name_of_its_own() {
+        let (e, errors) = Edits::parse("neo-rs level 1\npoint 4 at 8 0 2 turn 0 0 0\npoint 9 at 1 0 1 turn 0 0 0\nquest 5 \"Errand\" at 0 0 0\nstep 5 1 \"Go\" marker 4\nstep 5 2 \"Back\" marker 9\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = Copied::of(&e, 91000, &[4, 5]);
+        assert_eq!(Copied::read(&c.to_text()).as_ref(), Ok(&c));
+        // Into its own world: the copy's first step points to the copied point, its second to the one left behind,
+        // and its name is taken, so it gets a number after it.
+        let mut same = e.clone();
+        let new = c.paste(&mut same, 91000, [0.0; 3]);
+        assert_eq!(new, vec![10, 11]);
+        let Some(Piece::Quest(q)) = same.pieces.get(&11) else { panic!("{same:?}") };
+        assert_eq!(q.name, "Errand 2");
+        assert_eq!(q.steps.values().map(|s| s.marker).collect::<Vec<_>>(), vec![Some(10), Some(9)]);
+        // Into a world without it: the name stays.
+        let (mut other, _) = Edits::parse("neo-rs level 1\n");
+        c.paste(&mut other, 91001, [0.0; 3]);
+        assert!(other.pieces.values().any(|p| matches!(p, Piece::Quest(q) if q.name == "Errand")));
     }
 
     #[test]

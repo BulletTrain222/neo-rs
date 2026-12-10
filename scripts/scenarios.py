@@ -744,6 +744,23 @@ TEST_LEVELS = {
                          'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
+    # Quests made of steps (part 49) on Meridell Village's land (so the map page has its area): a main quest of three
+    # steps, each with a marker and rewards, and a side quest of one; events move them on.
+    'quests': {91000: 'name "Quest land"\nbase 1023\nstart at -40 27.5 600\n'
+                      'add 1 character 1026 3 at -109.8 27.5 540.5 turn -13.9 0 0 own\nname 1 "Lucy"\n'
+                      'point 2 at -60 27.5 620 turn 0 0 0\n'
+                      'add 3 item 153 at -20 27.5 640\n'
+                      'quest 4 "Lucy\'s errand" about "Lucy needs a hand, {found} found." reward money 50 reward item 153 at -40 30 600\n'
+                      'step 4 1 "Go to the old well" marker 2 reward money 10\n'
+                      'step 4 2 "Find the speckled negg" marker 3\n'
+                      'step 4 3 "Take it back to Lucy" marker 1 reward flag 600\n'
+                      'event 5 talk 1 if quest "Lucy\'s errand" new do step "Lucy\'s errand" 1; step "Side job" 1\n'
+                      'event 6 box at -60 27.5 620 size 6 4 6 if step "Lucy\'s errand" = 1 do step "Lucy\'s errand" next\n'
+                      'event 7 pickup 3 if step "Lucy\'s errand" = 2 do add found 1; step "Lucy\'s errand" next\n'
+                      'event 8 talk 1 if step "Lucy\'s errand" = 3 do step "Lucy\'s errand" next\n'
+                      'quest 9 "Side job" side about "Have a look round." at -40 30 604\n'
+                      'step 9 1 "Look round the well" marker 2\n'
+                      'event 10 when once if quest "Lucy\'s errand" done and item 153 >= 1 do set gotnegg 1\n'},
 }
 
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
@@ -892,6 +909,73 @@ effects
 fire 6
 wait 2
 effects
+''',
+    'quests': '''world open 91000
+editor
+wait 2
+view -30 70 520 -55 27.5 600
+pick 4
+wait 1
+shot private/shots/p49_inspector.png
+flag note 600 Lucy has her negg back
+value note found Neggs found for Lucy
+flags show used
+wait 1
+flags print
+shot private/shots/p49_flags_used.png
+flags show all
+wait 1
+shot private/shots/p49_flags_all.png
+flags off
+quest new
+quest step 1 "Find the cat" marker 2 reward money 5
+quest add
+quest step 2 "Bring it home" marker 1
+quest add
+quest del 3
+settings "Side job"
+settings "Cat hunt" side about "Where is it?" reward item 153 2
+search Quest
+hierarchy
+search
+play point 2
+wait 3
+np 100
+quests
+fire 5
+wait 1
+quests
+test watch
+pad RIGHT
+wait 2
+shot private/shots/p49_journal_start.png
+pad CROSS
+wait 2
+shot private/shots/p49_map_from_journal.png
+pad TRIANGLE
+wait 1
+pad TRIANGLE
+wait 1
+fire 6
+wait 1
+fire 7
+wait 1
+quests
+pad LEFT
+wait 2
+shot private/shots/p49_map_step3.png
+pad TRIANGLE
+wait 1
+fire 8
+wait 1
+quests
+test watch
+np
+pad RIGHT
+wait 2
+shot private/shots/p49_journal_done.png
+pad TRIANGLE
+wait 1
 ''',
     'playtest': '''world open 91000
 view 30 6 0 30 0 20
@@ -1791,6 +1875,38 @@ def land_guard_walks(out):
     return None if moved > 3.0 else f'the guardsman moved {moved:.1f}'
 
 
+def quests_traced(out):
+    """Editor: the flag browser lists flag 600 with the quest step that gives it and the user's note, and value found
+    with the event that adds to it and its note; a quest made in the editor has its two steps and its settings. Play:
+    a three-step quest goes from its start to its reward, in order, each step's rewards given as it is passed and the
+    quest's at the end (NeoPoints counted, the item tested by an event, the flag turned on), the journal's rows say
+    where it stands and where its marker is, and the side quest stays under way."""
+    for p in [r'script: flag 600 off: game "[^"]*", level "quest 4 step 3 gives it", note "Lucy has her negg back"',
+              r'script: value found = 0: level "quest 4 shows it; event 7 adds to it", note "Neggs found for Lucy"',
+              r'script: row \d+ quest 11 "Quest 11 \\?"Cat hunt\\?" \(2 steps\)"',
+              r'Quest 9 is called "Side job" already']:
+        if not re.search(p, out):
+            return f'no {p}'
+    steps = [r'QUEST quest "Lucy\'s errand" step 0 to 1 on tick', r'QUEST quest "Side job" step 0 to 1 on tick',
+             r'script: journal "Lucy\'s errand": Lucy needs a hand, 0 found\. / Step 1 of 3: Go to the old well / Reward: 10 NP / Quest reward: 50 NP, [^/]+ marker Some\(\(\d+, -60\.0, 620\.0\)\)',
+             r'script: journal "Side job" \(side\): Have a look round\. / Step 1 of 1: Look round the well marker Some\(\(\d+, -60\.0, 620\.0\)\)',
+             r'QUEST quest "Lucy\'s errand" step 1 to 2, given money 10 on tick', r'QUEST quest "Lucy\'s errand" step 2 to 3 on tick',
+             r'script: journal "Lucy\'s errand": Lucy needs a hand, 1 found\. / Step 3 of 3: Take it back to Lucy / Quest reward: 50 NP, [^/]+ marker Some\(\(\d+, -109\.8, 540\.5\)\)',
+             r'QUEST quest "Lucy\'s errand" step 3 to 4 \(done\), given flag 600, money 50, item 153 1 on tick',
+             r'script: quest "Lucy\'s errand" done step 4', r'script: quest "Side job" under way step 1',
+             r'script: journal "Lucy\'s errand" \(done\): Done / Reward: 50 NP, [^/]+ marker None',
+             r'script: watch Values: found = 1, gotnegg = 1', r'script: watch Flags since the test began: on 600; off none', r'script: 160 NP']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if len(re.findall(r'QUEST quest', out)) != 5:
+        return f'{len(re.findall(r"QUEST quest", out))} quest steps traced, not 5'
+    return None
+
+
 def talk_picks(out):
     """The stick moved the list's dash to the second choice, Circle answered the question's first, and each line's
     actions ran in order before the talk ended."""
@@ -2152,6 +2268,7 @@ SCENARIOS = [
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
     ("editor groups and layers: the Hierarchy's groups as a tree, rows dragged into and out of them, eye and lock (the hidden skeleton still there in play), a search by words, a group made, deleted, taken away and renamed in place, with undo, the solids' layer hidden, a group folded, and the file's group and editor lines (roadmap part 43)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 43; Unity's Hierarchy parents, visibility, picking and search, and its Layers menu; nothing of it is the game's)", 0, 91000, ['--level-script', 'groups'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'groups')}, groups_checked),
     ("editor asset browser: a search in every folder, Solid and World filters, the Recent folder kept in the settings file, a tile dragged in with its ghost, and Stamp placing copies (roadmap part 44)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 44; Unity's Project search, not the game's)", 0, 91000, ['--level-script', 'browser'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'browser')}, browser_checked),
+    ("quests of the user's: a three-step quest from its start to its reward, each step's rewards as it is passed and the quest's at the end, the journal's rows and the map's markers, a side quest beside it, the flag browser's lists and notes, and a quest made in the editor (roadmap part 49)", "this build's own quests (docs/EDITOR-ROADMAP.md part 49), shown in the game's journal and map pages as SPEC-0035 section 14.3 and SPEC-0051 section 2 show the game's own (row kinds, marker kinds); the flags' glosses are SPEC-0049's quest rows read from the disc", 0, 91000, ['--level-script', 'quests'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'quests'), 'NEOPETS_TRACE_EVENTS': '1'}, quests_traced),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),
