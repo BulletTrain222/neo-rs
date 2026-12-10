@@ -1028,7 +1028,39 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      `nav on|off`, `nav at`, `nav route`, `nav walkers`.
    Verified: sim tests (navbuild.rs, 15, among them a walker routed through a maze and a rock tunnel walked through), scripts/scenarios.py "navigation mesh of the user's" (Lucy routed through both gaps of a walled maze, over a hill, never in a wall, up a ramp onto a box top at 2.00), `--level-check` warnings for unreachable and in-wall points, and pictures of the mesh and the walk.
    Not verified: worlds on a disc world's land (they keep its meshes, without the user's solids, rocks or cuts); added models' walls and floors; flying meshes; stacked floors in play; ways under 4 to 5 wide; enemies traced in a user's world; Nav clicked by hand.
-43. **Later:** the roadmap's parts 43 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+43. **Hierarchy groups and layers** (roadmap part 43, built 2026-12-10; this build's own, as Unity's Hierarchy and
+   Layers; the game never reads any of it and plays the same whatever is grouped, hidden or locked).
+   - **The file:** `group ID "Name" [in GROUP] [hide] [lock]` is a folder of the Hierarchy; its id is one of the
+     pieces' numbers. `editor ID [in GROUP] [hide] [lock]` comes after piece ID's line. `hide` leaves the piece, or
+     all a group holds, out of the editor's view; `lock` keeps the Scene view from picking or moving it (the
+     Hierarchy still picks it). A group that isn't there, or groups inside each other, is a warning, and the editor
+     shows those at the top.
+   - **The Hierarchy:** groups are folders with `-`/`+` to fold them, what they hold set in under them. At each row's
+     left `H` is the eye and `L` the lock: bright for the row's own, dim when it comes from a group or its kind's
+     layer; a click sets it, as an undo step. A group's row picks its pieces, moved together. Rows dragged onto a
+     group go in it, onto a piece beside it, onto the world's row to the top. F2, or a double click on a group,
+     renames in place; Ctrl+G or the + menu's "Group the picked" makes a group of the pick; Delete with a group picked
+     removes it with what it holds. The search takes words: a name, a kind, `group`, `hidden`, `locked`.
+   - **Layers:** the Scene bar's Layers lists each kind of piece the level has, with how many; untick one to hide them
+     all in the view, or Show every kind. Kept in the editor's settings file; no undo.
+   - **Tools:** the script words `hierarchy`, `search`, `group new|put|pick`, `ungroup`, `rename`, `hide`, `lock`,
+     `fold`, `layer hide|show`, `layers`, `layers menu on|off`.
+   Verified: sim tests (the round trip, old files unchanged, bad lines refused, the warnings), scripts/scenarios.py "editor groups and layers" (14 Hierarchy prints exactly: rows dragged in and out by the mouse, an eye clicked, searches, groups made, deleted and taken away with undo, renames, a lock, a layer, a fold; the hidden character still there in play; the file's lines), `--level-check` of the result, pictures of the tree, a search, a rename in place and the Layers menu.
+   Not verified: by hand with the mouse; the layers kept across a real run; copies, prefabs and paste don't carry groups.
+44. **The asset browser, second round** (roadmap part 44, built 2026-12-10; this build's own, as Unity's Project
+   window search; no spec covers it).
+   - **Finding things:** All folders makes the search look in every folder at once (each tile says its folder);
+     Solid keeps the models with solid parts; World keeps one disc world's models, plants, ground textures,
+     characters and effects (picked from a list of the worlds). The Recent folder lists the things last placed or
+     picked, the latest first, kept in the editor's settings file.
+   - **Seeing them:** a tile the pointer rests on shows its thing bigger and turning, with its name; a tile dragged
+     into the scene shows a see-through ghost where it will stand (a ring for an effect, a sound or a prefab).
+   - **Placing many:** Stamp places the picked tile's thing at each click in the view until Stamp or Esc stops it.
+   - **Tools:** the script words `add everywhere`, `add solid`, `add world`, `add recent`, `add hover`, `add drag` and
+     `add drop`, `add stamp`; the folder tree scrolls with the wheel.
+   Verified: app tests (the search across folders and the filters, the recent list kept and read back, what Stamp and the ghost take, a turn's frames), scripts/scenarios.py "editor asset browser" (a search in every folder, Solid with a world, the Recent folder and its file, a drop where it was let go, three stamped copies at three spots), pictures of each.
+   Not verified: by hand with the mouse; Recent in a normal run; the preview and ghost of characters, items, effects and textures; stamping effects, sounds and prefabs; other window sizes.
+45. **Later:** the roadmap's parts 45 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
