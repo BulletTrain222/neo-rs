@@ -140,6 +140,8 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Find game", Hit::CreateGame(2)),
     ("Targets", Hit::CreateGame(3)),
     ("Delivery", Hit::CreateGame(4)),
+    ("Book station", Hit::CreateBook),
+    ("Sign", Hit::CreateSign),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
@@ -309,6 +311,9 @@ pub(crate) enum Hit {
     CreateHazard,
     CreateEffect,
     CreateMover,
+    /// The + menu's book station and sign (part 50).
+    CreateBook,
+    CreateSign,
     /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
     CreateGame(u8),
     CreateFall,
@@ -2066,6 +2071,8 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
             Some(Piece::Plants(x)) => (format!("Plants {id} ({})", neopets_sim::foliage::key_name(x.key)), Kind::Land, false),
             Some(Piece::Effect(x)) => (format!("Effect {id} ({}){}", x.fx, if x.off { " (off)" } else if x.once { " (once)" } else { "" }), Kind::Land, false),
+            Some(Piece::Book(b)) => (format!("Book station {id} (book {})", b.book), Kind::Game, false),
+            Some(Piece::Sign(s)) => (format!("Sign {id} ({})", s.text.lines().next().unwrap_or("").chars().take(24).collect::<String>()), Kind::Game, false),
             Some(Piece::Mover(m)) => (
                 format!(
                     "Mover {id} ({}){}",
@@ -2488,6 +2495,8 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
 fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
+        Piece::Book(_) => "BOOK: the game's book it holds, 1 to 88 (--level-catalog book lists their titles). Scale sizes its cylinder: x across, y high.".into(),
+        Piece::Sign(_) => "\"WORDS\" (in quotes, \\n a new line), on ID (an added model or scenery copy: a signpost of the disc whose board takes the words; left out, this build's plain board), reach R (how near the hero must be to examine it, 3 left out). Scale sizes the plain board.".into(),
         Piece::Mover(_) => "slide X Y Z SECONDS (along its own axes; the Rotation turns them), turn DEGREES SECONDS (about its own up, through its middle) or swing DEGREES SECONDS (each way about its own x, there and back); then loop (on and on the same way), once (to its end and still: a door), pause P (seconds at each end), smooth (easing in and out), things ID ID ... (added models or scenery, solids, effects), off (still until an event's mover ID start). Left out: back and forth, no pause.".into(),
         Piece::Effect(_) => "EFFECT (its number: the Project's Effects folder and --level-catalog effect list them), then scale S (0.1 to 10, 1 left out: its sprites' size and how far its particles go), once (played through once when the hero comes in and at each start, not over and over), off (it starts off; an event's effect ID start starts it). The Rotation turns it.".into(),
         Piece::HazeZone(_) => {
@@ -3011,6 +3020,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
                 neopets_sim::level_edit::ClockDo::Stop => "held where it is".to_string(),
                 neopets_sim::level_edit::ClockDo::Go => "running again".to_string(),
                 neopets_sim::level_edit::ClockDo::Off => "hidden".to_string(),
+                neopets_sim::level_edit::ClockDo::Colour([r, g, b]) => format!("its colour {r} {g} {b}"),
             },
             false,
         ),
@@ -3095,6 +3105,25 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         },
         (EvAction::Ride { seconds, up, look, at, .. }, true) => (format!("over {seconds} s, {up} up{}", look_name(ed, play, win, *look, *at).map_or(String::new(), |l| format!(", {l}"))), false),
         (EvAction::Move { point, seconds, wait, .. }, true) => (format!("to point {point} over {seconds} s{}", if *wait { ", waiting" } else { "" }), false),
+        // Part 50: the bar's character and name; a message's words and seconds; a prompt's words, button and seconds.
+        (EvAction::Bar { id: Some(id), .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Bar { id: None, .. }, false) => ("off".to_string(), false),
+        (EvAction::Bar { id: Some(_), name }, true) => name.as_ref().map_or(("its own name".to_string(), true), |n| (format!("named \"{n}\""), false)),
+        (EvAction::Message { text: Some(t), .. } | EvAction::Prompt { text: Some(t), .. }, false) => words(t, "(click to type the words)"),
+        (EvAction::Message { text: None, .. } | EvAction::Prompt { text: None, .. }, false) => ("off".to_string(), false),
+        (EvAction::Message { text: Some(_), seconds }, true) => (format!("for {seconds} s"), false),
+        (EvAction::Prompt { button, text, seconds }, true) => (
+            format!(
+                "{}{}",
+                neopets_sim::level_edit::PROMPT_BUTTONS.get(*button as usize).copied().unwrap_or("l1").to_uppercase(),
+                match (text, seconds) {
+                    (None, _) => String::new(),
+                    (Some(_), Some(s)) => format!(", for {s} s"),
+                    (Some(_), None) => ", until taken off".to_string(),
+                }
+            ),
+            false,
+        ),
         _ => (String::new(), true),
     }
 }
@@ -3597,6 +3626,14 @@ pub fn ui_input(
         }
         Hit::CreateMover => {
             crate::level_editor::new_mover(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateBook => {
+            crate::level_editor::new_book(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateSign => {
+            crate::level_editor::new_sign(&mut ed, play, &camera);
             ui.menu = false;
         }
         Hit::CreateGame(k) => {
@@ -4651,6 +4688,8 @@ pub fn ui_show(
                             Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
                             Some(Piece::Effect(_)) => "Effect (one of the game's effects: fire, smoke, sparkles, splashes)".to_string(),
                             Some(Piece::Mover(_)) => "Mover (moves things along a slide, a turn or a swing, carrying the hero; this build's own)".to_string(),
+                            Some(Piece::Book(_)) => "Book station (the game's own: Read Book and its reader)".to_string(),
+                            Some(Piece::Sign(_)) => "Sign (your own words on a board, examined as the game's signs; this build's own)".to_string(),
                             Some(Piece::Game(g)) => match g.kind {
                                 neopets_sim::level_edit::GameKind::Wheel { .. } => "Prize wheel (the game's own wheel game)".to_string(),
                                 neopets_sim::level_edit::GameKind::Trial { .. } => "Time trial (a gate that starts the game's clock)".to_string(),
@@ -4883,6 +4922,8 @@ pub fn ui_show(
                     Some(Piece::Effect(_)) => "Effect",
                     Some(Piece::Mover(_)) => "Mover",
                     Some(Piece::Game(_)) => "Minigame",
+                    Some(Piece::Book(_)) => "Book",
+                    Some(Piece::Sign(_)) => "Sign",
                     Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
@@ -5328,7 +5369,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_) | Piece::Book(_) | Piece::Sign(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

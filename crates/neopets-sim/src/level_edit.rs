@@ -434,12 +434,17 @@ pub enum Trigger {
     /// A minigame (part 39), by its id, ends won, or lost.
     Won(u32),
     Lost(u32),
+    /// The hero presses Square in the event's area (part 50; this build's own): while he stands in it and the event
+    /// can run, these words are the HUD's Square caption (SPEC-0023 sections 30 and 33), as the game's own prompts show
+    /// theirs.
+    Press(String),
 }
 
 impl Trigger {
-    /// Whether the event has an area of its own (its shape and size count): walked into or out of, entered or hit.
+    /// Whether the event has an area of its own (its shape and size count): walked into or out of, entered, hit or
+    /// pressed in.
     pub fn has_area(&self) -> bool {
-        matches!(self, Trigger::Area | Trigger::Leave | Trigger::Enters(_) | Trigger::Hit)
+        matches!(self, Trigger::Area | Trigger::Leave | Trigger::Enters(_) | Trigger::Hit | Trigger::Press(_))
     }
 }
 
@@ -695,6 +700,19 @@ pub enum Action {
     /// A minigame started (the find and targets games set out again, the trial's clock ready at its gate, the wheel
     /// open, a delivery's item given), or (`on` false) stopped: its clock hidden, nothing won or lost.
     Game { id: u32, on: bool },
+    /// The game's monster health bar (SPEC-0023 section 10) for added character `id` (None: taken off), with `name`
+    /// over it (None: the character's own; the game shows the first 31 letters). It is armed again every tick while the
+    /// character stands, so it stays up; once it falls the bar goes as the game's does at zero health (part 50; the
+    /// action's words are this build's own).
+    Bar { id: Option<u32>, name: Option<String> },
+    /// The user's words on the screen for `seconds`, in the game's screen-message font and colour (SPEC-0030 row 97's
+    /// DisplayScreenMessage: font 0, colour (160, 160, 90, 127)); `text` None takes the one shown off. One at a time: a
+    /// new one replaces it.
+    Message { text: Option<String>, seconds: f32 },
+    /// Words in one of the HUD's six button-prompt slots, `PROMPT_BUTTONS[button]` (SPEC-0023 sections 30 and 33),
+    /// shown with its icon for `seconds` (None: until `prompt BUTTON off` or the hero leaves the world); `text` None
+    /// takes them off.
+    Prompt { button: u8, text: Option<String>, seconds: Option<f32> },
     /// An added model's own disc clip (its object's recorded motion) or, `object`, a disc world's own placed object's
     /// clip (docs/EDITOR-ROADMAP.md part 45), set going as the game's scripts set their objects going (SPEC-0028
     /// section 7.1 Script states: PlayAnim, LoopAnim, SetObjToTime, StopAnim, InitObjOn); `wait` (with `play`) holds
@@ -760,6 +778,9 @@ pub enum ClockDo {
     Go,
     /// Hidden (DeactivateTimer).
     Off,
+    /// Its text's colour word (SetTimerColor, SPEC-0023 section 31; part 50): red, green and blue, 128 the text's own
+    /// brightness (the clock starts at 128 128 128).
+    Colour([u8; 3]),
 }
 
 impl Action {
@@ -1138,6 +1159,8 @@ pub enum Piece {
     Game(Game),
     MusicZone(MusicZone),
     Mover(Mover),
+    Book(BookStation),
+    Sign(Sign),
 }
 
 impl Piece {
@@ -1171,6 +1194,8 @@ impl Piece {
             Piece::Game(x) => &x.place,
             Piece::MusicZone(x) => &x.place,
             Piece::Mover(x) => &x.place,
+            Piece::Book(x) => &x.place,
+            Piece::Sign(x) => &x.place,
         }
     }
 
@@ -1203,6 +1228,8 @@ impl Piece {
             Piece::Game(x) => &mut x.place,
             Piece::MusicZone(x) => &mut x.place,
             Piece::Mover(x) => &mut x.place,
+            Piece::Book(x) => &mut x.place,
+            Piece::Sign(x) => &mut x.place,
         }
     }
 }
@@ -2255,6 +2282,142 @@ fn read_music_zone(c: &mut Cursor) -> Result<MusicZone, String> {
     let place = c.place()?;
     c.end()?;
     Ok(MusicZone { place, tune })
+}
+
+/// A book station (docs/EDITOR-ROADMAP.md part 50): one of the game's book stations (SPEC-0035 section 6.1), holding
+/// book value `book` (1 to `BOOK_MOST`; the reader opens book record `book` - 1 of SPEC-0024). It stands as the game's
+/// stations stand, a kind-3 upright cylinder volume with flag word 0x0040, `size[0]` across and `size[1]` high from
+/// `at` (its turn counts for nothing): while the hero or the live petpet touches it the game's Read Book prompt shows,
+/// and Square opens the book.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BookStation {
+    pub place: Place,
+    pub book: u32,
+}
+
+/// The book values a station may hold (the 88 book records, SPEC-0024), and a station's size when its line gives none
+/// (this build's own).
+pub const BOOK_MOST: u32 = 88;
+pub const BOOK_SIZE: [f32; 3] = [2.0, 3.0, 2.0];
+
+impl BookStation {
+    /// The game's trigger volume for it (SPEC-0035 section 6.1: kind 3, flag word 0x0040, mode 0, gate mask 0,
+    /// trigger index 0).
+    pub fn volume(&self) -> crate::trigger::Volume {
+        let shape = crate::trigger::Shape::Cylinder { base: self.place.at, axis: [0.0, 1.0, 0.0], length: self.place.size[1], radius: self.place.size[0] * 0.5 };
+        crate::trigger::Volume { kind: 3, flags: 0x0040, mask: 0, index: 0, surface: 0, shape }
+    }
+}
+
+/// `BOOK`, then the place (`BOOK_SIZE` if no size is given).
+fn read_book(c: &mut Cursor) -> Result<BookStation, String> {
+    let book: u32 = c.number("the book (1 to 88)")?;
+    if !(1..=BOOK_MOST).contains(&book) {
+        return Err(format!("a book station holds book 1 to {BOOK_MOST}"));
+    }
+    let sized = c.words[c.at..].iter().any(|w| matches!(w, Word::Bare(b) if b == "size"));
+    let mut place = c.place()?;
+    if !sized {
+        place.size = BOOK_SIZE;
+    }
+    c.end()?;
+    Ok(BookStation { place, book })
+}
+
+/// A sign (part 50; this build's own piece): the user's own `text` on a board. Without `on` it is this build's plain
+/// board on a post, facing along its turn (`size` scales it from a board `SIGN_BOARD` wide and high on a post
+/// `SIGN_POST` high); with `on` the words go on the board of added model or scenery `on` (a sign of the disc), as the
+/// Readable signs option puts an Examine sign's words on its board. Within `reach` of `at`, facing it, the game's
+/// Examine prompt shows, and Square shows the words in the game's text box, as the game's own signs are examined.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sign {
+    pub place: Place,
+    pub text: String,
+    pub on: Option<u32>,
+    pub reach: f32,
+}
+
+/// A sign's reach when its line gives none, and the reaches allowed; its plain board's width and height and its
+/// post's height (this build's own look); the most letters its words may have.
+pub const SIGN_REACH: f32 = 3.0;
+pub const SIGN_REACHES: (f32, f32) = (0.5, 20.0);
+pub const SIGN_BOARD: [f32; 2] = [1.6, 0.9];
+pub const SIGN_POST: f32 = 1.2;
+pub const SIGN_TEXT_MOST: usize = 200;
+/// How far above or below a sign's foot the hero may stand to examine it.
+pub const SIGN_UP: f32 = 3.0;
+
+impl Sign {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = quote(&self.text);
+        if let Some(m) = self.on {
+            let _ = write!(s, " on {m}");
+        }
+        if self.reach != SIGN_REACH {
+            let _ = write!(s, " reach {}", self.reach);
+        }
+        s
+    }
+
+    /// How far across the hero's feet at `feet` are from its foot, when he is near enough to examine it.
+    pub fn near(&self, feet: Vec3) -> Option<f32> {
+        let at = self.place.at;
+        let d = (feet[0] - at[0]).hypot(feet[2] - at[2]);
+        (d <= self.reach && (feet[1] - at[1]).abs() <= SIGN_UP).then_some(d)
+    }
+}
+
+/// `"TEXT" [on ID] [reach R]`, then the place.
+fn read_sign(c: &mut Cursor) -> Result<Sign, String> {
+    let text = c.quoted("the sign's words")?;
+    if text.trim().is_empty() {
+        return Err("a sign needs some words".into());
+    }
+    if text.chars().count() > SIGN_TEXT_MOST {
+        return Err(format!("a sign's words are at most {SIGN_TEXT_MOST} letters"));
+    }
+    let (mut on, mut reach) = (None, SIGN_REACH);
+    loop {
+        match c.peek_bare() {
+            Some("on") => {
+                c.at += 1;
+                on = Some(c.number("the added model's id")?);
+            }
+            Some("reach") => {
+                c.at += 1;
+                reach = c.float("the reach")?;
+                if !(SIGN_REACHES.0..=SIGN_REACHES.1).contains(&reach) {
+                    return Err(format!("a sign's reach is {} to {}", SIGN_REACHES.0, SIGN_REACHES.1));
+                }
+            }
+            _ => break,
+        }
+    }
+    let place = c.place()?;
+    c.end()?;
+    Ok(Sign { place, text, on, reach })
+}
+
+/// The six button-prompt slots by their word (SPEC-0023 section 30's slots 0 to 5).
+pub const PROMPT_BUTTONS: [&str; 6] = ["l1", "l2", "r1", "r2", "square", "cross"];
+/// The most letters a prompt's words may have (this build's own).
+pub const PROMPT_WORDS_MOST: usize = 40;
+/// A message's seconds when its action gives none, and the seconds allowed; a prompt's seconds allowed.
+pub const MESSAGE_SECONDS: f32 = 4.0;
+pub const MESSAGE_SECONDS_RANGE: (f32, f32) = (0.5, 60.0);
+pub const PROMPT_SECONDS_RANGE: (f32, f32) = (0.1, 600.0);
+
+/// A prompt's words: not empty, at most `PROMPT_WORDS_MOST` letters.
+fn prompt_words(c: &mut Cursor) -> Result<String, String> {
+    let w = c.quoted("the prompt's words")?;
+    if w.trim().is_empty() {
+        return Err("a prompt needs some words".into());
+    }
+    if w.chars().count() > PROMPT_WORDS_MOST {
+        return Err(format!("a prompt's words are at most {PROMPT_WORDS_MOST} letters"));
+    }
+    Ok(w)
 }
 
 /// Falls (this build's own piece): a sheet of water running down from the top of its box's back (its local -z, at
@@ -3371,6 +3534,14 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // Part 50: a book station's book, a sign's words.
+        Piece::Book(x) => {
+            let _ = write!(s, " {}", x.book);
+        }
+        Piece::Sign(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -3400,6 +3571,8 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Game(g) => Piece::Game(read_game(&mut c, g.kind.word())?),
         Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
         Piece::Mover(_) => Piece::Mover(read_mover(&mut c)?),
+        Piece::Book(_) => Piece::Book(read_book(&mut c)?),
+        Piece::Sign(_) => Piece::Sign(read_sign(&mut c)?),
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
             c.end()?;
@@ -3993,13 +4166,13 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_) | Piece::Book(_) | Piece::Sign(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
                     let delivery = matches!(piece, Piece::Game(g) if matches!(g.kind, GameKind::Delivery { .. }));
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_)) && !delivery));
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_) | Piece::Sign(_)) && !delivery));
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -4198,6 +4371,7 @@ pub fn trigger_text(t: &Trigger) -> String {
         Trigger::Hit => "hit".into(),
         Trigger::Won(id) => format!("won {id}"),
         Trigger::Lost(id) => format!("lost {id}"),
+        Trigger::Press(words) => format!("press {}", quote(words)),
     }
 }
 
@@ -4274,7 +4448,19 @@ pub fn action_text(a: &Action) -> String {
         Action::Clock(ClockDo::Stop) => "clock stop".into(),
         Action::Clock(ClockDo::Go) => "clock go".into(),
         Action::Clock(ClockDo::Off) => "clock off".into(),
+        Action::Clock(ClockDo::Colour([r, g, b])) => format!("clock colour {r} {g} {b}"),
         Action::Game { id, on } => format!("game {id} {}", if *on { "start" } else { "stop" }),
+        Action::Bar { id: None, .. } => "bar off".into(),
+        Action::Bar { id: Some(id), name } => format!("bar {id}{}", name.as_ref().map_or(String::new(), |n| format!(" {}", quote(n)))),
+        Action::Message { text: None, .. } => "message off".into(),
+        Action::Message { text: Some(t), seconds } => format!("message {}{}", quote(t), if *seconds != MESSAGE_SECONDS { format!(" {seconds}") } else { String::new() }),
+        Action::Prompt { button, text, seconds } => {
+            let b = PROMPT_BUTTONS.get(*button as usize).copied().unwrap_or("square");
+            match text {
+                None => format!("prompt {b} off"),
+                Some(t) => format!("prompt {b} {}{}", quote(t), seconds.map_or(String::new(), |s| format!(" {s}"))),
+            }
+        }
         Action::Animate { id, object, how, wait } => format!("animate {}{id} {}{}", if *object { "object " } else { "" }, anim_do_text(how), if *wait { " wait" } else { "" }),
         Action::Mover { id, go, wait } => format!(
             "mover {id} {}{}",
@@ -4792,7 +4978,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "mover" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "mover" | "book" | "sign" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -5110,6 +5296,8 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
                 "mover" => Piece::Mover(read_mover(&mut c)?),
+                "book" => Piece::Book(read_book(&mut c)?),
+                "sign" => Piece::Sign(read_sign(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
@@ -5262,6 +5450,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             }
                             (Trigger::Died { spare }, Shape::Box)
                         }
+                        // Part 50: Square pressed in the area, its prompt's words first.
+                        Some("press") => {
+                            c.at += 1;
+                            let words = prompt_words(&mut c)?;
+                            let shape = c.shape()?;
+                            if shape == Shape::Ramp {
+                                return Err("an event area is a box or a cylinder".into());
+                            }
+                            (Trigger::Press(words), shape)
+                        }
                         Some("leave" | "enters" | "hit") => {
                             let trigger = match c.bare("a trigger")?.as_str() {
                                 "leave" => Trigger::Leave,
@@ -5275,7 +5473,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -5594,7 +5792,8 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 "stop" => ClockDo::Stop,
                 "go" => ClockDo::Go,
                 "off" => ClockDo::Off,
-                w => return Err(format!("a clock action is clock up [S], clock down S, clock stop, clock go or clock off, not \"{w}\"")),
+                "colour" | "color" => ClockDo::Colour([c.number("the red (0 to 255)")?, c.number("the green (0 to 255)")?, c.number("the blue (0 to 255)")?]),
+                w => return Err(format!("a clock action is clock up [S], clock down S, clock stop, clock go, clock colour R G B or clock off, not \"{w}\"")),
             };
             Ok(Action::Clock(d))
         }
@@ -5606,6 +5805,52 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 w => return Err(format!("a game action is game ID start or game ID stop, not \"{w}\"")),
             };
             Ok(Action::Game { id, on })
+        }
+        // Part 50: the monster bar on a character, the user's words on the screen, words in a button-prompt slot.
+        "bar" => {
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Bar { id: None, name: None });
+            }
+            let id = c.number("the added character's id")?;
+            let name = match c.peek() {
+                Some(Word::Quoted(_)) => Some(c.quoted("the name")?),
+                _ => None,
+            };
+            Ok(Action::Bar { id: Some(id), name })
+        }
+        "message" => {
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Message { text: None, seconds: 0.0 });
+            }
+            let text = c.quoted("the words")?;
+            let seconds = if next_number(c) { c.float("the seconds")? } else { MESSAGE_SECONDS };
+            if !(MESSAGE_SECONDS_RANGE.0..=MESSAGE_SECONDS_RANGE.1).contains(&seconds) {
+                return Err(format!("a message shows for {} to {} seconds", MESSAGE_SECONDS_RANGE.0, MESSAGE_SECONDS_RANGE.1));
+            }
+            Ok(Action::Message { text: Some(text), seconds })
+        }
+        "prompt" => {
+            let w = c.bare("the button (l1, l2, r1, r2, square or cross)")?;
+            let Some(button) = PROMPT_BUTTONS.iter().position(|b| *b == w) else {
+                return Err(format!("a prompt's button is l1, l2, r1, r2, square or cross, not \"{w}\""));
+            };
+            if c.peek_bare() == Some("off") {
+                c.at += 1;
+                return Ok(Action::Prompt { button: button as u8, text: None, seconds: None });
+            }
+            let text = prompt_words(c)?;
+            let seconds = if next_number(c) {
+                let s = c.float("the seconds")?;
+                if !(PROMPT_SECONDS_RANGE.0..=PROMPT_SECONDS_RANGE.1).contains(&s) {
+                    return Err(format!("a prompt shows for {} to {} seconds (none: until it is taken off)", PROMPT_SECONDS_RANGE.0, PROMPT_SECONDS_RANGE.1));
+                }
+                Some(s)
+            } else {
+                None
+            };
+            Ok(Action::Prompt { button: button as u8, text: Some(text), seconds })
         }
         // Part 45: an added model's own clip, or a disc world's placed object's; a mover.
         "animate" => {
@@ -6554,6 +6799,8 @@ pub enum Happening {
     /// A minigame ended won, or lost (part 39).
     Won(u32),
     Lost(u32),
+    /// The hero pressed Square in a `press` event's area, by the event's id (part 50).
+    Press(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -6613,6 +6860,7 @@ impl EventRun {
                 Trigger::Bought(t) => happened.iter().any(|h| matches!(h, Happening::Bought { item, shop } if t.is_none_or(|t| t == *item || Some(t) == *shop))) && !spent && ok(id, e),
                 Trigger::Won(t) => happened.contains(&Happening::Won(t)) && !spent && ok(id, e),
                 Trigger::Lost(t) => happened.contains(&Happening::Lost(t)) && !spent && ok(id, e),
+                Trigger::Press(_) => happened.contains(&Happening::Press(id)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in).
@@ -6992,7 +7240,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "mover"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "mover", "book", "sign"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -7058,6 +7306,8 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Game(g) => g.kind.word(),
         Piece::MusicZone(_) => "musiczone",
         Piece::Mover(_) => "mover",
+        Piece::Book(_) => "book",
+        Piece::Sign(_) => "sign",
     }
 }
 
@@ -7402,6 +7652,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
                     err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets or delivery line)", what(*t)))
                 }
+                Action::Bar { id: Some(t), .. } if !is(*t, &["character", "boss"]) => {
+                    err(&mut out, id, format!("event {id} shows the monster bar for {t}, but {} (bar names an added character or a boss)", what(*t)))
+                }
+                Action::Bar { name: Some(n), .. } if n.chars().count() > 31 => warn(&mut out, id, format!("event {id}'s bar name has {} letters; the game's bar shows the first 31", n.chars().count())),
                 Action::Checkpoint(p) | Action::Drop(p) if !is(*p, &["point"]) => {
                     err(&mut out, id, format!("event {id} puts the hero's start or fall at point {p}, but {} (add a point line: point {p} at X Y Z turn YAW 0 0)", what(*p)))
                 }
@@ -7416,7 +7670,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Go { pack: p, point } if !point_ok(*p, *point) => {
                     err(&mut out, id, format!("event {id} goes to point {point} of this world, but {}", what(*point)))
                 }
-                Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => {
+                Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } | Action::Message { text: Some(t), .. } | Action::Prompt { text: Some(t), .. } => {
                     for name in t.split('{').skip(1).filter_map(|r| r.split_once('}')).map(|(n, _)| n) {
                         if value_name_ok(name) && !set.contains(name) && !TEXT_NAMES.contains(&name) {
                             warn(&mut out, id, format!("event {id}'s text shows {{{name}}}, a value no event sets (it shows 0)"));
@@ -7573,6 +7827,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 if m.off && !starts {
                     warn(&mut out, id, format!("mover {id} starts stopped and no event starts it, so it never moves (an action mover {id} start starts it)"));
                 }
+            }
+            Piece::Sign(s) if s.on.is_some_and(|m| !is(m, &["model", "scenery"])) => {
+                let m = s.on.unwrap_or(0);
+                err(&mut out, id, format!("sign {id} puts its words on {m}, but {} (on names an added model or scenery: a sign of the disc)", what(m)))
             }
             Piece::Effect(e) if e.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
                 warn(&mut out, id, format!("effect {id} starts off and no event starts it, so it never plays (an action effect {id} start starts it)"))
@@ -7932,7 +8190,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "book", "sign", "reach", "press", "clock colour", "bar off", "message off"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -7999,6 +8257,9 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Loop { .. } => 67,
             Action::Animate { .. } => 85,
             Action::Mover { .. } => 86,
+            Action::Bar { .. } => 110,
+            Action::Message { .. } => 111,
+            Action::Prompt { .. } => 112,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -8033,6 +8294,9 @@ cut 4 at 900 0 900 size 2 2 2
             "sound 3 2 bank 405 loop",
             "animate 4 play 2 wait",
             "mover 5 back wait",
+            "bar 1 \"Big Gelert\"",
+            "message \"Fight!\" 3",
+            "prompt l1 \"Guard\" 10",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -8043,6 +8307,115 @@ cut 4 at 900 0 900 size 2 2 2
             assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
         }
         assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
+    }
+
+    #[test]
+    fn hud_signs_and_books_read_write_and_check() {
+        let text = "neo-rs level 1
+add 1 character 754 0 at 0 0 10
+add 2 model 1023 5 at 4 0 4
+book 3 12 at 0 0 6
+book 4 88 at 5 0 6 size 3 2 3
+sign 5 \"To the mill\\nThis way\" at -4 0 2 turn 90 0 0
+sign 6 \"Ye olde shoppe\" on 2 reach 4 at 4 0 4 size 2 2 2
+event 7 press \"Pull\" box at 0 0 -6 size 2 3 2 once do bar 1 \"Big Gelert\"; message \"Fight!\" 3; prompt l1 \"Guard\" 10; clock colour 200 40 40
+event 8 press \"Push the lever\" cylinder at 0 0 -10 size 3 3 3 do bar off; message off; prompt l1 off; prompt cross \"Back\"; message \"{money} NP\"
+event 9 enter do bar 2; message \"{gold}\"
+sign 10 \"x\" on 1 at 0 0 0
+event 11 enter do bar 1 \"A name that is much longer than thirty-one letters\"
+";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.pieces[&3], Piece::Book(BookStation { place: Place { at: [0.0, 0.0, 6.0], turn: [0.0; 3], size: BOOK_SIZE }, book: 12 }));
+        assert!(matches!(&e.pieces[&4], Piece::Book(b) if b.book == 88 && b.place.size == [3.0, 2.0, 3.0]));
+        let Piece::Sign(s) = &e.pieces[&5] else { panic!() };
+        assert_eq!((s.text.as_str(), s.on, s.reach, s.place.turn[0], s.place.size), ("To the mill\nThis way", None, SIGN_REACH, 90.0, [1.0; 3]));
+        assert!(matches!(&e.pieces[&6], Piece::Sign(s) if s.on == Some(2) && s.reach == 4.0 && s.place.size == [2.0; 3]));
+        let ev = |id: u32| match &e.pieces[&id] {
+            Piece::Event(x) => x.clone(),
+            _ => panic!(),
+        };
+        assert_eq!((ev(7).trigger, ev(7).shape, ev(7).place.size), (Trigger::Press("Pull".into()), Shape::Box, [2.0, 3.0, 2.0]));
+        assert!(ev(7).trigger.has_area());
+        assert_eq!(
+            ev(7).actions,
+            vec![
+                Action::Bar { id: Some(1), name: Some("Big Gelert".into()) },
+                Action::Message { text: Some("Fight!".into()), seconds: 3.0 },
+                Action::Prompt { button: 0, text: Some("Guard".into()), seconds: Some(10.0) },
+                Action::Clock(ClockDo::Colour([200, 40, 40])),
+            ]
+        );
+        assert_eq!(
+            ev(8).actions,
+            vec![
+                Action::Bar { id: None, name: None },
+                Action::Message { text: None, seconds: 0.0 },
+                Action::Prompt { button: 0, text: None, seconds: None },
+                Action::Prompt { button: 5, text: Some("Back".into()), seconds: None },
+                Action::Message { text: Some("{money} NP".into()), seconds: MESSAGE_SECONDS },
+            ]
+        );
+        assert_eq!(ev(8).shape, Shape::Cylinder);
+        // Written back the same, and read again the same.
+        let w = e.write();
+        let again = Edits::parse(&w).0;
+        assert_eq!(again.pieces, e.pieces);
+        for line in [
+            "book 3 12 at 0 0 6 size 2 3 2\n",
+            "sign 5 \"To the mill\\nThis way\" at -4 0 2 turn 90 0 0\n",
+            "sign 6 \"Ye olde shoppe\" on 2 reach 4 at 4 0 4 size 2 2 2\n",
+            "event 7 press \"Pull\" box at 0 0 -6 size 2 3 2 once do bar 1 \"Big Gelert\"; message \"Fight!\" 3; prompt l1 \"Guard\" 10; clock colour 200 40 40\n",
+            "do bar off; message off; prompt l1 off; prompt cross \"Back\"; message \"{money} NP\"\n",
+        ] {
+            assert!(w.contains(line), "{line}\n{w}");
+        }
+        // A book station is the game's kind-3 cylinder with flag word 0x0040 (SPEC-0035 6.1).
+        let Piece::Book(b) = &e.pieces[&4] else { panic!() };
+        let v = b.volume();
+        assert!(crate::book::is_station(v.kind, v.flags));
+        assert!(v.touches([5.0 + 2.4, 0.0, 6.0]) && !v.touches([5.0 + 2.6, 0.0, 6.0]));
+        // The Inspector's settings.
+        assert_eq!(look_settings(&e.pieces[&4]).as_deref(), Some("88"));
+        assert_eq!(look_settings(&e.pieces[&6]).as_deref(), Some("\"Ye olde shoppe\" on 2 reach 4"));
+        let Ok(Piece::Sign(x)) = with_look_settings(&e.pieces[&6], "\"Closed\" reach 2") else { panic!() };
+        assert_eq!((x.text.as_str(), x.on, x.reach, x.place), ("Closed", None, 2.0, e.pieces[&6].place()));
+        let Ok(Piece::Book(x)) = with_look_settings(&e.pieces[&4], "7") else { panic!() };
+        assert_eq!((x.book, x.place), (7, e.pieces[&4].place()));
+        // A sign is examined within its reach across and SIGN_UP up or down.
+        let Piece::Sign(s) = &e.pieces[&5] else { panic!() };
+        assert_eq!(s.near(Vec3::from([-4.0, 1.0, 4.5])), Some(2.5));
+        assert_eq!(s.near(Vec3::from([-4.0, 0.0, 5.5])), None);
+        assert_eq!(s.near(Vec3::from([-4.0, 3.5, 2.0])), None);
+        // The checker: bar names a character or boss, a sign's on a model or scenery, a bar name over 31 letters.
+        let (_, problems) = check(text, 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("event 9 shows the monster bar for 2, but piece 2 is a model"), "{problems:?}");
+        assert!(said("sign 10 puts its words on 1, but piece 1 is a character"), "{problems:?}");
+        assert!(said("event 11's bar name has 50 letters"), "{problems:?}");
+        assert!(said("event 9's text shows {gold}"), "{problems:?}");
+        assert!(!problems.iter().any(|q| q.message.starts_with("event 7") || q.message.starts_with("event 8") || q.message.starts_with("sign 5") || q.message.starts_with("sign 6")), "{problems:?}");
+        assert_eq!((piece_word(&e.pieces[&3]), piece_word(&e.pieces[&5])), ("book", "sign"));
+        // Wrong words.
+        for bad in [
+            "book 1 0",
+            "book 1 89",
+            "book 1",
+            "sign 1 \"\"",
+            "sign 1 \"a\" reach 0",
+            "sign 1 words",
+            "event 1 press \"\" box",
+            "event 1 press \"a\" ramp",
+            "event 1 press box",
+            "event 1 enter do prompt x \"a\"",
+            "event 1 enter do prompt l1",
+            "event 1 enter do message \"a\" 100",
+            "event 1 enter do clock colour 300 0 0",
+            "event 1 enter do bar",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
     }
 
     #[test]

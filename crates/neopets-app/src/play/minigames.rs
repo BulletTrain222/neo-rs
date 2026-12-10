@@ -94,6 +94,12 @@ impl Play {
             ClockDo::Stop => t.running = false,
             ClockDo::Go => t.running = true,
             ClockDo::Off => t.deactivate(),
+            // Part 50: SetTimerColor (its alpha the default's 128); a set colour ends a count-down's blink.
+            ClockDo::Colour([r, g, b]) => {
+                t.colour = [r, g, b, 128];
+                self.clock_blink = false;
+                return;
+            }
         }
         if !matches!(d, ClockDo::Stop | ClockDo::Go) {
             self.clock_owner = Some((self.world.pack, None));

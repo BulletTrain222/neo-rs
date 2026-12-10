@@ -1078,6 +1078,7 @@ impl Editor {
                         Trigger::Hit => "when the hero's blow, shot or Mote power meets it".to_string(),
                         Trigger::Won(t) => format!("when game {t} is won"),
                         Trigger::Lost(t) => format!("when game {t} is lost"),
+                        Trigger::Press(w) => format!("when the hero presses Square in it (its prompt says \"{w}\")"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1255,6 +1256,19 @@ impl Editor {
                 Some(Piece::Effect(x)) => effect_description(id, x),
                 Some(Piece::Game(g)) => game_description(id, g),
                 Some(Piece::Mover(m)) => mover_description(id, m),
+                Some(Piece::Book(b)) => format!(
+                    "Book station {id}: one of the game's book stations, holding book {}. Standing in its cylinder ({} across, {} high) the game's \"Read Book\" prompt shows, and Square opens the book in the game's reader (the hero's petpet standing in it offers it too).",
+                    b.book, b.place.size[0], b.place.size[1]
+                ),
+                Some(Piece::Sign(s)) => format!(
+                    "Sign {id}: \"{}\", {}. Within {} of its foot, facing it, the game's \"Examine\" prompt shows; Square shows the words in the game's text box.",
+                    s.text.replace('\n', " / "),
+                    match s.on {
+                        Some(m) => format!("on the board of {m} (as the Readable signs option puts a sign's words on its board)"),
+                        None => "on this build's plain board, both faces".to_string(),
+                    },
+                    s.reach
+                ),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
                     z.place.size[0],
@@ -2399,6 +2413,8 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Plants(x) => x.place.size[0],
         Piece::Game(x) => x.place.size[0].max(2.0),
         Piece::Mover(_) => 2.0,
+        Piece::Book(b) => b.place.size[0].max(2.0),
+        Piece::Sign(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -3808,7 +3824,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 20] = [
+pub(crate) const TRIGGERS: [&str; 21] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3829,6 +3845,7 @@ pub(crate) const TRIGGERS: [&str; 20] = [
     "Area hit",
     "Game won",
     "Game lost",
+    "Square pressed in area",
 ];
 
 /// The trigger button's position for an event.
@@ -3854,6 +3871,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Hit => 17,
         Trigger::Won(_) => 18,
         Trigger::Lost(_) => 19,
+        Trigger::Press(_) => 20,
     }
 }
 
@@ -3899,6 +3917,8 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
             };
             if k % TRIGGERS.len() == 18 { Trigger::Won(game) } else { Trigger::Lost(game) }
         }
+        // Part 50: Square in its area, its prompt "Use" until other words are typed.
+        20 => Trigger::Press(if let Trigger::Press(w) = &e.trigger { w.clone() } else { "Use".into() }),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -4066,6 +4086,9 @@ pub(crate) enum DoKind {
     Game,
     Mover,
     Animate,
+    Bar,
+    Message,
+    Prompt,
     If,
     Else,
     End,
@@ -4131,6 +4154,9 @@ impl DoKind {
         DoKind::Game,
         DoKind::Mover,
         DoKind::Animate,
+        DoKind::Bar,
+        DoKind::Message,
+        DoKind::Prompt,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -4196,6 +4222,9 @@ impl DoKind {
             EvAction::Game { .. } => DoKind::Game,
             EvAction::Mover { .. } => DoKind::Mover,
             EvAction::Animate { .. } => DoKind::Animate,
+            EvAction::Bar { .. } => DoKind::Bar,
+            EvAction::Message { .. } => DoKind::Message,
+            EvAction::Prompt { .. } => DoKind::Prompt,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -4262,6 +4291,9 @@ impl DoKind {
             DoKind::Game => "Game",
             DoKind::Mover => "Mover",
             DoKind::Animate => "Animate",
+            DoKind::Bar => "Bar",
+            DoKind::Message => "Message",
+            DoKind::Prompt => "Prompt",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -4378,6 +4410,10 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 45: the first mover started; the first added model's clip played once.
         DoKind::Mover => EvAction::Mover { id: first_mover(ed), go: neopets_sim::level_edit::MoverDo::Start, wait: false },
         DoKind::Animate => EvAction::Animate { id: first_model(ed), object: false, how: neopets_sim::level_edit::AnimDo::Play(1.0), wait: false },
+        // Part 50: the bar on the first added thing, an empty message, the L1 prompt with no words yet.
+        DoKind::Bar => EvAction::Bar { id: Some(first), name: None },
+        DoKind::Message => EvAction::Message { text: Some(String::new()), seconds: neopets_sim::level_edit::MESSAGE_SECONDS },
+        DoKind::Prompt => EvAction::Prompt { button: 0, text: Some(String::new()), seconds: None },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -4429,6 +4465,33 @@ pub(crate) fn new_shop(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
     });
     ed.pick_only(Sel::Piece(id));
     ed.say("A shop: add items in its box and give each a price (the Inspector's For sale)");
+}
+
+/// A new book station (part 50): the game's station volume, `BOOK_SIZE`, holding book 1, ahead of the camera.
+pub(crate) fn new_book(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let place = Place { at, turn: [0.0; 3], size: neopets_sim::level_edit::BOOK_SIZE };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Book(neopets_sim::level_edit::BookStation { place, book: 1 }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say("A book station: standing in it shows Read Book; the Inspector's Settings choose the book (1 to 88)");
+}
+
+/// A new sign (part 50): this build's plain board ahead of the camera, facing it, saying "Sign" until other words are
+/// typed in the Inspector's Settings.
+pub(crate) fn new_sign(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    let (at, _) = spot_ahead(ed, play, camera, None);
+    let f = camera.forward();
+    let yaw = (-f.x).atan2(-f.z).to_degrees().round();
+    let place = Place { at, turn: [yaw, 0.0, 0.0], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Sign(neopets_sim::level_edit::Sign { place, text: "Sign".into(), on: None, reach: neopets_sim::level_edit::SIGN_REACH }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say("A sign: type its words in the Inspector's Settings (\"Words\" on ID puts them on a signpost model of the disc)");
 }
 
 /// The level's first hazard's id (0 when it has none).
@@ -4748,6 +4811,16 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Animate { id, object, .. }, false) => (if *object { format!("object {id}") } else { id.to_string() }, Words),
         (EvAction::Animate { how, wait, .. }, true) => (format!("{}{}", neopets_sim::level_edit::anim_do_text(how), if *wait { " wait" } else { "" }), Words),
         (EvAction::Clock(_), false) => (rest_words(a), Words),
+        // Part 50: the bar's character and name (or off); a message's words, then its seconds; a prompt's words, then
+        // its button and seconds.
+        (EvAction::Bar { .. }, false) => (rest_words(a), Words),
+        (EvAction::Message { text, .. }, false) => (text.clone().unwrap_or_default(), Words),
+        (EvAction::Message { seconds, .. }, true) => (seconds.to_string(), Seconds),
+        (EvAction::Prompt { text, .. }, false) => (text.clone().unwrap_or_default(), Words),
+        (EvAction::Prompt { button, seconds, .. }, true) => (
+            format!("{}{}", neopets_sim::level_edit::PROMPT_BUTTONS.get(*button as usize).copied().unwrap_or("l1"), seconds.map_or(String::new(), |s| format!(" {s}"))),
+            Words,
+        ),
         (EvAction::If(_), false) => (rest_words(a), Words),
         (EvAction::Repeat(n), false) => (n.to_string(), Count),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
@@ -4952,7 +5025,36 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
                 .map_err(|_| "play [SPEED], loop [SPEED], time SECONDS, stop, first or last; wait after play: play 2 wait")?;
         }
         (x @ EvAction::Clock(_), false) => {
-            *x = neopets_sim::level_edit::action_from_text(&format!("clock {v}")).map_err(|_| "up [SECONDS], down SECONDS, stop, go or off: up 600")?;
+            *x = neopets_sim::level_edit::action_from_text(&format!("clock {v}")).map_err(|_| "up [SECONDS], down SECONDS, stop, go, colour R G B or off: up 600")?;
+        }
+        // Part 50: as on a level's line; empty words take a message or a prompt off.
+        (x @ EvAction::Bar { .. }, false) => {
+            *x = neopets_sim::level_edit::action_from_text(&format!("bar {v}")).map_err(|_| "An added character's id, then its name in quotes if wanted (4 \"Big Gelert\"), or off")?;
+        }
+        (EvAction::Message { text, .. }, false) => *text = (!v.trim().is_empty()).then(|| v.clone()),
+        (EvAction::Prompt { text, .. }, false) => {
+            if v.chars().count() > neopets_sim::level_edit::PROMPT_WORDS_MOST {
+                return Err("A prompt's words are at most 40 letters");
+            }
+            *text = (!v.trim().is_empty()).then(|| v.clone());
+        }
+        (EvAction::Message { seconds, .. }, true) => {
+            let s = v.trim().parse::<f32>().unwrap_or(0.0);
+            let (lo, hi) = neopets_sim::level_edit::MESSAGE_SECONDS_RANGE;
+            if !(lo..=hi).contains(&s) {
+                return Err("Seconds it shows, 0.5 to 60");
+            }
+            *seconds = s;
+        }
+        (x @ EvAction::Prompt { .. }, true) => {
+            let words = if let EvAction::Prompt { text, .. } = x { text.clone() } else { None };
+            let mut w = v.split_whitespace();
+            let button = w.next().and_then(|b| neopets_sim::level_edit::PROMPT_BUTTONS.iter().position(|p| p.eq_ignore_ascii_case(b))).ok_or("l1, l2, r1, r2, square or cross, then seconds if wanted: l1 10")?;
+            let seconds = match w.next() {
+                Some(s) => Some(s.parse::<f32>().ok().filter(|s| (neopets_sim::level_edit::PROMPT_SECONDS_RANGE.0..=neopets_sim::level_edit::PROMPT_SECONDS_RANGE.1).contains(s)).ok_or("Seconds 0.1 to 600 after the button (left out: until taken off)")?),
+                None => None,
+            };
+            *x = EvAction::Prompt { button: button as u8, text: words, seconds };
         }
         // Part 35: an if's tests as on a level's line; a repeat's times.
         (x @ EvAction::If(_), false) => {
@@ -5509,6 +5611,38 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let (top, bottom) = (c + Vec3::Y * r * 1.4, c - Vec3::Y * r * 1.4);
             let mut v: Vec<(Vec3, Vec3)> = side.iter().flat_map(|&q| [(q, top), (q, bottom)]).collect();
             v.extend((0..4).map(|k| (side[k], side[(k + 1) % 4])));
+            v
+        }
+        Piece::Book(b) => {
+            // Its upright cylinder (the game's station volume) and a book standing in it.
+            let (base, r, h) = (Vec3::from(b.place.at), b.place.size[0] * 0.5, b.place.size[1]);
+            const N: usize = 24;
+            let ring = |y: f32| -> Vec<Vec3> { (0..N).map(|k| base + Vec3::Y * y + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * r).collect() };
+            let (lo, hi) = (ring(0.05), ring(h));
+            let mut v: Vec<(Vec3, Vec3)> = (0..N).flat_map(|k| [(lo[k], lo[(k + 1) % N]), (hi[k], hi[(k + 1) % N])]).collect();
+            v.extend((0..4).map(|k| (lo[k * N / 4], hi[k * N / 4])));
+            let c = base + Vec3::Y * 1.2;
+            let (x, y) = (Vec3::X * 0.35, Vec3::Y * 0.45);
+            let k = [c - x - y, c + x - y, c + x + y, c - x + y];
+            v.extend((0..4).map(|i| (k[i], k[(i + 1) % 4])));
+            v.push((c - y, c + y));
+            v
+        }
+        Piece::Sign(s) => {
+            // Its plain board on its post (or, on a model, a post at its foot), and the ring of its reach.
+            let base = Vec3::from(s.place.at);
+            let [sx, sy, _] = s.place.size;
+            let (bw, bh, post) = (neopets_sim::level_edit::SIGN_BOARD[0] * sx, neopets_sim::level_edit::SIGN_BOARD[1] * sy, neopets_sim::level_edit::SIGN_POST * sy);
+            let at = Place { size: [1.0; 3], ..s.place };
+            let pt = |x: f32, y: f32| Vec3::from(at.point([x, y, 0.0]));
+            let mut v: Vec<(Vec3, Vec3)> = vec![(pt(0.0, 0.0), pt(0.0, post))];
+            if s.on.is_none() {
+                let k = [pt(-bw / 2.0, post), pt(bw / 2.0, post), pt(bw / 2.0, post + bh), pt(-bw / 2.0, post + bh)];
+                v.extend((0..4).map(|i| (k[i], k[(i + 1) % 4])));
+            }
+            const N: usize = 32;
+            let ring: Vec<Vec3> = (0..N).map(|k| base + Vec3::Y * 0.1 + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * s.reach).collect();
+            v.extend((0..N).map(|k| (ring[k], ring[(k + 1) % N])));
             v
         }
         Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. })
@@ -7039,7 +7173,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
             Piece::Fall(_) => WATER_COLOR,
-            Piece::Spawner(_) | Piece::Shop(_) | Piece::Game(_) => GAME_COLOR,
+            Piece::Spawner(_) | Piece::Shop(_) | Piece::Game(_) | Piece::Book(_) | Piece::Sign(_) => GAME_COLOR,
             Piece::Hazard(_) => HAZARD_COLOR,
             Piece::Plants(_) => PLANT_COLOR,
             Piece::Effect(_) => EFFECT_COLOR,
@@ -7743,6 +7877,12 @@ pub fn editor_script(
             }
         }
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
+        // Part 50: the prompts, message, bar, Square caption, clock colour and book stations.
+        ["story"] => {
+            for l in play.story_report() {
+                println!("script: story {l}");
+            }
+        }
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
         ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
             (Ok(x), Ok(y), Ok(z)) => play.player.loco.teleport([x, y, z], [0.0, 0.0, 1.0]),

@@ -26,6 +26,7 @@ pub mod quests;
 pub(crate) mod race;
 mod riding;
 mod shops;
+pub mod story;
 mod user_nav;
 pub use autopilot::Autopilot;
 
@@ -243,6 +244,10 @@ pub struct World {
     /// The level's minigames (docs/EDITOR-ROADMAP.md part 39), those shut now (`off`, or a `game ID stop`), their runs
     /// this visit, the wheels' words, and the targets the hero's blows met this tick.
     pub user_games: std::collections::BTreeMap<u32, neopets_sim::level_edit::Game>,
+    /// The level's signs (docs/EDITOR-ROADMAP.md part 50), and how many of `books` are the world's own (the level's
+    /// book stations come after them).
+    pub user_signs: std::collections::BTreeMap<u32, neopets_sim::level_edit::Sign>,
+    pub own_books: Option<usize>,
     pub games_off: std::collections::BTreeSet<u32>,
     pub game_runs: std::collections::BTreeMap<u32, minigames::GameRun>,
     pub wheels: std::collections::BTreeMap<u32, neopets_sim::wheel::Wheel>,
@@ -537,6 +542,8 @@ impl World {
             hazard_tick: 0,
             user_effects: Default::default(),
             user_games: Default::default(),
+            user_signs: Default::default(),
+            own_books: None,
             games_off: Default::default(),
             game_runs: Default::default(),
             wheels: Default::default(),
@@ -753,6 +760,8 @@ impl World {
             hazard_tick: 0,
             user_effects: Default::default(),
             user_games: Default::default(),
+            user_signs: Default::default(),
+            own_books: None,
             games_off: Default::default(),
             game_runs: Default::default(),
             wheels: Default::default(),
@@ -1382,6 +1391,11 @@ impl World {
         self.games_off = self.user_games.iter().filter(|(_, g)| g.off).map(|(id, _)| *id).collect();
         let games = &self.user_games;
         self.game_runs.retain(|id, _| games.contains_key(id));
+        // Part 50: the signs, and the book stations after the world's own (the game's own volumes, SPEC-0035 6.1).
+        self.user_signs = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Sign(s) = p { Some((id, s.clone())) } else { None }).collect();
+        let own = *self.own_books.get_or_insert(self.books.len());
+        self.books.truncate(own);
+        self.books.extend(edits.pieces.values().filter_map(|p| if let Piece::Book(b) = p { Some((b.volume(), b.book as u16)) } else { None }));
         self.wheels.retain(|id, _| games.contains_key(id));
         self.hazard_runs.retain(|id, _| self.user_hazards.contains_key(id));
         self.hazard_models = self
@@ -3375,6 +3389,8 @@ pub struct Play {
     pub wheel_play: Option<minigames::WheelPlay>,
     pub clock_owner: Option<(u32, Option<u32>)>,
     pub clock_blink: bool,
+    /// The HUD of a user's level (part 50: its prompts, message, monster bar and Square captions).
+    pub story: story::StoryHud,
     pub display_mask: HashMap<u32, u32>,
     /// Status displays by character (the hero is u64::MAX): the display, its effect object and
     /// last tick's active statuses.
@@ -4192,6 +4208,7 @@ impl Play {
             wheel_play: None,
             clock_owner: None,
             clock_blink: false,
+            story: Default::default(),
             display_mask: HashMap::new(),
             displays: HashMap::new(),
             status_extra: HashMap::new(),
@@ -16179,7 +16196,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -18964,9 +18981,18 @@ impl Play {
         if self.dialogue_open || self.quick.open || self.mote_panel.open {
             return None;
         }
+        // Part 50: a level's `prompt square` words, as a level script's DisplaySquareButtonContext, override the
+        // save-point and chooser captions of the pass (SPEC-0023 section 33: last writer wins).
+        if let Some(c) = self.story.prompt(4) {
+            return Some(c);
+        }
         // The "Save Game" caption (label 25) is set first in the pass, so the chooser's talk
         // and door captions replace it.
         if let Some(c) = self.buy_caption.as_deref() {
+            return Some(c);
+        }
+        // A level's press area or sign (part 50; the chooser's).
+        if let Some(c) = self.story.caption.as_deref() {
             return Some(c);
         }
         // Co-op: a down player's line takes the caption's place on its own view.

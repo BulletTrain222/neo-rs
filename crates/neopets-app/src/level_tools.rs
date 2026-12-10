@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 8";
+const CATALOG_HEADER: &str = "neo-rs catalog 9";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -212,6 +212,8 @@ impl Catalog {
         let effects: BTreeSet<i32> = self.numbers("effect", 1).into_iter().map(|v| v[0] as i32).collect();
         let breakables = self.numbers("breakable", 2);
         let music: BTreeSet<u32> = self.numbers("music", 1).into_iter().map(|v| v[0]).collect();
+        // The game's books (part 50).
+        let books: BTreeSet<u32> = self.numbers("book", 1).into_iter().map(|v| v[0]).collect();
         let mut line_counts: BTreeMap<u32, u32> = BTreeMap::new();
         for v in self.numbers("line", 2) {
             let c = line_counts.entry(v[0]).or_default();
@@ -419,6 +421,12 @@ impl Catalog {
                     err(id, format!("haze zone {id} takes world {w}'s haze, which has none (--level-catalog haze)"));
                 }
             }
+            // Part 50: a book station's book.
+            if let le::Piece::Book(b) = p {
+                if !books.is_empty() && !books.contains(&b.book) {
+                    err(id, format!("book {id} holds book {}, which the disc has none of (--level-catalog book)", b.book));
+                }
+            }
             // Part 41: a music zone's music, a point's or a fall's looping sound from a bank of its own.
             if let le::Piece::MusicZone(z) = p {
                 if let Some(m) = tune_problem(z.tune) {
@@ -561,6 +569,16 @@ fn build() -> Result<Vec<String>, String> {
         tail.extend(w.lines.iter().enumerate().map(|(n, l)| format!("line {pack} {n} {}", l.replace('\n', " / "))));
     }
     out.extend(music.iter().map(|(k, area)| format!("music {k} ({area})")));
+    // The game's books (part 50): each book value a `book` station holds (the reader opens record value - 1,
+    // SPEC-0035 section 6.1), with its title (SPEC-0024).
+    if let Ok(bytes) = index.read(&mut disc, neopets_data::book::RESOURCE) {
+        for v in 1..=le::BOOK_MOST {
+            let Some(book) = play.book_entry(v as usize - 1).and_then(|e| neopets_data::book::read(&bytes, e)) else { continue };
+            let title: String = book.title.iter().map(|&c| if (b' '..=b'~').contains(&c) { c as char } else { ' ' }).collect();
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            out.push(format!("book {v} {}", if title.is_empty() { "(no title)" } else { &title }));
+        }
+    }
     // The game's effects (part 38): each definition of its one table, what its emitters draw, and the worlds that
     // place it (the rest are the game's own: hits, pickups, magic).
     let t = &play.effect_table;
