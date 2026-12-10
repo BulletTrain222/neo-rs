@@ -267,7 +267,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 47: `switch`, `swap`, `equip
 - **Checked by:** traces of each.
 
 ### 48. Items and treasure (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 48: `dig` sites dug by the game's rules, Treasure Maps, the `dug` trigger, `dig` test and `map` action, the game's vetoes for placed items, pickups kept gone in the saved game, clover beds everywhere, item models from their home world). Not verified: by hand, a save and load, land worlds. Not built: the clover rustle, map page and journal rows for a user's maps.
 
 - **Buried treasure:** treasure maps and dig sites (SPEC-0051 §10).
 - **Placements:** clover patches, coin bushes and stat-up placements.
