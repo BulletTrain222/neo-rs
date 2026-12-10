@@ -52,7 +52,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Go { pack, point } => f(Ref::Go(pack, point)),
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) => f(Ref::Id(t)),
-        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } => f(Ref::Id(id)),
+        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } => f(Ref::Id(id)),
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         Action::Hurt { from, .. } => opt(from, f),
         Action::If(tests) => {

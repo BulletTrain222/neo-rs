@@ -208,6 +208,15 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   isn't there). `shade` is the colour far plants and grass take (64 64 64 128 when left out). The editor's plant
   brush (B, or the Project panel's Plants folder) writes the spots: paint them rather than write them, at most 5000
   in a piece.
+- `effect ID EFFECT [scale S] [once] [off] at X Y Z turn YAW PITCH ROLL`: one of the disc's effects (fire, smoke,
+  sparkles, splashes, glows), in any world: `--level-catalog effect` lists them (`effect EFFECT (N emitters ...; the
+  worlds that place it)`) and the editor's Project panel has an Effects folder with a picture of each. It plays as
+  the game plays the effects its worlds place: its emitters turned with the piece (most send their particles up
+  its up), the near or far ones by the camera's distance, and none when the camera is far or looking away (each
+  effect's own distances). Running, it starts again each time its emitters run out; `once` plays it through once
+  when the hero comes into the world and at each `effect ID start` instead. `scale S` (0.1 to 10; 1 when left out)
+  sizes its sprites and how far its particles go (the disc's own placed effects use 0.15 to 8). `off`: it starts
+  off.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -363,9 +372,10 @@ Actions (in order):
 - `haze off|PACK|R G B STRENGTH [depth D] [tint R G B STRENGTH]`: the world's haze changes at once, for the rest of
   the visit: none, disc world PACK's (`--level-catalog haze`), or your own (colours 0 to 255, strengths 0 to 1;
   depth 0 is the game's default, the disc's worlds use 20000 to 300000; the tint colours the whole picture).
-- `move ID POINT [SECONDS] [wait]`: added model ID moves to point POINT's place and turn over SECONDS (1 if left
-  out, 0 at once), for the rest of the visit; `wait` holds the next actions until it gets there. A solid model
-  takes its walls and floors along (the hero isn't carried sideways).
+- `move ID POINT [SECONDS] [wait]`: added model or effect ID moves to point POINT's place and turn over SECONDS (1
+  if left out, 0 at once), for the rest of the visit; `wait` holds the next actions until it gets there. A solid
+  model takes its walls and floors along (the hero isn't carried sideways); a running effect's new particles start
+  where it is.
 - `timer NAME SECONDS [repeat]`, `timer NAME off`: timer NAME starts (again) from SECONDS; when it runs out, the
   events set off by `timer NAME` run (with `repeat` it starts again each time). Timers belong to the visit and
   stand while a text box is up.
@@ -408,6 +418,8 @@ Actions (in order):
   into the world).
 - `drop POINT`: the hero is put on point POINT, at its height, and falls from there (no fall hurts him).
 - `hazard ID`, `hazard ID off`: hazard ID works, or stops (a swinging one stops where it hangs, its model hidden).
+- `effect ID start`, `effect ID stop`: effect ID starts (a `once` one plays through again), or stops (its particles
+  in the air live out their lives).
 
 Blocks, among the actions (each word is an action of its own, between `;`):
 - `if TEST [and TEST ...]`, then actions, then `end`: they run only when all the tests hold (the tests above). With

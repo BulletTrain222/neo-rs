@@ -45,7 +45,7 @@ pub fn row(a: &Action) -> Row {
     match a {
         Action::Camera { .. } | Action::Glide { .. } | Action::CameraOff | Action::Ride { .. } | Action::Track { .. } => Row::Camera,
         Action::Walk { who: None, .. } | Action::Face { who: None, .. } | Action::Anim { who: None, .. } => Row::Hero,
-        Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } => Row::Thing(*t),
+        Action::Walk { who: Some(t), .. } | Action::Face { who: Some(t), .. } | Action::Anim { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Move { id: t, .. } | Action::Effect { id: t, .. } => Row::Thing(*t),
         Action::Sound { .. } => Row::Sound,
         Action::Fade { .. } | Action::Letterbox { .. } | Action::Shake { .. } | Action::Haze(_) | Action::Movie(_) => Row::Screen,
         Action::Text(_) | Action::Say { .. } | Action::Line { .. } => Row::Text,

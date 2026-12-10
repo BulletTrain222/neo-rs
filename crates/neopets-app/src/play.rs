@@ -208,6 +208,13 @@ pub struct World {
     pub hazard_runs: std::collections::BTreeMap<u32, neopets_sim::level_edit::HazardRun>,
     pub hazards_off: std::collections::BTreeSet<u32>,
     pub hazard_tick: u64,
+    /// The level's effects (docs/EDITOR-ROADMAP.md part 38) as they stand this visit (a `move` changes a place), the
+    /// running ones that are on, and the `once` ones to play through on the next tick.
+    pub user_effects: std::collections::BTreeMap<u32, neopets_sim::level_edit::Effect>,
+    pub effects_on: std::collections::BTreeSet<u32>,
+    pub effect_fires: Vec<u32>,
+    /// How many times each `once` effect has played this visit (the script's `effects`).
+    pub effect_plays: std::collections::BTreeMap<u32, u32>,
     /// The ticks since the hero came into the world (part 35's `time` test), the `hit` events whose areas the hero's
     /// blows met this tick, and the `chance` rolls made here (each one rolls differently).
     pub visit_tick: u64,
@@ -481,6 +488,10 @@ impl World {
             hazard_runs: Default::default(),
             hazards_off: Default::default(),
             hazard_tick: 0,
+            user_effects: Default::default(),
+            effects_on: Default::default(),
+            effect_fires: Vec::new(),
+            effect_plays: Default::default(),
             visit_tick: 0,
             user_hits: Default::default(),
             held_hits: Default::default(),
@@ -674,6 +685,10 @@ impl World {
             hazard_runs: Default::default(),
             hazards_off: Default::default(),
             hazard_tick: 0,
+            user_effects: Default::default(),
+            effects_on: Default::default(),
+            effect_fires: Vec::new(),
+            effect_plays: Default::default(),
             visit_tick: 0,
             user_hits: Default::default(),
             held_hits: Default::default(),
@@ -1271,6 +1286,11 @@ impl World {
         self.shops_shut = self.user_shops.iter().filter(|(_, s)| s.off).map(|(id, _)| *id).collect();
         self.user_hazards = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Hazard(x) = p { Some((id, *x)) } else { None }).collect();
         self.hazards_off = self.user_hazards.iter().filter(|(_, h)| h.off).map(|(id, _)| *id).collect();
+        // The effects as the file has them: the running ones on unless `off`; the `once` ones played through now (the
+        // world entered, or the file changed in the editor).
+        self.user_effects = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Effect(x) = p { Some((id, *x)) } else { None }).collect();
+        self.effects_on = self.user_effects.iter().filter(|(_, e)| !e.off && !e.once).map(|(id, _)| *id).collect();
+        self.effect_fires = self.user_effects.iter().filter(|(_, e)| !e.off && e.once).map(|(id, _)| *id).collect();
         self.hazard_runs.retain(|id, _| self.user_hazards.contains_key(id));
         self.hazard_models = self
             .user_hazards
@@ -3072,6 +3092,10 @@ pub struct Play {
     save_glow: Option<(u32, [usize; 2])>,
     /// Placed effect objects made by StartEffect, by (pack, slot).
     placed_fx: HashMap<(u32, usize), usize>,
+    /// The level's running effects' objects, by world and id (part 38), and the random draws of the editor's preview
+    /// of the effects (its own, so the game's draws are the same with the editor used or not).
+    user_fx: HashMap<(u32, u32), usize>,
+    fx_rng: neopets_sim::rng::Rng,
     /// The developer menu's cut group on its way in, and the tick it was asked for.
     dev_group: Option<u64>,
     /// The developer menu's character spawns on their way in: region and record.
@@ -3997,6 +4021,8 @@ impl Play {
             last_fx: String::new(),
             save_glow: None,
             placed_fx: HashMap::new(),
+            user_fx: HashMap::new(),
+            fx_rng: neopets_sim::rng::Rng::seeded(1),
             r_displays: Default::default(),
             r_fx: [None; 2],
             hud_fill_points: [None; 2],
@@ -16243,6 +16269,7 @@ impl Play {
         self.foliage_step();
         self.placed_release_step();
         self.placed_zone_step();
+        self.user_effects_step();
         let table = self.effect_table.clone();
         self.effects.tick(&table, &mut self.rng);
         self.light_step();
@@ -26185,6 +26212,127 @@ impl Play {
             let table = self.effect_table.clone();
             self.effects.stop(&table, h);
         }
+    }
+
+    /// The level's effects a tick on (docs/EDITOR-ROADMAP.md part 38), as the world's placed records run
+    /// (`placed_zone_step`; each computer's own online): the `once` ones started are played through, detached; each
+    /// running one that is on has its object (made when first wanted, and again when its effect or scale changes),
+    /// moved and turned with its piece, and updated with the camera as the listener; one that is off is stopped; those
+    /// gone (another world, out of the file) are stopped and let go.
+    fn user_effects_step(&mut self) {
+        let was = std::mem::replace(&mut self.effects.share.local, true);
+        let mut rng = std::mem::replace(&mut self.rng, neopets_sim::rng::Rng::seeded(0));
+        self.user_effects_own(&mut rng);
+        self.rng = rng;
+        self.effects.share.local = was;
+    }
+
+    fn user_effects_own(&mut self, rng: &mut neopets_sim::rng::Rng) {
+        use neopets_sim::effect::EffectObject;
+        let table = self.effect_table.clone();
+        let pack = self.world.pack;
+        let made = |o: &EffectObject, e: &neopets_sim::level_edit::Effect| o.def == table.find(e.fx) && o.scale == Some(e.scale);
+        let gone: Vec<(u32, u32)> = self
+            .user_fx
+            .iter()
+            .filter(|&(&(p, id), &h)| {
+                let keep = self.world.user_effects.get(&id).filter(|e| !e.once && p == pack);
+                !keep.is_some_and(|e| self.effects.objects.get(h).and_then(|o| o.as_ref()).is_some_and(|o| made(o, e)))
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for k in gone {
+            if let Some(h) = self.user_fx.remove(&k) {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+        }
+        for id in std::mem::take(&mut self.world.effect_fires) {
+            let Some(e) = self.world.user_effects.get(&id).copied() else { continue };
+            let mut o = EffectObject::new(&table, e.fx, e.place.at, e.place.axes());
+            o.scale = Some(e.scale);
+            let h = self.effects.add_object(o);
+            // Played when it started spawners (a burst's aren't kept in the object's slots).
+            let before = self.effects.live_spawners();
+            self.effects.update(&table, h, None, rng);
+            if self.effects.live_spawners() > before {
+                *self.world.effect_plays.entry(id).or_default() += 1;
+            }
+            self.effects.release(h);
+        }
+        let listener = self.camera_listener();
+        let running: Vec<(u32, neopets_sim::level_edit::Effect)> = self.world.user_effects.iter().filter(|(_, e)| !e.once).map(|(&id, e)| (id, *e)).collect();
+        for (id, e) in running {
+            let key = (pack, id);
+            if !self.world.effects_on.contains(&id) {
+                if let Some(&h) = self.user_fx.get(&key) {
+                    self.effects.stop(&table, h);
+                }
+                continue;
+            }
+            let frame = e.place.axes();
+            let h = match self.user_fx.get(&key) {
+                Some(&h) => h,
+                None => {
+                    let mut o = EffectObject::new(&table, e.fx, e.place.at, frame);
+                    o.scale = Some(e.scale);
+                    let h = self.effects.add_object(o);
+                    self.user_fx.insert(key, h);
+                    h
+                }
+            };
+            if self.effects.objects.get(h).and_then(|o| o.as_ref()).is_some_and(|o| o.position != e.place.at || o.frame != frame) {
+                self.effects.set_placement(h, frame, e.place.at);
+            }
+            self.effects.update(&table, h, Some(listener), rng);
+        }
+    }
+
+    /// The effects while the level editor is up and the game paused (part 38): the world's placed effects and the
+    /// level's own a tick on, and their particles, so they play in the editor's view as Unity's scene view plays
+    /// particle systems. Its random draws are its own.
+    pub fn effects_preview(&mut self) {
+        std::mem::swap(&mut self.rng, &mut self.fx_rng);
+        self.placed_zone_step();
+        self.user_effects_step();
+        let table = self.effect_table.clone();
+        self.effects.tick(&table, &mut self.rng);
+        std::mem::swap(&mut self.rng, &mut self.fx_rng);
+    }
+
+    /// The level's effects as they stand (part 38; the script's `effects`): where each is, whether it is running, its
+    /// own particles alive (those of the spawners its object keeps: a let-go object's handle is given to the next
+    /// one made, so the spawners' source can be another's) and where they are on the whole (x and z), and how often a
+    /// `once` one has played.
+    pub fn effect_report(&self) -> Vec<String> {
+        self.world
+            .user_effects
+            .iter()
+            .map(|(id, e)| {
+                let h = self.user_fx.get(&(self.world.pack, *id)).copied();
+                let live = h.and_then(|h| self.effects.objects.get(h)).and_then(|o| o.as_ref()).is_some_and(|o| o.live());
+                let state = if e.once {
+                    format!("once, played {} times", self.world.effect_plays.get(id).copied().unwrap_or(0))
+                } else if !self.world.effects_on.contains(id) {
+                    "off".to_string()
+                } else if live {
+                    "running".to_string()
+                } else {
+                    "on, not running".to_string()
+                };
+                let own: Vec<[f32; 3]> = match h {
+                    Some(h) => self.effects.particles.iter().flatten().filter(|p| self.effects.spawners.get(p.spawner).and_then(|s| s.as_ref()).is_some_and(|s| s.owner == Some(h))).map(|p| p.position).collect(),
+                    None => Vec::new(),
+                };
+                let about = if own.is_empty() {
+                    String::new()
+                } else {
+                    let n = own.len() as f32;
+                    format!(" about {:.1} {:.1}", own.iter().map(|p| p[0]).sum::<f32>() / n, own.iter().map(|p| p[2]).sum::<f32>() / n)
+                };
+                format!("effect {id} ({}) at {:.2} {:.2} {:.2}: {state}; {} particles{about}", e.fx, e.place.at[0], e.place.at[1], e.place.at[2], own.len())
+            })
+            .collect()
     }
 
     /// The per-pass zone gate of the placed records (SPEC-0028 section 9; SPEC-0034 section 6):

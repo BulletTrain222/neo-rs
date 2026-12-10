@@ -32,7 +32,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 4";
+const CATALOG_HEADER: &str = "neo-rs catalog 5";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -184,6 +184,7 @@ impl Catalog {
         let everywhere: BTreeSet<u32> = self.lines.iter().filter(|l| l.starts_with("item ") && l.ends_with("(shown in every world)")).filter_map(|l| l.split_whitespace().nth(1)?.parse().ok()).collect();
         let chests = self.numbers("chest", 2);
         let foliage = self.numbers("foliage", 2);
+        let effects: BTreeSet<i32> = self.numbers("effect", 1).into_iter().map(|v| v[0] as i32).collect();
         let breakables = self.numbers("breakable", 2);
         let music: BTreeSet<u32> = self.numbers("music", 1).into_iter().map(|v| v[0]).collect();
         let mut line_counts: BTreeMap<u32, u32> = BTreeMap::new();
@@ -259,6 +260,8 @@ impl Catalog {
                 Piece::Spawner(x) if !characters.contains(&vec![x.region, x.ordinal]) => {
                     err(id, format!("spawner {id} brings region {} record {}, which the disc doesn't have (--level-catalog character enemy)", x.region, x.ordinal))
                 }
+                // An effect (part 38): one of the table's definitions.
+                Piece::Effect(x) if !effects.contains(&x.fx) => err(id, format!("effect {id} is effect {}, which the game's effect table doesn't have (--level-catalog effect)", x.fx)),
                 Piece::Plants(x) if !foliage.contains(&vec![x.world, x.key]) => {
                     err(id, format!("plants {id} are foliage key {} of world {}, which that world doesn't have (--level-catalog foliage {})", x.key, x.world, x.world))
                 }
@@ -387,6 +390,7 @@ fn build() -> Result<Vec<String>, String> {
     let mut tail = Vec::new();
     let mut music = BTreeMap::new();
     let mut looks = std::collections::HashMap::new();
+    let mut fx_areas: BTreeMap<i32, Vec<String>> = BTreeMap::new();
     for pack in crate::dev_menu::worlds(&play) {
         let Some(w) = crate::level_add::world_objects(&mut disc, &index, pack) else { continue };
         let area = w.area.and_then(|m| play.area_name(m)).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("World {pack}"));
@@ -402,6 +406,9 @@ fn build() -> Result<Vec<String>, String> {
             }
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        for &id in &w.effects {
+            fx_areas.entry(id).or_default().push(area.clone());
+        }
         // Its plants (part 36): the foliage keys a plants piece can take from it.
         tail.extend(w.plants.iter().map(|&(k, n)| format!("foliage {pack} {k} {} ({n} plants there; {area})", neopets_sim::foliage::key_name(k))));
         if w.lights {
@@ -431,6 +438,27 @@ fn build() -> Result<Vec<String>, String> {
         tail.extend(w.lines.iter().enumerate().map(|(n, l)| format!("line {pack} {n} {}", l.replace('\n', " / "))));
     }
     out.extend(music.iter().map(|(k, area)| format!("music {k} ({area})")));
+    // The game's effects (part 38): each definition of its one table, what its emitters draw, and the worlds that
+    // place it (the rest are the game's own: hits, pickups, magic).
+    let t = &play.effect_table;
+    for d in &t.definitions {
+        let nodes: Vec<&neopets_sim::effect::Node> = d.nodes.iter().filter_map(|&k| t.nodes.get(k)).collect();
+        let light = |n: &&neopets_sim::effect::Node| t.a.get(n.a).is_some_and(|a| a.light);
+        let sprites = nodes.iter().any(|n| n.material.is_some() && !light(n));
+        let models = nodes.iter().any(|n| n.material.is_none() && !light(n));
+        let what = match (sprites, models, nodes.iter().any(light)) {
+            (true, true, l) => format!("sprites and models{}", if l { " and a light" } else { "" }),
+            (true, false, l) => format!("sprites{}", if l { " and a light" } else { "" }),
+            (false, true, l) => format!("models{}", if l { " and a light" } else { "" }),
+            (false, false, true) => "a light".to_string(),
+            _ => "nothing drawn".to_string(),
+        };
+        let placed = match fx_areas.get(&d.id) {
+            Some(a) => format!("placed in {} world{}: {}", a.len(), if a.len() == 1 { "" } else { "s" }, a.join(", ")),
+            None => "placed in no world".to_string(),
+        };
+        out.push(format!("effect {} {} emitter{}, {what}; {placed}", d.id, nodes.len(), if nodes.len() == 1 { "" } else { "s" }));
+    }
     // The game's own sound effects: the cues of the block the sound manager's main slot holds.
     let main = play.sound.slots[neopets_sim::sound::MAIN];
     let sounds = main.and_then(|b| index.read(&mut disc, b).ok()).and_then(|b| neopets_data::block::Block::parse(&b).ok()).map_or(0, |b| b.cues.len());

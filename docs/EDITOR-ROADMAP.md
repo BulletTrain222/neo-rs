@@ -169,7 +169,7 @@ Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 37: Play here and Play from 
 - **Checked by:** pictures of the panel during a play-test.
 
 ### 38. Placed effects (world building)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 38: the `effect` piece of any of the game's 666 effects, running or `once`, `off`, scaled and turned; `effect ID start|stop` and `move`; the effects playing in the editor's view; the Project panel's Effects folder with a picture of each; `--level-catalog effect`). Not verified: a turned effect in play, the near and far emitters and the cull with the camera's distance, the folder's tiles dragged by hand.
 
 - **The piece.** An `effect` piece: any of the disc's effects (fire, smoke, sparkles, splashes), looping or once.
 - **New actions:** start, stop and move an effect.

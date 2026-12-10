@@ -42,7 +42,12 @@ pub(crate) enum PicKey {
     Item(u32, u32),
     /// A world's foliage model (part 36): the world and the model's registry id (283 to 320: resource 9's).
     Plant(u32, u16),
+    /// One of the game's effects (part 38), by its definition id.
+    Effect(i32),
 }
+
+/// The effect table and its sprite images, as the game has them (the effects' pictures are made from them).
+type FxSource = (Arc<neopets_sim::effect::EffectTable>, Arc<Vec<neopets_data::effect::GroupImage>>);
 
 impl PicKey {
     /// A Project entry's picture, in the world `here` (an item's model can come with the world).
@@ -69,6 +74,8 @@ pub struct Pics {
     order: VecDeque<PicKey>,
     /// The star the tiles and the Favourites folder show.
     star: Option<Handle<Image>>,
+    /// The effects' table and images (part 38), given to the workers when they start.
+    effects: Option<FxSource>,
 }
 
 impl Pics {
@@ -79,11 +86,18 @@ impl Pics {
         let jobs = Arc::new(Mutex::new(jobs));
         for _ in 0..WORKERS {
             let Ok(disc) = archive.disc.reopen() else { continue };
-            let (index, jobs, done) = (archive.index.clone(), jobs.clone(), done.clone());
-            std::thread::spawn(move || work(disc, index, jobs, done));
+            let (index, jobs, done, fx) = (archive.index.clone(), jobs.clone(), done.clone(), self.effects.clone());
+            std::thread::spawn(move || work(disc, index, jobs, done, fx));
         }
         self.jobs = Some(Mutex::new(send));
         self.results = Some(Mutex::new(results));
+    }
+
+    /// The game's effect table and images, for the effects' pictures (taken once, before the workers start).
+    pub(crate) fn effects_from(&mut self, play: &crate::play::Play) {
+        if self.effects.is_none() {
+            self.effects = Some((play.effect_table.clone(), play.effect_images.clone()));
+        }
     }
 
     /// The star image (white, its shape in its alpha; tinted where it is shown).
@@ -144,9 +158,116 @@ impl Pics {
     }
 }
 
+/// An effect's picture (docs/EDITOR-ROADMAP.md part 38): the effect run on its own for two seconds, started again
+/// whenever its emitters run out (as a placed one is), and the moment with the most sprites drawn from the front on a
+/// dark ground, framed on them: each sprite as the effect view draws it (its texture times its colour, its half
+/// extents and spin), added or blended as its group draws. Model particles aren't drawn: an effect of models alone has
+/// no picture.
+fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_data::effect::GroupImage], id: i32) -> Option<Vec<u8>> {
+    use neopets_sim::effect::{EffectObject, Effects};
+    let mut fx = Effects::new();
+    let o = EffectObject::new(table, id, [0.0; 3], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    o.def?;
+    let h = fx.add_object(o);
+    let mut rng = neopets_sim::rng::Rng::seeded(id as u32);
+    // Centre, half extents, colour bytes, spin and material group.
+    type Sprite = ([f32; 3], [f32; 3], [u8; 4], f32, usize);
+    let mut best: Vec<Sprite> = Vec::new();
+    for tick in 0..120 {
+        fx.update(table, h, None, &mut rng);
+        fx.tick(table, &mut rng);
+        if tick < 15 {
+            continue;
+        }
+        let now: Vec<Sprite> = fx
+            .sprites(table)
+            .filter(|(p, g)| images.get(*g).is_some_and(|i| i.image.is_some()) && p.half[2] > 0.0 && p.half[0] + p.half[1] > 0.0)
+            .map(|(p, g)| (p.position, p.half, p.bytes(), p.spin, g))
+            .collect();
+        if now.len() > best.len() {
+            best = now;
+        }
+    }
+    if best.is_empty() {
+        return None;
+    }
+    // The effect view's sprite shape (effect_view.rs; SPEC-0034 16.4), seen from the front: x right, y up.
+    const WIDE: f32 = 512.0 / 409.6;
+    const TALL: f32 = 512.0 / 477.87;
+    let corners = |s: &Sprite| {
+        let (sn, cs) = (neopets_sim::effect::series_sin(s.3), neopets_sim::effect::series_cos(s.3));
+        [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| {
+            let (x, y) = (u * s.1[2] * WIDE, if v > 0.0 { s.1[0] } else { -s.1[1] } * TALL);
+            [s.0[0] + x * cs - y * sn, s.0[1] + x * sn + y * cs]
+        })
+    };
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for s in &best {
+        for c in corners(s) {
+            lo = [lo[0].min(c[0]), lo[1].min(c[1])];
+            hi = [hi[0].max(c[0]), hi[1].max(c[1])];
+        }
+    }
+    let n = (PIC * 2) as usize;
+    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-3);
+    let per = n as f32 * 0.9 / span;
+    let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+    let mut px = vec![[0.06f32, 0.06, 0.08]; n * n];
+    for s in &best {
+        let Some(img) = images.get(s.4).and_then(|g| g.image.as_ref().map(|i| (i, g.additive))) else { continue };
+        let ((tex, additive), (w, h)) = (img, (img.0.width as usize, img.0.height as usize));
+        if w == 0 || h == 0 || tex.rgba.len() < w * h * 4 {
+            continue;
+        }
+        let k = |b: u8| (b as f32 / 128.0).min(1.0);
+        let tint = [k(s.2[0]), k(s.2[1]), k(s.2[2]), k(s.2[3])];
+        let (sn, cs) = (neopets_sim::effect::series_sin(s.3), neopets_sim::effect::series_cos(s.3));
+        let c = corners(s);
+        let to_px = |p: [f32; 2]| [(p[0] - mid[0]) * per + n as f32 * 0.5, (mid[1] - p[1]) * per + n as f32 * 0.5];
+        let pc = c.map(to_px);
+        let (x0, x1) = (pc.iter().map(|p| p[0]).fold(f32::MAX, f32::min).floor().max(0.0) as usize, pc.iter().map(|p| p[0]).fold(f32::MIN, f32::max).ceil().min(n as f32) as usize);
+        let (y0, y1) = (pc.iter().map(|p| p[1]).fold(f32::MAX, f32::min).floor().max(0.0) as usize, pc.iter().map(|p| p[1]).fold(f32::MIN, f32::max).ceil().min(n as f32) as usize);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                // The pixel back in the world, then in the sprite's own turned frame.
+                let wx = (x as f32 + 0.5 - n as f32 * 0.5) / per + mid[0] - s.0[0];
+                let wy = mid[1] - (y as f32 + 0.5 - n as f32 * 0.5) / per - s.0[1];
+                let (lx, ly) = (wx * cs + wy * sn, -wx * sn + wy * cs);
+                let u = lx / (s.1[2] * WIDE);
+                let v = if ly > 0.0 { ly / (s.1[0] * TALL).max(1e-6) } else { ly / (s.1[1] * TALL).max(1e-6) };
+                if !(-1.0..=1.0).contains(&u) || !(-1.0..=1.0).contains(&v) {
+                    continue;
+                }
+                let (tx, ty) = ((((u + 1.0) * 0.5 * w as f32) as usize).min(w - 1), ((((1.0 - v) * 0.5) * h as f32) as usize).min(h - 1));
+                let t = &tex.rgba[(ty * w + tx) * 4..(ty * w + tx) * 4 + 4];
+                let a = t[3] as f32 / 255.0 * tint[3];
+                let src = [0, 1, 2].map(|i| t[i] as f32 / 255.0 * tint[i]);
+                let d = &mut px[y * n + x];
+                for i in 0..3 {
+                    d[i] = if additive { (d[i] + src[i] * a).min(1.0) } else { d[i] * (1.0 - a) + src[i] * a };
+                }
+            }
+        }
+    }
+    // Down to the tile's size, each pixel the mean of four.
+    let m = PIC as usize;
+    let mut out = Vec::with_capacity(m * m * 4);
+    for y in 0..m {
+        for x in 0..m {
+            let at = |dx: usize, dy: usize| px[(2 * y + dy) * n + 2 * x + dx];
+            let q = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+            for i in 0..3 {
+                out.push(((q.iter().map(|c| c[i]).sum::<f32>() * 0.25).clamp(0.0, 1.0) * 255.0) as u8);
+            }
+            out.push(255);
+        }
+    }
+    Some(out)
+}
+
 /// A worker: pictures made for the keys asked, each world's and region's bytes kept for the next (the tiles come world
 /// by world).
-fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<PicKey>>>, done: Sender<Done>) {
+fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<PicKey>>>, done: Sender<Done>, fx: Option<FxSource>) {
     let mut cache = Cache::default();
     loop {
         let key = match jobs.lock() {
@@ -157,7 +278,7 @@ fn work(mut disc: Disc, index: ArchiveIndex, jobs: Arc<Mutex<Receiver<PicKey>>>,
             Err(_) => return,
         };
         // A model that can't be read is a picture not made, not a worker lost.
-        let pic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&mut disc, &index, &mut cache, key))).ok().flatten();
+        let pic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&mut disc, &index, &mut cache, fx.as_ref(), key))).ok().flatten();
         if done.send((key, pic)).is_err() {
             return;
         }
@@ -177,8 +298,12 @@ struct Cache {
 /// Kept: the last few read.
 const CACHED: usize = 3;
 
-fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey) -> Option<Vec<u8>> {
+fn make(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, fx: Option<&FxSource>, key: PicKey) -> Option<Vec<u8>> {
     match key {
+        PicKey::Effect(id) => {
+            let (table, images) = fx?;
+            effect_picture(table, images, id)
+        }
         PicKey::Model(pack, object) => {
             if !cache.packs.iter().any(|p| p.0 == pack) {
                 let bytes = index.read(disc, pack).ok()?;

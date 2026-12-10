@@ -600,6 +600,10 @@ pub struct Editor {
     plant_stroke: Option<PlantStroke>,
     plant_hover: Option<Vec3>,
     plant_seed: u32,
+    /// The Effects folder's last effect (part 38; the + menu's Effect places it), and the clock of the effects'
+    /// preview while the editor is up.
+    pub(crate) effect_pick: Option<i32>,
+    fx_clock: f32,
     /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
     pub(crate) prefabs_changed: bool,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
@@ -1144,6 +1148,7 @@ impl Editor {
                     p.place.size[1]
                 ),
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
+                Some(Piece::Effect(x)) => effect_description(id, x),
                 Some(Piece::Plants(x)) => format!(
                     "Plants {id}: {} {} of world {} (foliage key {}){}, {}. They are the game's own plants there: each stands on the ground under it in play. The plant brush (B) paints more; Shift+drag takes them away.",
                     x.spots.len(),
@@ -1373,6 +1378,7 @@ pub(crate) const GAME_COLOR: Color = Color::srgb(0.85, 0.45, 0.95);
 const HAZARD_COLOR: Color = Color::srgb(0.95, 0.3, 0.2);
 /// Painted plants' areas and posts (part 36).
 const PLANT_COLOR: Color = Color::srgb(0.3, 0.8, 0.3);
+const EFFECT_COLOR: Color = Color::srgb(1.0, 0.6, 0.15);
 
 /// A digit, point or minus sign for a typed number.
 fn typed(key: KeyCode) -> Option<char> {
@@ -1542,6 +1548,12 @@ pub fn editor_keys(
     if ed.file_check <= 0.0 {
         ed.file_check = 0.5;
         reload(&mut ed, play, false);
+    }
+    // The effects play in the editor's view while the game waits (part 38), at the effect step's 60 a second.
+    ed.fx_clock = (ed.fx_clock + time.delta_secs()).min(4.0 / 60.0);
+    while ed.fx_clock >= 1.0 / 60.0 {
+        ed.fx_clock -= 1.0 / 60.0;
+        play.effects_preview();
     }
     // A picked piece taken away (an undo of its adding) is let go.
     {
@@ -2027,7 +2039,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Hill(h) => h.place.size[0],
         Piece::Water(w) => w.place.size[0],
         Piece::Cut(k) => k.place.size[0],
-        Piece::Camera(_) | Piece::Lamp(_) => 2.0,
+        Piece::Camera(_) | Piece::Lamp(_) | Piece::Effect(_) => 2.0,
         Piece::HazeZone(z) => z.place.size[0],
         Piece::Fall(f) => f.place.size[0],
         Piece::Boss(_) => 4.0,
@@ -3425,6 +3437,7 @@ pub(crate) enum DoKind {
     Checkpoint,
     Drop,
     Hazard,
+    Effect,
     If,
     Else,
     End,
@@ -3482,6 +3495,7 @@ impl DoKind {
         DoKind::Checkpoint,
         DoKind::Drop,
         DoKind::Hazard,
+        DoKind::Effect,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -3539,6 +3553,7 @@ impl DoKind {
             EvAction::Checkpoint(_) => DoKind::Checkpoint,
             EvAction::Drop(_) => DoKind::Drop,
             EvAction::Hazard { .. } => DoKind::Hazard,
+            EvAction::Effect { .. } => DoKind::Effect,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -3597,6 +3612,7 @@ impl DoKind {
             DoKind::Checkpoint => "Checkpoint",
             DoKind::Drop => "Drop",
             DoKind::Hazard => "Hazard",
+            DoKind::Effect => "Effect",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -3701,6 +3717,8 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Checkpoint => EvAction::Checkpoint(point),
         DoKind::Drop => EvAction::Drop(point),
         DoKind::Hazard => EvAction::Hazard { id: first_hazard(ed), on: false },
+        // Part 38: the first effect started.
+        DoKind::Effect => EvAction::Effect { id: first_effect(ed), on: true },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -3757,6 +3775,46 @@ pub(crate) fn new_shop(ed: &mut Editor, play: &mut crate::play::Play, camera: &T
 /// The level's first hazard's id (0 when it has none).
 pub(crate) fn first_hazard(ed: &Editor) -> u32 {
     ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Hazard(_))).map_or(0, |(id, _)| *id)
+}
+
+/// The level's first effect's id (0 when it has none).
+pub(crate) fn first_effect(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Effect(_))).map_or(0, |(id, _)| *id)
+}
+
+/// A new effect (part 38): the one asked for (the Effects folder's tile), else the last picked, else the first the
+/// disc's worlds place that draws sprites, on the floor where it is dropped or ahead of the camera, running.
+pub(crate) fn new_effect(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, fx: Option<i32>) {
+    let table = play.effect_table.clone();
+    let fx = fx.or(ed.effect_pick).filter(|f| table.find(*f).is_some()).or_else(|| {
+        let placed: std::collections::BTreeSet<i32> = play.world.placed_effects.iter().map(|p| p.id).collect();
+        let sprites = |d: &neopets_sim::effect::Definition| d.nodes.iter().any(|&k| table.nodes.get(k).is_some_and(|n| n.material.is_some()));
+        table.definitions.iter().find(|d| placed.contains(&d.id) && sprites(d)).or_else(|| table.definitions.iter().find(|d| sprites(d))).map(|d| d.id)
+    });
+    let Some(fx) = fx else {
+        ed.say("The game's effect table has no effects to place".to_string());
+        return;
+    };
+    ed.effect_pick = Some(fx);
+    let (at, _) = spot_ahead(ed, play, camera, toward);
+    let place = Place { at, turn: [0.0; 3], size: [1.0; 3] };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Effect(neopets_sim::level_edit::Effect { place, fx, scale: 1.0, once: false, off: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Effect {id} added: the game's effect {fx}, running (the Inspector's Settings: the effect, scale, once, off; the Project's Effects folder has them all)"));
+}
+
+/// What an effect does, said for the Inspector.
+fn effect_description(id: u32, x: &neopets_sim::level_edit::Effect) -> String {
+    format!(
+        "Effect {id}: the game's effect {}{}, {}{}. It plays as the game plays the effects its worlds place: turned with the piece (most send their particles up its up), the near or far emitters by the camera's distance, none when the camera is far. It plays here in the editor too. An event's effect action starts and stops it; move takes it to a point.",
+        x.fx,
+        if x.scale != 1.0 { format!(" at scale {}", x.scale) } else { String::new() },
+        if x.once { "played through once when the hero comes in and at each start" } else { "started again each time its emitters run out" },
+        if x.off { "; it starts off" } else { "" }
+    )
 }
 
 /// The + menu's Hazard (part 34): a 4 by 3 by 4 area ahead of the camera that takes 2 HP every half second from the
@@ -3881,7 +3939,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
-        (EvAction::Hazard { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. }, false) => (id.to_string(), Count),
         (EvAction::If(_), false) => (rest_words(a), Words),
         (EvAction::Repeat(n), false) => (n.to_string(), Count),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
@@ -4048,7 +4106,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             (*look, *at) = read_look_words(&w)?;
         }
         // The new kinds (part 31): their words read as on a level's line.
-        (EvAction::Hazard { id, .. }, false) => *id = n(),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. }, false) => *id = n(),
         // Part 35: an if's tests as on a level's line; a repeat's times.
         (x @ EvAction::If(_), false) => {
             *x = neopets_sim::level_edit::action_from_text(&format!("if {v}")).map_err(|_| "Tests joined by and, as on a level's line: value count >= 3 and hp hero < 5")?;
@@ -4524,6 +4582,14 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let ring: Vec<Vec3> = (0..N).map(|k| base + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * r).collect();
             v.extend((0..N).filter(|k| b.near > 0.0 || k % 2 == 0).map(|k| (ring[k], ring[(k + 1) % N])));
             v
+        }
+        // An effect (part 38): a small cross and an arrow up its own up (where most send their particles).
+        Piece::Effect(x) => {
+            let at = Vec3::from(x.place.at);
+            let [side, up, fwd] = x.place.axes().map(Vec3::from);
+            let a = 0.4;
+            let tip = at + up * 1.5;
+            vec![(at - side * a, at + side * a), (at - fwd * a, at + fwd * a), (at, tip), (tip, tip - up * 0.4 + side * 0.25), (tip, tip - up * 0.4 - side * 0.25)]
         }
         Piece::Lamp(l) => {
             // A small star: its three axes and the diamond round them.
@@ -5919,6 +5985,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Spawner(_) | Piece::Shop(_) => GAME_COLOR,
             Piece::Hazard(_) => HAZARD_COLOR,
             Piece::Plants(_) => PLANT_COLOR,
+            Piece::Effect(_) => EFFECT_COLOR,
             _ => EVENT_COLOR,
         };
         for (a, b) in piece_edges(p, play) {
@@ -6572,6 +6639,13 @@ pub fn editor_script(
             for l in panel.watch(play) {
                 println!("script: watch {l}");
             }
+        }
+        // Part 38: the level's effects as they stand, and the particles alive.
+        ["effects"] => {
+            for l in play.effect_report() {
+                println!("script: {l}");
+            }
+            println!("script: particles {}", play.effects.live_particles());
         }
         ["fight"] => println!("script: {}", play.fight_report()),
         ["lights"] => println!("script: hero lights {}", play.light_summary()),

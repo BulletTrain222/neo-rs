@@ -662,6 +662,10 @@ TEST_LEVELS = {
     'plants': {91000: 'name "Glade"\nstart at 0 0 -12'},
     # A play-test (docs/EDITOR-ROADMAP.md part 37): an enter event with a value, a quest, a timer and a counter; a box
     # far off that adds to the value and turns story flag 300 on (fired by hand); a when that ends the quest; a point.
+    'effects': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 10 0 30\npoint 9 at 0 0 0\n'
+                       'effect 2 113 at 0 0 20\neffect 3 131 off at 5 0 20\neffect 4 127 once off at -5 0 20\n'
+                       'event 5 box at 60 0 60 size 4 3 4 do effect 2 stop; effect 3 start; effect 4 start\n'
+                       'event 6 box at 70 0 60 size 4 3 4 do effect 2 start; move 2 1 0'},
     'playtest': {91000: 'name "Test"\nstart at 0 0 0\npoint 1 at 20 0 10 turn 90 0 0\n'
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
@@ -793,6 +797,22 @@ clip cut
 clip paste 0 0 20
 world import Camp
 ''',
+    'effects': '''world open 91000
+view 0 6 -8 0 2 20
+wait 2
+effects
+play point 9
+wait 2
+effects
+fire 5
+wait 1
+effects
+wait 3
+effects
+fire 6
+wait 2
+effects
+''',
     'playtest': '''world open 91000
 view 30 6 0 30 0 20
 play here
@@ -893,6 +913,49 @@ def playtest_checked(out):
         return f'the enter event ran {sum("event 2 ran (enter)" in l for l in one)} times in the first test, not twice (before and after the reset)'
     if any('fired by hand' in l for l in two):
         return f'the second test\'s log kept the first\'s: {two}'
+    return None
+
+
+def effects_traced(out):
+    """The level's effects: the running one plays in the editor's view and in play, its particles about its place; the
+    off one has none; an event stops the first (its particles, and the burst's, live out their lives: the particles
+    alive fall in the next 3 seconds to the second's own), starts the second and plays the once one through; another
+    starts the first again and moves it to point 1, where its new particles are."""
+    rounds = re.findall(r'script: effect 2 [^\n]*\n(?:script: effect [34] [^\n]*\n){2}script: particles \d+', out)
+    if len(rounds) != 5:
+        return f'the effects were printed {len(rounds)} times, not 5'
+    def state(r, id):
+        m = re.search(rf'script: effect {id} \(\d+\) at (\S+) \S+ (\S+): ([^;]*); (\d+) particles(?: about (\S+) (\S+))?', r)
+        if not m:
+            return None
+        about = (float(m.group(5)), float(m.group(6))) if m.group(5) else None
+        return (float(m.group(1)), float(m.group(2))), m.group(3), int(m.group(4)), about
+    def near(about, x, z, d=3.0):
+        return about is not None and abs(about[0] - x) <= d and abs(about[1] - z) <= d
+    editor, play, fired, later, moved = [[state(r, i) for i in (2, 3, 4)] for r in rounds]
+    for name, s in (('the editor', editor), ('play', play)):
+        two, three, four = s
+        if two[1] != 'running' or two[2] == 0 or not near(two[3], 0, 20):
+            return f'in {name} effect 2 is {two}, not running with its particles about 0 20'
+        if three[1] != 'off' or three[2] != 0:
+            return f'in {name} effect 3 is {three}, not off with no particles'
+        if four[1] != 'once, played 0 times':
+            return f'in {name} effect 4 is {four}, not played yet'
+    two, three, four = fired
+    if two[1] != 'off':
+        return f'after event 5 effect 2 is {two}, not off'
+    if three[1] != 'running' or three[2] == 0 or not near(three[3], 5, 20):
+        return f'after event 5 effect 3 is {three}, not running with its particles about 5 20'
+    if four[1] != 'once, played 1 times':
+        return f'after event 5 effect 4 is {four}, not played once'
+    totals = [int(re.search(r'script: particles (\d+)', r).group(1)) for r in rounds]
+    if totals[2] <= fired[1][2]:
+        return f"just after event 5 the particles alive are {totals[2]}, no more than effect 3's {fired[1][2]}: the stopped fire's and the burst's are gone at once"
+    if later[0][2] != 0 or totals[3] >= totals[2] or totals[3] > later[1][2] + 3:
+        return f"3 seconds after event 5 the particles alive are {totals[3]} (effect 3 has {later[1][2]}, effect 2 {later[0][2]}), from {totals[2]}: the stopped ones didn't live out"
+    two = moved[0]
+    if two[0] != (10.0, 30.0) or two[1] != 'running' or two[2] == 0 or not near(two[3], 10, 30):
+        return f'after event 6 effect 2 is {two}, not running at point 1 (10 30) with its particles there'
     return None
 
 
@@ -1503,6 +1566,7 @@ SCENARIOS = [
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
+    ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
     ("editor play-test: Play here and from a point, the panel's watch and log, an event fired by hand, a click on its God, fly, and Reset level (roadmap part 37)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 37; Unity's Play mode with a debug panel)", 0, 91000, ['--level-script', 'playtest'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playtest')}, playtest_checked),
     ("reed field: the trunk of a pine the level editor painted stops the hero (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the trunk is SPEC-0018 Tree trunks' for a key-4 tree (SPEC-0060)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'trees'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(13.4)),
     ("reed field: a coin bush the level editor painted is cut by a sword swing and drops (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36); the cut and its drop are SPEC-0060 Behavior 4's for a key-33 bush", 200, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'bush'), 'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120', **STILL}, has(r'bush cut at -?0\.0,5\.0: drop \[\d')),

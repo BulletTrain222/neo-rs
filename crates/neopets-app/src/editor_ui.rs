@@ -130,6 +130,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Enemy spawner", Hit::CreateSpawner),
     ("Shop", Hit::CreateShop),
     ("Hazard", Hit::CreateHazard),
+    ("Effect", Hit::CreateEffect),
     ("Paste  Ctrl+V", Hit::ClipPaste),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
@@ -283,6 +284,7 @@ pub(crate) enum Hit {
     CreateSpawner,
     CreateShop,
     CreateHazard,
+    CreateEffect,
     CreateFall,
     LookSettings,
     GridShown,
@@ -1847,6 +1849,7 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Shop(x)) => (format!("Shop {id}{}", if x.off { " (shut)" } else { "" }), Kind::Game, false),
             Some(Piece::Hazard(h)) => (format!("Hazard {id}{}", if h.off { " (off)" } else { "" }), Kind::Game, false),
             Some(Piece::Plants(x)) => (format!("Plants {id} ({})", neopets_sim::foliage::key_name(x.key)), Kind::Land, false),
+            Some(Piece::Effect(x)) => (format!("Effect {id} ({}){}", x.fx, if x.off { " (off)" } else if x.once { " (once)" } else { "" }), Kind::Land, false),
             Some(Piece::Path(x)) => {
                 let look = neopets_sim::level_edit::PATH_LOOKS.get(x.look as usize).copied().unwrap_or("dirt");
                 (format!("Path {id} ({look})"), Kind::Path, false)
@@ -1991,6 +1994,7 @@ fn typing_keys(ed: &mut Editor, play: &mut crate::play::Play, keys: &ButtonInput
 fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
+        Piece::Effect(_) => "EFFECT (its number: the Project's Effects folder and --level-catalog effect list them), then scale S (0.1 to 10, 1 left out: its sprites' size and how far its particles go), once (played through once when the hero comes in and at each start, not over and over), off (it starts off; an event's effect ID start starts it). The Rotation turns it.".into(),
         Piece::HazeZone(_) => {
             "haze off, haze PACK (a disc world's) or haze R G B STRENGTH [depth D] [tint R G B STRENGTH]; then fade F (how far around it the haze comes in, 0 to 500, 50 left out) and hero (the hero's place, not the camera's, decides).".into()
         }
@@ -2328,9 +2332,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. }))) {
             event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. }) = e.actions.get_mut(k) {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. }) = e.actions.get_mut(k) {
                     *on = !*on;
                 }
             });
@@ -2444,6 +2448,8 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Drop(p), false) => (format!("he falls from point {p}"), false),
         (EvAction::Hazard { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Hazard { on, .. }, true) => ((if *on { "on" } else { "off" }).to_string(), false),
+        (EvAction::Effect { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Effect { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
         (EvAction::CameraOff, false) => ("back to the hero's camera".to_string(), true),
         // Part 35's blocks.
         (EvAction::If(tests), false) => (tests.iter().map(neopets_sim::level_edit::test_text).collect::<Vec<_>>().join(" and "), false),
@@ -2947,6 +2953,10 @@ pub fn ui_input(
         }
         Hit::CreateHazard => {
             crate::level_editor::new_hazard(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateEffect => {
+            crate::level_editor::new_effect(&mut ed, play, &camera, None, None);
             ui.menu = false;
         }
         Hit::CreateFall => {
@@ -3824,6 +3834,7 @@ pub fn ui_show(
                             Some(Piece::Shop(_)) => "Shop (the items for sale in its box are its stock)".to_string(),
                             Some(Piece::Hazard(_)) => "Hazard (hurts, poisons, burns, kills or drops the hero whose feet are in it)".to_string(),
                             Some(Piece::Plants(_)) => "Plants (a disc world's own foliage, painted in)".to_string(),
+                            Some(Piece::Effect(_)) => "Effect (one of the game's effects: fire, smoke, sparkles, splashes)".to_string(),
                             None => String::new(),
                         },
                         Sel::PathPoint(..) => "A point of a walking path".to_string(),
@@ -4013,6 +4024,7 @@ pub fn ui_show(
                     Some(Piece::Shop(_)) => "Shop",
                     Some(Piece::Hazard(_)) => "Hazard",
                     Some(Piece::Plants(_)) => "Plants",
+                    Some(Piece::Effect(_)) => "Effect",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
                     Some(Piece::Added(_)) => "When it's defeated",
                     _ => "",
@@ -4438,7 +4450,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

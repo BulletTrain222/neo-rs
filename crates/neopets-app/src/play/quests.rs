@@ -665,6 +665,20 @@ impl Play {
             }
             // Part 35's block words are taken by the runner (`lane_run`) before they get here.
             Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile => {}
+            // Part 38: a running effect on or off; a `once` one played through again.
+            Do::Effect { id, on } => {
+                let Some(e) = self.world.user_effects.get(&id) else { return };
+                match (e.once, on) {
+                    (true, true) => self.world.effect_fires.push(id),
+                    (true, false) => {}
+                    (false, true) => {
+                        self.world.effects_on.insert(id);
+                    }
+                    (false, false) => {
+                        self.world.effects_on.remove(&id);
+                    }
+                }
+            }
             Do::Hazard { id, on } => {
                 if on {
                     self.world.hazards_off.remove(&id);
@@ -768,17 +782,20 @@ impl Play {
             Do::Haze(h) => self.world.event_haze = Some(h),
             Do::Move { id, point, seconds, wait } => {
                 let Some(p) = self.world.user_points.get(&point).copied() else { return };
-                let Some(a) = self.world.added.get(&id) else { return };
-                if !matches!(a.thing, le::Thing::Model { .. }) {
-                    return;
-                }
-                let from = a.place;
+                // An added model, or one of the level's effects (part 38).
+                let from = match (self.world.added.get(&id), self.world.user_effects.get(&id)) {
+                    (Some(a), _) if matches!(a.thing, le::Thing::Model { .. }) => a.place,
+                    (_, Some(e)) => e.place,
+                    _ => return,
+                };
                 let to = le::Place { at: p.at, turn: p.turn, ..from };
                 let ticks = (seconds * 60.0).round() as u32;
                 self.world.added_moves.retain(|m| m.id != id);
                 if ticks == 0 {
                     if let Some(a) = self.world.added.get_mut(&id) {
                         a.place = to;
+                    } else if let Some(e) = self.world.user_effects.get_mut(&id) {
+                        e.place = le::Place { size: e.place.size, ..to };
                     }
                 } else {
                     self.world.added_moves.push(AddedMove { id, from, to, tick: 0, ticks });
@@ -1924,6 +1941,8 @@ impl Play {
             let place = move_place(m, m.tick as f32 / m.ticks.max(1) as f32);
             if let Some(a) = self.world.added.get_mut(&m.id) {
                 a.place = place;
+            } else if let Some(e) = self.world.user_effects.get_mut(&m.id) {
+                e.place = le::Place { size: e.place.size, ..place };
             }
             m.tick < m.ticks
         });

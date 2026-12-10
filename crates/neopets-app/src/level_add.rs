@@ -22,7 +22,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 13] = [
+const FOLDERS: [(&str, usize); 14] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -34,14 +34,17 @@ const FOLDERS: [(&str, usize); 13] = [
     ("All worlds", 2),
     ("Items", 1),
     ("Plants", 1),
+    ("Effects", 1),
     ("Prefabs", 1),
     ("World files", 1),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
 /// The user's own files (part 33): the prefabs saved, and the world files exported or to bring in.
-const PREFABS: usize = 11;
-const WORLD_FILES: usize = 12;
+const PREFABS: usize = 12;
+const WORLD_FILES: usize = 13;
+/// The game's effects (part 38): a tile places one.
+const EFFECTS: usize = 11;
 /// The disc worlds' foliage (part 36): a tile picks the plant brush's plant.
 const PLANTS: usize = 10;
 /// The folder shown first: this world's models.
@@ -64,6 +67,7 @@ fn folder_list(f: usize) -> usize {
         PREFABS => 4,
         WORLD_FILES => 5,
         PLANTS => 6,
+        EFFECTS => 7,
         _ => 2,
     }
 }
@@ -92,7 +96,7 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
             Err(e) => (format!("can't be read: {e}"), none),
         }
     };
-    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None })
+    Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None })
 }
 
 fn is_world_file(f: &std::path::Path) -> bool {
@@ -177,10 +181,15 @@ pub struct Entry {
     pub file: Option<std::path::PathBuf>,
     /// A plant (part 36): the disc world and its foliage key; picked, it is the plant brush's.
     pub plant: Option<(u32, u32)>,
+    /// An effect (part 38): its definition id and how many of the disc's worlds place it; picked, it is placed.
+    pub effect: Option<(i32, u16)>,
 }
 
 /// A tile's picture: its thing's, or a plant's model in its world.
 fn pic_of(e: &Entry, here: u32) -> Option<crate::asset_pics::PicKey> {
+    if let Some((id, _)) = e.effect {
+        return Some(crate::asset_pics::PicKey::Effect(id));
+    }
     match e.plant {
         Some((world, key)) => neopets_sim::foliage::kind(key).and_then(|k| k.near.or(k.far)).map(|m| crate::asset_pics::PicKey::Plant(world, m)),
         None => crate::asset_pics::PicKey::of(&e.thing, here),
@@ -221,6 +230,8 @@ pub(crate) struct WorldObjects {
     pub(crate) water: bool,
     /// Its foliage (SPEC-0060), each key whose model it registers once, with how many plants its records have.
     pub(crate) plants: Vec<(u32, usize)>,
+    /// The effects its placed records play (SPEC-0028 section 9, type 39), each once.
+    pub(crate) effects: Vec<i32>,
 }
 
 /// Whether a placed object has solid parts of its own (`WorldObjects::solid`), by the play's rules for them.
@@ -328,7 +339,10 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
         .filter(|&(_, m, n)| n > 0 || !(283..=320).contains(&m))
         .map(|(k, _, n)| (k, n))
         .collect();
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water, plants })
+    let mut effects: Vec<i32> = neopets_data::effect::placed(&bytes, &chain.chunks).iter().map(|p| p.id).collect();
+    effects.sort_unstable();
+    effects.dedup();
+    Some(WorldObjects { pack, area, objects, music, chests, sealed, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects })
 }
 
 #[derive(Resource)]
@@ -336,8 +350,8 @@ pub struct AddWindow {
     folder: usize,
     filter: String,
     /// Each list (characters, models, items, favourites), and whether it is still being read from the disc.
-    lists: [Vec<Entry>; 7],
-    reading: [bool; 7],
+    lists: [Vec<Entry>; 8],
+    reading: [bool; 8],
     /// The things marked as favourites, in the order they were marked (the settings file's).
     favourites: Vec<Thing>,
     characters: Option<Mutex<Receiver<Vec<SpawnEntry>>>>,
@@ -388,7 +402,7 @@ impl Default for AddWindow {
             folder: FIRST,
             filter: String::new(),
             lists: Default::default(),
-            reading: [false; 7],
+            reading: [false; 8],
             favourites: Vec::new(),
             characters: None,
             worlds: None,
@@ -430,8 +444,10 @@ impl AddWindow {
         let list = &self.lists[folder_list(f)];
         self.view = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && (list[i].name.to_lowercase().contains(&word) || list[i].detail.to_lowercase().contains(&word))).collect();
         // Models by world (this one first) and number; the rest by name.
-        self.view.sort_by_cached_key(|&i| match (&list[i].file, &list[i].thing) {
-            (None, &Thing::Model { pack, object }) => (pack != here, pack, object, String::new()),
+        // The effects: those the disc's worlds place first, then by id.
+        self.view.sort_by_cached_key(|&i| match (&list[i].file, &list[i].thing, list[i].effect) {
+            (_, _, Some((id, n))) => (n == 0, 0, id as u32, String::new()),
+            (None, &Thing::Model { pack, object }, _) => (pack != here, pack, object, String::new()),
             _ => (false, 0, 0, list[i].name.to_lowercase()),
         });
         self.at = self.at.filter(|&a| a < self.view.len());
@@ -522,7 +538,7 @@ impl AddWindow {
                         Thing::Item { id } => (format!("Item {id}"), format!("item {id}")),
                         Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => (format!("Scenery of world {pack}"), String::new()),
                     };
-                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None }
+                    Entry { name, detail, thing: t.clone(), group: None, file: None, plant: None, effect: None }
                 })
             })
             .collect()
@@ -580,10 +596,39 @@ impl AddWindow {
             .filter_map(|id| {
                 let name = play.debug_item_name(id)?;
                 let name = name.trim();
-                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None })
+                (!name.is_empty()).then(|| Entry { name: name.to_string(), detail: format!("item {id}"), thing: Thing::Item { id: id as u32 }, group: None, file: None, plant: None, effect: None })
             })
             .collect();
         self.lists[3] = self.favourite_entries();
+        // The game's effects (part 38): every definition of its table, what its emitters draw; the worlds that place
+        // each are added as the worlds are read.
+        let t = &play.effect_table;
+        self.lists[7] = t
+            .definitions
+            .iter()
+            .map(|d| {
+                let nodes: Vec<&neopets_sim::effect::Node> = d.nodes.iter().filter_map(|&k| t.nodes.get(k)).collect();
+                let light = |n: &&neopets_sim::effect::Node| t.a.get(n.a).is_some_and(|a| a.light);
+                let sprites = nodes.iter().any(|n| n.material.is_some() && !light(n));
+                let models = nodes.iter().any(|n| n.material.is_none() && !light(n));
+                let what = match (sprites, models, nodes.iter().any(light)) {
+                    (true, true, _) => "sprites and models",
+                    (true, false, _) => "sprites",
+                    (false, true, _) => "models",
+                    (false, false, true) => "a light",
+                    _ => "nothing drawn",
+                };
+                Entry {
+                    name: format!("Effect {}", d.id),
+                    detail: format!("{} emitter{}, {what}", nodes.len(), if nodes.len() == 1 { "" } else { "s" }),
+                    thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 },
+                    group: None,
+                    file: None,
+                    plant: None,
+                    effect: Some((d.id, 0)),
+                }
+            })
+            .collect();
         match (archive.disc.reopen(), archive.disc.reopen()) {
             (Ok(mut a), Ok(mut b)) => {
                 let index = archive.index.clone();
@@ -603,7 +648,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true];
+                self.reading = [true, true, false, false, false, false, true, false];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -619,7 +664,7 @@ impl AddWindow {
 
     /// What has arrived from the disc since the last frame.
     fn receive(&mut self, play: &crate::play::Play) {
-        let mut grew = [false; 7];
+        let mut grew = [false; 8];
         if let Some(names) = self.movie_names.as_ref().and_then(|f| f.lock().ok()).and_then(|f| f.try_recv().ok()) {
             self.movies = names;
         }
@@ -634,6 +679,7 @@ impl AddWindow {
                             name: e.name,
                             file: None,
                             plant: None,
+                            effect: None,
                         }));
                         grew[0] = true;
                     }
@@ -681,6 +727,7 @@ impl AddWindow {
                             group: None,
                             file: None,
                             plant: None,
+                            effect: None,
                         }));
                         grew[1] = true;
                         self.lists[6].extend(w.plants.iter().map(|&(key, n)| Entry {
@@ -690,8 +737,22 @@ impl AddWindow {
                             group: None,
                             file: None,
                             plant: Some((w.pack, key)),
+                            effect: None,
                         }));
                         grew[6] |= !w.plants.is_empty();
+                        // The effects it places (part 38): their tiles say where (the first three worlds).
+                        for &id in &w.effects {
+                            let Some(e) = self.lists[7].iter_mut().find(|e| e.effect.is_some_and(|(i, _)| i == id)) else { continue };
+                            let n = e.effect.map_or(0, |(_, n)| n).saturating_add(1);
+                            e.effect = Some((id, n));
+                            match n {
+                                1 => e.detail.push_str(&format!("; placed in {area}")),
+                                2 | 3 => e.detail.push_str(&format!(", {area}")),
+                                4 => e.detail.push_str(" and more"),
+                                _ => {}
+                            }
+                            grew[7] = true;
+                        }
                     }
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
@@ -891,6 +952,12 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
 /// the levels that use them; the coins, potions and a few others are everywhere), is not added.
 #[allow(clippy::too_many_arguments)]
 fn choose(win: &mut AddWindow, ed: &mut Editor, play: &mut crate::play::Play, archive: Option<&mut crate::Archive>, models: &mut crate::added_view::AddedModels, camera: &Transform, toward: Option<Vec3>, e: Entry) {
+    // An effect (part 38) is placed where it is dropped, or ahead of the camera.
+    if let Some((fx, _)) = e.effect {
+        win.note.clear();
+        crate::level_editor::new_effect(ed, play, camera, toward, Some(fx));
+        return;
+    }
     // A plant (part 36) becomes the plant brush's, and the brush goes on.
     if let Some((world, key)) = e.plant {
         win.note.clear();
@@ -1033,7 +1100,7 @@ pub fn add_input(
                     Thing::Character { .. } => win.name_of(&thing).map_or("A character".to_string(), str::to_string),
                     Thing::Scenery { pack, .. } | Thing::SceneryNear { pack, .. } => format!("Scenery of world {pack}"),
                 };
-                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None });
+                choose(win, &mut ed, play, archive.as_deref_mut(), &mut models, &cam_t, None, Entry { name, detail: String::new(), thing, group: None, file: None, plant: None, effect: None });
             }
             None => {}
         }
@@ -1288,9 +1355,13 @@ pub fn add_pictures(
     mut pictures: Query<(&AddPic, &mut ImageNode, &mut Visibility), (Without<AddStar>, Without<AddTreeStar>)>,
     mut stars: Query<(&AddStar, &mut ImageNode), (Without<AddPic>, Without<AddTreeStar>)>,
     mut tree_star: Query<&mut ImageNode, (With<AddTreeStar>, Without<AddPic>, Without<AddStar>)>,
+    state: Option<Res<PlayState>>,
 ) {
     if !ed.open {
         return;
+    }
+    if let Some(s) = state.as_deref() {
+        pics.effects_from(&s.play);
     }
     let star = pics.star(&mut images);
     for mut i in &mut tree_star {
@@ -1359,7 +1430,7 @@ mod tests {
     use super::*;
 
     fn entry(name: &str, thing: Thing) -> Entry {
-        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None }
+        Entry { name: name.to_string(), detail: String::new(), thing, group: None, file: None, plant: None, effect: None }
     }
 
     #[test]
@@ -1389,8 +1460,8 @@ mod tests {
     fn the_search_also_matches_the_detail_and_the_groups_have_folders() {
         let mut w = AddWindow { folder: 2, ..Default::default() };
         w.lists[0] = vec![
-            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None },
-            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None },
+            Entry { name: "Whinny".into(), detail: "Enemy, region 910".into(), thing: Thing::Character { region: 910, ordinal: 0 }, group: Some(Group::Enemy), file: None, plant: None, effect: None },
+            Entry { name: "Lucy".into(), detail: "NPC, region 914".into(), thing: Thing::Character { region: 914, ordinal: 3 }, group: Some(Group::Npc), file: None, plant: None, effect: None },
         ];
         w.filter = "910".into();
         w.refilter();
@@ -1415,7 +1486,7 @@ mod tests {
         assert_eq!(parse_favourites("favourite model 1\nfavourite boat 2 3\nfavourite item 7\nfavourite item 7\nfavourite item 7 8\n"), vec![Thing::Item { id: 7 }]);
         // The Favourites folder lists them by the names the other folders give them, by their numbers until then.
         let mut w = AddWindow { favourites: favs.clone(), ..Default::default() };
-        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None }];
+        w.lists[0] = vec![Entry { name: "Lucy".into(), detail: "NPC, region 910".into(), thing: favs[1].clone(), group: Some(Group::Npc), file: None, plant: None, effect: None }];
         w.lists[3] = w.favourite_entries();
         w.set_folder(FAVOURITES);
         let names: Vec<&str> = w.view.iter().map(|&i| w.lists[3][i].name.as_str()).collect();

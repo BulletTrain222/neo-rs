@@ -658,6 +658,9 @@ pub enum Action {
     Drop(u32),
     /// A hazard switched on, or (`on` false) off.
     Hazard { id: u32, on: bool },
+    /// A placed effect started (a `once` one played through again), or (`on` false) stopped: its particles live out
+    /// their lives (docs/EDITOR-ROADMAP.md part 38; as StartEffect and StopEffect act on a placed record, SPEC-0030 section 2 rows 5 and 6).
+    Effect { id: u32, on: bool },
     /// The start of a block (part 35; this build's own, as the rest of these block words): the actions up to its
     /// own `else` or `end` run only when all these tests hold, and those between its `else` and `end` when they don't.
     If(Vec<Test>),
@@ -914,6 +917,7 @@ pub enum Piece {
     Shop(Shop),
     Hazard(Hazard),
     Plants(Plants),
+    Effect(Effect),
 }
 
 impl Piece {
@@ -943,6 +947,7 @@ impl Piece {
             Piece::Shop(x) => &x.place,
             Piece::Hazard(x) => &x.place,
             Piece::Plants(x) => &x.place,
+            Piece::Effect(x) => &x.place,
         }
     }
 
@@ -971,6 +976,7 @@ impl Piece {
             Piece::Shop(x) => &mut x.place,
             Piece::Hazard(x) => &mut x.place,
             Piece::Plants(x) => &mut x.place,
+            Piece::Effect(x) => &mut x.place,
         }
     }
 }
@@ -1460,6 +1466,71 @@ impl Camera {
 /// offered before the world's own lights, so a near lamp takes one of the two point-light slots), and the ground and
 /// the models by this build's own vertex shading (`lamp_light`; the game lights no world geometry). `off`: it starts
 /// off; an event's `show` turns it on and `hide` off.
+/// One of the disc's effects placed in the level (docs/EDITOR-ROADMAP.md part 38): effect `fx` of the game's effect
+/// table (SPEC-0034 section 2.2; any of them, in any world: the table is the game's one resource 9), played as the
+/// game plays its placed effects (SPEC-0034 section 6, SPEC-0028 section 9 type 39): its frame the piece's turn, its
+/// near or far emitters by the camera's distance, culled as its definition says, `scale` its per-placement scale S
+/// (the sprites' size and the particles' travel). Running, it starts again each time its emitters run out, as the
+/// game's placed records do; `once` plays it through once each time it starts instead (an `effect ID start`, and the
+/// world entered unless it is `off`). `off`: it starts off; an `effect ID start` action starts it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effect {
+    pub place: Place,
+    pub fx: i32,
+    pub scale: f32,
+    pub once: bool,
+    pub off: bool,
+}
+
+/// An effect's scale S: the disc's records use 0.15 to 8.
+pub const EFFECT_SCALES: (f32, f32) = (0.1, 10.0);
+
+impl Effect {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = self.fx.to_string();
+        if self.scale != 1.0 {
+            let _ = write!(s, " scale {}", self.scale);
+        }
+        if self.once {
+            s.push_str(" once");
+        }
+        if self.off {
+            s.push_str(" off");
+        }
+        s
+    }
+}
+
+fn read_effect(c: &mut Cursor) -> Result<Effect, String> {
+    let fx: i32 = c.number("the effect (--level-catalog effect lists them)")?;
+    let mut e = Effect { place: Place::default(), fx, scale: 1.0, once: false, off: false };
+    loop {
+        match c.peek_bare() {
+            Some("scale") => {
+                c.at += 1;
+                e.scale = c.float("the scale")?;
+                if !(EFFECT_SCALES.0..=EFFECT_SCALES.1).contains(&e.scale) {
+                    return Err(format!("an effect's scale is {} to {}", EFFECT_SCALES.0, EFFECT_SCALES.1));
+                }
+            }
+            Some("once") => {
+                c.at += 1;
+                e.once = true;
+            }
+            Some("off") => {
+                c.at += 1;
+                e.off = true;
+            }
+            _ => break,
+        }
+    }
+    e.place = c.place()?;
+    e.place.size = [1.0; 3];
+    c.end()?;
+    Ok(e)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lamp {
     pub place: Place,
@@ -2356,6 +2427,10 @@ pub fn look_settings(p: &Piece) -> Option<String> {
         }
         Piece::Hazard(x) => s.push_str(&hazard_text(x)),
         Piece::Plants(x) => s.push_str(&x.settings()),
+        Piece::Effect(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -2381,6 +2456,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         }
         Piece::Shop(_) => Piece::Shop(read_shop(&mut c)?),
         Piece::Hazard(_) => Piece::Hazard(read_hazard(&mut c)?),
+        Piece::Effect(_) => Piece::Effect(read_effect(&mut c)?),
         Piece::Plants(old) => {
             let p = read_plants(&mut c)?;
             c.end()?;
@@ -2894,12 +2970,12 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_))));
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_))));
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}{}", GROUNDS.get(p.look as usize).copied().unwrap_or(GROUNDS[0]), if p.square { " square" } else { "" }, place_text(&p.place, true));
@@ -3015,6 +3091,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Drop(p) => format!("drop {p}"),
         Action::Hazard { id, on: true } => format!("hazard {id}"),
         Action::Hazard { id, on: false } => format!("hazard {id} off"),
+        Action::Effect { id, on } => format!("effect {id} {}", if *on { "start" } else { "stop" }),
         Action::If(tests) => format!("if {}", tests.iter().map(test_text).collect::<Vec<_>>().join(" and ")),
         Action::Else => "else".into(),
         Action::End => "end".into(),
@@ -3469,7 +3546,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -3785,6 +3862,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     Piece::Boss(b)
                 }
                 "lamp" => Piece::Lamp(read_lamp(&mut c)?),
+                "effect" => Piece::Effect(read_effect(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
@@ -4239,6 +4317,15 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 true
             };
             Ok(Action::Hazard { id, on })
+        }
+        "effect" => {
+            let id = c.number("the effect's id")?;
+            let on = match c.bare("start or stop")?.as_str() {
+                "start" => true,
+                "stop" => false,
+                w => return Err(format!("an effect action is effect ID start or effect ID stop, not \"{w}\"")),
+            };
+            Ok(Action::Effect { id, on })
         }
         "if" => {
             let mut tests = vec![read_test(c)?];
@@ -5534,7 +5621,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -5596,6 +5683,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Shop(_) => "shop",
         Piece::Hazard(_) => "hazard",
         Piece::Plants(_) => "plants",
+        Piece::Effect(_) => "effect",
     }
 }
 
@@ -5861,9 +5949,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     let c = keys.iter().map(|(_, c)| *c).find(|c| !is(*c, &["camera"])).unwrap_or(0);
                     err(&mut out, id, format!("event {id}'s track goes through camera {c}, but {} (add a camera line: camera {c} at X Y Z turn YAW PITCH 0)", what(c)))
                 }
-                Action::Move { id: t, .. } if !is(*t, &["model"]) => {
-                    err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model; characters walk)", what(*t)))
+                Action::Move { id: t, .. } if !is(*t, &["model", "effect"]) => {
+                    err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model or an effect; characters walk)", what(*t)))
                 }
+                Action::Effect { id: t, .. } if !is(*t, &["effect"]) => err(&mut out, id, format!("event {id} starts or stops effect {t}, but {} (effect names an effect line)", what(*t))),
                 Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } | Action::Sound { at: Some(point), .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
                 }
@@ -6008,6 +6097,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 warn(&mut out, id, format!("{} {id} is in a world built on a disc world's land; only the user's own floor has hills and paint (it is kept but not made)", piece_word(p)))
             }
             Piece::Cut(_) if user_world && !based => warn(&mut out, id, format!("cut {id} is in your own world, which has no floors or walls of the disc to cut (it is kept but cuts nothing)")),
+            Piece::Effect(e) if e.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
+                warn(&mut out, id, format!("effect {id} starts off and no event starts it, so it never plays (an action effect {id} start starts it)"))
+            }
             Piece::Lamp(l) if l.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Show(id)) => {
                 warn(&mut out, id, format!("lamp {id} starts off and no event shows it, so it stays off (an action show {id} turns it on)"))
             }
@@ -6422,6 +6514,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::End => 50,
             Action::Repeat(_) => 51,
             Action::Meanwhile => 52,
+            Action::Effect { .. } => 53,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -6448,6 +6541,7 @@ cut 4 at 900 0 900 size 2 2 2
             "end",
             "repeat 2",
             "meanwhile",
+            "effect 5 start",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -7625,6 +7719,50 @@ hill 5 steps at 0 0 50 size 4 2 6
         assert!(near(q.reach(2.0, 2.0), 1.0) && near(q.reach(2.0, 0.0), 1.0));
         assert!(Edits::parse("neo-rs level 1\npaint 1 lava size 4 4 4\n").1.iter().any(|x| x.message.contains("isn't a ground")));
         assert_eq!(piece_word(&e.pieces[&1]), "paint");
+    }
+
+    #[test]
+    fn effects_read_write_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 0
+point 1 at 5 0 0
+effect 2 1174 scale 3 at 1 2 3 turn 90 0 0
+effect 3 500 once off at 0 0 0
+event 4 enter do effect 3 start; move 2 1 2 wait; effect 2 stop
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        assert_eq!(e.pieces[&2], Piece::Effect(Effect { place: Place { at: [1.0, 2.0, 3.0], turn: [90.0, 0.0, 0.0], size: [1.0; 3] }, fx: 1174, scale: 3.0, once: false, off: false }));
+        assert!(matches!(&e.pieces[&3], Piece::Effect(x) if x.once && x.off && x.scale == 1.0 && x.fx == 500));
+        let Some(Piece::Event(ev)) = e.pieces.get(&4) else { panic!() };
+        assert_eq!(ev.actions, vec![Action::Effect { id: 3, on: true }, Action::Move { id: 2, point: 1, seconds: 2.0, wait: true }, Action::Effect { id: 2, on: false }]);
+        let again = e.write();
+        assert!(again.contains("effect 2 1174 scale 3 at 1 2 3 turn 90 0 0
+") && again.contains("effect 3 500 once off
+"), "{again}");
+        assert!(again.contains("do effect 3 start; move 2 1 2 wait; effect 2 stop"), "{again}");
+        assert_eq!(Edits::parse(&again).0, e);
+        // The Inspector's settings line, typed: the place kept.
+        assert_eq!(look_settings(&e.pieces[&2]).as_deref(), Some("1174 scale 3"));
+        let Ok(Piece::Effect(x)) = with_look_settings(&e.pieces[&2], "77 once") else { panic!() };
+        assert_eq!((x.fx, x.scale, x.once, x.place.at), (77, 1.0, true, [1.0, 2.0, 3.0]));
+        assert!(with_look_settings(&e.pieces[&2], "77 scale 40").is_err(), "a scale past 10");
+        assert!(with_look_settings(&e.pieces[&2], "scale 2").is_err(), "no effect");
+        // Checked: fine as it is; an off effect no event starts is a warning; start, stop or move of a non-effect an error.
+        let (_, problems) = check(text, 91000, true);
+        assert_eq!(problems, vec![]);
+        let (_, problems) = check("neo-rs level 1
+start at 0 0 0
+effect 1 5 off at 0 0 0
+", 91000, true);
+        assert!(problems.len() == 1 && !problems[0].error && problems[0].message.contains("never plays"), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1
+start at 0 0 0
+point 1 at 0 0 0
+point 2 at 0 0 5
+event 3 enter do effect 1 start; move 2 1 1
+", 91000, true);
+        assert_eq!(problems.iter().filter(|p| p.error).count(), 2, "{problems:?}");
     }
 
     #[test]

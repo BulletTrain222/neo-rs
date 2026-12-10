@@ -945,7 +945,23 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      watch`, `test log`, `test panel on|off`, `test mouse on|off`; `NEOPETS_TRACE_CHEATS` takes `fly`.
    Verified: sim test (level_edit.rs: the guide has the play-test's script words), scripts/scenarios.py "editor play-test" (Play here from a camera at 30 6 0 looking at 30 0 20 stands the hero at 30 0 18.75; the watch shows the enter event's value, started quest, bell timer and counter; `fire 3` runs its actions and the when after it, coins 4, rang 1, the quest done, story flag 300 on; a click at God's place on the panel turns god mode on; fly carries the hero 6 up in half a second and 12 ahead in a second, and with it off he comes down to the ground; Reset level puts flag 300 back, forgets the values and enters the world again at 0 0 0, where the enter event runs again; Play from point 1 stands him at 20 0 10; each test's log has what ran in it and the second's is begun again), pictures of the point's "Play from this point" and the Scene bar's "Play here" in the editor, the panel during a play-test (watch, events with "(spent)", the log), with the mouse on it (God hovered) and while flying.
    Not verified: the panel's buttons clicked by hand in a shown window (the script clicks God through the same hit test), Fire and Reset level by their buttons (the script's `fire` and `reset level` call what they call), fly with a pad's stick and the keyboard by hand, fly over a disc world's ground and into its walls, Reset level in a disc world (warped to its entry 0), a play-test whose hero leaves the world (the test ends, as Play always did).
-38. **Later:** the roadmap's parts 38 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+38. **Placed effects** (roadmap part 38, built 2026-12-09; the effects are the game's own, played as its worlds' placed
+   records are, SPEC-0034 section 6 and SPEC-0028 section 9; the piece and its actions are this build's own).
+   - **The piece:** `effect ID EFFECT [scale S] [once] [off] at X Y Z turn YAW PITCH ROLL`: any of the game's 666
+     effects (one table for every world), turned with the piece. Running, it starts again each time its emitters run
+     out; `once` plays it through when the hero comes in and at each start; `off` starts it off. `scale` (0.1 to 10)
+     sizes its sprites and its particles' travel.
+   - **Actions:** `effect ID start`, `effect ID stop` (its particles live out their lives); `move ID POINT` moves an
+     effect as it moves a model.
+   - **In the editor:** the + menu's Effect; the Project panel's Effects folder, a picture of each effect (run for two
+     seconds, its fullest moment drawn), those the disc's worlds place first with where; a tile places it. Effects
+     play in the editor's view while the game waits. The Inspector's Settings line, an orange cross with an arrow up
+     its up, the action kind Effect.
+   - **Tools:** `--level-catalog effect`, `--level-check` (an effect the table doesn't have); the script word
+     `effects`.
+   Verified: sim tests (level_edit.rs: the piece and the actions read, written and checked, the Settings line typed with the place kept, a scale past 10 and a missing effect refused, an off effect no event starts warned, start or move of a non-effect an error; the guide's action examples), scripts/scenarios.py "effects of the user's" (a running fire, effect 113 at 0 0 20, plays in the editor's view and in play, 15 particles about 0 20; the off effect 131 has none; event 5 stops the fire, starts 131 (its particles about 5 20) and plays the once burst 127 through once, the particles alive falling from 25 to 12 in the next 3 seconds as the fire's and the burst's live out; event 6 starts the fire again and moves it to point 1, its particles about 10.5 29.6), `--level-catalog effect` (666 definitions, 117 placed by the disc's worlds), `--level-check` of eight placed effects (no warnings), pictures of eight of the most-placed effects (fires, smoke, embers, sparkles) in the editor's view and in play, and the Project panel's Effects folder (fires, smoke puffs, sparkles, a fountain, bursts; a models-only effect shows its letter).
+   Not verified: an effect turned (pitched or rolled) in play, the near and far emitters swapping with the camera's distance and the cull past an effect's distance (the game's own code, used as the placed records use it), a light effect's light on the characters, the tiles of effects whose sprites the run of two seconds leaves empty (they show dark), the + menu's Effect and the folder's tiles clicked and dragged by hand, the timeline's effect rows by hand.
+39. **Later:** the roadmap's parts 39 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
