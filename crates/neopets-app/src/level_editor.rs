@@ -3450,7 +3450,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
         if let (Some(b), Thing::Scenery { .. }) = (bounds, &thing) {
             ed.scenery_models.insert(look, b);
         }
-        let a = Added { thing: thing.clone(), place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own };
+        let a = Added { thing: thing.clone(), place, hidden: false, walks: None, emerge: None, own: false, stay: None, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own };
         snapped = ed.kit_snap(&a, &[]);
         if let Some(d) = snapped {
             place = shifted(place, d);
@@ -3459,7 +3459,7 @@ pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let solid = kit.map_or(neopets_sim::level_edit::Collide::Own, |(_, c)| c);
     let id = ed.edits.next_id();
     ed.change(play, |e| {
-        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid }));
+        e.pieces.insert(id, Piece::Added(Added { thing, place, hidden: false, walks: None, emerge: None, own: false, stay: None, fight: Default::default(), sale: None, solid }));
     });
     ed.pick_only(Sel::Piece(id));
     ed.say(match (kit, snapped) {
@@ -4582,6 +4582,7 @@ pub(crate) enum DoKind {
     Movie,
     Walk,
     Place,
+    Home,
     Face,
     Sound,
     Loop,
@@ -4664,6 +4665,7 @@ impl DoKind {
         DoKind::Movie,
         DoKind::Walk,
         DoKind::Place,
+        DoKind::Home,
         DoKind::Face,
         DoKind::Sound,
         DoKind::Loop,
@@ -4746,6 +4748,7 @@ impl DoKind {
             EvAction::Movie(_) => DoKind::Movie,
             EvAction::Walk { .. } => DoKind::Walk,
             EvAction::Place { .. } => DoKind::Place,
+            EvAction::Home { .. } => DoKind::Home,
             EvAction::Face { .. } => DoKind::Face,
             EvAction::Sound { .. } => DoKind::Sound,
             EvAction::Loop { .. } => DoKind::Loop,
@@ -4829,6 +4832,7 @@ impl DoKind {
             DoKind::Movie => "Movie",
             DoKind::Walk => "Walk",
             DoKind::Place => "Place",
+            DoKind::Home => "Home",
             DoKind::Face => "Face",
             DoKind::Sound => "Sound",
             DoKind::Loop => "Loop",
@@ -4978,6 +4982,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Movie => EvAction::Movie(0),
         DoKind::Walk => EvAction::Walk { who: character, point, wait: true },
         DoKind::Place => EvAction::Place { id: character.unwrap_or(0), point },
+        DoKind::Home => EvAction::Home { who: character.unwrap_or(0), wait: false },
         DoKind::Face => EvAction::Face { who: None, at: character },
         DoKind::Sound => EvAction::Sound { cue: 0, at: None, bank: None },
         // Part 41: the main bank's first sound looping, heard everywhere; the music off; the first stinger.
@@ -5797,6 +5802,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Walk { who, .. } | EvAction::Face { who, .. } | EvAction::Anim { who, .. }, false) => (who.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Face { at, .. }, true) => (at.map_or("hero".into(), |id| id.to_string()), Words),
         (EvAction::Place { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Home { who, .. }, false) => (who.to_string(), Count),
         (EvAction::Walk { point, .. } | EvAction::Place { point, .. }, true) => (point.to_string(), Count),
         (EvAction::Sound { cue, .. }, false) => (cue.to_string(), Count),
         (EvAction::Sound { at, bank, .. }, true) => (format!("{}{}", at.map_or(String::new(), |p| p.to_string()), bank.map_or(String::new(), |b| format!(" bank {b}"))).trim().to_string(), Words),
@@ -5926,6 +5932,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             }
         }
         (EvAction::Place { id, .. }, false) => *id = n(),
+        (EvAction::Home { who, .. }, false) => *who = n(),
         (EvAction::Walk { point: x, .. } | EvAction::Place { point: x, .. }, true) => *x = n(),
         (EvAction::Sound { cue, .. }, false) => *cue = n(),
         // A point's id and a bank (part 41), or nothing (heard everywhere, from the main bank).

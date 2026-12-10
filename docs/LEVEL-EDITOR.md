@@ -1235,6 +1235,12 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **God mode:** the play-test's God (and the script word `god`) now also keeps the hero out of deadly ground and deep water: he is put back where he last stood on dry ground.
    Verified: app test `spawn_places_put_sight_before_the_mesh`; scripts/scenarios.py "enemies on a land's open ground" (Meridell Village's land: two bandits off the mesh on the grass reach the hero; four from a box over the inn all reach him in its yard; the river with God on puts him back on the road).
    Not verified: by hand; a box over a two-storey house; flyers off the mesh.
+62. **Townsfolk who stay put but keep their own talk** (roadmap part 62, built 2026-12-10; the townsfolk's standing, greeting, wander and talk are the game's own; `own stay` and `home` are this build's own).
+   - **Own ways** (the Character section): No (it stands, with no talk, alarm or drop of its own); the game's (`own`: its own talk and ways, so a villager may wander off); standing (`own stay`: its own talk and looks, but it stands where it is put, greeting the hero and turning back to its way); within 5, 10 or 20 (`own stay R`: its own ways, and it walks back to its place when it strays further than R). A character that walks a path has no stays.
+   - **Home** (an action): `home ID [wait]` walks added character ID back to its place and lets it go its own ways again (after a `walk` or a `place`, or to take a path walker back to its path).
+   - **Own talk on a land:** a character with `own` on a disc world's land talks as the land's script has it (Square beside it). Meridell Village's townsfolk have no talk in this build yet; Bogshot Village's do.
+   Verified: scripts/scenarios.py "townsfolk who stay" (Sir Aldwin on Meridell Village's land: standing for 15 seconds; within 7 for 25 seconds with `own stay 5`; walked off by an event and sent home; Oscar on Bogshot Village's land standing with his own talk); level_edit tests.
+   Not verified: by hand; a walk back with something in the way; own talk in your file of a disc world itself.
 
 ## Toward the whole game
 

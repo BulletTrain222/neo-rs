@@ -450,6 +450,7 @@ pub(crate) enum Hit {
     PathDel,
     Walks,
     Emerge,
+    OwnWays,
     WorldMusic,
     WorldLight,
     WorldHaze,
@@ -649,6 +650,7 @@ pub(crate) enum Txt {
     PathPoints,
     Walks,
     Emerge,
+    OwnWays,
     WorldMusic,
     WorldLight,
     WorldHaze,
@@ -1804,6 +1806,11 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
                         r.spawn((Text::new("Comes up"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
                         button(r, "", Hit::Emerge, Some(Txt::Emerge));
+                    });
+                    // Part 62: its own talk and ways (`own`, `own stay [R]`).
+                    t.spawn(Node { height: px(22), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
+                        r.spawn((Text::new("Own ways"), font(12.0), TextColor(TEXT), TextLayout::no_wrap(), Node { width: px(72), flex_shrink: 0.0, ..default() }));
+                        button(r, "", Hit::OwnWays, Some(Txt::OwnWays));
                     });
                     anim_rows(t, false);
                 });
@@ -3589,6 +3596,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
             Some(id) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         },
         (EvAction::Place { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Home { who, wait }, false) => (format!("{who}  {}{}", thing_name(ed, play, win, *who), if *wait { ", waiting" } else { "" }), false),
         (EvAction::Walk { point, wait, .. }, true) => (format!("to point {point}{}", if *wait { ", waiting" } else { "" }), false),
         (EvAction::Place { point, .. }, true) => (format!("on point {point}"), false),
         (EvAction::Sound { cue, bank, .. }, false) => (crate::level_editor::sound_label(ed, *bank, *cue), false),
@@ -4526,6 +4534,7 @@ pub fn ui_input(
         Hit::Walks => next_walk(&mut ed, play, rev),
         Hit::Anim(b) => ev_click(&mut ed, play, EvField::Anim(b)),
         Hit::Emerge => next_emerge(&mut ed, play, rev),
+        Hit::OwnWays => next_own(&mut ed, play, rev),
         Hit::WorldMusic => next_music(&mut ed, play, &win, rev),
         Hit::WorldLight => next_light(&mut ed, play, &win, rev),
         Hit::WorldHaze => next_haze(&mut ed, play, &win, rev),
@@ -4860,6 +4869,7 @@ fn steps_back(h: Hit) -> bool {
             | Hit::PathLoop
             | Hit::Walks
             | Hit::Emerge
+            | Hit::OwnWays
             | Hit::WorldMusic
             | Hit::WorldLight
             | Hit::WorldHaze
@@ -5086,6 +5096,36 @@ pub(crate) fn next_emerge(ed: &mut Editor, play: &mut crate::play::Play, back: b
     ed.say(match next {
         Some(d) => format!("An enemy waits hidden under the ground and comes up as the hero comes within {d} (the game's own); others stand"),
         None => "It stands where it is put".to_string(),
+    });
+}
+
+/// The Character section's Own ways (part 62): the picked added character stands with no talk, alarm or drop of its
+/// own; goes its record's own ways with its own talk (the game's, `own`: a villager may wander off); keeps its own talk
+/// and looks but stands where it is put (`own stay`); or keeps within 5, 10 or 20 of its place (`own stay R`). One that
+/// walks a path has no stays.
+pub(crate) fn next_own(ed: &mut Editor, play: &mut crate::play::Play, back: bool) {
+    let Some(Sel::Piece(id)) = ed.selected else { return };
+    let Some(a) = ed.added(id) else { return };
+    if !matches!(a.thing, Thing::Character { .. }) {
+        ed.say("Only a character has talk and ways of its own");
+        return;
+    }
+    let ways: Vec<(bool, Option<f32>)> = [(false, None), (true, None), (true, Some(0.0)), (true, Some(5.0)), (true, Some(10.0)), (true, Some(20.0))]
+        .into_iter()
+        .filter(|w| w.1.is_none() || a.walks.is_none())
+        .collect();
+    let next = step_way(&ways, &(a.own, a.stay), back);
+    ed.change(play, |e| {
+        if let Some(Piece::Added(a)) = e.pieces.get_mut(&id) {
+            a.own = next.0;
+            a.stay = next.1;
+        }
+    });
+    ed.say(match next {
+        (false, _) => "It stands where it is put, with no talk, alarm or drop of its own".to_string(),
+        (true, None) => "It goes the game's own ways with its own talk (a villager may wander off)".to_string(),
+        (true, Some(r)) if r > 0.0 => format!("Its own talk and looks; it keeps within {r} of its place and walks back when it strays"),
+        (true, Some(_)) => "Its own talk and looks, standing where it is put".to_string(),
     });
 }
 
@@ -5938,6 +5978,15 @@ pub fn ui_show(
                 Some(d) => (format!("When the hero is {d} away"), TEXT),
                 None => ("No".to_string(), TEXT),
             },
+            Txt::OwnWays => match ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.added(id) } else { None }) {
+                Some(a) if !a.own => ("No: it stands, with no talk of its own".to_string(), TEXT),
+                Some(a) => match a.stay {
+                    None => ("The game's: its own talk and ways".to_string(), TEXT),
+                    Some(r) if r > 0.0 => (format!("Its own talk, within {r} of here"), TEXT),
+                    Some(_) => ("Its own talk, standing here".to_string(), TEXT),
+                },
+                None => (String::new(), TEXT),
+            },
             Txt::Anim(b) => match &ed.ev_typing {
                 Some((EvField::Anim(x), text)) if *x == b => (typing_shown(text), Color::WHITE),
                 _ => anim_shown(ed, b),
@@ -6108,7 +6157,7 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::PlayHere | Hit::PointPlay | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
-            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
+            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::OwnWays | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::WaterFlow | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
             Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid | Hit::KitSnap => pressed(false),
             // Greyed out with nothing to undo or redo.

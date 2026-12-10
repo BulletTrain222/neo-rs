@@ -1823,6 +1823,69 @@ def land_doors_taken(out):
         return f"leaving the house didn't bring the hero back to the land's door 8 in world 91000: {heroes[4]}"
     return None
 
+# Part 62: Sir Aldwin (1031 0, who wanders the village's ways with `own`) standing at his place in 91001 (`own stay`),
+# and kept within 5 of it in 91000 (`own stay 5`), where event 3 walks him off to point 2 and sends him `home`. Meridell
+# Village's townsfolk have no talk routine in this build, so the talk is Oscar's (724 0) on Bogshot Village's land in
+# 91002 (`own stay`).
+STAY_ALDWIN = 'add 1 character 1031 0 at -109.075264 27.506184 529.80316 turn 180 0 0 own stay'
+TEST_LEVELS['stay'] = {
+    91001: 'name "Stays"\nbase 1023\nstart at 40 28 412 turn 0 0 0\n' + STAY_ALDWIN,
+    91000: (
+        'name "Stays near"\nbase 1023\nstart at 40 28 412 turn 0 0 0\n' + STAY_ALDWIN + ' 5\n'
+        'point 2 at -97 27.5 537 turn 90 0 0\n'
+        'event 3 timer never do walk 1 2 wait; wait 6; home 1 wait'
+    ),
+    91002: 'name "Stays and talks"\nbase 722\nstart at 2482.3188 115.15639 -1092.5557 turn 26.4 0 0\nadd 1 character 724 0 at 2463.5935 115.97135 -1063.7754 own stay',
+}
+EDITOR_SCRIPTS['stay'] = '''world open 91001
+wait 2
+play
+wait 15
+characters
+world open 91000
+wait 2
+play
+wait 25
+characters
+fire 3
+wait 5
+characters
+wait 12
+characters
+world open 91002
+wait 2
+play
+wait 8
+hero to 2463.59 117 -1066.0
+wait 1.5
+story
+pad SQUARE 0.1
+wait 2
+story
+'''
+
+
+def stay_kept(out):
+    """Part 62: `own stay` keeps Sir Aldwin within 0.6 of his place for 15 seconds; `own stay 5` keeps him within 7 for
+    25; event 3 walks him to point 2 (beyond 5: the stay leaves a walked character alone) and `home` brings him back
+    within 1.5; Oscar with `own stay` on Bogshot's land keeps his own talk (the Talk caption, then the text box)."""
+    home = (-109.075264, 529.80316)
+    spots = [[(float(x), float(z)) for x, z in re.findall(r'script: character "Sir Aldwin" at (\S+) \S+ (\S+)', part)] for part in re.split(r'script: \d+ characters in world', out)[1:]]
+    if len(spots) != 4 or any(len(s) != 1 for s in spots):
+        return f'Sir Aldwin was listed {spots}, not once in each of 4 lists'
+    d = [math.hypot(s[0][0] - home[0], s[0][1] - home[1]) for s in spots]
+    if d[0] > 0.6:
+        return f'with own stay he went {d[0]:.1f} from his place'
+    if 'square caption "Talk"' not in out or 'text box open' not in out:
+        return "Oscar with own stay didn't keep his own talk (no Talk caption, or no text box after Square)"
+    if d[1] > 7:
+        return f'with own stay 5 he went {d[1]:.1f} from his place'
+    if math.hypot(spots[2][0][0] + 97, spots[2][0][1] - 537) > 2:
+        return f'event 3 walked him to {spots[2][0]}, not to point 2 at -97 537'
+    if d[3] > 1.5:
+        return f'home left him {d[3]:.1f} from his place'
+    return None
+
 # Part 61: a spawner on Meridell Village's open grass east of the road, where no walking mesh reaches, one whose box
 # covers the inn (the Blue Unicorn) and its yard, and the river with god mode on.
 OPEN_GROUND_LEVEL = (
@@ -3810,6 +3873,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
     ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),

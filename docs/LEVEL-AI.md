@@ -154,13 +154,18 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   RADIUS (0.5 to 60) of the point X Z and no wider than twice RADIUS: a whole tree (its trunk, branches and every leaf
   layer), a rock with its moss. `at` puts the bottom of the lowest piece. A piece that fades at its edges (a leaf
   fringe, the soft shadow under a canopy) is blended as in its own world.
-- `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [own] [hide]`: a character from the disc with
+- `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [own [stay [R]]] [hide]`: a character from the disc with
   the game's own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH. `emerge D`
   (an enemy, not with `walks`): it waits hidden under the ground and comes up the game's way as the hero comes
   within D (1 to 50); one with no hiding animations stands instead (`anims ID` in a test script lists them: 9 and
   10, or 128 to 131 and 133 to 136). `own`: it acts as the game placed it in its own world, keeping its record's own
   behaviour (a guard's round, a villager's wander on the land's walking ways), talk, alarm and drop; without it, it
-  stands where it is put. `--level-import` writes `own` for the characters it brings.
+  stands where it is put. `--level-import` writes `own` for the characters it brings. `own stay` (not with
+  `walks`): its own talk, looks, alarm and drop, but it stands where it is put (greeting the hero and turning back
+  to its way, as the game's standing townsfolk do), so a quest giver doesn't wander off; `own stay R` (1 to 100): it
+  goes its own ways within R of its place and walks back when it strays further. An enemy keeps its own ways.
+  Its own talk is the land's talk routine for it, so it talks on a world with `base PACK` (Square beside it) where
+  the land's script has one (Meridell Village's townsfolk have none in this build; Bogshot Village's do).
 - Wild petpets (part 54): `add ID character PACKAGE 0` with PACKAGE 534, 535, 537, 540 or 541 puts a wild petpet of
   kind 0, 1, 3, 6 or 7 (the catalogue's `Wild petpet, kind K`; a disc world's own wild petpets, such as record 4 of
   1066, work the same). It roams as the game's do, and the hero takes it as in the game: with a petpet food in his
@@ -720,6 +725,9 @@ Actions (in order):
   (a character with a path stops following it for the rest of the visit). With `wait` the next actions wait until
   it arrives (at most 20 seconds), otherwise they run while it walks.
 - `place ID POINT`: an added character is put on point POINT at once, facing the point's way.
+- `home ID [wait]`: added character ID walks back to its own place, turns to its way, and goes back to its own ways
+  (its path, its wander, or standing): after a `walk` or a `place` it is free again. With `wait` the next actions
+  wait until it is there (at most 20 seconds).
 - `face ID|hero ID|hero`: the first turns to face the second, at once (`face 4 hero`, `face hero 4`).
 - `sound CUE [POINT] [bank B]`: one of the game's sound effects, once; with a point it is heard from there (fainter
   further off), else everywhere. It is from the game's main bank (347: footsteps, pickups, doors, the screens'

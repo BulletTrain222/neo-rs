@@ -1245,6 +1245,25 @@ impl Play {
                     }
                 }
             }
+            // Part 62: back to its own place and its own ways (a path it walks, its wander, or standing): walked there as
+            // WalkEntity, facing its way, not held, so the path or the routine takes it on from there.
+            Do::Home { who, wait } => {
+                let Some(place) = self.world.added.get(&who).map(|a| a.place) else { return };
+                let f = place.axes()[2];
+                let len = f[0].hypot(f[2]).max(1e-6);
+                let pack = self.world.pack;
+                let at = place.at;
+                let y = self.ground_in(pack, at[0], at[2], at[1] + 6.0).unwrap_or(at[1]);
+                let Some(handle) = self.added_handle(who) else { return };
+                let Some(c) = self.characters.iter_mut().find(|c| c.id == handle) else { return };
+                c.script_walk = Some(([at[0], y, at[2]], Some([f[0] / len, 0.0, f[2] / len]), 1.0));
+                c.held = false;
+                c.script_loop = false;
+                self.cut_walkers.remove(&handle);
+                if wait {
+                    self.event_walk = Some((handle, 20 * 60));
+                }
+            }
             Do::Place { id, point } => {
                 let Some(place) = self.world.user_points.get(&point).copied() else { return };
                 let f = place.axes()[2];
@@ -1871,12 +1890,12 @@ impl Play {
             };
             let (Some(region), Ok(ordinal)) = (region, u32::try_from(c.ordinal)) else { continue };
             let place = le::Place { at: c.position, turn: [yaw(c.facing), 0.0, 0.0], size: [1.0; 3] };
-            out.push((le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default(), sale: None }), None));
+            out.push((le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, stay: None, fight: Default::default(), sale: None }), None));
         }
         if let Some(pool) = self.pools.get(&pack) {
             for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
                 let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
-                out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }), None));
+                out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, stay: None, fight: Default::default(), sale: None }), None));
             }
             // Part 60: the items for sale (flag byte 1, SPEC-0050 section 8), as the game has put them out now.
             let sale: Vec<_> = pool.slots.iter().flatten().filter(|i| i.flag == 1 && !i.reserved).collect();
@@ -1891,7 +1910,7 @@ impl Play {
                     let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
                     let price = if it.price == neopets_sim::shop::EXORBITANT { le::SALE_NEVER } else { it.price.clamp(le::SALE_PRICES.0, le::SALE_PRICES.1) };
                     let sale = Some(le::Sale { price, stock: None });
-                    out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale }), None));
+                    out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, stay: None, fight: Default::default(), sale }), None));
                 }
                 let (place, middle) = shop_box(&at);
                 // Across the ground from the box's edge.

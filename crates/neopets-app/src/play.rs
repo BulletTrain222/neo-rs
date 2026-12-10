@@ -1521,7 +1521,7 @@ impl World {
         self.user_bosses = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Boss(b) = p { Some((id, *b)) } else { None }).collect();
         for (&id, b) in &self.user_bosses {
             if let Some(thing) = quests::boss_look(b.fight) {
-                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own });
+                self.added.insert(id, neopets_sim::level_edit::Added { thing, place: b.place, hidden: b.hidden, walks: None, emerge: None, own: false, stay: None, fight: Default::default(), sale: None, solid: neopets_sim::level_edit::Collide::Own });
             }
         }
         self.user_level = edits.level.clone();
@@ -3508,6 +3508,9 @@ pub struct Play {
     event_lanes: Vec<quests::EventLane>,
     lane_cuts: u32,
     cut_walkers: std::collections::HashSet<u64>,
+    /// Characters that stay within a radius of their place (`own stay R`, docs/EDITOR-ROADMAP.md part 62), by handle:
+    /// the place on the ground, its facing and R. One that strays further walks back.
+    stay_homes: std::collections::HashMap<u64, ([f32; 3], [f32; 3], f32)>,
     /// The added enemies, by character id: the path each patrols as it was when its patrol was made (`path_walk_step`
     /// makes it again when the path changes, and brings the enemy in again when it is given one or loses it).
     enemy_paths: HashMap<u64, Option<neopets_sim::level_edit::Path>>,
@@ -4504,6 +4507,7 @@ impl Play {
             event_lanes: Vec::new(),
             lane_cuts: 0,
             cut_walkers: Default::default(),
+            stay_homes: Default::default(),
             enemy_paths: HashMap::new(),
             added_down: std::collections::HashSet::new(),
             bought_tokens: std::collections::HashSet::new(),
@@ -7680,9 +7684,19 @@ impl Play {
         let id = neopets_sim::lock::talk_candidate(self.talker, lock_on)?;
         let i = self.characters.iter().position(|c| c.id == id)?;
         let c = &self.characters[i];
-        let routine = level::proximity_routine(self.script_pack(c.pack), c.entity?)?;
+        let routine = level::proximity_routine(self.talk_script(c), c.entity?)?;
         let d = if self.talker.is_some_and(|t| t.0 == id) { self.talker?.1 } else { lock_on?.1 };
         Some((i, d, routine))
+    }
+
+    /// The script whose talk routine a character's Square runs: its world's (`script_pack`), except that on a disc
+    /// world's land a character added with `own` (docs/EDITOR-ROADMAP.md part 62) talks as the land's own script has it
+    /// (SPEC-0022's proximity routine of its entity there), as the land's doors open by its door script (part 59).
+    fn talk_script(&self, c: &Character) -> u32 {
+        let own = self.world.land_of.is_some()
+            && c.pack == self.world.pack
+            && self.added_here.iter().any(|(&(_, id), s)| matches!(s, AddedState::Here(_, h, _) if *h == c.id) && self.world.added.get(&id).is_some_and(|a| a.own));
+        if own { c.pack } else { self.script_pack(c.pack) }
     }
 
     /// The talk entry (SPEC-0022): within 5.8 the "Talk" label (8) is shown and Square starts
@@ -7709,7 +7723,8 @@ impl Play {
                     self.state.talk_raw = self.rng.next_u32();
                 }
                 self.state.talk_roll = self.rng.range(1, 3);
-                let actions = level::on_talk(self.script_pack(pack), routine, &mut self.state);
+                let script = self.talk_script(&self.characters[i]);
+                let actions = level::on_talk(script, routine, &mut self.state);
                 self.apply(&actions);
             }
         }
@@ -17143,6 +17158,7 @@ impl Play {
         let rng = &mut self.rng;
         let scene_held = self.held;
         let trace_tick = self.ticks;
+        let stays = &self.stay_homes;
         for c in &mut self.characters {
             // A character walks its own world's meshes: its walker's mesh and triangle numbers mean nothing in the other's.
             let world = if c.pack == current.pack { current } else { other.filter(|o| o.pack == c.pack).unwrap_or(current) };
@@ -17171,6 +17187,13 @@ impl Play {
                 if (wk.position()[0] - c.position[0]).hypot(wk.position()[2] - c.position[2]) > 0.01 {
                     wk.place(c.position);
                     wk.facing = c.facing;
+                }
+            }
+            // `own stay R` (part 62): one that strays further than R from its place walks back to it (then its own ways
+            // go on); not while it talks or a scene holds it.
+            if let Some(&(home, face, r)) = stays.get(&c.id) {
+                if c.script_walk.is_none() && !c.held && c.dying.is_none() && talking != Some(c.id) && (c.position[0] - home[0]).hypot(c.position[2] - home[2]) > r {
+                    c.script_walk = Some((home, Some(face), 1.0));
                 }
             }
             if let Some((t, face, stop)) = c.script_walk {
@@ -29207,6 +29230,13 @@ impl Play {
             if enemy && patrol.is_some() {
                 pl.ai_code = 6;
             }
+            // `own stay` (part 62): a townsperson keeps its own talk, looks, alarm and drop but stands where it is put
+            // (the game's code 0: it greets the hero and turns back to its way), or (`own stay R`) keeps its own ways
+            // within R of its place. An enemy keeps its own (its home is its place anyway).
+            let stay = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).and_then(|w| w.added.get(&key.1)).filter(|a| a.own).and_then(|a| a.stay).filter(|_| !enemy);
+            if stay == Some(0.0) {
+                pl.ai_code = 0;
+            }
             // An enemy that comes up (`emerge D`): it waits hidden in the game's state 8 and comes up as the hero comes
             // within D (SPEC-0038 Behavior 40). Its hide and rise animations are the record's own where the disc has it
             // come up, else the first pair it has: 9 and 10 (selector 0), or 127 + s and 132 + s (selector s, 1 to 4).
@@ -29224,6 +29254,22 @@ impl Play {
                 }
             }
             let id = self.bind_character(pack, EDIT_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+            // Part 62: on a disc world's land (`base PACK`), where none of the land's own characters is brought in, one
+            // with `own` takes its record's entity id there, so the land's talk routine for it (SPEC-0022's proximity
+            // routine) finds it: its own talk. Elsewhere an added character has none (the world's own may be there).
+            if own && self.world.land_of.is_some() && pack == self.world.pack {
+                let entity = self.entity_of(pack, region, ordinal as usize);
+                if let Some(c) = self.characters.iter_mut().find(|c| c.id == id) {
+                    c.entity = entity;
+                }
+            }
+            if let Some(r) = stay.filter(|&r| r > 0.0) {
+                let y = self.ground_in(pack, place.at[0], place.at[2], place.at[1] + 6.0).unwrap_or(place.at[1]);
+                let len = f[0].hypot(f[2]).max(1e-6);
+                let live: std::collections::HashSet<u64> = self.characters.iter().map(|c| c.id).collect();
+                self.stay_homes.retain(|h, _| live.contains(h));
+                self.stay_homes.insert(id, ([place.at[0], y, place.at[2]], [f[0] / len, 0.0, f[2] / len], r));
+            }
             if [&self.world].into_iter().chain(self.other.as_ref()).any(|w| w.pack == pack && w.user_bosses.contains_key(&key.1)) {
                 self.pose_standing_boss(id);
             }

@@ -407,6 +407,11 @@ user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
     (`own`): it wanders the land's ways, so a quest giver walks off (Sir Aldwin went 56 units in 13 seconds). Without
     `own` it stands but loses its own talk and alarm. Add `own stay` (its own talk and looks, standing where put, or
     within a radius), and a `home` action that sends it back.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 62: `own stay` keeps a character's own talk, looks, alarm and
+    drop but stands it where it is put (the game's standing code); `own stay R` keeps its own ways within R, walking
+    back when it strays; `home ID [wait]` walks it back and frees it; the Inspector's Own ways cycles them; an `own`
+    character on a land now reaches the land's talk routine: Bogshot's villagers talk, Meridell Village's have none
+    in this build).
 63. **Wave events said plainly (workflow).** `cleared ID` without a wave runs after every wave, so the rebuild's
     quest ended after the first of two (`--level-check` warns of it now, part 58). The Inspector's trigger list could
     offer "each wave" and "the last wave" as two choices.

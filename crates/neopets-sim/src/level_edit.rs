@@ -160,6 +160,10 @@ pub struct Added {
     /// behaviour, talk, alarm and drop are kept (an added character otherwise stands, with none of them). What a
     /// world's import writes for the characters it brings.
     pub own: bool,
+    /// With `own`, a character that stays (`own stay [R]`, docs/EDITOR-ROADMAP.md part 62): it keeps its record's own
+    /// talk, looks, alarm and drop but stands where it is put (0: it greets the hero and turns back to its way), or
+    /// keeps its own ways within R of its place, walking back when it strays further. An enemy keeps its own.
+    pub stay: Option<f32>,
     /// What a character drops and keeps when it is defeated (part 28).
     pub fight: Fight,
     /// An item for sale (part 30): its price, and how many can be bought.
@@ -321,6 +325,9 @@ pub fn drawn_box(place: &Place, lo: Vec3, hi: Vec3) -> Solid {
 
 /// How near the hero comes before an `emerge` enemy comes up: 1 to 50 units.
 pub const EMERGE_DISTANCE: (f32, f32) = (1.0, 50.0);
+
+/// How far a character that stays (`own stay R`, part 62) may go from its place: 0 (standing) to this.
+pub const STAY_RADIUS: f32 = 100.0;
 
 /// A box in a world of the disc inside which the level's own floors and walls are gone (its ground grid's floors and
 /// its wall records; the scenery stays drawn, the placed objects keep theirs). `at` is the middle of its bottom face.
@@ -885,6 +892,9 @@ pub enum Action {
     /// takes it as the game takes him through that door of the land (SPEC-0006 Doors: the land's door rule, its own
     /// script's or the default, with the story's flags); like `go`, a trip ends the actions.
     LandDoor { door: u32 },
+    /// `home ID [wait]` (part 62): added character ID walks back to its place, facing its way, and goes back to its own
+    /// ways (a path it walks, its own wander, or standing); `wait`: the event waits till it is there.
+    Home { who: u32, wait: bool },
 }
 
 /// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
@@ -5481,6 +5491,13 @@ impl Edits {
                     }
                     if a.own {
                         s.push_str(" own");
+                        match a.stay {
+                            Some(r) if r > 0.0 => {
+                                let _ = write!(s, " stay {r}");
+                            }
+                            Some(_) => s.push_str(" stay"),
+                            None => {}
+                        }
                     }
                     s.push_str(&fight_text(&a.fight));
                     s.push_str(&sale_text(&a.sale));
@@ -5952,6 +5969,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Exit { pack, point } => format!("exit {pack} {point}"),
         Action::Credits => "credits".into(),
         Action::LandDoor { door } => format!("landdoor {door}"),
+        Action::Home { who, wait } => format!("home {who}{}", if *wait { " wait" } else { "" }),
         Action::Text(t) => format!("text {}", quote(t)),
         Action::Say { who, text } => format!("say {} {}", quote(who), quote(text)),
         Action::Show(id) => format!("show {id}"),
@@ -6652,6 +6670,25 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             return Err("only a character acts as the game placed it (own)".into());
                         }
                     }
+                    // `own stay [R]` (part 62): its own talk and looks, standing where it is put or within R of it.
+                    let mut stay = None;
+                    if own && c.peek_bare() == Some("stay") {
+                        c.at += 1;
+                        let r = match c.peek_bare().map(str::parse::<f32>) {
+                            Some(Ok(r)) => {
+                                c.at += 1;
+                                r
+                            }
+                            _ => 0.0,
+                        };
+                        if !(0.0..=STAY_RADIUS).contains(&r) {
+                            return Err(format!("a character stays within 0 to {STAY_RADIUS} units of its place"));
+                        }
+                        if walks.is_some() {
+                            return Err("a character that walks a path doesn't stay (walks or own stay, not both)".into());
+                        }
+                        stay = Some(r);
+                    }
                     let fight = read_fight(&mut c)?;
                     if fight != Fight::default() && !matches!(thing, Thing::Character { .. }) {
                         return Err("only a character drops things, has an alarm group or stays defeated".into());
@@ -6665,7 +6702,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                         c.at += 1;
                     }
                     c.end()?;
-                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own, fight, sale })
+                    Piece::Added(Added { thing, place, hidden, walks, emerge, solid, own, stay, fight, sale })
                 }
                 "path" => {
                     let w = c.bare("a path's look")?;
@@ -7565,6 +7602,14 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "credits" => Ok(Action::Credits),
         // Part 59: the land's own door.
         "landdoor" => Ok(Action::LandDoor { door: c.number("the land's door")? }),
+        "home" => {
+            let who = c.number("the character's id")?;
+            let wait = c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Home { who, wait })
+        }
         "text" => Ok(Action::Text(c.quoted("the text")?)),
         "say" => Ok(Action::Say { who: c.quoted("the speaker")?, text: c.quoted("the text")? }),
         "show" => Ok(Action::Show(c.number("the id")?)),
@@ -10177,6 +10222,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Walk { who: Some(t), .. } | Action::Place { id: t, .. } | Action::Face { who: Some(t), .. } | Action::Face { at: Some(t), .. } if !is(*t, &["character"]) => {
                     err(&mut out, id, format!("event {id} moves or turns {t}, but {} (walk, place and face name an added character or hero)", what(*t)))
                 }
+                Action::Home { who: t, .. } if !is(*t, &["character"]) => {
+                    err(&mut out, id, format!("event {id} sends {t} home, but {} (home names an added character)", what(*t)))
+                }
                 Action::Anim { who: Some(t), .. } if !is(*t, &["character"]) => {
                     err(&mut out, id, format!("event {id} animates {t}, but {} (anim names an added character or hero)", what(*t)))
                 }
@@ -10942,6 +10990,28 @@ cut 4 at 900 0 900 size 2 2 2
     }
 
     #[test]
+    fn own_stay_and_home_read_write_and_check() {
+        let text = "neo-rs level 1\nbase 1023\nadd 1 character 1031 0 at 1 0 1 own stay\nadd 2 character 1031 0 at 2 0 2 own stay 5 hide\npoint 3 at 0 0 0\nevent 4 enter do home 1 wait; home 2\n";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(matches!(&edits.pieces[&1], Piece::Added(a) if a.own && a.stay == Some(0.0)));
+        assert!(matches!(&edits.pieces[&2], Piece::Added(a) if a.own && a.stay == Some(5.0) && a.hidden));
+        assert!(matches!(&edits.pieces[&4], Piece::Event(e) if e.actions == vec![Action::Home { who: 1, wait: true }, Action::Home { who: 2, wait: false }]));
+        let w = edits.write();
+        assert!(w.contains("add 1 character 1031 0 at 1 0 1 own stay\n"), "{w}");
+        assert!(w.contains("add 2 character 1031 0 at 2 0 2 own stay 5 hide\n"), "{w}");
+        assert!(w.contains("do home 1 wait; home 2\n"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        // A stay too far, one with a path, and `stay` without `own` (read as an unknown word) are errors.
+        for bad in ["add 1 character 1031 0 at 0 0 0 own stay 500", "add 1 character 1031 0 at 0 0 0 walks 3 own stay", "add 1 character 1031 0 at 0 0 0 stay"] {
+            assert_eq!(Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.len(), 1, "{bad}");
+        }
+        // `home` names an added character: a point is an error.
+        let (_, problems) = check(&text.replace("home 2", "home 3"), 91000, true);
+        assert!(problems.iter().any(|p| p.error && p.message.contains("sends 3 home")), "{problems:?}");
+    }
+
+    #[test]
     fn the_ai_guide_has_every_kind_of_line() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         let has = |w: &str| guide.contains(&format!("`{w}"));
@@ -11028,6 +11098,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Exit { .. } => 115,
             Action::Credits => 116,
             Action::LandDoor { .. } => 130,
+            Action::Home { .. } => 131,
             Action::Block { .. } => 125,
             Action::Gate { .. } => 126,
             Action::Flip { .. } => 127,
@@ -11084,6 +11155,7 @@ cut 4 at 900 0 900 size 2 2 2
             "turn 9 by 90 wait",
             "react 10 wait",
             "landdoor 2",
+            "home 4 wait",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -11961,7 +12033,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
                 place: Place { at: [1.0, 2.0, 3.0], turn: [0.0; 3], size: [2.0; 3] },
                 hidden: false,
                 walks: None,
-                emerge: None, own: false, fight: Default::default(), sale: None,
+                emerge: None, own: false, stay: None, fight: Default::default(), sale: None,
                 solid: Collide::Own
             })
         );
@@ -11976,7 +12048,7 @@ add 4 scenery 934 near 1 2 5 at 0 0 0 solid box
             ev.actions,
             vec![Action::Show(2), Action::Flag { flag: 300, on: true }, Action::Text("Look out!\nRun.".into())]
         );
-        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, fight: Default::default(), sale: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
+        assert_eq!(e.pieces[&5], Piece::Added(Added { emerge: None, own: false, stay: None, fight: Default::default(), sale: None, thing: Thing::Item { id: 98 }, place: Place { at: [1.0, 0.0, 1.0], ..Place::default() }, hidden: false, walks: None, solid: Collide::Own }));
         assert_eq!(e.pieces[&7], Piece::Save(SavePoint { place: Place { at: [3.0, 0.0, 3.0], ..Place::default() } }));
         assert_eq!(
             e.pieces[&8],
