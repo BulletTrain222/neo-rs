@@ -530,6 +530,45 @@
   - **Import:** `Play::import_pieces` writes the current disc world's shown characters (region, record, place, facing) and the items lying there for good as pieces; the + menu's "New world on this land" and `--level-import WORLD` make a new world on that land holding them. An added character's new `own` option keeps its record's behaviour, talk, alarm and drop (the import writes it), so guards walk their rounds and villagers wander.
   - **Cleanup:** `PIECE_WORDS` and `DoKind::ALL` are slices, the guide test counts its examples, and the + menu is one table (`CREATE_MENU`).
   - **Checked:** Meridell Village (1023) imported as world 91000: its nine townsfolk (the nine `townsfolk` lists there) and three items; on the land the nine stand where they stood and five of them walk their rounds (10 seconds apart, 10 to 50 units moved); none of the village's own characters and no neighbour come; the hero walks 40 units into the square past its save point; pictures of the hero view and the editor's top view. scripts/scenarios.py "Village's land" (a trace sent onto the land by an enter event finds one guardsman, who walks). One sim test (`a_world_on_a_disc_worlds_land_reads_writes_and_checks`). Not verified: a save and load inside a land world; the land's chests and doors (doors wait for part 51); the land's open edges where the game would stream in the next world (the user puts invisible walls there); talking with an imported villager.
+- **Bug reports 386 to 388 (2026-12-10).** The user's pictures of the original for each are kept in their reports' folders (private).
+  - **The Undead Draik's wind attack (report 386, "his tordano attack is invisible. I think its also called a wind attack").**
+    - The wind's ground hazards slid, hurt and threw the hero (SPEC-0029 6.6) but nothing drew them.
+    - Each hazard now carries the spec's two effects of the shared group (6.6, Hazard appearance):
+      - 115, a scrolled dust band;
+      - 116, tan sprites.
+    - They start where it spawns, follow it every tick and stop when its life runs out: a small dust whirlwind, as in the user's pictures (`draik::WIND_FX`, `Play::draik_wind`).
+    - Each hazard now has an id (this build's own count, `Hazard::id`) so its effects stay on it while others come and go.
+    - `NEOPETS_TRACE_DRAIK_STAGE` (diagnostic) puts the Draik in a later stage, since the wind is stage 3's.
+  - **The Draik's breath (report 387, "His breath still looks different").**
+    - The windup's charge glow is now the spec's own effect (SPEC-0029 6.0 G13, High for the ids; `draik::CHARGE_FX`): 4033, a red-orange glow, for fire and 4034, a blue-white one, for ice. Before, it was the spit's flight effect. It shows inside his ribs as in the user's pictures. Which point the original puts it on is still asked in R-0356.
+    - The flame itself is still a stand-in: R-0356 hasn't named the original's effect.
+      - Between the spit flight effects strung along the beam (528 fire, 527 ice) it now lays a companion (`draik::BREATH_COMPANION_FX`): 524's red-orange flames on the fire breath, and 525's falling snowflakes round the ice breath's white-blue glow.
+      - They were chosen by their look against the user's pictures, not from the original's code.
+      - The original's ice beam reads as one continuous white column; this one is still a row of glows.
+  - **The item-use effect (report 388, "When I use a healing item it doesn't have the animated effect around the player. it does the same thing for the magic regain items too").**
+    - An item used from the quick panel now plays its use effect at the hero's feet after a use that goes through (SPEC-0021 Use-request gate 1a, notify 1). The item screen's use plays none, as the spec says.
+    - The effects are the use-effect group's 2000 to 2025: ribbons, rings and glows in the item's colours. Which item takes which key is only partly given (`items::use_effect`):
+      - the spec says the 26 ids take the 26 keys, with 145 to 147 and 149 to 157 "in a scrambled order" it doesn't list;
+      - this build gives the other ids the listed order (19 and 20 are 2000 and 2001, 50 to 59 are 2002 to 2011, 174 and 175 are 2024 and 2025; Medium);
+      - of the scrambled group it gives only the two the user's pictures show: Purple Juppie (149) the green, purple and blue ribbons of 2014, and Red Juppie (150) the red ribbon of 2018. These were found by playing each of the 26 effects in front of the hero and comparing.
+      - The rest of the scrambled group play nothing until R-0357 (new) is answered.
+  - **Checked:**
+    - The sim test `use_effects_by_item` and the Draik's tests.
+    - scripts/scenarios.py:
+      - "1096: the Undead Draik's wind hazard carries its dust whirlwind": hazard 1 is drawn when it spawns, and gone when its life runs out.
+      - "1184: a Red Juppie used from the quick panel plays its red ribbon": effect 2018 starts at the hero.
+      - The report 378 breath scenario still passes with the new charge and companions.
+    - Pictures looked at:
+      - all 26 use effects in front of the hero, to pick the Juppies' keys;
+      - the Red Juppie used at half health: the red ribbon swirls round the hero, as in the user's pictures;
+      - the wind in stage 3: a tan dust column round the hero;
+      - fire and ice, each at the charge and at the beam:
+        - a fire beam of orange flames;
+        - an ice beam of blue-white glows with snowflakes.
+  - **Not checked:**
+    - the Purple Juppie in play (no trace sets the hero's magic; its key is only unit-tested);
+    - the charge glow's own place on the Draik (R-0356);
+    - the wind's size against the original's: ours stood over the hero with the camera close, so it looked larger than in the user's picture.
 - **Bug reports 383 to 385 and a disc world's Hierarchy (2026-12-10).**
   - **A right click steps an option back (report 383, "once I increased the size I can never decrease it I want the right click to decrease it and left click to increase the number on all the options like even the look for grass ... or like music or light").**
     - Every Inspector and top-bar button that steps through choices now steps on at a left click and back at a right click. That covers:
