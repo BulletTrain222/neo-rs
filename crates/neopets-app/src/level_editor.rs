@@ -10224,6 +10224,40 @@ pub fn editor_script(
             }
             _ => println!("script: sound name BANK CUE NAME (a bank is 347 to 490)"),
         },
+        // Part 71: the user's names for the disc's things (names.txt, `thing_names`): those whose names and tags hold
+        // the words (none: every one), a thing named (checked against the catalogue, as `--level-name` does) and a
+        // name taken away. The Project panel reads the file again within a second.
+        ["names", "find", rest @ ..] => {
+            let (names, problems) = crate::thing_names::load();
+            for p in &problems {
+                println!("script: {}:{}: {}", crate::thing_names::shown_path(), p.line, p.message);
+            }
+            let found = names.find(None, &neopets_sim::names::search_words(rest));
+            println!("script: {} named things in {}, {} found", names.things.len(), crate::thing_names::shown_path(), found.len());
+            for (k, n) in found {
+                println!("script: {}", neopets_sim::names::line(k, n));
+            }
+        }
+        ["names", how @ ("set" | "clear"), rest @ ..] => match neopets_sim::names::Key::read(rest) {
+            Ok((key, used)) => {
+                let after = &rest[used..];
+                let answer = if *how == "clear" {
+                    crate::thing_names::clear_name(key.kind, &key.numbers)
+                } else {
+                    let (name, tags) = match after.iter().position(|w| w.eq_ignore_ascii_case("tags")) {
+                        Some(at) => (after[..at].join(" "), Some(neopets_sim::names::tags(&after[at + 1..].join(" ")))),
+                        None => (after.join(" "), None),
+                    };
+                    crate::thing_names::set_name(key.kind, &key.numbers, Some(name.as_str()).filter(|n| !n.trim().is_empty()), tags.as_deref())
+                };
+                match answer {
+                    Ok(v) if *how == "clear" => println!("script: {} {}", key, if v["cleared"].as_bool() == Some(true) { "has no name now" } else { "had no name" }),
+                    Ok(v) => println!("script: named {}", v["line"].as_str().unwrap_or("")),
+                    Err(e) => println!("script: {} ({})", e["error"].as_str().unwrap_or(""), e["fix"].as_str().unwrap_or("")),
+                }
+            }
+            Err(e) => println!("script: names set KIND NUMBERS NAME [tags A, B] or names clear KIND NUMBERS: {e}"),
+        },
         ["sound", "names"] => {
             load_sound_names(&mut ed);
             println!("script: {} sound names in {}", ed.sound_names.len(), sound_names_path().display());

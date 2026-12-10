@@ -59,6 +59,51 @@ While the editor is open in the game, it reads the file again whenever the file 
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
 
+### Names for the disc's things (part 71)
+
+The disc names few of its models, scenery pieces and characters (a model is "object 12 of world 909", many
+characters "Unnamed, type 102"), so you can't look up "a stone well" in the catalogue until someone has named one.
+The user's names and tags (and yours) are kept in `names.txt` beside the levels (private/levels/names.txt; this
+build's own file, never shared or committed): a first line `neo-rs names 1`, then one line a thing,
+`KIND NUMBERS... "NAME" [tags TAG, TAG...]`, for example `model 909 3 "stone well" tags well, stone, village`.
+The kinds and their numbers: `model WORLD OBJECT`, `scenery WORLD TREE LEAF PIECE` (a piece of a world's scenery,
+as `--level-scenery` and the kits give it), `character REGION RECORD`, `effect EFFECT`, `chest WORLD GROUP`,
+`breakable WORLD N`, `dig WORLD GROUP`, `foliage WORLD KEY`, `texture WORLD GROUP`, `world WORLD`, `music KEY` and
+`movie N`. Items have the game's own names and the sounds their own file. Lines starting with `#` are notes; a line
+that can't be read is kept as it is and reported with its number.
+
+- **Name a thing**: `neopets-app --level-name model 909 3 "stone well" tags well, stone, village` prints its line
+  in the file. A new name keeps the tags it has; `tags` gives new ones (commas between them; with no comma each word
+  is a tag; `tags` with nothing after it takes them away). The thing must be in the catalogue (a scenery piece's
+  world must be a disc world; the piece itself isn't checked). `--clear` instead of the name takes it away
+  (`--level-name model 909 3 --clear`). `--level-name check` lists the file's lines that can't be read.
+- **Find by name and tag**: `--find WORDS` after a kind, as `--level-catalog model --find stone well`, lists the
+  catalogue's models whose names and tags hold every word (any case; `wells` finds `well`), each line followed by
+  its name and tags; `--level-catalog find stone well` looks in every kind (and lists a named scenery piece the
+  catalogue has no line for by its numbers alone). The catalogue's own words search the names and tags too
+  (`--level-catalog model village`), and every listing shows the names.
+- **What isn't named yet**: `--level-catalog model 909 --unnamed` lists world 909's models with no name, each with
+  the contact sheet page it is on: `(sheet model 909 page 1 tile 4; model all page 20 tile 7)`, 48 tiles a page in
+  the catalogue's order, pages and tiles counted from 1 (`sheet` is the sheet of its world for the kinds whose first
+  number is a world: models, kits, chests, breakables, dig sites, plants and ground textures; else of its whole
+  kind). Name things by looking at a contact sheet (`--level-sheet`) and calling `--level-name` with what you see.
+- `--json` (with `--level-catalog` and `--level-name`): one JSON object a line. A catalogue entry is
+  `{"kind", "numbers", "text", "key"}` with `name` and `tags` when it has them (`key` is what `--level-name` takes,
+  as `model 909 3`); `--unnamed` adds `sheet`, `page`, `tile`, `sheet_all`, `page_all` and `tile_all`; a name set is
+  `{"key", "kind", "numbers", "name", "tags", "line", "file"}`, a name cleared `{"key", "kind", "numbers", "cleared",
+  "file"}`; a failure `{"error", "fix"}`.
+- **In the editor**: the Project panel shows a named thing's name on its tile in gold, over its own words (a name
+  longer than a tile's line takes both lines). A right click on
+  a tile of a model, scenery piece, character, effect, plant or ground texture names it: type the name, then `tags`
+  and its tags, in the search box (`stone well tags well, stone`); Enter keeps it (an empty box takes the name
+  away), Esc leaves it. Its star still makes it a favourite. The search finds names and tags, and the Hierarchy and
+  the Inspector use the names for the things added (a world's own placed objects keep their numbers). The editor reads the file again within a second when it changes, so names you set
+  show while the user watches.
+- **In a script**: `names find [WORDS]` prints the named things whose names and tags hold the words (none: every
+  one) as their lines; `names set KIND NUMBERS NAME [tags A, B]` and `names clear KIND NUMBERS` do what
+  `--level-name` does; `add name WORDS` starts naming the tile picked (as a right click and typing do) and `add
+  enter` keeps it.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from

@@ -2098,6 +2098,109 @@ wait 1
 add print
 '''
 
+# Part 71 (names for the disc's things): a levels folder of its own with no names at first; the command-line tools
+# run before the level script (`TOOL_RUNS`): models 909 12 and 909 14 and character 534 0 named with tags (one answer
+# as JSON), a model the catalogue doesn't have refused, one named and its name cleared; the catalogue searched by a
+# tag, every kind by a word as JSON, and world 909's models not named yet with their contact sheet pages. Then in the
+# editor (Ellis Family Farm, 909): the Project's This world folder searched for the names, pictured, the first tile
+# renamed from the search box with new tags, the names file read back by a script, and a name set while the editor is
+# open (as an AI would) found in the Project within a second.
+TEST_LEVELS['names'] = {}
+TOOL_RUNS = {
+    'names': [
+        ['--level-name', 'model', '909', '12', 'Test model one', 'tags', 'test,', 'alpha'],
+        ['--level-name', 'model', '909', '14', 'Test model two', 'tags', 'test,', 'beta', '--json'],
+        ['--level-name', 'character', '534', '0', 'Test critter', 'tags', 'test'],
+        ['--level-name', 'model', '909', '99', 'Nothing here'],
+        ['--level-name', 'model', '909', '9', 'Gone soon'],
+        ['--level-name', 'model', '909', '9', '--clear'],
+        ['--level-catalog', 'model', '--find', 'alpha'],
+        ['--level-catalog', 'find', 'test', '--json'],
+        ['--level-catalog', 'find', 'gone'],
+        ['--level-catalog', 'model', '909', '--unnamed', '--json'],
+    ],
+}
+# The files a scenario's tools start without (each run starts with no names).
+TOOL_FRESH = {'names': ['names.txt']}
+EDITOR_SCRIPTS['names'] = """world warp 909
+wait 8
+editor
+wait 30
+add search test model
+wait 4
+add print
+shot private/shots/p71_names.png
+add pick 0
+add name Renamed one tags test, gamma
+add enter
+wait 2
+names find gamma
+names set model 909 6 Live name tags delta
+wait 2
+add search delta
+wait 1
+add print
+shot private/shots/p71_names_live.png
+"""
+
+
+def names_checked(out):
+    """Part 71: names set by --level-name (a model the catalogue doesn't have refused, a name cleared), found by tag
+    and word (as JSON too), the models not named yet with their pages of world 909's contact sheet (48 a page, in
+    catalogue order); in the editor the named tiles found by the Project's search with their names over their own
+    words, one renamed from the search box, a name set by a script while the editor is open shown within a second,
+    and the names file as it ends."""
+    import json
+    # A tool's own lines (its block ends at the next `tool:`).
+    own = r'\n(?:(?!tool: )[^\n]*\n)*?'
+    steps = [r'tool: --level-name model 909 12 Test model one tags test, alpha \(exit 0\)' + own + r'model 909 12 "Test model one" tags test, alpha\n',
+             r'tool: --level-name model 909 99 Nothing here \(exit 1\)' + own + r"model 909 99 isn't in the catalogue \(--level-catalog model 909 lists world 909's\)",
+             r'tool: --level-name model 909 9 --clear \(exit 0\)' + own + r'model 909 9 has no name now',
+             r'tool: --level-catalog model --find alpha \(exit 0\)' + own + r'model 909 12 about [^\n]*\(Ellis Family Farm\)  "Test model one" tags test, alpha\n',
+             r'tool: --level-catalog find gone \(exit 1\)' + own + r'Nothing named so']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    answers = [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+    two = [a for a in answers if a.get('line') == 'model 909 14 "Test model two" tags test, beta']
+    if len(two) != 1 or two[0].get('tags') != ['test', 'beta'] or two[0].get('numbers') != [909, 14]:
+        return f'--level-name ... --json answered {two}'
+    found = sorted(a['key'] for a in answers if a.get('name') and 'sheet' not in a and 'line' not in a)
+    if found != ['character 534 0', 'model 909 12', 'model 909 14']:
+        return f'--level-catalog find test --json found {found}'
+    unnamed = [a for a in answers if 'sheet' in a]
+    keys = [a['key'] for a in unnamed]
+    if len(unnamed) != 15 or 'model 909 12' in keys or 'model 909 14' in keys or 'model 909 9' not in keys:
+        return f'the models of 909 not named yet were {keys}'
+    last = unnamed[-1]
+    if (last['key'], last['sheet'], last['page'], last['tile'], last['sheet_all']) != ('model 909 22', 'model 909', 1, 17, 'model all'):
+        return f'the last model of 909 is on {last}'
+    # The editor: the search finds both named models, each tile its name (a name longer than a tile's line takes both
+    # of its lines; a short one has its number under it).
+    for n, o, t in (('one', 12, 'alpha'), ('two', 14, 'beta')):
+        if not re.search(rf'add window: Ellis Family Farm, object {o} \| [^\n]*\| named "Test model {n}" tags test, {t} \(model 909 {o}\) \| tile "Test model {n}"\n', out):
+            return f'the Project search for "test model" has no tile of model 909 {o} named "Test model {n}"'
+    # The script's lines and the Project's log lines come on different streams: each looked for on its own.
+    for p in (r'add window: model 909 12 is "Renamed one" now, tags test, gamma \(kept in \S*names\.txt\)',
+              r'script: 3 named things in \S*names\.txt, 1 found\s+script: model 909 12 "Renamed one" tags test, gamma',
+              r'script: named model 909 6 "Live name" tags delta',
+              r'add window: Ellis Family Farm, object 6 \| [^\n]*\| named "Live name" tags delta \(model 909 6\) \| tile "Live name\\nObject 6"'):
+        if not re.search(p, out):
+            return f'no {p}'
+    try:
+        text = open(os.path.join(LEVELS, 'names', 'names.txt'), encoding='utf-8').read()
+    except OSError:
+        return 'no names.txt written'
+    want = ('neo-rs names 1\ncharacter 534 0 "Test critter" tags test\nmodel 909 6 "Live name" tags delta\n'
+            'model 909 12 "Renamed one" tags test, gamma\nmodel 909 14 "Test model two" tags test, beta\n')
+    if text != want:
+        return f'names.txt ends as {text!r}'
+    return None
+
+
 EDITOR_SCRIPTS['shop_import'] = '''world warp 1300
 wait 10
 editor
@@ -4128,6 +4231,7 @@ SCENARIOS = [
     ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("the File menu: a version kept of a world as it was found, Save keeping another, the changed mark, Revert to saved and an older version brought back, Save as a new world, and Open going to a game world with the editor open there; the Worlds folders listing them (roadmap part 64)", "this build's own level editor (docs/LEVEL-EDITOR.md part 64, as Unity's File menu; not the game's)", 0, 91000, ['--level-script', 'files'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'files'), 'NEOPETS_NO_MOVIES': '1'}, files_saved_and_opened),
+    ("names for things (roadmap part 71): the disc's things named and tagged from the command line, found by name and tag in the catalogue (and as JSON), the models not named yet with their contact sheet pages, and in the editor the Project's tiles showing the names, its search finding them, one renamed from its search box and a name set while it is open shown", "this build's own level editor and tools (docs/EDITOR-ROADMAP.md part 71; the names are the user's own, kept in names.txt; nothing of it is the game's)", 0, 909, ['--level-script', 'names'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'names'), 'NEOPETS_NO_MOVIES': '1'}, names_checked),
     ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
@@ -4227,6 +4331,7 @@ def main():
             print(('PASS' if problem is None else 'FAIL'), name, f'({spec})', '' if problem is None else '- ' + problem)
             failed += problem is not None
             continue
+        pre = ''
         if '--window' in args:
             # A window bug (several ticks a frame): the game in a hidden window, which ends itself
             # 2 s after its --screenshot-at.
@@ -4238,11 +4343,18 @@ def main():
             with open(path, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(EDITOR_SCRIPTS[args[1]])
             cmd = [exe, '--level-script', path]
+            # Part 71: the command-line tools it runs first, in its levels folder, each headed by its words and exit.
+            for f in TOOL_FRESH.get(args[1], []):
+                if os.path.exists(os.path.join(env['NEOPETS_LEVELS_DIR'], f)):
+                    os.remove(os.path.join(env['NEOPETS_LEVELS_DIR'], f))
+            for tool in TOOL_RUNS.get(args[1], []):
+                t = subprocess.run([exe] + tool, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+                pre += f"tool: {' '.join(tool)} (exit {t.returncode})\n" + t.stdout + t.stderr
         else:
             cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:
             r = subprocess.run(cmd, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
-            problem = test(r.stdout + r.stderr)
+            problem = test(pre + r.stdout + r.stderr)
             if 'panicked' in r.stderr:
                 problem = 'the game panicked: ' + r.stderr[r.stderr.index('panicked'):][:200]
         except subprocess.TimeoutExpired:
