@@ -248,7 +248,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 45: the `mover` piece slidin
 - **Checked by:** a trace of the hero riding a sliding platform.
 
 ### 46. Climbing (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 46: `ladder`, `climbwall` (and `ceiling`), `ledge`, `grabline` and `anchor` pieces given to the game's own climbing as the disc worlds' records). Not verified: climbing down, wall corners in play, zip lines, disc worlds. Open: letting go of a ceiling.
 
 - **The pieces:** ladders, climb panels, ledges, grab lines and Rope Gun anchors, on the game's own code (SPEC-0033 §9, §13, §22; ladder.rs, climb.rs, ledge.rs, grab.rs, rope.rs).
 - **Checked by:** a trace of a climb up, a shimmy, and a rope swing across.

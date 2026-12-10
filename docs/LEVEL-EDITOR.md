@@ -1079,7 +1079,21 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
      animate on a model with no clip; the script word `movers`; `NEOPETS_TRACE_MOVERS`.
    Verified: sim and app tests, scripts/scenarios.py "movers of the user's" (the hero carried on a sliding platform, a lift up and down, a turntable and a swinging plank, and a gate an event opens) and "animated models of the user's" (a lily pad's own clip carrying the hero over a loop), pictures of the outlines and of each in play.
    Not verified: `animate object` on a disc world; the fields by hand; effects and walled models carried; the hero's drift on a rising clip platform.
-46. **Later:** the roadmap's parts 46 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+46. **Climbing** (roadmap part 46, built 2026-12-10; the climbing is the game's own, given the pieces as the disc
+   worlds' records; the records' layout, links and plain looks are this build's own).
+   - **The pieces:** `ladder ID [solid] [model ID] ... size W H D` is climbed 0.8 in from its -x side; make it 4.75
+     high or more, its top about 1.2 above the floor it leads onto. `climbwall ID [solid] [model ID]`: its front is
+     climbed and its top climbed onto; walls side by side, or one on another, are climbed across. `climbwall ID
+     ceiling` is hung from and crossed hand over hand. `ledge ID [solid] [model ID]` is the top edge of its front:
+     jump to hang, shimmy (onto a ledge whose end meets it), pull up, Square lets go; a slow walk off its top drops
+     into the hang. `grabline ID [model ID] ... size T T L` runs along its own +z. `anchor ID [model ID] at X Y Z` is a
+     Rope Gun target.
+   - **In the editor:** the + menu's six entries; plain looks or an added model's; yellow outlines with an arrow out of
+     the climbed side; the Inspector's Climbing help.
+   - **Tools:** `--level-check`'s warnings; the script word `climb WHICH`.
+   Verified: sim tests; scripts/scenarios.py "climbing of the user's" (a ladder climbed onto a box, a ledge hung from, shimmied along onto the next and pulled up onto, a slow walk off a ledge into the hang, a climb wall climbed over, a grab line slid down, the Rope Gun across a gap, a ceiling crossed and let go); pictures in the editor and in play.
+   Not verified: model looks, solid ladders, climbing down, wall corners in play, grab-line jumps and zip lines, disc worlds, prefabs. Letting go of a ceiling later than 2 s after a move is an open question.
+47. **Later:** the roadmap's parts 47 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
