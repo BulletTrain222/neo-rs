@@ -4514,21 +4514,22 @@ pub(crate) fn new_land_world(ed: &mut Editor, play: &mut crate::play::Play) -> O
     let n = edits.pieces.len();
     play.enter_user_world(pack, None);
     ed.reopen = true;
-    ed.say(format!("World {pack} is built on world {base}'s land, with {n} of its characters and items"));
+    ed.say(format!("World {pack} is built on world {base}'s land, with {n} of its characters, items, doors and entries"));
     info!("New world {pack} on the land of world {base}, {n} pieces brought in");
     Some(pack)
 }
 
 /// The file of a new world of the user's on world `base`'s land: named after the land's area, its start where the hero
-/// stands, its music the land's, holding `pieces` (numbered from 1).
-pub(crate) fn land_world_edits(play: &crate::play::Play, pack: u32, base: u32, pieces: Vec<Piece>) -> Edits {
+/// stands, its music the land's, holding `pieces` (numbered from 1) with the names given.
+pub(crate) fn land_world_edits(play: &crate::play::Play, pack: u32, base: u32, pieces: Vec<(Piece, Option<String>)>) -> Edits {
     use crate::play::quests::USER_WORLDS;
     let area = play.world.map_area.and_then(|m| play.area_name(m)).unwrap_or_else(|| format!("world {base}"));
     let f = play.player.loco.facing;
     let yaw = f[0].atan2(f[2]).to_degrees();
     let start = Place { at: play.player.loco.position(), turn: [(yaw * 10.0).round() / 10.0, 0.0, 0.0], size: [1.0; 3] };
     let level = NewLevel { name: format!("World {} ({area})", pack - USER_WORLDS + 1), base: Some(base), music: play.world.music.map(|m| m.0), ..NewLevel::default() };
-    Edits { level: Some(level), start: Some(start), pieces: (1u32..).zip(pieces).collect(), ..Edits::default() }
+    let names = (1u32..).zip(&pieces).filter_map(|(id, (_, n))| Some((id, n.clone()?))).collect();
+    Edits { level: Some(level), start: Some(start), pieces: (1u32..).zip(pieces.into_iter().map(|(p, _)| p)).collect(), names, ..Edits::default() }
 }
 
 /// The user's worlds that have files, with their names.
@@ -4579,6 +4580,7 @@ pub(crate) enum DoKind {
     Exit,
     Save,
     Credits,
+    LandDoor,
     Line,
     Camera,
     Glide,
@@ -4660,6 +4662,7 @@ impl DoKind {
         DoKind::Exit,
         DoKind::Save,
         DoKind::Credits,
+        DoKind::LandDoor,
         DoKind::Line,
         DoKind::Camera,
         DoKind::Glide,
@@ -4740,6 +4743,7 @@ impl DoKind {
             EvAction::Go { .. } => DoKind::Go,
             EvAction::Exit { .. } => DoKind::Exit,
             EvAction::Credits => DoKind::Credits,
+            EvAction::LandDoor { .. } => DoKind::LandDoor,
             EvAction::Save => DoKind::Save,
             EvAction::Line { .. } => DoKind::Line,
             EvAction::Camera { .. } => DoKind::Camera,
@@ -4822,6 +4826,7 @@ impl DoKind {
             DoKind::Go => "Go",
             DoKind::Exit => "Exit",
             DoKind::Credits => "Credits",
+            DoKind::LandDoor => "Land door",
             DoKind::Save => "Save",
             DoKind::Line => "Line",
             DoKind::Camera => "Camera",
@@ -4965,6 +4970,8 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 51: the trip with a door's fades; the credits.
         DoKind::Exit => EvAction::Exit { pack: ed.pack, point },
         DoKind::Credits => EvAction::Credits,
+        // Part 59: the land's door 0 (a world on a disc world's land).
+        DoKind::LandDoor => EvAction::LandDoor { door: 0 },
         // The world the level's last line came from, else this one (a disc world) or the first with text.
         DoKind::Line => {
             let last = ed.edits.pieces.values().filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None }).flat_map(|e| &e.actions).filter_map(|a| if let EvAction::Line { pack, .. } = a { Some(*pack) } else { None }).last();
@@ -5788,6 +5795,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Warp { entry: v, .. } | EvAction::Go { point: v, .. } | EvAction::Exit { point: v, .. }, true) => (v.to_string(), Count),
         (EvAction::Line { pack, .. }, false) => (pack.to_string(), Count),
         (EvAction::Line { n, .. }, true) => (n.to_string(), Count),
+        (EvAction::LandDoor { door }, false) => (door.to_string(), Count),
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => (id.to_string(), Count),
         (EvAction::Glide { seconds, .. }, true) => (seconds.to_string(), Seconds),
         (EvAction::Movie(n), false) => (n.to_string(), Count),
@@ -5910,6 +5918,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         (EvAction::Warp { entry: x, .. } | EvAction::Go { point: x, .. } | EvAction::Exit { point: x, .. }, true) => *x = n(),
         (EvAction::Line { pack, .. }, false) => *pack = n(),
         (EvAction::Line { n: x, .. }, true) => *x = n(),
+        (EvAction::LandDoor { door }, false) => *door = n(),
         (EvAction::Camera { id, .. } | EvAction::Glide { id, .. }, false) => *id = n(),
         (EvAction::Glide { seconds, .. }, true) => *seconds = v.parse::<f32>().unwrap_or(2.0).max(0.1),
         (EvAction::Movie(x), false) => *x = n().min(neopets_sim::level_edit::MOVIES - 1),
@@ -7326,6 +7335,16 @@ pub fn editor_mouse(
                     d.exit = !d.exit;
                 }
             }),
+            // Part 59: the land's own door.
+            ["door", "land", n] => {
+                if let Ok(door) = n.parse::<u32>() {
+                    piece_change(&mut ed, play, |p| {
+                        if let Piece::Door(d) = p {
+                            d.to = neopets_sim::level_edit::Action::LandDoor { door };
+                        }
+                    });
+                }
+            }
             ["door", how @ ("go" | "warp"), pack, n] => {
                 if let (Ok(pack), Ok(n)) = (pack.parse::<u32>(), n.parse::<u32>()) {
                     let to = if *how == "go" { neopets_sim::level_edit::Action::Go { pack, point: n } } else { neopets_sim::level_edit::Action::Warp { pack, entry: n } };
@@ -9391,7 +9410,9 @@ pub fn editor_script(
         ["log", ..] => println!("script: {}", line["log".len()..].trim()),
         ["hero"] => {
             let p = play.player.loco.position();
-            println!("script: hero at {:.2} {:.2} {:.2}", p[0], p[1], p[2]);
+            // Part 59: and the world he is in (a land world says whose land it is).
+            let land = play.world.land_of.map_or(String::new(), |u| format!(" (the land of user world {u})"));
+            println!("script: hero at {:.2} {:.2} {:.2} in world {}{land}", p[0], p[1], p[2], play.world.pack);
         }
         ["haze"] => println!("script: haze {:?} from {} zones", play.atmos_out, play.world.atmos.len()),
         // The sky a user's world takes from a disc world (part 52): its dome and its haze's colour (None until read).

@@ -35,7 +35,7 @@ macro_rules! out {
 }
 
 /// The catalogue file's first line (its form changes, it is read again).
-const CATALOG_HEADER: &str = "neo-rs catalog 14";
+const CATALOG_HEADER: &str = "neo-rs catalog 15";
 
 /// The tool the command line asks for, run: Some(exit code), or None when it asks for none (the game starts).
 pub fn run() -> Option<i32> {
@@ -324,7 +324,14 @@ impl Catalog {
                 e.pieces.iter().filter(|(_, x)| matches!(x, Piece::Point(_))).map(|(k, _)| *k).collect()
             })
         };
+        // Part 59: the land's doors (a world on a disc world's land).
+        let base = edits.level.as_ref().and_then(|l| l.base);
+        let land_doors: BTreeSet<u32> = base.map_or_else(BTreeSet::new, |b| self.numbers("door", 2).into_iter().filter(|v| v[0] == b).map(|v| v[1]).collect());
         let way = |id: u32, a: &Action, err: &mut dyn FnMut(u32, String)| match *a {
+            Action::LandDoor { door } if base.is_some() && !land_doors.contains(&door) => {
+                let b = base.unwrap_or(0);
+                err(id, format!("{} takes door {door} of world {b}'s land, which has {} (--level-catalog door {b})", who(id), if land_doors.is_empty() { "no doors".to_string() } else { format!("doors 0 to {}", land_doors.len() - 1) }))
+            }
             Action::Warp { pack: p, .. } | Action::Go { pack: p, .. } | Action::Exit { pack: p, .. } if !world(p) => {
                 err(id, format!("{} goes to world {p}, which isn't a world of the disc or one of the user's (--level-catalog world)", who(id)))
             }
@@ -633,6 +640,61 @@ impl Catalog {
     }
 }
 
+/// A disc world's door as the catalogue lists it (part 59): its number, its place as a door piece takes it, its prompt,
+/// and where it goes. A door its world's script decides is tried with 64 sets of the story's flags (each flag on or
+/// off at random, the same sets each time), and every world it can lead to is listed; a door the default rule takes
+/// goes where the cell it stands in names, as the game finds it when the hero is there.
+fn door_line(play: &crate::play::Play, pack: u32, n: usize, pl: &neopets_data::ground::TeleportPlane, scripted: bool, area: &str) -> String {
+    use neopets_sim::level::Action as A;
+    let Some(place) = crate::play::quests::plane_place(pl) else {
+        return format!("door {pack} {n} lying flat at {:.2} {:.2} {:.2} (no door piece can be it) ({area})", pl.p[0], pl.p[1], pl.p[2]);
+    };
+    let [x, y, z] = place.at;
+    let [w, h, _] = place.size;
+    let at = format!("at {x:.2} {y:.2} {z:.2} turn {:.1} 0 0 size {w:.2} {h:.2} 1", place.turn[0]);
+    if !scripted {
+        return format!("door {pack} {n} {at}, Enter outdoors or Exit indoors, by the game's default rule (the neighbour its cell names) ({area})");
+    }
+    let Some(context) = neopets_sim::level::teleport_context(pack, n) else {
+        return format!("door {pack} {n} {at}, its world's script decides (not described yet) ({area})");
+    };
+    let prompt = match context {
+        0 => "walk-in".to_string(),
+        13 => "Enter".to_string(),
+        26 => "Exit".to_string(),
+        c => format!("prompt {c}"),
+    };
+    let mut rng = neopets_sim::rng::Rng::seeded(0x5EED_0000 + n as u32);
+    let mut to: Vec<u32> = Vec::new();
+    for _ in 0..64 {
+        let mut state = neopets_sim::level::GameState::default();
+        for f in 0..=crate::level_editor::USER_FLAG as u16 {
+            if rng.next_u32() & 1 == 1 {
+                state.set(f, true);
+            }
+        }
+        for a in neopets_sim::level::on_teleport(pack, n, &mut state) {
+            // The slot is the area table's (as the game's load runs it).
+            let slot = match a {
+                A::EnterInterior { slot } | A::LeaveInterior { slot } | A::ReplaceExterior { slot, .. } | A::ReplaceExteriorNoFade { slot, .. } | A::ReturnTransition { slot } => slot,
+                _ => continue,
+            };
+            if let Some(&p) = play.boot.areas.packs.get(slot) {
+                if !to.contains(&p) {
+                    to.push(p);
+                }
+            }
+        }
+    }
+    let to = if to.is_empty() {
+        "to no world by its script (a message, or nothing)".to_string()
+    } else {
+        let names: Vec<String> = to.iter().map(|p| format!("world {p}")).collect();
+        format!("to {} by the story's flags", names.join(", "))
+    };
+    format!("door {pack} {n} {at}, {prompt}, {to} ({area})")
+}
+
 /// The catalogue read from the disc: every world's things (`level_add::world_objects`; a breakable that looks like
 /// one listed before says so), the characters (`dev_spawn::scan`), the items, the movies, and the words the file
 /// uses for looks.
@@ -676,6 +738,14 @@ fn build() -> Result<Vec<String>, String> {
             format!("kit {pack} {} {what} about {x:.1} x {y:.1} x {z:.1}, {} there ({area})", p.kind.word(), p.copies)
         }));
         tail.extend(w.chests.iter().map(|g| format!("chest {pack} {g} ({area})")));
+        // Its doors and entry records (part 59).
+        for (n, pl) in w.doors.iter().enumerate() {
+            tail.push(door_line(&play, pack, n, pl, w.scripted_doors, &area));
+        }
+        for (k, (at, f)) in w.entries.iter().enumerate() {
+            let yaw = f[0].atan2(f[2]).to_degrees();
+            tail.push(format!("entry {pack} {k} at {:.2} {:.2} {:.2} turn {yaw:.1} 0 0 ({area})", at[0], at[1], at[2]));
+        }
         // Its dig sites (part 48).
         tail.extend(w.digs.iter().map(|g| format!("dig {pack} {g} ({area})")));
         for &id in &w.effects {

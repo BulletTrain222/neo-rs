@@ -3242,7 +3242,7 @@ fn piece_number(ed: &Editor, field: EvField) -> Option<u32> {
             let (_, d) = picked_door(ed)?;
             match (d.to.clone(), field) {
                 (A::Go { pack, .. } | A::Warp { pack, .. }, EvField::DoorWorld) => Some(pack),
-                (A::Go { point: n, .. } | A::Warp { entry: n, .. }, _) => Some(n),
+                (A::Go { point: n, .. } | A::Warp { entry: n, .. } | A::LandDoor { door: n }, _) => Some(n),
                 _ => None,
             }
         }
@@ -3265,7 +3265,7 @@ fn set_piece_number(ed: &mut Editor, play: &mut crate::play::Play, field: EvFiel
     piece_change(ed, play, |p| match p {
         Piece::Door(d) => match (&mut d.to, field) {
             (A::Go { pack, .. } | A::Warp { pack, .. }, EvField::DoorWorld) => *pack = v,
-            (A::Go { point: n, .. } | A::Warp { entry: n, .. }, EvField::DoorWhere) => *n = v,
+            (A::Go { point: n, .. } | A::Warp { entry: n, .. } | A::LandDoor { door: n }, EvField::DoorWhere) => *n = v,
             _ => {}
         },
         Piece::Chest(neopets_sim::level_edit::Chest { reward, .. }) | Piece::Breakable(neopets_sim::level_edit::Breakable { reward, .. }) | Piece::Dig(neopets_sim::level_edit::Dig { reward, .. }) => match (reward, field) {
@@ -3365,6 +3365,7 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Warp { entry, .. }, true) => (format!("entry {entry}"), false),
         (EvAction::Go { point, .. } | EvAction::Exit { point, .. }, true) => (format!("point {point}"), false),
         (EvAction::Credits, false) => ("the credits roll (then the title)".to_string(), true),
+        (EvAction::LandDoor { door }, false) => (format!("the land's door {door}"), false),
         (EvAction::Line { pack, .. }, false) => match win.lines.get(pack) {
             Some((area, _)) => (format!("{area} ({pack})"), false),
             None => (format!("world {pack}"), false),
@@ -4474,15 +4475,20 @@ pub fn ui_input(
                 *slot = step_way(&ways, slot, rev);
             });
         }
-        Hit::DoorBy => piece_change(&mut ed, play, |p| {
-            if let Piece::Door(d) = p {
-                d.to = match d.to {
-                    EvAction::Go { pack, point } => EvAction::Warp { pack, entry: point },
-                    EvAction::Warp { pack, entry } => EvAction::Go { pack, point: entry },
-                    _ => EvAction::Go { pack: 0, point: 0 },
-                };
-            }
-        }),
+        Hit::DoorBy => {
+            let land = ed.edits.level.as_ref().is_some_and(|l| l.base.is_some());
+            piece_change(&mut ed, play, |p| {
+                if let Piece::Door(d) = p {
+                    d.to = match d.to {
+                        EvAction::Go { pack, point } => EvAction::Warp { pack, entry: point },
+                        EvAction::Warp { entry, .. } if land => EvAction::LandDoor { door: entry },
+                        EvAction::Warp { pack, entry } => EvAction::Go { pack, point: entry },
+                        EvAction::LandDoor { door } => EvAction::Go { pack: 0, point: door },
+                        _ => EvAction::Go { pack: 0, point: 0 },
+                    };
+                }
+            })
+        }
         // Enter, Exit, then a walk-in door (an area exit, part 51: no prompt), then Enter again.
         Hit::DoorPrompt => piece_change(&mut ed, play, |p| {
             if let Piece::Door(d) = p {
@@ -5641,12 +5647,21 @@ pub fn ui_show(
             Txt::DoorBy => (
                 match picked_door(ed).map(|(_, d)| d.to.clone()) {
                     Some(EvAction::Warp { .. }) => "An entry record (the game's)".to_string(),
+                    Some(EvAction::LandDoor { .. }) => "The land's own door (the game's)".to_string(),
                     Some(_) => "An entry point (the editor's)".to_string(),
                     None => String::new(),
                 },
                 TEXT,
             ),
-            Txt::DoorWhereLabel => (if matches!(picked_door(ed).map(|(_, d)| d.to.clone()), Some(EvAction::Warp { .. })) { "Entry" } else { "Point" }.to_string(), TEXT),
+            Txt::DoorWhereLabel => (
+                match picked_door(ed).map(|(_, d)| d.to.clone()) {
+                    Some(EvAction::Warp { .. }) => "Entry",
+                    Some(EvAction::LandDoor { .. }) => "Door",
+                    _ => "Point",
+                }
+                .to_string(),
+                TEXT,
+            ),
             Txt::DoorPrompt => (picked_door(ed).map_or("", |(_, d)| if d.touch { "Walk in (no prompt)" } else if d.exit { "Exit" } else { "Enter" }).to_string(), TEXT),
             Txt::DoorWorld | Txt::DoorWhere | Txt::ChestA | Txt::ChestB => {
                 let field = match *t {

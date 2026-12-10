@@ -365,7 +365,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 58: Meridell Village rebuilt
 - **The test:** I rebuild one small part of the game end to end, using only the editor: land, townsfolk, a shop, a quest, a cutscene and a fight.
 - **The result:** I list what's still missing, and that list becomes the next roadmap.
 
-## What part 58 found: the next roadmap (proposed 2026-12-10, not yet approved)
+## What part 58 found: the next roadmap (proposed 2026-12-10, approved 2026-12-10)
 
 Part 58 rebuilt a small piece of the game with only the editor's files and tools: Meridell Village (world 1023) as a
 user's world on its land, its townsfolk brought in, a stall, a quest of three steps, a conversation with a choice, an
@@ -374,17 +374,24 @@ found and fixed four things (docs/LEVEL-EDITOR.md part 58): the editor showed pl
 on a disc world's land; a spawner's enemies came off the land's walking mesh and stood still (the first bandits came
 in the village's river, where the hero drowned even in god mode, and the level's events waited while he was down);
 `--level-check` didn't check a `base` world against its land's meshes; and `cleared ID` without a wave moved the
-quest on after the first of two waves. What it couldn't do, or did only by hand, is below: each a part to build, for
-the user to approve.
+quest on after the first of two waves. What it couldn't do, or did only by hand, is below: each a part to build. The
+user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
 
 59. **Doors and entries brought in (world building).** `--level-import` brings a world's characters and loose items,
     but not its doors, chests or the entries other worlds arrive at (part 26 planned them). A rebuilt village has no
     way into its houses and shops or out to the next area, and the author can't find a disc world's doors and entry
     numbers to write `door ... warp PACK ENTRY` by hand. Bring the doors and chests in as pieces, and add
     `--level-catalog door PACK` and `entry PACK`.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 59: `door ID land N` and `landdoor N` take the land's own
+    door by the game's rule and flags, the import brings the doors and the arrival entries as named points, the
+    catalogue lists each world's doors with where they lead and its entry records; chests already come with the land;
+    leaving an interior brings the hero back out at the land's door he went in by, in the user's world).
 60. **Shops brought in (gameplay).** The import leaves out items for sale, so a disc shop's land (the Meridell
     village interiors, packs 855 to 859 and 984) comes empty. Bring a shop's stock in as `price`d items inside a
     `shop` piece, with its keeper, so its stock and prices are the game's (SPEC-0050 section 10).
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 60: the import brings the items the game has put out for sale
+    at the prices it asks, a shop piece round each group of them, kept by the nearest character brought in; what the
+    game doesn't put out at the import isn't brought, and a raised price comes as it stands).
 61. **Enemies on a disc world's land, second round (gameplay).** Part 58 brings a spawner's enemies where the land's
     walking mesh reaches in its box. But a disc world's meshes are its walkers' roads and paths, not all its floor:
     on open ground off them enemies still stand where they come, and a box over a house can bring one inside its

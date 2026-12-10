@@ -712,6 +712,13 @@ impl Play {
                     self.cut_lanes();
                 }
             }
+            // The land's own door (part 59): taken as the game's door of that number takes the hero; a trip ends the
+            // actions, as go does.
+            Do::LandDoor { door } => {
+                if self.land_door(door as usize) {
+                    self.cut_lanes();
+                }
+            }
             // The credits roll (part 51): the host opens them as the game's finale gate does (SPEC-0026 Credits), with
             // the campaign's lines when the game is a campaign's.
             Do::Credits => {
@@ -1845,8 +1852,14 @@ impl Play {
     /// The current disc world's characters and placed items as pieces of one of the user's worlds built on its land
     /// (`base PACK`, docs/EDITOR-ROADMAP.md part 26): each character the game has put here and shown (its region
     /// record, where it stands and its facing, acting as the game placed it: `own`) and each item lying here for good
-    /// (not a shop's). Its save points and breakables, and the land itself, come with the land.
-    pub fn import_pieces(&self) -> Vec<le::Piece> {
+    /// (not a shop's). Its save points, breakables and chests, and the land itself, come with the land. Part 59: each
+    /// of its upright doors as a door piece that is the land's own door (`land N`: its rectangle, its prompt, and where
+    /// it goes by the game's rule), and each of its entry records as a point named "Entry N" (where the game puts the
+    /// hero arriving at that entry). Part 60: its shops (SPEC-0050 section 8: a shop's stock is the items for sale
+    /// placed in the world): each item the game has put out for sale, at the price it asks now, and a shop piece
+    /// round each group of them (items within 10 of each other), its keeper the nearest character brought in within
+    /// 10 of the group's box. With the names the pieces get.
+    pub fn import_pieces(&self) -> Vec<(le::Piece, Option<String>)> {
         let pack = self.world.pack;
         let mut out = Vec::new();
         let yaw = |f: [f32; 3]| wrap_yaw(f[0].atan2(f[2]).to_degrees());
@@ -1858,13 +1871,59 @@ impl Play {
             };
             let (Some(region), Ok(ordinal)) = (region, u32::try_from(c.ordinal)) else { continue };
             let place = le::Place { at: c.position, turn: [yaw(c.facing), 0.0, 0.0], size: [1.0; 3] };
-            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default(), sale: None }));
+            out.push((le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default(), sale: None }), None));
         }
         if let Some(pool) = self.pools.get(&pack) {
             for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
                 let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
-                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }));
+                out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }), None));
             }
+            // Part 60: the items for sale (flag byte 1, SPEC-0050 section 8), as the game has put them out now.
+            let sale: Vec<_> = pool.slots.iter().flatten().filter(|i| i.flag == 1 && !i.reserved).collect();
+            let characters: Vec<(u32, [f32; 3])> = out.iter().enumerate().filter_map(|(k, (p, _))| match p {
+                le::Piece::Added(a) if matches!(a.thing, le::Thing::Character { .. }) => Some((k as u32 + 1, a.place.at)),
+                _ => None,
+            }).collect();
+            for group in shop_groups(&sale.iter().map(|i| i.position).collect::<Vec<_>>()) {
+                let at: Vec<[f32; 3]> = group.iter().map(|&k| sale[k].position).collect();
+                for &k in &group {
+                    let it = sale[k];
+                    let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
+                    let price = if it.price == neopets_sim::shop::EXORBITANT { le::SALE_NEVER } else { it.price.clamp(le::SALE_PRICES.0, le::SALE_PRICES.1) };
+                    let sale = Some(le::Sale { price, stock: None });
+                    out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale }), None));
+                }
+                let (place, middle) = shop_box(&at);
+                // Across the ground from the box's edge.
+                let off = |p: [f32; 3]| ((p[0] - middle[0]).abs() - place.size[0] * 0.5).max(0.0).hypot(((p[2] - middle[2]).abs() - place.size[2] * 0.5).max(0.0));
+                let keeper = characters.iter().map(|&(id, p)| (id, off(p))).filter(|&(_, d)| d < 10.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id);
+                let shop = le::Shop { place, times: 1.0, keeper, off: false };
+                out.push((le::Piece::Shop(shop), Some(format!("Shop {}", out.iter().filter(|(p, _)| matches!(p, le::Piece::Shop(_))).count() + 1))));
+            }
+        }
+        let mut doors = Vec::new();
+        for (n, pl) in self.world.planes.iter().enumerate() {
+            if let Some(place) = plane_place(pl) {
+                doors.push((place.at, place.turn[0]));
+                let context = if self.world.scripted_doors { neopets_sim::level::teleport_context(pack, n) } else { None };
+                let door = le::Door { place, to: Do::LandDoor { door: n as u32 }, exit: context == Some(26), touch: context == Some(0) };
+                out.push((le::Piece::Door(door), None));
+            }
+        }
+        // Entry 0 (where the game starts the hero here) and the entries standing just outside a door facing out of it
+        // (where it puts him arriving there); a world's other entry records are its script's spots (the catalogue lists
+        // them all).
+        let at_door = |at: [f32; 3], f: [f32; 3]| {
+            doors.iter().any(|&(d, turn): &([f32; 3], f32)| {
+                let (s, c) = turn.to_radians().sin_cos();
+                let (dx, dz) = (at[0] - d[0], at[2] - d[2]);
+                let off = ((yaw(f) - turn + 540.0) % 360.0 - 180.0).abs();
+                dx.hypot(dz) < 7.0 && dx * s + dz * c > 0.0 && off < 10.0
+            })
+        };
+        for (k, &(at, f)) in self.world.entries.iter().enumerate().filter(|&(k, &(at, f))| k == 0 || at_door(at, f)) {
+            let place = le::Place { at, turn: [yaw(f), 0.0, 0.0], size: [1.0; 3] };
+            out.push((le::Piece::Point(le::Point { place, sound: None }), Some(format!("Entry {k}"))));
         }
         out
     }
@@ -2409,9 +2468,16 @@ impl Play {
         let found = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned();
         // An area exit (part 51) starts as the hero walks into it, with no prompt and no press (SPEC-0006 Doors, step
         // 5: a door whose callback has context 0); not while he still stands in one he arrived in.
-        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(|d| d.touch));
+        // Part 59: the land's own door keeps its own prompt (SPEC-0006 Doors: the context its callback registered; 0
+        // starts it on contact).
+        let context = |d: &le::Door| match d.to {
+            Do::LandDoor { door } if self.world.scripted_doors => neopets_sim::level::teleport_context(self.world.pack, door as usize),
+            _ => None,
+        };
+        let touch = |d: &le::Door| d.touch || context(d) == Some(0);
+        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(touch));
         let Some(door) = found else { return };
-        if door.touch {
+        if touch(&door) {
             if armed {
                 self.door_go(door.to);
             }
@@ -2421,13 +2487,55 @@ impl Play {
             self.confirm = false;
             self.door_go(door.to);
         } else {
-            self.door_prompt = Some(if door.exit { 26 } else { 13 });
+            self.door_prompt = Some(context(&door).unwrap_or(if door.exit { 26 } else { 13 }));
         }
+    }
+
+    /// The land's own door `n` taken (docs/EDITOR-ROADMAP.md part 59), in a world built on a disc world's land: as the
+    /// game's door of that number takes the hero (SPEC-0006 Doors): the land's door script, with the story's flags,
+    /// when its doors have one (the land's script runs for nothing else in the user's world), else the default rule.
+    /// Whether a trip started.
+    pub(super) fn land_door(&mut self, n: usize) -> bool {
+        let pack = self.world.pack;
+        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        if self.world.land_of.is_none() || n >= self.world.planes.len() {
+            self.last_door = format!("land door {n}: world {pack} isn't one of the user's worlds on a land with that door");
+            if trace {
+                println!("      LANDDOOR {n} of {pack}: no such door of a land on tick {}", self.ticks);
+            }
+            return false;
+        }
+        let trip = if self.world.scripted_doors {
+            let actions = neopets_sim::level::on_teleport(pack, n, &mut self.state);
+            let trip = actions.iter().any(|a| {
+                matches!(a, Action::EnterInterior { .. } | Action::LeaveInterior { .. } | Action::ReplaceExterior { .. } | Action::ReplaceExteriorNoFade { .. } | Action::ReturnTransition { .. })
+            });
+            if trace {
+                println!("      LANDDOOR {n} of {pack} on tick {}: {actions:?}", self.ticks);
+            }
+            self.apply_for(&actions, Some((pack, DOOR_THREAD + n as u16)));
+            trip
+        } else {
+            self.default_door(n);
+            if trace {
+                println!("      LANDDOOR {n} of {pack} on tick {}: {}", self.ticks, self.last_door);
+            }
+            self.job.is_some()
+        };
+        if trip {
+            self.land_went_in = Some(n);
+        }
+        trip
     }
 
     /// A user's door trip (or an area exit's): to a world of the disc as its doors load one (`start_load_trip`), else
     /// the fade-out, a moment dark and the trip (`door_trip_step`).
     fn door_go(&mut self, to: Do) {
+        // The land's own door (part 59) goes as the game's door goes, with its own fades and loads.
+        if let Do::LandDoor { door } = to {
+            self.land_door(door as usize);
+            return;
+        }
         if matches!(to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
             self.start_load_trip(to);
         } else {
@@ -3624,6 +3732,62 @@ impl Play {
 
 /// A user's door as the game's teleport plane: its bottom left corner, facing along the place's turn, `size[0]` wide
 /// and `size[1]` high.
+/// The groups of a world's items for sale (part 60): those within 10 of another of the group (across the ground), each
+/// group the indices of its items, in the order the items come.
+pub fn shop_groups(at: &[[f32; 3]]) -> Vec<Vec<usize>> {
+    let mut group: Vec<usize> = (0..at.len()).collect();
+    fn root(g: &mut [usize], mut k: usize) -> usize {
+        while g[k] != k {
+            g[k] = g[g[k]];
+            k = g[k];
+        }
+        k
+    }
+    for a in 0..at.len() {
+        for b in a + 1..at.len() {
+            if (at[a][0] - at[b][0]).hypot(at[a][2] - at[b][2]) < 10.0 {
+                let (ra, rb) = (root(&mut group, a), root(&mut group, b));
+                group[ra.max(rb)] = ra.min(rb);
+            }
+        }
+    }
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    let mut first: std::collections::BTreeMap<usize, usize> = Default::default();
+    for k in 0..at.len() {
+        let r = root(&mut group, k);
+        let n = *first.entry(r).or_insert_with(|| {
+            out.push(Vec::new());
+            out.len() - 1
+        });
+        out[n].push(k);
+    }
+    out
+}
+
+/// A shop piece's box round items for sale (part 60): their ground extent and 2 more each way (the game's buy reach
+/// is 4 facing the item), from 1 under the lowest to 4 over the highest; and its middle.
+pub fn shop_box(at: &[[f32; 3]]) -> (le::Place, [f32; 3]) {
+    let lo = at.iter().fold([f32::MAX; 3], |m, p| [m[0].min(p[0]), m[1].min(p[1]), m[2].min(p[2])]);
+    let hi = at.iter().fold([f32::MIN; 3], |m, p| [m[0].max(p[0]), m[1].max(p[1]), m[2].max(p[2])]);
+    let r = |v: f32| (v * 100.0).round() / 100.0;
+    let middle = [r((lo[0] + hi[0]) * 0.5), r(lo[1] - 1.0), r((lo[2] + hi[2]) * 0.5)];
+    let size = [r(hi[0] - lo[0] + 4.0), r(hi[1] - lo[1] + 5.0), r(hi[2] - lo[2] + 4.0)];
+    (le::Place { at: middle, turn: [0.0; 3], size }, middle)
+}
+
+/// A disc world's door as a door piece's place (part 59; the other way from `door_plane`): its foot's middle, turned to
+/// face along the plane's normal, its width and height (1 deep). None for a door lying flat (SPEC-0006 Teleport
+/// landing's flat planes), which a door piece can't be.
+pub fn plane_place(pl: &TeleportPlane) -> Option<le::Place> {
+    if pl.f[1].abs() > 0.85 || pl.w <= 0.0 || pl.h <= 0.0 {
+        return None;
+    }
+    let at = [pl.p[0] + pl.d[0] * pl.w * 0.5, pl.p[1], pl.p[2] + pl.d[2] * pl.w * 0.5];
+    let yaw = (pl.f[0].atan2(pl.f[2]).to_degrees() * 10.0).round() / 10.0;
+    let r = |v: f32| (v * 1000.0).round() / 1000.0;
+    Some(le::Place { at: at.map(r), turn: [yaw, 0.0, 0.0], size: [r(pl.w), r(pl.h), 1.0] })
+}
+
 pub fn door_plane(place: &le::Place) -> TeleportPlane {
     let [x, _, z] = place.axes();
     let f = bevy::math::Vec3::new(z[0], 0.0, z[2]).normalize_or(bevy::math::Vec3::Z);
@@ -4560,6 +4724,42 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Part 60: a world's items for sale fall into shops by nearness (within 10 across the ground, chained), each shop's
+    /// box holding its items with 2 to spare each way, from 1 under the lowest to 4 over the highest.
+    #[test]
+    fn items_for_sale_fall_into_shops() {
+        let at = [[0.0, 0.0, 0.0], [30.0, 1.0, 0.0], [4.0, 0.5, 0.0], [8.0, 0.0, 3.0], [39.0, 1.0, 2.0], [100.0, 0.0, 0.0]];
+        assert_eq!(shop_groups(&at), vec![vec![0, 2, 3], vec![1, 4], vec![5]]);
+        let (place, middle) = shop_box(&[at[0], at[2], at[3]]);
+        assert_eq!(middle, [4.0, -1.0, 1.5]);
+        assert_eq!(place.at, middle);
+        assert_eq!(place.size, [12.0, 5.5, 7.0]);
+        let shop = le::Shop { place, times: 1.0, keeper: None, off: false };
+        for p in [at[0], at[2], at[3]] {
+            assert!(shop.contains(p), "{p:?}");
+        }
+        assert!(!shop.contains(at[1]));
+        assert!(shop_groups(&[]).is_empty());
+    }
+
+    /// Part 59: a disc world's upright door becomes a door piece that stands where the door does (its foot's middle,
+    /// facing along its normal, its width and height), and the piece's own door is the same rectangle; a flat one
+    /// can't be a piece.
+    #[test]
+    fn a_disc_door_becomes_a_door_piece_and_back() {
+        let pl = TeleportPlane { p: [10.0, 2.0, 7.0], f: [1.0, 0.0, 0.0], d: [0.0, 0.0, -1.0], q: [0.0, 1.0, 0.0], w: 4.0, h: 6.0 };
+        let place = plane_place(&pl).expect("an upright door");
+        assert_eq!(place.at, [10.0, 2.0, 5.0]);
+        assert_eq!(place.turn, [90.0, 0.0, 0.0]);
+        assert_eq!(place.size, [4.0, 6.0, 1.0]);
+        let back = door_plane(&place);
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        assert!(near(back.p, pl.p) && near(back.f, pl.f) && near(back.d, pl.d), "{back:?}");
+        assert_eq!((back.w, back.h), (4.0, 6.0));
+        let flat = TeleportPlane { f: [0.0, 1.0, 0.0], ..pl };
+        assert!(plane_place(&flat).is_none());
+    }
 
     #[test]
     fn every_boss_fight_has_its_fight_and_its_look() {

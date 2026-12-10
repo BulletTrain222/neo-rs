@@ -1789,6 +1789,108 @@ def village_rebuilt(out):
     return None
 
 
+# Part 59: the land's own doors, brought in as pieces: a door piece that is the land's tavern door (door 1) and a box
+# event whose action takes the land's door 8 (a house); story flag 136 opens them (NEOPETS_START_FLAGS).
+LAND_DOORS_LEVEL = (
+    'name "Land doors"\n'
+    'base 1023\n'
+    'start at -118 27.6 490 turn -133 0 0\n'
+    'door 1 land 1 at -125.99 24.38 482.04 turn 47 0 0 size 5.33 9.4 1\n'
+    'event 2 box at -100 27.6 470 size 4 6 4 once do landdoor 8'
+)
+TEST_LEVELS['land_doors'] = {91000: LAND_DOORS_LEVEL}
+EDITOR_SCRIPTS['land_doors'] = '''world open 91000
+wait 2
+play
+wait 2
+hero
+hero to -124.5 25 483.5
+wait 1
+pad SQUARE
+wait 10
+hero
+hero to 5.5 0.2 8.3
+wait 1
+pad SQUARE
+wait 10
+hero
+hero to -100 28 470
+wait 10
+hero
+hero to 0 0.2 18
+wait 1
+pad SQUARE
+wait 10
+hero
+shot private/shots/p59_land_doors.png
+'''
+
+
+def land_doors_taken(out):
+    """Part 59: in world 91000 on Meridell Village's land, the door piece that is the land's door 1 takes the hero
+    into the inn (1150) by the land's own door script, and its way out brings him back to that door in world 91000;
+    the box event's `landdoor 8` takes him into the house 1140, and its way out brings him back to door 8."""
+    heroes = re.findall(r'script: hero at (\S+) \S+ (\S+) in world (\d+)( \(the land of user world 91000\))?', out)
+    if len(heroes) != 5:
+        return f'{len(heroes)} hero reports, not 5'
+    land = lambda h: h[2] == '1023' and h[3] != ''
+    near = lambda h, x, z: math.hypot(float(h[0]) - x, float(h[1]) - z) < 7
+    if not land(heroes[0]):
+        return f"the hero didn't start in world 91000 on the village's land: {heroes[0]}"
+    if heroes[1][2] != '1150':
+        return f"the land's door 1 didn't take the hero into the inn (1150): {heroes[1]}"
+    if not (land(heroes[2]) and near(heroes[2], -125.99, 482.04)):
+        return f"leaving the inn didn't bring the hero back to the land's door 1 in world 91000: {heroes[2]}"
+    if heroes[3][2] != '1140' or 'LANDDOOR 8 of 1023' not in out:
+        return f"the event's landdoor 8 didn't take the hero into the house (1140): {heroes[3]}"
+    if not (land(heroes[4]) and near(heroes[4], -27.92, 390.8)):
+        return f"leaving the house didn't bring the hero back to the land's door 8 in world 91000: {heroes[4]}"
+    return None
+
+# Part 60: Fyora's Palace Gardens (1300) brought in as a new world of the user's in an empty folder (its stalls' stock
+# as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
+TEST_LEVELS['shop_import'] = {}
+TEST_FRESH = ['shop_import']
+EDITOR_SCRIPTS['shop_import'] = '''world warp 1300
+wait 10
+editor
+world land
+wait 3
+play
+wait 2
+np 500
+hero to 197.44 1533 -20.5
+wait 1.5
+pad SQUARE
+wait 2
+np
+hero
+shot private/shots/p60_shop.png
+'''
+
+
+def shop_imported(out):
+    """Part 60: world 1300's land made into world 91000 with its stalls' stock: the potionmaker's three and the
+    shopkeeper's five items at their prices in two shop pieces, the first kept by the potionmaker; played, the Red
+    Juppie is bought for 25."""
+    if 'script: world 91000 is built on the land of world 1300' not in out:
+        return "world 1300's land wasn't made into world 91000"
+    try:
+        text = open(os.path.join(LEVELS, 'shop_import', '91000.txt'), encoding='utf-8').read()
+    except OSError:
+        return 'no 91000.txt written'
+    sale = sorted(re.findall(r'^add \d+ item (\d+) at .* price (\d+)$', text, re.M))
+    want = sorted([('56', '500'), ('52', '150'), ('51', '150'), ('150', '25'), ('146', '60'), ('149', '20'), ('157', '40'), ('153', '75')])
+    if sale != want:
+        return f'the items for sale brought in were {sale}, not {want}'
+    shops = re.findall(r'^shop \d+( keeper \d+)? at ', text, re.M)
+    if len(shops) != 2 or not shops[0]:
+        return f'the shops brought in were {shops}, not two (the first with its keeper)'
+    nps = re.findall(r'script: (\d+) NP', out)
+    if nps != ['500', '475']:
+        return f'the NeoPoints went {nps}, not 500 then 475 (a Red Juppie bought)'
+    return None
+
 
 def campaign_played(out):
     """Part 51: the map picture saved and the world's map page with its icons, the title offering the campaign and its
@@ -3702,6 +3804,8 @@ SCENARIOS = [
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
+    ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
+    ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),
     ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),
 ]
 
@@ -3760,6 +3864,11 @@ def main():
             # An earlier run's sculpted ground and painted layers go: each run starts from the file alone.
             if os.path.exists(os.path.join(LEVELS, folder, f'{pack}.land')):
                 os.remove(os.path.join(LEVELS, folder, f'{pack}.land'))
+    # Folders a scenario makes its world in (part 60's import): empty of the user's worlds at each run.
+    for folder in TEST_FRESH:
+        for f in os.listdir(os.path.join(LEVELS, folder)):
+            if re.fullmatch(r'9\d{4}\.(txt|land)', f):
+                os.remove(os.path.join(LEVELS, folder, f))
     for folder, text in TEST_SETTINGS.items():
         with open(os.path.join(LEVELS, folder, 'level-editor.txt'), 'w', encoding='utf-8', newline='\n') as f:
             f.write(text)

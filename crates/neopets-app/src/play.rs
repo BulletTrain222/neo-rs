@@ -2935,6 +2935,10 @@ pub struct Play {
     /// A door's world load in progress, and the pack T held when an interior was entered.
     pub job: Option<Job>,
     interior_t: Option<u32>,
+    /// The land's door the hero went in by, in one of the user's worlds built on a disc world's land (part 59): the
+    /// land's own script, which puts the hero back at the door of the interior he leaves, doesn't run there, so he
+    /// comes back out at this door (its landing, SPEC-0006 Teleport landing).
+    pub(crate) land_went_in: Option<usize>,
     /// The hero's place and facing as he last went into an interior (`outside`).
     went_in: Option<([f32; 3], [f32; 3])>,
     /// What the last door did.
@@ -4328,6 +4332,7 @@ impl Play {
             square_latch: false,
             job: None,
             interior_t: None,
+            land_went_in: None,
             went_in: None,
             last_door: String::new(),
             state: GameState::default(),
@@ -5935,14 +5940,18 @@ impl Play {
                     // E becomes current at its entry record 0 (no probe); T is reloaded with
                     // the slot's pack; E's activate-world routine runs.
                     let Some(o) = self.other.take() else { return None };
-                    let landing = o.entries.first().copied().unwrap_or(([0.0; 3], [0.0, 0.0, 1.0]));
+                    // Part 59: back out at the land's door he went in by, in a user's world on a land (which
+                    // brings no neighbours, so no transition is reloaded beside it).
+                    let land = o.land_of.is_some();
+                    let back = self.land_went_in.take().filter(|_| land).and_then(|n| o.landing(n as i32, false, true));
+                    let landing = back.or_else(|| o.entries.first().copied()).unwrap_or(([0.0; 3], [0.0, 0.0, 1.0]));
                     let interior = std::mem::replace(&mut self.world, o);
                     drop(interior);
                     self.atmos_load_reset();
                     self.interior_t = None;
                     self.state.switch_levels(self.world.pack);
                     self.arrive(landing);
-                    if let Some(&pack) = self.boot.areas.packs.get(slot) {
+                    if let Some(&pack) = self.boot.areas.packs.get(slot).filter(|_| !land) {
                         self.job = Some(Job::ReloadTransition(pack));
                     }
                     self.last_door = format!("script: left the interior to {}, reloading slot {slot}", self.world.pack);
@@ -7470,7 +7479,13 @@ impl Play {
             }
             Buffer::Interior => {
                 // Leave-interior job: E becomes current, the upright landing on plane e (always
-                // probed), facing F; then T is reloaded with the pack it held.
+                // probed), facing F; then T is reloaded with the pack it held. Part 59: in a user's
+                // world on a land, at the land's door he went in by (`land_went_in`).
+                let land = self.other.as_ref().is_some_and(|o| o.land_of.is_some());
+                let e = match self.land_went_in.take() {
+                    Some(n) if land => n as i32,
+                    _ => e,
+                };
                 if self.land_in_other(e, false, true) {
                     self.state.switch_levels(self.world.pack);
                     if let Some(t) = self.interior_t.take() {

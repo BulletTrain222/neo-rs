@@ -881,6 +881,10 @@ pub enum Action {
     /// The credits roll as the game's finale rolls them (SPEC-0026 Credits, from play: no button skips it, and its end
     /// goes back to the title), with the campaign's own lines (part 51).
     Credits,
+    /// The land's own door `door` (docs/EDITOR-ROADMAP.md part 59; a world built on a disc world's land): the hero
+    /// takes it as the game takes him through that door of the land (SPEC-0006 Doors: the land's door rule, its own
+    /// script's or the default, with the story's flags); like `go`, a trip ends the actions.
+    LandDoor { door: u32 },
 }
 
 /// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
@@ -5564,7 +5568,11 @@ impl Edits {
                     let _ = write!(s, "savepoint {id}{}", place_text(&Place { size: [1.0; 3], ..p.place }, false));
                 }
                 Piece::Door(d) => {
-                    let _ = write!(s, "door {id} {}{}{}{}", action_text(&d.to), if d.exit { " exit" } else { "" }, if d.touch { " touch" } else { "" }, place_text(&d.place, true));
+                    let to = match d.to {
+                        Action::LandDoor { door } => format!("land {door}"),
+                        _ => action_text(&d.to),
+                    };
+                    let _ = write!(s, "door {id} {to}{}{}{}", if d.exit { " exit" } else { "" }, if d.touch { " touch" } else { "" }, place_text(&d.place, true));
                 }
                 Piece::MapIcon(m) => {
                     let _ = write!(s, "mapicon {id} {} {}{}", MAP_ICON_WORDS[m.kind.min(2) as usize], quote(&m.label), place_text(&Place { size: [1.0; 3], ..m.place }, false));
@@ -5943,6 +5951,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Go { pack, point } => format!("go {pack} {point}"),
         Action::Exit { pack, point } => format!("exit {pack} {point}"),
         Action::Credits => "credits".into(),
+        Action::LandDoor { door } => format!("landdoor {door}"),
         Action::Text(t) => format!("text {}", quote(t)),
         Action::Say { who, text } => format!("say {} {}", quote(who), quote(text)),
         Action::Show(id) => format!("show {id}"),
@@ -6717,10 +6726,12 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     Piece::Save(SavePoint { place })
                 }
                 "door" => {
-                    let to = match c.bare("go or warp")?.as_str() {
+                    let to = match c.bare("go, warp or land")?.as_str() {
                         "go" => Action::Go { pack: c.number("the pack")?, point: c.number("the point")? },
                         "warp" => Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? },
-                        w => return Err(format!("a door goes (go PACK POINT, or warp PACK ENTRY), not \"{w}\"")),
+                        // Part 59: the land's own door DOOR (a world built on a disc world's land).
+                        "land" => Action::LandDoor { door: c.number("the land's door")? },
+                        w => return Err(format!("a door goes (go PACK POINT, warp PACK ENTRY, or land DOOR), not \"{w}\"")),
                     };
                     let exit = c.peek_bare() == Some("exit");
                     if exit {
@@ -7552,6 +7563,8 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         // Part 51: the trip with the game's fades, and the credits roll.
         "exit" => Ok(Action::Exit { pack: c.number("the pack")?, point: c.number("the point")? }),
         "credits" => Ok(Action::Credits),
+        // Part 59: the land's own door.
+        "landdoor" => Ok(Action::LandDoor { door: c.number("the land's door")? }),
         "text" => Ok(Action::Text(c.quoted("the text")?)),
         "say" => Ok(Action::Say { who: c.quoted("the speaker")?, text: c.quoted("the text")? }),
         "show" => Ok(Action::Show(c.number("the id")?)),
@@ -9733,6 +9746,21 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
         if !user_world {
             out.push(Problem { line: 1, error: true, message: format!("only one of the user's worlds is built on a disc world's land (base {b}); this is a world of the disc") });
         }
+    } else {
+        // Part 59: a land's own doors are a world's on that land.
+        let lines = piece_lines(text);
+        let land = |a: &Action| matches!(a, Action::LandDoor { .. });
+        for (&id, p) in &edits.pieces {
+            let uses = match p {
+                Piece::Door(d) => land(&d.to),
+                Piece::Event(e) => e.actions.iter().any(land),
+                Piece::Talk(t) => t.nodes.values().any(|n| n.actions.iter().any(land)),
+                _ => false,
+            };
+            if uses {
+                out.push(Problem { line: lines.get(&id).copied().unwrap_or(1), error: true, message: format!("{id} takes the land's door, but this world isn't built on a disc world's land (base PACK)") });
+            }
+        }
     }
     // Part 52: the world's sun and ambient light and a disc world's sky are a user's world's settings.
     if !user_world {
@@ -10892,6 +10920,28 @@ cut 4 at 900 0 900 size 2 2 2
     }
 
     #[test]
+    fn land_doors_read_write_and_check() {
+        let text = "neo-rs level 1\nbase 1023\ndoor 5 land 3 exit at 1 0 2 turn 90 0 0 size 4 9 1\ndoor 7 land 0 touch at 0 0 0 size 3 4 1\nevent 6 enter do landdoor 2\n";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(matches!(&edits.pieces[&5], Piece::Door(d) if d.to == Action::LandDoor { door: 3 } && d.exit && !d.touch));
+        assert!(matches!(&edits.pieces[&7], Piece::Door(d) if d.to == Action::LandDoor { door: 0 } && d.touch));
+        assert!(matches!(&edits.pieces[&6], Piece::Event(e) if e.actions == vec![Action::LandDoor { door: 2 }]));
+        let w = edits.write();
+        assert!(w.contains("door 5 land 3 exit at 1 0 2 turn 90 0 0 size 4 9 1\n"), "{w}");
+        assert!(w.contains("event 6 enter do landdoor 2\n"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.iter().all(|p| !p.message.contains("land's door")), "{problems:?}");
+        // Without a land: each one is an error.
+        let flat = text.replace("base 1023\n", "");
+        let (_, problems) = check(&flat, 91000, true);
+        let errs: Vec<&Problem> = problems.iter().filter(|p| p.error && p.message.contains("takes the land's door")).collect();
+        assert_eq!(errs.len(), 3, "{problems:?}");
+        assert!(Edits::parse("neo-rs level 1\ndoor 5 land at 0 0 0\n").1.len() == 1);
+    }
+
+    #[test]
     fn the_ai_guide_has_every_kind_of_line() {
         let guide = include_str!("../../../docs/LEVEL-AI.md");
         let has = |w: &str| guide.contains(&format!("`{w}"));
@@ -10977,6 +11027,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Prompt { .. } => 112,
             Action::Exit { .. } => 115,
             Action::Credits => 116,
+            Action::LandDoor { .. } => 130,
             Action::Block { .. } => 125,
             Action::Gate { .. } => 126,
             Action::Flip { .. } => 127,
@@ -11032,6 +11083,7 @@ cut 4 at 900 0 900 size 2 2 2
             "flip 8 off",
             "turn 9 by 90 wait",
             "react 10 wait",
+            "landdoor 2",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
