@@ -691,6 +691,63 @@ impl Play {
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
+            // Part 45: a disc world's own placed object's clip, by the game's own object actions (SPEC-0028 section 7.1).
+            Do::Animate { id, object: true, how, wait } => {
+                let (pack, obj) = (self.world.pack, id as usize);
+                let a = match how {
+                    le::AnimDo::Play(speed) => Action::PlayAnim { obj, speed, wait: false },
+                    le::AnimDo::Loop(speed) => Action::LoopAnim { obj, speed },
+                    le::AnimDo::Time(seconds) => Action::SetObjTime { obj, seconds },
+                    le::AnimDo::Stop => Action::StopAnim { obj },
+                    le::AnimDo::First => Action::InitObjOn { obj, end: false },
+                    le::AnimDo::Last => Action::InitObjOn { obj, end: true },
+                };
+                let _ = self.execute(a, pack);
+                if let (true, le::AnimDo::Play(speed), Some(m)) = (wait, how, self.world.motions.get(obj)) {
+                    self.event_wait = clip_ticks(m, speed);
+                }
+            }
+            // Part 45: an added model's own clip, through the game's object states (SPEC-0028 section 7.1). A model
+            // whose disc object isn't read yet (the world just came in) holds the actions a tick, for up to 10 s.
+            Do::Animate { id, object: false, how, wait } => {
+                let Some(le::Thing::Model { pack, object }) = self.world.added.get(&id).map(|a| a.thing.clone()) else { return };
+                let s = match self.model_solids.get(&(pack, object)) {
+                    Some(Some(s)) => s.clone(),
+                    Some(None) => return,
+                    None => {
+                        if self.world.visit_tick < 600 {
+                            self.event_queue.push_front(Do::Animate { id, object: false, how, wait });
+                            self.event_wait = 1;
+                        }
+                        return;
+                    }
+                };
+                let Some(m) = s.motion.as_ref() else { return };
+                let a = self.world.added_anims.entry(id).or_default();
+                match how {
+                    le::AnimDo::Play(speed) => {
+                        a.play(m, speed);
+                        if wait {
+                            self.event_wait = clip_ticks(m, speed);
+                        }
+                    }
+                    le::AnimDo::Loop(speed) => a.looped(speed),
+                    le::AnimDo::Time(t) => a.set_time(m, t),
+                    le::AnimDo::Stop => a.stop(),
+                    le::AnimDo::First => a.init_on(m, false),
+                    le::AnimDo::Last => a.init_on(m, true),
+                }
+            }
+            // Part 45: a mover started, stopped or sent back.
+            Do::Mover { id, go, wait } => {
+                let w = &mut self.world;
+                let Some(m) = w.user_movers.get(&id) else { return };
+                let r = w.mover_runs.entry(id).or_insert_with(|| m.run());
+                m.act(r, go);
+                if let Some(n) = m.left(r).filter(|_| wait) {
+                    self.event_wait = n;
+                }
+            }
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };
@@ -1830,6 +1887,41 @@ pub struct ModelSolid {
     pub any: bool,
     pub header: Option<neopets_data::trigger::ObjectHeader>,
     pub floor: Option<neopets_data::ground::ObjectFloor>,
+    /// Its disc object's own clip (part 45: an `animate` plays it), when it has one whose pose changes.
+    pub motion: Option<neopets_sim::object::Motion>,
+}
+
+impl ModelSolid {
+    /// Its disc object's placement (the rest with its size).
+    pub fn placement(&self) -> [f32; 16] {
+        let mut m = self.rest;
+        for k in 0..3 {
+            for j in 0..3 {
+                m[4 * k + j] *= self.size[k];
+            }
+        }
+        m
+    }
+}
+
+/// The ticks an `animate ... play SPEED wait` waits (part 45): a forward play takes floor(4 (F - 1) / speed) + 1
+/// advances (SPEC-0028 section 7.1), backward the same.
+fn clip_ticks(m: &neopets_sim::object::Motion, speed: f32) -> u32 {
+    (4.0 * m.keys.saturating_sub(1) as f32 / speed.abs().max(0.01)).floor() as u32 + 1
+}
+
+/// A transform with its axes made unit (its translation kept).
+fn unit_axes(m: &[f32; 16]) -> [f32; 16] {
+    let mut out = *m;
+    for k in 0..3 {
+        let l = (m[4 * k] * m[4 * k] + m[4 * k + 1] * m[4 * k + 1] + m[4 * k + 2] * m[4 * k + 2]).sqrt();
+        if l > 1e-6 {
+            for j in 0..3 {
+                out[4 * k + j] /= l;
+            }
+        }
+    }
+    out
 }
 
 /// A chest of the disc as the user's chests use it, read from its own world by `added_view::sync_chests`: its placed
@@ -2033,9 +2125,16 @@ impl Play {
             m.tick < m.ticks
         });
         self.world.added_moves = moves;
+        // Part 45: the movers a tick further (after the moves: a mover wins), and the added models' own clips.
+        self.movers_step();
+        self.added_anims_step();
+        // The added models a mover or a move moves: this build's rigid carry rides them, even with a clip of their own.
+        let moved: std::collections::BTreeSet<u32> = self.world.user_movers.values().flat_map(|m| m.things.iter().copied()).chain(self.world.added_moves.iter().map(|m| m.id)).collect();
         let mut models = Vec::new();
+        let mut ids = Vec::new();
         let mut boxes = Vec::new();
-        for a in self.world.added.values() {
+        let mut box_ids = Vec::new();
+        for (&id, a) in &self.world.added {
             if a.hidden {
                 continue;
             }
@@ -2043,6 +2142,7 @@ impl Play {
             if a.solid == le::Collide::Box {
                 if let Some(Some((lo, hi))) = crate::added_view::Look::of(&a.thing).and_then(|l| self.drawn_boxes.get(&l)) {
                     boxes.push(le::drawn_box(&a.place, *lo, *hi));
+                    box_ids.push(id);
                 }
                 continue;
             }
@@ -2054,22 +2154,133 @@ impl Play {
             if (0..3).any(|k| (a.place.size[k] - s.size[k]).abs() > 1e-3 * s.size[k].abs().max(1.0)) {
                 continue;
             }
-            let mut unit = a.place;
-            unit.size = [1.0; 3];
-            models.push((ground::OwnerPose { current: unit.matrix(), rest: s.rest }, s.clone()));
+            // Posed by its clip: its walls and floors where its clip has it (its transform with unit axes).
+            let posed = self.world.added_posed.get(&id);
+            let current = match posed {
+                Some(m) => unit_axes(m),
+                None => {
+                    let mut unit = a.place;
+                    unit.size = [1.0; 3];
+                    unit.matrix()
+                }
+            };
+            models.push((ground::OwnerPose { current, rest: s.rest }, s.clone()));
+            ids.push((id, posed.is_some() && !moved.contains(&id)));
         }
         self.world.user_models = models;
+        self.world.user_model_ids = ids;
         let w = &mut self.world;
         if boxes != w.added_solids {
             // The last ones taken off the ends of both lists, the new ones put there.
             let old = w.added_solids.len();
             let old_boxes: usize = w.added_solids.iter().map(|s| s.boxes().len()).sum();
             w.user_solids.truncate(w.user_solids.len().saturating_sub(old));
+            w.user_solid_ids.truncate(w.user_solid_ids.len().saturating_sub(old));
             w.user_boxes.truncate(w.user_boxes.len().saturating_sub(old_boxes));
             w.user_solids.extend(boxes.iter().copied());
+            w.user_solid_ids.extend(box_ids);
             w.user_boxes.extend(boxes.iter().flat_map(|s| s.boxes()));
             w.added_solids = boxes;
         }
+        // NEOPETS_TRACE_MOVERS (part 45): the hero, what he rides, the movers and the animated models, every 20 ticks.
+        if std::env::var_os("NEOPETS_TRACE_MOVERS").is_some() && self.ticks % 20 == 0 {
+            println!("      MOVERS tick {}: {}", self.ticks, self.mover_report().join("; "));
+        }
+    }
+
+    /// Part 45: each mover a tick further, its things put where it carries them from where they rest (an added
+    /// thing's place, a solid's, an effect's); the solids' push boxes built again when one moved (the level's own
+    /// solids', then the rocks', then the added things' boxes, as `apply_edits` and `user_models_step` lay them).
+    fn movers_step(&mut self) {
+        let w = &mut self.world;
+        if w.user_movers.is_empty() {
+            return;
+        }
+        let mut solids_moved = false;
+        for (id, m) in &w.user_movers {
+            let r = w.mover_runs.entry(*id).or_insert_with(|| m.run());
+            m.step(r);
+            let r = *r;
+            for t in &m.things {
+                let Some(rest) = w.mover_rests.get(t) else { continue };
+                let place = m.carry(&r, rest);
+                if let Some(a) = w.added.get_mut(t) {
+                    a.place = place;
+                } else if let Some(e) = w.user_effects.get_mut(t) {
+                    e.place = le::Place { size: e.place.size, ..place };
+                } else if let Some(k) = w.user_solid_ids.iter().position(|s| s == t) {
+                    if w.user_solids[k].place != place {
+                        w.user_solids[k].place = place;
+                        solids_moved = true;
+                    }
+                }
+            }
+        }
+        if solids_moved {
+            let own = w.user_solids.len().saturating_sub(w.added_solids.len());
+            w.user_boxes = w.user_solids[..own].iter().flat_map(|s| s.boxes()).chain(w.user_rocks.iter().copied()).chain(w.added_solids.iter().flat_map(|s| s.boxes())).collect();
+        }
+    }
+
+    /// Part 45: the added models' clips a tick further (SPEC-0028 section 7.1's per-tick update), and the transform
+    /// each is drawn with: its place x inverse(its disc object's placement) x the clip's transform, so the clip moves
+    /// the copy about its place as it moves the object about its own.
+    fn added_anims_step(&mut self) {
+        let mut posed = std::collections::BTreeMap::new();
+        for (id, anim) in self.world.added_anims.iter_mut() {
+            let Some(a) = self.world.added.get(id) else { continue };
+            let le::Thing::Model { pack, object } = a.thing else { continue };
+            let Some(Some(s)) = self.model_solids.get(&(pack, object)) else { continue };
+            let Some(m) = s.motion.as_ref() else { continue };
+            anim.tick(m);
+            let rest = s.placement();
+            let now = neopets_sim::object::posed(m, anim.time, [rest[12], rest[13], rest[14]]);
+            if let Some(x) = neopets_sim::object::posed_copy(&a.place.matrix(), &rest, &now) {
+                posed.insert(*id, x);
+            }
+        }
+        self.world.added_posed = posed;
+    }
+
+    /// Part 45: where the hero is and what he rides, each mover (how far along, going back, stopped, held) with
+    /// where its things are, and each animated added model (its state, time and where its clip has it): the script's
+    /// `movers` and NEOPETS_TRACE_MOVERS.
+    pub(crate) fn mover_report(&self) -> Vec<String> {
+        let w = &self.world;
+        let p = self.player.loco.position();
+        let f = self.player.loco.facing;
+        let mut out = vec![format!(
+            "hero at {:.2} {:.2} {:.2} facing {:.2} {:.2} gap {:.2} riding {}",
+            p[0],
+            p[1],
+            p[2],
+            f[0],
+            f[2],
+            self.player.loco.body.gap,
+            self.player.user_ride.map_or("nothing".to_string(), |r| r.1.to_string())
+        )];
+        let place_of = |t: u32| -> Option<le::Place> {
+            w.added.get(&t).map(|a| a.place).or_else(|| w.user_effects.get(&t).map(|e| e.place)).or_else(|| w.user_solid_ids.iter().position(|s| *s == t).map(|k| w.user_solids[k].place))
+        };
+        for (id, m) in &w.user_movers {
+            let r = w.mover_runs.get(id).copied().unwrap_or_default();
+            let mut s = format!("mover {id} at {:.3}{}{}{}", m.along(&r), if r.back { " back" } else { "" }, if r.on { "" } else { " stopped" }, if r.hold > 0 { " held" } else { "" });
+            for &t in &m.things {
+                if let Some(q) = place_of(t) {
+                    s.push_str(&format!(", {t} at {:.2} {:.2} {:.2} turn {:.1} {:.1} {:.1}", q.at[0], q.at[1], q.at[2], q.turn[0], q.turn[1], q.turn[2]));
+                }
+            }
+            out.push(s);
+        }
+        for (id, a) in &w.added_anims {
+            let at = w.added_posed.get(id).map_or(String::new(), |m| format!(" at {:.2} {:.2} {:.2}", m[12], m[13], m[14]));
+            out.push(format!("animated {id} state {} time {:.2}{at}", a.state, a.time));
+        }
+        // The added models with walls and floors of their own in play.
+        if !w.user_model_ids.is_empty() {
+            out.push(format!("solid models {}", w.user_model_ids.iter().map(|(id, clip)| format!("{id}{}", if *clip { " (its clip)" } else { "" })).collect::<Vec<_>>().join(", ")));
+        }
+        out
     }
 
     /// The disc worlds whose lights or haze this world's file or events name (read by `added_view::sync_chests`).

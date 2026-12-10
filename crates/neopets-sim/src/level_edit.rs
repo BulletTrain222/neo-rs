@@ -56,6 +56,11 @@
 //! A sculpted world's terrain has `layer N LOOK [repeat S]` lines after its `terrain` line: the looks its texture brush
 //! paints over the floor, their weights in the land file (`terrain.rs`).
 //!
+//! The editor's own (docs/EDITOR-ROADMAP.md part 43, as Unity's Hierarchy; the game never reads them): `group ID
+//! "NAME" [in GROUP] [hide] [lock]` is a folder of the Hierarchy (its id shared with the pieces'), and `editor ID [in
+//! GROUP] [hide] [lock]` (after piece ID's line, as `name`) puts a piece in a group; `hide` leaves it (or what is in the
+//! group) out of the editor's view, `lock` keeps the Scene view from picking or moving it.
+//!
 //! Cutscenes: `camera ID [fov DEG] at ... turn YAW PITCH ROLL` is a camera (a view, as Unity's Camera: its yaw and
 //! pitch aim it, a positive pitch looking down; DEG its vertical field of view). The actions `camera ID [look]` (the
 //! view cut to it, turned to the hero with `look`), `glide ID SECONDS` (the view moving there), `camera off` (back to
@@ -715,6 +720,14 @@ pub enum Action {
     /// A minigame started (the find and targets games set out again, the trial's clock ready at its gate, the wheel
     /// open, a delivery's item given), or (`on` false) stopped: its clock hidden, nothing won or lost.
     Game { id: u32, on: bool },
+    /// An added model's own disc clip (its object's recorded motion) or, `object`, a disc world's own placed object's
+    /// clip (docs/EDITOR-ROADMAP.md part 45), set going as the game's scripts set their objects going (SPEC-0028
+    /// section 7.1 Script states: PlayAnim, LoopAnim, SetObjToTime, StopAnim, InitObjOn); `wait` (with `play`) holds
+    /// the next actions until it has played through. The action's words are this build's own.
+    Animate { id: u32, object: bool, how: AnimDo, wait: bool },
+    /// A mover (part 45; this build's own) started, stopped, or sent back the way it came; `wait` (with `start` or
+    /// `back`) holds the next actions until it gets to the end it is going to.
+    Mover { id: u32, go: MoverDo, wait: bool },
     /// The start of a block (part 35; this build's own, as the rest of these block words): the actions up to its
     /// own `else` or `end` run only when all these tests hold, and those between its `else` and `end` when they don't.
     If(Vec<Test>),
@@ -726,6 +739,37 @@ pub enum Action {
     Repeat(u32),
     /// The actions up to `end` run on their own beside the rest, which goes on at once: their waits hold only them.
     Meanwhile,
+}
+
+/// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
+/// build's own).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnimDo {
+    /// PlayAnim: once through at a speed (below 0: backwards from its end), then held finished.
+    Play(f32),
+    /// LoopAnim: round and round at a speed.
+    Loop(f32),
+    /// SetObjToTime: held at a time in seconds (at or past its end: finished there).
+    Time(f32),
+    /// StopAnim: held where it is.
+    Stop,
+    /// InitObjOn: held at its first key (`First`) or at its end (`Last`).
+    First,
+    Last,
+}
+
+/// The most an `animate` speed may be either way (1 is the clip's own pace).
+pub const ANIM_SPEED_MOST: f32 = 10.0;
+
+/// What a `mover` action does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoverDo {
+    /// It runs on (a `once` one toward its end).
+    Start,
+    /// It stops where it is.
+    Stop,
+    /// It goes back the way it came (a `once` one toward its start).
+    Back,
 }
 
 /// What a `clock` action does to the HUD clock.
@@ -1118,6 +1162,7 @@ pub enum Piece {
     Effect(Effect),
     Game(Game),
     MusicZone(MusicZone),
+    Mover(Mover),
 }
 
 impl Piece {
@@ -1150,6 +1195,7 @@ impl Piece {
             Piece::Effect(x) => &x.place,
             Piece::Game(x) => &x.place,
             Piece::MusicZone(x) => &x.place,
+            Piece::Mover(x) => &x.place,
         }
     }
 
@@ -1181,6 +1227,7 @@ impl Piece {
             Piece::Effect(x) => &mut x.place,
             Piece::Game(x) => &mut x.place,
             Piece::MusicZone(x) => &mut x.place,
+            Piece::Mover(x) => &mut x.place,
         }
     }
 }
@@ -2513,6 +2560,304 @@ impl HazardRun {
     }
 }
 
+/// A mover (docs/EDITOR-ROADMAP.md part 45; this build's own, as its motions and words are: the game moves its
+/// platforms, lifts and doors by its placed objects' recorded clips, SPEC-0028 section 7.1): it carries `things` (added
+/// models and scenery copies, solids and effects) from where their lines put them along one motion of its own frame
+/// (its place's turn; its size is unused): `slide X Y Z` (along its own x, y and z, there in `seconds`), `turn
+/// DEGREES` (about its own up axis through its place) or `swing DEGREES` (a pendulum about its own x axis through its
+/// place, DEGREES each way, there and back in `seconds`). It goes back and forth, waiting `pause` seconds at each end;
+/// `loop`: from its end it starts again at its start (a turn keeps turning); `once`: it goes to its end and stays
+/// there (a `mover ID back` takes it back). `smooth` eases each way in and out. `off`: it starts stopped, until a
+/// `mover ID start`. The hero standing on a thing it carries is carried along (play's riding).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mover {
+    pub place: Place,
+    pub motion: MoverMotion,
+    pub seconds: f32,
+    pub cycle: MoverCycle,
+    pub pause: f32,
+    pub smooth: bool,
+    pub things: Vec<u32>,
+    pub off: bool,
+}
+
+/// A mover's motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MoverMotion {
+    Slide([f32; 3]),
+    Turn(f32),
+    Swing(f32),
+}
+
+/// How a mover goes on at its ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoverCycle {
+    /// Back and forth (its line says neither `loop` nor `once`).
+    Back,
+    Loop,
+    Once,
+}
+
+/// A mover's seconds one way, its pause, the farthest a slide goes and the most a turn turns.
+pub const MOVER_SECONDS: (f32, f32) = (0.1, 600.0);
+pub const MOVER_PAUSE_MOST: f32 = 600.0;
+pub const MOVER_REACH: f32 = 1000.0;
+pub const MOVER_TURN_MOST: f32 = 3600.0;
+
+/// Where a mover's motion puts things at a point of it: moved by a vector, or turned about an axis through a point
+/// (radians).
+enum Moved {
+    Shift(Vec3),
+    Turn(Vec3, Vec3, f32),
+}
+
+/// A place turned by `angle` radians about axis `k` through `pivot`.
+fn turned(p: &Place, pivot: Vec3, k: Vec3, angle: f32) -> Place {
+    let r = |v: Vec3| rotate(v, k, angle);
+    let at = add(pivot, r(sub(p.at, pivot)));
+    let [x, y, z] = p.axes().map(r);
+    let [sx, sy, sz] = p.size;
+    Place::from_matrix(&[x[0] * sx, x[1] * sx, x[2] * sx, 0.0, y[0] * sy, y[1] * sy, y[2] * sy, 0.0, z[0] * sz, z[1] * sz, z[2] * sz, 0.0, at[0], at[1], at[2], 1.0])
+}
+
+impl Mover {
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = match self.motion {
+            MoverMotion::Slide([x, y, z]) => format!("slide {x} {y} {z} {}", self.seconds),
+            MoverMotion::Turn(d) => format!("turn {d} {}", self.seconds),
+            MoverMotion::Swing(d) => format!("swing {d} {}", self.seconds),
+        };
+        match self.cycle {
+            MoverCycle::Back => {}
+            MoverCycle::Loop => s.push_str(" loop"),
+            MoverCycle::Once => s.push_str(" once"),
+        }
+        if self.pause > 0.0 {
+            let _ = write!(s, " pause {}", self.pause);
+        }
+        if self.smooth {
+            s.push_str(" smooth");
+        }
+        if !self.things.is_empty() {
+            s.push_str(" things");
+            for t in &self.things {
+                let _ = write!(s, " {t}");
+            }
+        }
+        if self.off {
+            s.push_str(" off");
+        }
+        s
+    }
+
+    /// Its ticks one way (a swing's: there and back), at 60 a second.
+    pub fn ticks(&self) -> u32 {
+        ((self.seconds * 60.0).round() as u32).max(1)
+    }
+
+    /// Whether it goes round rather than to an end: a swing, or a `loop`.
+    pub fn wraps(&self) -> bool {
+        matches!(self.motion, MoverMotion::Swing(_)) || self.cycle == MoverCycle::Loop
+    }
+
+    /// Its run as the world loads: at its start, going unless `off`.
+    pub fn run(&self) -> MoverRun {
+        MoverRun { on: !self.off, ..MoverRun::default() }
+    }
+
+    /// One tick (1/60 s) of its run.
+    pub fn step(&self, r: &mut MoverRun) {
+        if !r.on {
+            return;
+        }
+        if r.hold > 0 {
+            r.hold -= 1;
+            return;
+        }
+        let n = self.ticks();
+        if self.wraps() {
+            let d = if let MoverMotion::Turn(d) = self.motion { d } else { 0.0 };
+            if r.back {
+                if r.tick == 0 {
+                    r.tick = n;
+                    r.laps = (r.laps - d).rem_euclid(360.0);
+                }
+                r.tick -= 1;
+            } else {
+                r.tick += 1;
+                if r.tick >= n {
+                    r.tick = 0;
+                    r.laps = (r.laps + d).rem_euclid(360.0);
+                }
+            }
+            return;
+        }
+        r.tick = if r.back { r.tick.saturating_sub(1) } else { (r.tick + 1).min(n) };
+        if (r.back && r.tick == 0) || (!r.back && r.tick >= n) {
+            match self.cycle {
+                MoverCycle::Once => r.on = false,
+                _ => {
+                    r.back = !r.back;
+                    r.hold = (self.pause * 60.0).round() as u32;
+                }
+            }
+        }
+    }
+
+    /// A `mover ID start|stop|back` on its run.
+    pub fn act(&self, r: &mut MoverRun, go: MoverDo) {
+        match go {
+            MoverDo::Start => {
+                r.on = true;
+                if self.cycle == MoverCycle::Once {
+                    r.back = false;
+                }
+            }
+            MoverDo::Stop => r.on = false,
+            MoverDo::Back => {
+                r.on = true;
+                r.hold = 0;
+                r.back = if self.cycle == MoverCycle::Once { true } else { !r.back };
+            }
+        }
+    }
+
+    /// The ticks until it gets to the end it is going to (with a pause it is held in); None when it goes round, or
+    /// stands still.
+    pub fn left(&self, r: &MoverRun) -> Option<u32> {
+        if self.wraps() || !r.on {
+            return None;
+        }
+        Some(r.hold + if r.back { r.tick } else { self.ticks().saturating_sub(r.tick) })
+    }
+
+    /// How far along its motion it is (0 its start, 1 its end; a swing's part of the way there and back).
+    pub fn along(&self, r: &MoverRun) -> f32 {
+        r.tick as f32 / self.ticks() as f32
+    }
+
+    fn moved(&self, u: f32, laps: f32) -> Moved {
+        let e = if self.smooth { (1.0 - (std::f32::consts::PI * u).cos()) * 0.5 } else { u };
+        let [x, y, z] = self.place.axes();
+        match self.motion {
+            MoverMotion::Slide(v) => Moved::Shift(mul(add(mul(x, v[0]), add(mul(y, v[1]), mul(z, v[2]))), e)),
+            MoverMotion::Turn(d) => Moved::Turn(self.place.at, y, (laps + d * e).to_radians()),
+            MoverMotion::Swing(d) => Moved::Turn(self.place.at, x, (d * (std::f32::consts::TAU * u).sin()).to_radians()),
+        }
+    }
+
+    /// A thing's place `rest` (where its line puts it) carried to `u` of the way along (`laps`: a looping turn's
+    /// whole laps, in degrees).
+    pub fn place_at(&self, u: f32, laps: f32, rest: &Place) -> Place {
+        match self.moved(u, laps) {
+            Moved::Shift(d) => Place { at: add(rest.at, d), ..*rest },
+            Moved::Turn(pivot, k, a) => turned(rest, pivot, k, a),
+        }
+    }
+
+    /// A point carried as `place_at` carries a place.
+    pub fn point_at(&self, u: f32, laps: f32, p: Vec3) -> Vec3 {
+        match self.moved(u, laps) {
+            Moved::Shift(d) => add(p, d),
+            Moved::Turn(pivot, k, a) => add(pivot, rotate(sub(p, pivot), k, a)),
+        }
+    }
+
+    /// A thing's place `rest` where the run has carried it now.
+    pub fn carry(&self, r: &MoverRun, rest: &Place) -> Place {
+        self.place_at(self.along(r), r.laps, rest)
+    }
+}
+
+/// A mover's run in play: the ticks along from its start (0 to its `ticks`), whether it is going back toward its
+/// start, the ticks it is still held at an end, whether it goes at all, and a looping turn's whole laps (degrees,
+/// 0 to 360).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MoverRun {
+    pub tick: u32,
+    pub back: bool,
+    pub hold: u32,
+    pub on: bool,
+    pub laps: f32,
+}
+
+/// A mover's line after its id: its motion and seconds, `loop` or `once`, `pause P`, `smooth`, `things ID ...`,
+/// `off`, then its place (its size is always 1).
+fn read_mover(c: &mut Cursor) -> Result<Mover, String> {
+    let motion = match c.bare("slide, turn or swing")?.as_str() {
+        "slide" => {
+            let v = c.three("the way it slides (X Y Z)")?;
+            if v == [0.0; 3] || v.iter().any(|x| x.abs() > MOVER_REACH) {
+                return Err(format!("a slide goes somewhere, at most {MOVER_REACH} along each axis"));
+            }
+            MoverMotion::Slide(v)
+        }
+        "turn" => {
+            let d = c.float("the degrees it turns")?;
+            if d == 0.0 || d.abs() > MOVER_TURN_MOST {
+                return Err(format!("a turn is some degrees, at most {MOVER_TURN_MOST} either way"));
+            }
+            MoverMotion::Turn(d)
+        }
+        "swing" => {
+            let d = c.float("the degrees it swings each way")?;
+            if !(d > 0.0 && d <= 180.0) {
+                return Err("a swing goes above 0 and up to 180 degrees each way".into());
+            }
+            MoverMotion::Swing(d)
+        }
+        w => return Err(format!("a mover slides, turns or swings, not \"{w}\"")),
+    };
+    let seconds = c.float("the seconds")?;
+    if !(MOVER_SECONDS.0..=MOVER_SECONDS.1).contains(&seconds) {
+        return Err(format!("a mover takes {} to {} seconds", MOVER_SECONDS.0, MOVER_SECONDS.1));
+    }
+    let mut m = Mover { place: Place::default(), motion, seconds, cycle: MoverCycle::Back, pause: 0.0, smooth: false, things: Vec::new(), off: false };
+    loop {
+        match c.peek_bare() {
+            Some("loop") => {
+                c.at += 1;
+                m.cycle = MoverCycle::Loop;
+            }
+            Some("once") => {
+                c.at += 1;
+                m.cycle = MoverCycle::Once;
+            }
+            Some("pause") => {
+                c.at += 1;
+                m.pause = c.float("the pause")?;
+                if !(0.0..=MOVER_PAUSE_MOST).contains(&m.pause) {
+                    return Err(format!("a mover pauses 0 to {MOVER_PAUSE_MOST} seconds"));
+                }
+            }
+            Some("smooth") => {
+                c.at += 1;
+                m.smooth = true;
+            }
+            Some("things") => {
+                c.at += 1;
+                m.things = read_ids(c, "the things' ids")?;
+            }
+            Some("off") => {
+                c.at += 1;
+                m.off = true;
+            }
+            _ => break,
+        }
+    }
+    if matches!(m.motion, MoverMotion::Swing(_)) && (m.cycle != MoverCycle::Back || m.pause > 0.0 || m.smooth) {
+        return Err("a swing goes to and fro by itself: no loop, once, pause or smooth".into());
+    }
+    if m.things.is_empty() {
+        return Err("a mover needs the things it carries (things ID ID ...)".into());
+    }
+    m.place = c.place()?;
+    m.place.size = [1.0; 3];
+    c.end()?;
+    Ok(m)
+}
+
 /// `[colour R G B] [strength S] [radius R] [off]`, then the place (its size is always 1).
 fn read_lamp(c: &mut Cursor) -> Result<Lamp, String> {
     let mut l = Lamp { place: Place::default(), colour: LAMP_COLOUR, strength: LAMP_STRENGTH, radius: LAMP_RADIUS, off: false };
@@ -3082,6 +3427,10 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        Piece::Mover(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -3110,6 +3459,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         Piece::Effect(_) => Piece::Effect(read_effect(&mut c)?),
         Piece::Game(g) => Piece::Game(read_game(&mut c, g.kind.word())?),
         Piece::MusicZone(_) => Piece::MusicZone(read_music_zone(&mut c)?),
+        Piece::Mover(_) => Piece::Mover(read_mover(&mut c)?),
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
             c.end()?;
@@ -3249,6 +3599,68 @@ pub const GROUNDS: [&str; 6] = ["stone", "grass", "sand", "snow", "dirt", "dark"
 /// How many sky domes there are to choose from.
 pub const SKIES: u32 = 3;
 
+/// The editor's own words for a piece or a group (docs/EDITOR-ROADMAP.md part 43, as Unity's Hierarchy): the group it
+/// is in, and whether the editor's view leaves it out (`hide`) or won't pick or move it there (`lock`). Nothing of
+/// them reaches the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Mark {
+    pub group: Option<u32>,
+    pub hide: bool,
+    pub lock: bool,
+}
+
+/// A group of the editor's Hierarchy (part 43): a folder of pieces and other groups, named. Its id is shared with the
+/// pieces' (`Edits::next_id`); its own `in`, `hide` and `lock` are its mark.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Group {
+    pub name: String,
+    pub mark: Mark,
+}
+
+/// The words a group's or an editor line's mark is written with (after the id, and a group's name).
+fn mark_text(m: &Mark) -> String {
+    let mut s = String::new();
+    if let Some(g) = m.group {
+        let _ = write!(s, " in {g}");
+    }
+    if m.hide {
+        s.push_str(" hide");
+    }
+    if m.lock {
+        s.push_str(" lock");
+    }
+    s
+}
+
+/// Reads a mark's words: `in GROUP`, `hide` and `lock`, each at most once, in any order, to the line's end.
+fn read_mark(c: &mut Cursor) -> Result<Mark, String> {
+    let mut m = Mark::default();
+    let mut seen = Vec::new();
+    while let Some(w) = c.peek_bare().map(str::to_string) {
+        if seen.contains(&w) {
+            return Err(format!("\"{w}\" is said twice"));
+        }
+        match w.as_str() {
+            "in" => {
+                c.at += 1;
+                m.group = Some(c.number("the group it is in")?);
+            }
+            "hide" => {
+                c.at += 1;
+                m.hide = true;
+            }
+            "lock" => {
+                c.at += 1;
+                m.lock = true;
+            }
+            _ => break,
+        }
+        seen.push(w);
+    }
+    c.end()?;
+    Ok(m)
+}
+
 /// Everything the editor saved for one level.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Edits {
@@ -3269,6 +3681,10 @@ pub struct Edits {
     /// A user's world's sculpted ground (`terrain CELL`, docs/EDITOR-ROADMAP.md part 32); its heights are in the land
     /// file beside the level's (`Terrain::to_bytes`), which the app reads and writes.
     pub terrain: Option<Terrain>,
+    /// The editor's Hierarchy groups by id (`group` lines, part 43; their ids shared with the pieces'), and its marks on
+    /// the pieces (`editor` lines): the group each is in, hidden or locked in its view. The game never reads them.
+    pub groups: BTreeMap<u32, Group>,
+    pub marks: BTreeMap<u32, Mark>,
 }
 
 /// A piece of the level's scenery mesh: its tree (0 the level tree, then the instances, in the
@@ -3336,12 +3752,12 @@ pub struct LineError {
 impl Edits {
     /// Nothing changed and nothing added.
     pub fn is_empty(&self) -> bool {
-        self.level.is_none() && self.start.is_none() && self.objects.is_empty() && self.scenery.is_empty() && self.pieces.is_empty() && self.terrain.is_none()
+        self.level.is_none() && self.start.is_none() && self.objects.is_empty() && self.scenery.is_empty() && self.pieces.is_empty() && self.terrain.is_none() && self.groups.is_empty()
     }
 
-    /// The next free id for a new piece.
+    /// The next free id for a new piece (or group: they share the numbers).
     pub fn next_id(&self) -> u32 {
-        self.pieces.keys().next_back().map_or(1, |k| k + 1)
+        self.pieces.keys().next_back().max(self.groups.keys().next_back()).map_or(1, |k| k + 1)
     }
 
     /// Reads a file's text. The lines that can't be read come back as errors; the rest are kept.
@@ -3423,6 +3839,12 @@ impl Edits {
                 s.push_str(" hide");
             }
             s.push('\n');
+        }
+        // The editor's groups (part 43), each after the group it is in.
+        for g in self.groups_in_order() {
+            if let Some(x) = self.groups.get(&g) {
+                let _ = writeln!(s, "group {g} {}{}", quote(&x.name), mark_text(&x.mark));
+            }
         }
         for (id, piece) in &self.pieces {
             match piece {
@@ -3634,13 +4056,13 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Mover(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
                     let delivery = matches!(piece, Piece::Game(g) if matches!(g.kind, GameKind::Delivery { .. }));
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_)) && !delivery));
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_)) && !delivery));
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -3659,6 +4081,9 @@ impl Edits {
             if let Some(name) = self.names.get(id).filter(|n| !n.trim().is_empty()) {
                 let _ = writeln!(s, "name {id} {}", quote(name));
             }
+            if let Some(m) = self.marks.get(id).filter(|m| **m != Mark::default()) {
+                let _ = writeln!(s, "editor {id}{}", mark_text(m));
+            }
         }
         // A removed character's names go with it.
         for ((who, name), n) in self.anim_names.iter().filter(|((w, _), _)| w.is_none_or(|w| self.pieces.contains_key(&w))) {
@@ -3670,6 +4095,136 @@ impl Edits {
     /// A piece's name: the user's, if it has one.
     pub fn name(&self, id: u32) -> Option<&str> {
         self.names.get(&id).map(String::as_str).filter(|n| !n.trim().is_empty())
+    }
+}
+
+/// The editor's Hierarchy groups and marks (docs/EDITOR-ROADMAP.md part 43). A group or piece in a group that isn't
+/// there, or in a group inside itself, stands at the top.
+impl Edits {
+    /// The editor's mark on a piece (its `editor` line) or a group (its own words).
+    pub fn mark(&self, id: u32) -> Mark {
+        match self.groups.get(&id) {
+            Some(g) => g.mark,
+            None => self.marks.get(&id).copied().unwrap_or_default(),
+        }
+    }
+
+    /// The group a piece or a group is in: one that is there and doesn't hold it already (None: at the top).
+    pub fn in_group(&self, id: u32) -> Option<u32> {
+        let g = self.mark(id).group.filter(|g| self.groups.contains_key(g))?;
+        let mut at = Some(g);
+        for _ in 0..=self.groups.len() {
+            match at {
+                Some(x) if x == id => return None,
+                Some(x) => at = self.mark(x).group.filter(|g| self.groups.contains_key(g)),
+                None => return Some(g),
+            }
+        }
+        // A ring of groups none of which is `id`: it hangs from the ring's first.
+        Some(g)
+    }
+
+    /// The groups a piece or a group is in, the nearest first.
+    pub fn ancestors(&self, id: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        let mut at = self.in_group(id);
+        while let Some(g) = at.filter(|g| !out.contains(g) && *g != id) {
+            out.push(g);
+            at = self.in_group(g);
+        }
+        out
+    }
+
+    /// Whether the editor's view leaves a piece or a group out: its own `hide`, or a group's it is in.
+    pub fn hidden_in_view(&self, id: u32) -> bool {
+        self.mark(id).hide || self.ancestors(id).iter().any(|g| self.mark(*g).hide)
+    }
+
+    /// Whether the editor's Scene view won't pick or move a piece or a group: its own `lock`, or a group's it is in.
+    pub fn locked_in_view(&self, id: u32) -> bool {
+        self.mark(id).lock || self.ancestors(id).iter().any(|g| self.mark(*g).lock)
+    }
+
+    /// The groups in the order the file has them: each after the group it is in, the ids in order among their
+    /// neighbours.
+    pub fn groups_in_order(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut todo: Vec<u32> = self.groups.keys().copied().filter(|g| self.in_group(*g).is_none()).rev().collect();
+        while let Some(g) = todo.pop() {
+            if out.contains(&g) {
+                continue;
+            }
+            out.push(g);
+            todo.extend(self.groups.keys().copied().filter(|x| self.in_group(*x) == Some(g)).rev());
+        }
+        out
+    }
+
+    /// The pieces in group `g` and in the groups inside it, in order.
+    pub fn group_pieces(&self, g: u32) -> Vec<u32> {
+        self.pieces.keys().copied().filter(|id| self.ancestors(*id).contains(&g)).collect()
+    }
+
+    /// The groups inside group `g`, at any depth.
+    pub fn groups_inside(&self, g: u32) -> Vec<u32> {
+        self.groups.keys().copied().filter(|x| *x != g && self.ancestors(*x).contains(&g)).collect()
+    }
+
+    /// Puts a piece or a group in group `to` (None: at the top). False (and nothing changed) when there's no such
+    /// piece or group, `to` isn't a group, or it would put a group inside itself.
+    pub fn set_group(&mut self, id: u32, to: Option<u32>) -> bool {
+        if to.is_some_and(|g| !self.groups.contains_key(&g) || g == id || (self.groups.contains_key(&id) && self.ancestors(g).contains(&id))) {
+            return false;
+        }
+        if let Some(x) = self.groups.get_mut(&id) {
+            x.mark.group = to;
+            return true;
+        }
+        if !self.pieces.contains_key(&id) {
+            return false;
+        }
+        let m = self.marks.entry(id).or_default();
+        m.group = to;
+        if *m == Mark::default() {
+            self.marks.remove(&id);
+        }
+        true
+    }
+
+    /// Sets a piece's or a group's own `hide` (`lock` with `lock`). False when there's no such piece or group.
+    pub fn set_view(&mut self, id: u32, lock: bool, on: bool) -> bool {
+        let m = match self.groups.get_mut(&id) {
+            Some(x) => &mut x.mark,
+            None if self.pieces.contains_key(&id) => self.marks.entry(id).or_default(),
+            None => return false,
+        };
+        if lock {
+            m.lock = on;
+        } else {
+            m.hide = on;
+        }
+        self.marks.retain(|_, m| *m != Mark::default());
+        true
+    }
+
+    /// Group `g` taken away, what is in it put in the group it was in (as Unity's unparenting keeps the children).
+    pub fn ungroup(&mut self, g: u32) -> bool {
+        let up = self.in_group(g);
+        let Some(_) = self.groups.remove(&g) else { return false };
+        for x in self.groups.values_mut().filter(|x| x.mark.group == Some(g)) {
+            x.mark.group = up;
+        }
+        for m in self.marks.values_mut().filter(|m| m.group == Some(g)) {
+            m.group = up;
+        }
+        self.marks.retain(|_, m| *m != Mark::default());
+        true
+    }
+
+    /// The marks of pieces that are gone (a removed piece's id may be given again) and those that say nothing let go.
+    pub fn tidy_marks(&mut self) {
+        let pieces = &self.pieces;
+        self.marks.retain(|id, m| pieces.contains_key(id) && *m != Mark::default());
     }
 }
 
@@ -3732,6 +4287,21 @@ pub fn test_text(t: &Test) -> String {
     }
 }
 
+/// An `animate` action's words after its id (part 45): `play` or `loop` with a speed other than 1, `time` with its
+/// seconds, `stop`, `first` or `last`.
+pub fn anim_do_text(how: &AnimDo) -> String {
+    match how {
+        AnimDo::Play(s) if *s == 1.0 => "play".into(),
+        AnimDo::Play(s) => format!("play {s}"),
+        AnimDo::Loop(s) if *s == 1.0 => "loop".into(),
+        AnimDo::Loop(s) => format!("loop {s}"),
+        AnimDo::Time(t) => format!("time {t}"),
+        AnimDo::Stop => "stop".into(),
+        AnimDo::First => "first".into(),
+        AnimDo::Last => "last".into(),
+    }
+}
+
 /// An action as the file writes it.
 /// A character's id, or `hero` for None.
 fn who_text(who: Option<u32>) -> String {
@@ -3779,6 +4349,16 @@ pub fn action_text(a: &Action) -> String {
         Action::Clock(ClockDo::Go) => "clock go".into(),
         Action::Clock(ClockDo::Off) => "clock off".into(),
         Action::Game { id, on } => format!("game {id} {}", if *on { "start" } else { "stop" }),
+        Action::Animate { id, object, how, wait } => format!("animate {}{id} {}{}", if *object { "object " } else { "" }, anim_do_text(how), if *wait { " wait" } else { "" }),
+        Action::Mover { id, go, wait } => format!(
+            "mover {id} {}{}",
+            match go {
+                MoverDo::Start => "start",
+                MoverDo::Stop => "stop",
+                MoverDo::Back => "back",
+            },
+            if *wait { " wait" } else { "" }
+        ),
         Action::If(tests) => format!("if {}", tests.iter().map(test_text).collect::<Vec<_>>().join(" and ")),
         Action::Else => "else".into(),
         Action::End => "end".into(),
@@ -4120,6 +4700,38 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             c.end()?;
             edits.level.get_or_insert_with(NewLevel::default).name = name;
         }
+        "group" => {
+            // `group ID "NAME" [in GROUP] [hide] [lock]`: a folder of the editor's Hierarchy (part 43).
+            let id: u32 = c.number("the group's id")?;
+            if id == 0 {
+                return Err("ids start at 1".into());
+            }
+            let name = c.quoted("the group's name")?;
+            let mark = read_mark(&mut c)?;
+            if mark.group == Some(id) {
+                return Err(format!("group {id} can't be in itself"));
+            }
+            if edits.pieces.contains_key(&id) {
+                return Err(format!("id {id} is a piece's already; a group needs an id of its own"));
+            }
+            if edits.groups.insert(id, Group { name, mark }).is_some() {
+                return Err(format!("group {id} is given twice"));
+            }
+        }
+        "editor" => {
+            // `editor ID [in GROUP] [hide] [lock]` (after the piece's line): the editor's own words for a piece.
+            let id: u32 = c.number("the piece's id")?;
+            let mark = read_mark(&mut c)?;
+            if mark == Mark::default() {
+                return Err("an editor line says in GROUP, hide or lock".into());
+            }
+            if !edits.pieces.contains_key(&id) {
+                return Err(format!("there is no piece {id} before this editor line"));
+            }
+            if edits.marks.insert(id, mark).is_some() {
+                return Err(format!("piece {id} has two editor lines"));
+            }
+        }
         "animname" => {
             // `animname hero|ID NAME N`: a name for animation N of the hero or of an added character (after its line).
             let who = read_who(&mut c, "whose animation (hero or an added character's id)")?;
@@ -4254,13 +4866,16 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             t.nodes.insert(n, node);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "mover" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
             }
             if edits.pieces.contains_key(&id) {
                 return Err(format!("id {id} is used twice"));
+            }
+            if edits.groups.contains_key(&id) {
+                return Err(format!("id {id} is group {id}'s; a piece needs an id of its own"));
             }
             let piece = match keyword.as_str() {
                 "add" => {
@@ -4574,6 +5189,7 @@ fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "effect" => Piece::Effect(read_effect(&mut c)?),
                 "wheel" | "trial" | "find" | "targets" | "delivery" => Piece::Game(read_game(&mut c, &keyword)?),
                 "musiczone" => Piece::MusicZone(read_music_zone(&mut c)?),
+                "mover" => Piece::Mover(read_mover(&mut c)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "spawner" => Piece::Spawner(read_spawner(&mut c)?),
                 "shop" => Piece::Shop(read_shop(&mut c)?),
@@ -5159,6 +5775,58 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 w => return Err(format!("a game action is game ID start or game ID stop, not \"{w}\"")),
             };
             Ok(Action::Game { id, on })
+        }
+        // Part 45: an added model's own clip, or a disc world's placed object's; a mover.
+        "animate" => {
+            let object = c.peek_bare() == Some("object");
+            if object {
+                c.at += 1;
+            }
+            let id = c.number(if object { "the placed object's number" } else { "the added model's id" })?;
+            let speed = |c: &mut Cursor| -> Result<f32, String> {
+                if !matches!(c.peek_bare().map(str::parse::<f32>), Some(Ok(_))) {
+                    return Ok(1.0);
+                }
+                let s = c.float("the speed")?;
+                if s == 0.0 || s.abs() > ANIM_SPEED_MOST {
+                    return Err(format!("an animation's speed is not 0, and at most {ANIM_SPEED_MOST} either way (1 its own pace)"));
+                }
+                Ok(s)
+            };
+            let how = match c.bare("play, loop, time, stop, first or last")?.as_str() {
+                "play" => AnimDo::Play(speed(c)?),
+                "loop" => AnimDo::Loop(speed(c)?),
+                "time" => {
+                    let t = c.float("the seconds")?;
+                    if !(0.0..=600.0).contains(&t) {
+                        return Err("an animation's time is 0 to 600 seconds".into());
+                    }
+                    AnimDo::Time(t)
+                }
+                "stop" => AnimDo::Stop,
+                "first" => AnimDo::First,
+                "last" => AnimDo::Last,
+                w => return Err(format!("an animate action plays, loops, sets the time of, stops, or puts first or last the clip, not \"{w}\"")),
+            };
+            let wait = matches!(how, AnimDo::Play(_)) && c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Animate { id, object, how, wait })
+        }
+        "mover" => {
+            let id = c.number("the mover's id")?;
+            let go = match c.bare("start, stop or back")?.as_str() {
+                "start" => MoverDo::Start,
+                "stop" => MoverDo::Stop,
+                "back" => MoverDo::Back,
+                w => return Err(format!("a mover action is mover ID start, mover ID stop or mover ID back, not \"{w}\"")),
+            };
+            let wait = go != MoverDo::Stop && c.peek_bare() == Some("wait");
+            if wait {
+                c.at += 1;
+            }
+            Ok(Action::Mover { id, go, wait })
         }
         "if" => {
             let mut tests = vec![read_test(c)?];
@@ -6496,7 +7164,7 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "mover"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -6561,6 +7229,16 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Effect(_) => "effect",
         Piece::Game(g) => g.kind.word(),
         Piece::MusicZone(_) => "musiczone",
+        Piece::Mover(_) => "mover",
+    }
+}
+
+/// The kind of piece the editor's Layers show or hide at once (docs/EDITOR-ROADMAP.md part 43): an added thing by what
+/// it is, every solid as one, the rest by their line's word.
+pub fn layer_word(p: &Piece) -> &'static str {
+    match p {
+        Piece::Solid(_) => "solid",
+        _ => piece_word(p),
     }
 }
 
@@ -6581,6 +7259,7 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
             out.push(Problem { line, error: true, message: format!("animname {id} {name} names an animation of piece {id}, which isn't an added character (animname is for the hero or an added character)") });
         }
     }
+    group_problems(text, &edits, &mut out);
     // A world built on a disc world's land (`base PACK`).
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
@@ -6598,6 +7277,22 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     }
     out.sort_by_key(|p| (p.line, !p.error));
     (edits, out)
+}
+
+/// The editor's groups (part 43): a piece or a group in a group that isn't there, and groups inside each other. They
+/// are warnings: the game never reads them, and the editor shows those at the top.
+fn group_problems(text: &str, edits: &Edits, out: &mut Vec<Problem>) {
+    let line_of = |word: &str, id: u32| text.lines().position(|l| l.trim_start().starts_with(&format!("{word} {id} "))).map_or(1, |k| k + 1);
+    let marked = edits.groups.iter().map(|(g, x)| ("group", *g, x.mark)).chain(edits.marks.iter().map(|(id, m)| ("editor", *id, *m)));
+    for (word, id, m) in marked {
+        let Some(g) = m.group else { continue };
+        let what = if word == "group" { format!("group {id}") } else { format!("piece {id}") };
+        if !edits.groups.contains_key(&g) {
+            out.push(Problem { line: line_of(word, id), error: false, message: format!("{what} is in group {g}, but there is no group {g} (the editor shows it at the top; add: group {g} \"Name\")") });
+        } else if word == "group" && edits.in_group(id).is_none() {
+            out.push(Problem { line: line_of(word, id), error: false, message: format!("group {id} is in group {g}, which is inside group {id}: groups can't hold each other (the editor shows it at the top)") });
+        }
+    }
 }
 
 /// A talk's problems found by its stand-in event (`check_inner`) named as the talk's.
@@ -6706,6 +7401,15 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     let point_ok = |p: u32, n: u32| p != pack || n == 0 || is(n, &["point"]);
     let timers: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Timer { name, seconds: Some(_), .. } = a { Some(name.as_str()) } else { None }).collect();
+    // Part 45: the things the movers carry, each by the first mover that names it.
+    let mut carried: BTreeMap<u32, u32> = BTreeMap::new();
+    for (&id, p) in &edits.pieces {
+        if let Piece::Mover(m) = p {
+            for &t in &m.things {
+                carried.entry(t).or_insert(id);
+            }
+        }
+    }
     for (id, e) in &events {
         let id = *id;
         match e.trigger {
@@ -6841,8 +7545,22 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                     err(&mut out, id, format!("event {id} moves {t}, but {} (move names an added model or an effect; characters walk)", what(*t)))
                 }
                 Action::Effect { id: t, .. } if !is(*t, &["effect"]) => err(&mut out, id, format!("event {id} starts or stops effect {t}, but {} (effect names an effect line)", what(*t))),
+                // Part 45: an added model's own clip (or the disc world's placed object's); a mover.
+                Action::Animate { id: t, object: false, .. } if !is(*t, &["model"]) => {
+                    err(&mut out, id, format!("event {id} animates {t}, but {} (animate names an added disc model, or object N for this world's own placed object N)", what(*t)))
+                }
+                Action::Animate { id: t, object: true, .. } if user_world && !based => {
+                    err(&mut out, id, format!("event {id} animates placed object {t}, but your own world has no placed objects of the disc (animate names an added model here)"))
+                }
+                Action::Mover { id: t, .. } if !is(*t, &["mover"]) => err(&mut out, id, format!("event {id} starts, stops or sends back mover {t}, but {} (mover names a mover line)", what(*t))),
+                Action::Mover { id: t, wait: true, .. } if matches!(edits.pieces.get(t), Some(Piece::Mover(m)) if m.wraps()) => {
+                    warn(&mut out, id, format!("event {id} waits for mover {t}, which goes round and never gets to an end (the next actions don't wait)"))
+                }
                 Action::Walk { point, .. } | Action::Place { point, .. } | Action::Move { point, .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} sends someone to point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
+                }
+                Action::Move { id: t, .. } if carried.contains_key(t) => {
+                    warn(&mut out, id, format!("event {id} moves {t}, which mover {} carries: the mover puts it back on its way each tick", carried[t]))
                 }
                 Action::Sound { at: Some(point), .. } | Action::Loop { at: Some(point), .. } if !is(*point, &["point"]) => {
                     err(&mut out, id, format!("event {id} plays or stops a sound at point {point}, but {} (add a point line: point {point} at X Y Z turn YAW 0 0)", what(*point)))
@@ -7022,6 +7740,19 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 let talked = matches!(g.kind, GameKind::Delivery { from: Some(_), .. });
                 if (g.off || (matches!(g.kind, GameKind::Delivery { .. }) && !talked)) && !starts {
                     warn(&mut out, id, format!("{word} {id} starts only by an action, and no event starts it (an action game {id} start does)"));
+                }
+            }
+            Piece::Mover(m) => {
+                for &t in &m.things {
+                    if !is(t, &["model", "scenery", "box", "ramp", "cylinder", "steps", "wall", "effect"]) {
+                        err(&mut out, id, format!("mover {id} carries {t}, but {} (things names added models and scenery, solids and effects)", what(t)));
+                    } else if carried.get(&t).is_some_and(|&first| first != id) {
+                        warn(&mut out, id, format!("mover {id} carries {t}, which mover {} carries too (the one with the higher id wins)", carried[&t]));
+                    }
+                }
+                let starts = events.iter().flat_map(|(_, e)| &e.actions).any(|a| matches!(a, Action::Mover { id: t, go: MoverDo::Start | MoverDo::Back, .. } if *t == id));
+                if m.off && !starts {
+                    warn(&mut out, id, format!("mover {id} starts stopped and no event starts it, so it never moves (an action mover {id} start starts it)"));
                 }
             }
             Piece::Effect(e) if e.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
@@ -7382,7 +8113,7 @@ cut 4 at 900 0 900 size 2 2 2
             let w = line.split_whitespace().next().unwrap_or("");
             assert!(has(w), "the guide has no `{w}`");
         }
-        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element"] {
+        for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object"] {
             assert!(has(w), "the guide has no `{w}`");
         }
         // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
@@ -7451,6 +8182,8 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Swap(_) => 96,
             Action::Equip { .. } => 97,
             Action::Charge { .. } => 98,
+            Action::Animate { .. } => 85,
+            Action::Mover { .. } => 86,
         };
         let examples = [
             "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
@@ -7487,6 +8220,8 @@ cut 4 at 900 0 900 size 2 2 2
             "swap free",
             "equip 165 shield",
             "charge weapon 50",
+            "animate 4 play 2 wait",
+            "mover 5 back wait",
         ];
         let mut seen = std::collections::BTreeSet::new();
         for e in examples {
@@ -8887,6 +9622,196 @@ event 5 enter do music 735; sting 4; sound 142 2; sound 0 1 bank 405 stop; sound
     }
 
     #[test]
+    fn movers_read_write_step_and_check() {
+        let text = "neo-rs level 1
+start at 0 0 0
+solid 1 box at 0 0 10 size 4 0.5 4
+add 2 model 909 4 at 5 0 0
+effect 3 113 at 0 1 10
+mover 4 slide 0 0 10 2 pause 1 smooth things 1 3 at 0 0 10 turn 90 0 0
+mover 5 turn 360 8 loop things 2 at 5 0 0
+mover 6 swing 30 4 things 7 at 0 6 20
+solid 7 box at 0 0 20 size 3 0.5 3
+mover 8 slide 0 4 0 1 once off things 9
+add 9 model 909 4 at 0 0 30
+event 10 box at 0 0 30 size 4 3 4 do mover 8 start wait; animate 9 play 2 wait; animate 2 loop -0.5; animate 9 time 1.5; animate 2 first; mover 4 stop; mover 5 back; animate 9 stop
+";
+        let (e, errors) = Edits::parse(text);
+        assert_eq!(errors, vec![]);
+        let mover = |id: u32| match &e.pieces[&id] {
+            Piece::Mover(m) => m.clone(),
+            p => panic!("{p:?}"),
+        };
+        assert_eq!(
+            mover(4),
+            Mover { place: Place { at: [0.0, 0.0, 10.0], turn: [90.0, 0.0, 0.0], size: [1.0; 3] }, motion: MoverMotion::Slide([0.0, 0.0, 10.0]), seconds: 2.0, cycle: MoverCycle::Back, pause: 1.0, smooth: true, things: vec![1, 3], off: false }
+        );
+        assert!(matches!(mover(5), Mover { motion: MoverMotion::Turn(360.0), cycle: MoverCycle::Loop, .. }));
+        assert!(matches!(mover(8), Mover { motion: MoverMotion::Slide([0.0, 4.0, 0.0]), cycle: MoverCycle::Once, off: true, .. }));
+        let Some(Piece::Event(ev)) = e.pieces.get(&10) else { panic!() };
+        assert_eq!(
+            ev.actions,
+            vec![
+                Action::Mover { id: 8, go: MoverDo::Start, wait: true },
+                Action::Animate { id: 9, object: false, how: AnimDo::Play(2.0), wait: true },
+                Action::Animate { id: 2, object: false, how: AnimDo::Loop(-0.5), wait: false },
+                Action::Animate { id: 9, object: false, how: AnimDo::Time(1.5), wait: false },
+                Action::Animate { id: 2, object: false, how: AnimDo::First, wait: false },
+                Action::Mover { id: 4, go: MoverDo::Stop, wait: false },
+                Action::Mover { id: 5, go: MoverDo::Back, wait: false },
+                Action::Animate { id: 9, object: false, how: AnimDo::Stop, wait: false },
+            ]
+        );
+        // Written back the same, and read again the same.
+        let again = e.write();
+        for line in ["mover 4 slide 0 0 10 2 pause 1 smooth things 1 3 at 0 0 10 turn 90 0 0\n", "mover 5 turn 360 8 loop things 2 at 5 0 0\n", "mover 8 slide 0 4 0 1 once things 9 off\n"] {
+            assert!(again.contains(line), "{line}{again}");
+        }
+        assert!(again.contains("do mover 8 start wait; animate 9 play 2 wait; animate 2 loop -0.5; animate 9 time 1.5; animate 2 first; mover 4 stop; mover 5 back; animate 9 stop"), "{again}");
+        assert_eq!(Edits::parse(&again).0, e);
+        // The Inspector's settings line, typed: the place kept.
+        assert_eq!(look_settings(&e.pieces[&4]).as_deref(), Some("slide 0 0 10 2 pause 1 smooth things 1 3"));
+        let Ok(Piece::Mover(x)) = with_look_settings(&e.pieces[&4], "turn 90 3 things 1") else { panic!() };
+        assert_eq!((x.motion, x.seconds, x.things.clone(), x.place.at), (MoverMotion::Turn(90.0), 3.0, vec![1], [0.0, 0.0, 10.0]));
+        let near = |a: Vec3, b: Vec3| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-3);
+        // A slide along its own z (its yaw 90: the world's +x), eased, held a second at its end, and back.
+        let m = mover(4);
+        let rest = Place { at: [0.0, 0.0, 10.0], turn: [0.0; 3], size: [4.0, 0.5, 4.0] };
+        let mut r = m.run();
+        assert_eq!((m.ticks(), m.left(&r)), (120, Some(120)));
+        for _ in 0..60 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &rest).at, [5.0, 0.0, 10.0]), "{:?}", m.carry(&r, &rest));
+        for _ in 0..30 {
+            m.step(&mut r);
+        }
+        // Eased: three quarters of the time is more than three quarters of the way.
+        assert!(m.carry(&r, &rest).at[0] > 8.5 && m.carry(&r, &rest).at[0] < 9.0, "{:?}", m.carry(&r, &rest));
+        for _ in 0..30 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &rest).at, [10.0, 0.0, 10.0]) && r.back && r.hold == 60, "{r:?}");
+        assert_eq!(m.left(&r), Some(180));
+        for _ in 0..60 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &rest).at, [10.0, 0.0, 10.0]) && r.hold == 0);
+        for _ in 0..120 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &rest).at, [0.0, 0.0, 10.0]) && !r.back, "{r:?}");
+        assert_eq!(m.carry(&r, &rest).size, rest.size);
+        // Stopped, it holds; sent back, it goes the other way at once.
+        m.act(&mut r, MoverDo::Stop);
+        m.step(&mut r);
+        assert_eq!(r.tick, 0);
+        // (its pause at the start first, then 60 ticks out).
+        m.act(&mut r, MoverDo::Start);
+        for _ in 0..120 {
+            m.step(&mut r);
+        }
+        m.act(&mut r, MoverDo::Back);
+        m.step(&mut r);
+        assert!(r.back && r.tick == 59, "{r:?}");
+        // A looping turn about its up axis: a quarter in 2 s takes a point 1 along +x to -z, turned 90; whole laps go
+        // on round.
+        let m = mover(5);
+        let mut r = m.run();
+        for _ in 0..120 {
+            m.step(&mut r);
+        }
+        let p = m.carry(&r, &Place { at: [6.0, 0.0, 0.0], ..Place::default() });
+        assert!(near(p.at, [5.0, 0.0, -1.0]) && (p.turn[0] - 90.0).abs() < 1e-3, "{p:?}");
+        for _ in 0..360 {
+            m.step(&mut r);
+        }
+        assert_eq!((r.tick, r.laps, m.left(&r)), (0, 0.0, None));
+        for _ in 0..120 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &Place { at: [6.0, 0.0, 0.0], ..Place::default() }).at, [5.0, 0.0, -1.0]));
+        // A swing about its own x axis through its place: 30 degrees a quarter of the way through.
+        let m = mover(6);
+        let mut r = m.run();
+        for _ in 0..60 {
+            m.step(&mut r);
+        }
+        let p = m.carry(&r, &Place { at: [0.0, 0.0, 20.0], ..Place::default() });
+        assert!(near(p.at, [0.0, 6.0 - 6.0 * 30f32.to_radians().cos(), 20.0 - 3.0]) && (p.turn[1] - 30.0).abs() < 1e-3, "{p:?}");
+        assert!(near(m.point_at(m.along(&r), r.laps, [0.0, 0.0, 20.0]), p.at));
+        // Once and off: stands until started, goes to its end and stays; back takes it to its start.
+        let m = mover(8);
+        let mut r = m.run();
+        m.step(&mut r);
+        assert_eq!((r.tick, m.left(&r)), (0, None));
+        m.act(&mut r, MoverDo::Start);
+        assert_eq!(m.left(&r), Some(60));
+        for _ in 0..70 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &Place::default()).at, [0.0, 4.0, 0.0]) && !r.on, "{r:?}");
+        m.act(&mut r, MoverDo::Back);
+        assert_eq!(m.left(&r), Some(60));
+        for _ in 0..70 {
+            m.step(&mut r);
+        }
+        assert!(near(m.carry(&r, &Place::default()).at, [0.0; 3]) && !r.on);
+        // Checked: fine as it is.
+        let (_, problems) = check(text, 91000, true);
+        assert_eq!(problems, vec![]);
+        // A character carried, a mover action on a solid, an animate on a solid, a placed object in the user's own
+        // world: errors. An off mover nothing starts, a move of a carried thing, a wait on a looping mover, a thing two
+        // movers carry: warnings.
+        let (_, problems) = check(
+            "neo-rs level 1
+start at 0 0 0
+add 1 character 1026 3 at 0 0 5
+solid 2 box at 0 0 10
+point 3 at 0 0 20
+add 8 model 909 4 at 5 0 5
+mover 4 slide 1 0 0 1 off things 1 2 8
+mover 5 turn 90 2 loop things 2
+event 6 enter do mover 2 start; animate 2 play; animate object 7 play; move 8 3; mover 5 start wait
+",
+            91000,
+            true,
+        );
+        let said = |error: bool, p: &str| problems.iter().any(|q| q.error == error && q.message.contains(p));
+        assert!(said(true, "mover 4 carries 1, but piece 1 is a character"), "{problems:?}");
+        assert!(said(true, "event 6 starts, stops or sends back mover 2, but piece 2 is a box"), "{problems:?}");
+        assert!(said(true, "event 6 animates 2, but piece 2 is a box"), "{problems:?}");
+        assert!(said(true, "event 6 animates placed object 7, but your own world"), "{problems:?}");
+        assert!(said(false, "mover 4 starts stopped and no event starts it"), "{problems:?}");
+        assert!(said(false, "event 6 moves 8, which mover 4 carries"), "{problems:?}");
+        assert!(said(false, "event 6 waits for mover 5, which goes round"), "{problems:?}");
+        assert!(said(false, "mover 5 carries 2, which mover 4 carries too"), "{problems:?}");
+        assert_eq!(problems.len(), 8, "{problems:?}");
+        // A disc world's own placed object may be animated there.
+        let (_, problems) = check("neo-rs level 1\nevent 1 enter do animate object 7 loop 0.5\n", 909, false);
+        assert_eq!(problems, vec![]);
+        // Wrong words.
+        for bad in [
+            "mover 1 slide 0 0 0 2 things 2",
+            "mover 1 swing 30 2 loop things 2",
+            "mover 1 swing 200 2 things 2",
+            "mover 1 turn 90 0 things 2",
+            "mover 1 slide 1 0 0 2",
+            "mover 1 spin 90 2 things 2",
+            "mover 1 turn 90 2 pause -1 things 2",
+            "event 1 enter do animate 2 dance",
+            "event 1 enter do animate 2 play 0",
+            "event 1 enter do animate 2 loop 20",
+            "event 1 enter do animate 2 stop wait",
+            "event 1 enter do mover 2 go",
+            "event 1 enter do mover 2 stop wait",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
     fn plants_read_back_paint_erase_and_fill() {
         let text = "neo-rs level 1\nplants 1 world 934 key 4 at 10 0 20 turn 90 0 0 size 8 3 8 spots 1 0 2 45 0.9 -1.5 0.25 0 -90 1\nplants 2 world 909 key 9 shade 80 90 100 128 fill 30 apart 1.5 size 20 3 10\n";
         let (e, errors) = Edits::parse(text);
@@ -8994,6 +9919,146 @@ event 5 enter do music 735; sting 4; sound 142 2; sound 0 1 bank 405 stop; sound
         r.index = m - 1;
         r.advance();
         assert_eq!(r.index, 0);
+    }
+}
+
+/// The editor's Hierarchy groups and marks (docs/EDITOR-ROADMAP.md part 43).
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    const GROUPED: &str = "neo-rs level 1
+group 10 \"Market\" lock
+group 11 \"Stalls\" in 10 hide
+add 1 model 909 4 at 1 2 3
+name 1 \"Stall\"
+editor 1 in 11
+solid 2 box at 0 0 5 size 2 2 2
+editor 2 in 10 lock
+event 3 enter do text \"Hi\"
+";
+
+    #[test]
+    fn groups_and_the_editors_marks_read_write_and_check() {
+        let (e, errors) = Edits::parse(GROUPED);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.groups[&10], Group { name: "Market".into(), mark: Mark { group: None, hide: false, lock: true } });
+        assert_eq!(e.groups[&11], Group { name: "Stalls".into(), mark: Mark { group: Some(10), hide: true, lock: false } });
+        assert_eq!(e.marks[&1], Mark { group: Some(11), hide: false, lock: false });
+        assert_eq!(e.marks[&2], Mark { group: Some(10), hide: false, lock: true });
+        // Written back line for line, and read again the same.
+        assert_eq!(e.write(), GROUPED);
+        assert_eq!(Edits::parse(&e.write()).0, e);
+        // Ids are shared: the next is after the groups'.
+        assert_eq!(e.next_id(), 12);
+        // What a group holds, and what its hide and lock reach.
+        assert_eq!(e.ancestors(1), vec![11, 10]);
+        assert_eq!(e.group_pieces(10), vec![1, 2]);
+        assert_eq!(e.group_pieces(11), vec![1]);
+        assert_eq!(e.groups_inside(10), vec![11]);
+        assert!(e.hidden_in_view(1) && e.locked_in_view(1));
+        assert!(!e.hidden_in_view(2) && e.locked_in_view(2));
+        assert!(!e.hidden_in_view(3) && !e.locked_in_view(3) && e.in_group(3).is_none());
+        // The game's pieces are the same as with no group or editor line at all.
+        let plain: String = GROUPED.lines().filter(|l| !l.starts_with("group ") && !l.starts_with("editor ")).map(|l| format!("{l}\n")).collect();
+        let (bare, errors) = Edits::parse(&plain);
+        assert!(errors.is_empty());
+        assert_eq!((&bare.pieces, &bare.names), (&e.pieces, &e.names));
+        let problems = check(GROUPED, 91000, true).1;
+        assert!(!problems.iter().any(|p| p.message.contains("group") || p.message.contains("editor")), "{problems:?}");
+        // Moving things between groups: never a group into itself or what it holds.
+        let mut m = e.clone();
+        assert!(!m.set_group(10, Some(11)) && !m.set_group(10, Some(10)) && !m.set_group(1, Some(99)) && !m.set_group(99, None));
+        assert!(m.set_group(3, Some(11)));
+        assert_eq!(m.marks[&3], Mark { group: Some(11), ..Mark::default() });
+        assert!(m.hidden_in_view(3));
+        assert!(m.set_group(3, None));
+        assert!(!m.marks.contains_key(&3), "a mark that says nothing goes");
+        assert!(m.set_group(11, None) && m.in_group(11).is_none() && m.ancestors(1) == vec![11]);
+        // A piece's own hide and lock.
+        assert!(m.set_view(3, false, true) && m.marks[&3].hide && m.hidden_in_view(3));
+        assert!(m.set_view(3, true, true) && m.set_view(3, false, false) && m.set_view(3, true, false));
+        assert!(!m.marks.contains_key(&3));
+        assert!(m.set_view(10, false, true) && m.groups[&10].mark.hide);
+        // Ungrouped: what it held goes to the group it was in.
+        let mut u = e.clone();
+        assert!(u.ungroup(11) && !u.groups.contains_key(&11));
+        assert_eq!(u.marks[&1].group, Some(10));
+        assert!(u.write().contains("editor 1 in 10\n"));
+        // A removed piece's mark goes with the tidy (its id may come again).
+        u.pieces.remove(&2);
+        u.tidy_marks();
+        assert!(!u.marks.contains_key(&2));
+        assert!(!u.write().contains("editor 2"));
+    }
+
+    #[test]
+    fn old_files_read_and_write_as_before() {
+        let text = "neo-rs level 1\nadd 1 model 909 4 at 1 2 3\nname 1 \"Stall\"\nsolid 2 box at 0 0 5 size 2 2 2\nevent 3 enter do text \"Hi\"\n";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty());
+        assert!(e.groups.is_empty() && e.marks.is_empty());
+        assert_eq!(e.write(), text);
+        assert_eq!(e.next_id(), 4);
+        // A file with only a group in it is kept.
+        let g = Edits { groups: BTreeMap::from([(1, Group { name: "Empty".into(), mark: Mark::default() })]), ..Edits::default() };
+        assert!(!g.is_empty());
+        assert_eq!(g.write(), "neo-rs level 1\ngroup 1 \"Empty\"\n");
+        assert_eq!(g.next_id(), 2);
+        // Groups each after the group they are in, whatever their ids.
+        let (e, errors) = Edits::parse("neo-rs level 1\ngroup 3 \"Inner\" in 5\ngroup 5 \"Outer\"\ngroup 4 \"Top\"\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(e.write(), "neo-rs level 1\ngroup 4 \"Top\"\ngroup 5 \"Outer\"\ngroup 3 \"Inner\" in 5\n");
+        assert_eq!(e.groups_in_order(), vec![4, 5, 3]);
+        assert_eq!(layer_word(&Piece::Solid(Solid { shape: Shape::Ramp, place: Place::default(), invisible: true })), "solid");
+    }
+
+    #[test]
+    fn bad_group_and_editor_lines_are_refused_and_checked() {
+        for bad in [
+            "group 0 \"A\"",
+            "group 1 A",
+            "group 1",
+            "group 1 \"A\" in 1",
+            "group 1 \"A\" hide hide",
+            "group 1 \"A\" at 0 0 0",
+            "group 1 \"A\" in",
+            "group 1 \"A\"\ngroup 1 \"B\"",
+            "add 1 model 909 4\ngroup 1 \"A\"",
+            "group 1 \"A\"\nsolid 1 box",
+            "editor 5 hide",
+            "solid 1 box\neditor 1",
+            "solid 1 box\neditor 1 in 2 in 3",
+            "solid 1 box\neditor 1 hide\neditor 1 lock",
+            "solid 1 box\neditor 1 hidden",
+        ] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+            let (_, problems) = check(&format!("neo-rs level 1\n{bad}\n"), 91000, true);
+            assert!(problems.iter().any(|p| p.error), "{bad}: {problems:?}");
+        }
+        // A group that isn't there, and groups inside each other: warnings with their lines.
+        let text = "neo-rs level 1\nsolid 1 box\neditor 1 in 7\ngroup 2 \"A\" in 3\ngroup 3 \"B\" in 2\ngroup 4 \"C\" in 8\n";
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (_, problems) = check(text, 91000, true);
+        let said = |line: usize, p: &str| problems.iter().any(|q| q.line == line && !q.error && q.message.contains(p));
+        assert!(said(3, "piece 1 is in group 7, but there is no group 7"), "{problems:?}");
+        assert!(said(4, "group 2 is in group 3, which is inside group 2"), "{problems:?}");
+        assert!(said(5, "group 3 is in group 2, which is inside group 3"), "{problems:?}");
+        assert!(said(6, "group 4 is in group 8, but there is no group 8"), "{problems:?}");
+        // The editor shows them at the top, and the file keeps what it says.
+        assert!(e.in_group(1).is_none() && e.in_group(2).is_none() && e.in_group(3).is_none() && e.in_group(4).is_none());
+        assert_eq!(Edits::parse(&e.write()).0, e);
+        assert_eq!(e.groups_in_order().len(), 3);
+    }
+
+    #[test]
+    fn the_ai_guide_has_the_groups() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        for w in ["`group ID \"Name\" [in GROUP] [hide] [lock]`", "`editor ID [in GROUP] [hide]", "`hierarchy`", "`search WORDS`", "`group new [NAME]`", "`group put ID", "`group pick G`", "`ungroup G`", "`rename ID NAME`", "`hide ID [on|off]`", "`lock ID [on|off]`", "`fold G [on|off]`", "`layer hide|show WORD`", "`layers`", "`layers menu on|off`"] {
+            assert!(guide.contains(w), "the guide has no {w}");
+        }
     }
 }
 

@@ -217,7 +217,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 42: the user's flat world's 
 - **Checked by:** a trace of a walker routing through a maze of solids.
 
 ### 43. Hierarchy groups and layers (workflow)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 43: `group` and `editor` lines; the Hierarchy's tree with eye, lock and fold, rows dragged into groups, renames in place, Ctrl+G, a search by words; the Scene bar's Layers menu). Not verified: by hand with the mouse. Copies, prefabs and paste don't carry groups.
 
 - **Groups:** folders of pieces, renamed in place, dragged into groups.
 - **Per item:** lock and hide.
@@ -227,7 +227,7 @@ Status: to do.
 - **Checked by:** pictures, and a round trip of the format.
 
 ### 44. Asset browser, second round (workflow)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 44: All folders, Solid and World on the Project bar; the Recent folder kept in the editor's settings; a bigger turning preview on a tile rested on; a see-through ghost while dragging and stamping; Stamp; the folder tree scrolls). Not verified: by hand with the mouse, the preview and ghost of characters, items, effects and textures.
 
 - **Finding things:**
   - search across every folder;
@@ -240,7 +240,7 @@ Status: to do.
 - **Checked by:** pictures.
 
 ### 45. Moving and animated objects (world building)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 45: the `mover` piece sliding, turning or swinging its things, the hero carried on moving things, `mover ID start|stop|back`, `animate` playing disc objects' own clips, `clip S` in the model catalogue). Not verified: `animate object` on a disc world, the hero's drift on a rising clip platform.
 
 - **Disc objects' own animations:** play, loop and set time (SPEC-0028 §7.1, PlayAnim/LoopAnim).
 - **Moving models carry the hero,** sideways too (ride.rs).

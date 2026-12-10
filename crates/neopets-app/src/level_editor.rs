@@ -381,7 +381,7 @@ impl GridSet {
 
 /// Whether this run is a test's (a level script or NEOPETS_EDITOR_TEST): the user's settings are neither read nor
 /// written.
-fn scripted() -> bool {
+pub(crate) fn scripted() -> bool {
     std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() || std::env::var_os("NEOPETS_EDITOR_TEST").is_some()
 }
 
@@ -393,6 +393,53 @@ pub(crate) fn save_grid(ed: &Editor) {
     let file = crate::level_add::SETTINGS_FILE;
     let old = std::fs::read_to_string(file).unwrap_or_default();
     let _ = std::fs::create_dir_all("private").and_then(|_| std::fs::write(file, ed.grid.into_text(&old)));
+}
+
+/// The kinds of piece the Layers hide (part 43): the settings file's `layers_hidden WORD...` line (the words
+/// `level_edit::layer_word` gives).
+pub(crate) fn read_layers(text: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let mut w = line.split_whitespace();
+        if w.next() == Some("layers_hidden") {
+            out.extend(w.map(str::to_string));
+        }
+    }
+    out
+}
+
+/// A settings file with the Layers' line: its other lines kept as they were, this one after them (none when every
+/// kind is shown).
+pub(crate) fn layers_text(old: &str, hidden: &std::collections::BTreeSet<String>) -> String {
+    let mut s = String::new();
+    for line in old.lines().filter(|l| l.split_whitespace().next() != Some("layers_hidden")) {
+        s.push_str(line);
+        s.push('\n');
+    }
+    if s.is_empty() {
+        s.push_str("# The level editor's own settings (this build's, not the game's).\n");
+    }
+    if !hidden.is_empty() {
+        s += &format!("layers_hidden {}\n", hidden.iter().cloned().collect::<Vec<_>>().join(" "));
+    }
+    s
+}
+
+/// A kind of piece shown or hidden in the editor's view (the Layers, part 43; not the file's, so no undo), kept for
+/// the next run.
+pub(crate) fn set_layer(ed: &mut Editor, play: &mut crate::play::Play, word: &str, hide: bool) {
+    let changed = if hide { ed.layers_hidden.insert(word.to_string()) } else { ed.layers_hidden.remove(word) };
+    if !changed {
+        return;
+    }
+    ed.apply(play);
+    if !scripted() {
+        let file = crate::level_add::SETTINGS_FILE;
+        let old = std::fs::read_to_string(file).unwrap_or_default();
+        let _ = std::fs::create_dir_all("private").and_then(|_| std::fs::write(file, layers_text(&old, &ed.layers_hidden)));
+    }
+    let n = ed.edits.pieces.values().filter(|p| neopets_sim::level_edit::layer_word(p) == word).count();
+    ed.say(format!("{} {word} {}: {} in the editor's view (the game has them all)", n, if n == 1 { "piece" } else { "pieces" }, if hide { "hidden" } else { "shown" }));
 }
 
 /// How far a move of `t` along `axis` goes on the grid: one along a world axis puts the thing's own point (`start`)
@@ -617,12 +664,21 @@ pub struct Editor {
     pub(crate) sound_names_changed: bool,
     /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
     pub(crate) prefabs_changed: bool,
+    /// The Project panel's Stamp is on (part 44): its clicks in the view place its thing (`level_add`), so the view
+    /// picks nothing.
+    pub(crate) stamping: bool,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
     tool: Tool,
     local: bool,
     hover: Option<Grip>,
     /// A search box has the keys (the Hierarchy's or the Project's; the editor's keys wait).
     pub(crate) search: Option<ui::Search>,
+    /// The Hierarchy's groups (docs/EDITOR-ROADMAP.md part 43, as Unity's): the group picked (its row clicked; its
+    /// pieces are picked with it), the groups folded shut (the editor's own, not the file's), and the kinds of piece the
+    /// Layers hide in the view (kept in the editor's settings file, `layers_hidden`).
+    pub(crate) group: Option<u32>,
+    pub(crate) shut: std::collections::BTreeSet<u32>,
+    pub(crate) layers_hidden: std::collections::BTreeSet<String>,
     /// The handles on the picked thing's own point (Unity's Pivot, Z) rather than its middle (Center).
     pivot: bool,
     /// How far ahead of the camera the view turns about (Alt and the left button), set by F and the wheel.
@@ -684,7 +740,30 @@ impl Editor {
                 }
             }
         }
+        // Part 43: what the editor's view hides (a piece's own hide, a group's, its kind's layer) is left out of the
+        // world while the editor is up; it is put back when the editor closes, so the game has it.
+        if self.open {
+            e.pieces.retain(|id, _| !self.unseen(*id));
+        }
         e
+    }
+
+    /// Whether the editor's view leaves piece `id` out (part 43): its own hide, a group's it is in, or its kind's layer.
+    pub(crate) fn unseen(&self, id: u32) -> bool {
+        self.edits.hidden_in_view(id) || (!self.layers_hidden.is_empty() && self.edits.pieces.get(&id).is_some_and(|p| self.layers_hidden.contains(neopets_sim::level_edit::layer_word(p))))
+    }
+
+    /// Whether the Scene view picks piece `id` and its handles move it (part 43): it is drawn there and not locked.
+    pub(crate) fn pickable(&self, id: u32) -> bool {
+        !self.unseen(id) && !self.edits.locked_in_view(id)
+    }
+
+    /// Whether the handles move a thing picked: the level's own always, a piece when the Scene view may pick it.
+    fn movable(&self, sel: Sel) -> bool {
+        match sel {
+            Sel::Piece(id) | Sel::PathPoint(id, _) => self.pickable(id),
+            Sel::Object(_) | Sel::Scenery(_) => true,
+        }
     }
 
     /// An added thing's box: its frame and its low and high corners there. A model's is its points' box under its
@@ -741,6 +820,8 @@ impl Editor {
     }
 
     fn save_now(&mut self) {
+        // A removed piece's Hierarchy mark goes with it (part 43; its id may be given again).
+        self.edits.tidy_marks();
         if let Err(e) = save(self.pack, &self.edits) {
             self.say(format!("Couldn't save {}: {e}", path(self.pack).display()));
         }
@@ -817,6 +898,7 @@ impl Editor {
     fn pick_only(&mut self, s: Sel) {
         self.selected = Some(s);
         self.also.clear();
+        self.group = None;
     }
 
     /// `s` picked with what is picked, as the main one (the handles stand on it).
@@ -828,9 +910,11 @@ impl Editor {
         if let Some(main) = self.selected.replace(s) {
             self.also.push(main);
         }
+        self.group = None;
     }
 
     fn unpick(&mut self, s: Sel) {
+        self.group = None;
         if self.selected == Some(s) {
             self.selected = self.also.pop();
         } else {
@@ -1182,6 +1266,7 @@ impl Editor {
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Effect(x)) => effect_description(id, x),
                 Some(Piece::Game(g)) => game_description(id, g),
+                Some(Piece::Mover(m)) => mover_description(id, m),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
                     z.place.size[0],
@@ -1263,7 +1348,7 @@ impl Editor {
     /// camera, and for the Hand tool.
     fn frame(&self, play: &crate::play::Play, camera: &Camera, cam: &GlobalTransform) -> Option<Frame> {
         let sel = self.selected?;
-        if self.tool == Tool::Hand {
+        if self.tool == Tool::Hand || !self.movable(sel) {
             return None;
         }
         let p = self.place_of(play, sel)?;
@@ -1422,6 +1507,8 @@ const HAZARD_COLOR: Color = Color::srgb(0.95, 0.3, 0.2);
 /// Painted plants' areas and posts (part 36).
 const PLANT_COLOR: Color = Color::srgb(0.3, 0.8, 0.3);
 const EFFECT_COLOR: Color = Color::srgb(1.0, 0.6, 0.15);
+/// Movers' ways (part 45).
+const MOVER_COLOR: Color = Color::srgb(0.35, 0.85, 0.95);
 /// Music zones' boxes (part 41).
 const MUSIC_COLOR: Color = Color::srgb(0.8, 0.45, 0.95);
 
@@ -1470,7 +1557,13 @@ pub fn editor_keys(
     if ed.open && !ed.grid_read {
         ed.grid_read = true;
         if !scripted() {
-            ed.grid = GridSet::read(&std::fs::read_to_string(crate::level_add::SETTINGS_FILE).unwrap_or_default());
+            let text = std::fs::read_to_string(crate::level_add::SETTINGS_FILE).unwrap_or_default();
+            ed.grid = GridSet::read(&text);
+            let layers = read_layers(&text);
+            if layers != ed.layers_hidden {
+                ed.layers_hidden = layers;
+                ed.apply(play);
+            }
         }
     }
     ed.note_left -= time.delta_secs();
@@ -1497,6 +1590,7 @@ pub fn editor_keys(
             let (edits, skipped) = if racetrack { (crate::play::race::world_edits(), 0) } else { read(pack) };
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
             let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
+            let layers_hidden = std::mem::take(&mut ed.layers_hidden);
             *ed = Editor {
                 open: true,
                 pack,
@@ -1509,6 +1603,7 @@ pub fn editor_keys(
                 pivot,
                 view_dist: if view_dist > 0.0 { view_dist } else { 10.0 },
                 show_ids,
+                layers_hidden,
                 file_time: file_time(pack),
                 ..default()
             };
@@ -1544,11 +1639,13 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.edit_pack() != ed.pack || ed.leave || play_now {
         ed.leave = false;
         ed.go_play = false;
-        if ed.show_hidden {
-            ed.show_hidden = false;
+        // The hidden things shown, and what the view hid (part 43), go back to the game's.
+        let again = ed.show_hidden || ed.edits.pieces.keys().any(|id| ed.unseen(*id));
+        ed.show_hidden = false;
+        ed.open = false;
+        if again {
             ed.apply(play);
         }
-        ed.open = false;
         ed.drag = None;
         ed.press = None;
         ed.marquee = None;
@@ -1694,11 +1791,21 @@ pub fn editor_keys(
     if ctrl && keys.any_just_pressed([KeyCode::KeyC, KeyCode::KeyX]) {
         clip_copy(&mut ed, play, keys.just_pressed(KeyCode::KeyX));
     }
+    // The Hierarchy's groups (part 43): Ctrl+G puts what is picked in a new group; Delete with a group picked takes
+    // it away with what is in it.
+    if ctrl && keys.just_pressed(KeyCode::KeyG) {
+        group_new(&mut ed, play, None);
+        return;
+    }
+    if keys.just_pressed(KeyCode::Delete) && ed.group.is_some() {
+        group_delete(&mut ed, play);
+        return;
+    }
     let Some(sel) = ed.selected else { return };
     if keys.just_pressed(KeyCode::Delete) {
         remove(&mut ed, play);
     }
-    if keys.just_pressed(KeyCode::KeyG) {
+    if keys.just_pressed(KeyCode::KeyG) && !ctrl {
         to_floor(&mut ed, play, sel);
     }
     if ctrl && keys.just_pressed(KeyCode::KeyD) {
@@ -2258,6 +2365,8 @@ pub(crate) fn array_copies(ed: &mut Editor, play: &mut crate::play::Play, text: 
             if let Some(nm) = &name {
                 e.names.insert(first + i - 1, format!("{nm} ({i})"));
             }
+            let up = e.in_group(id);
+            e.set_group(first + i - 1, up);
         }
     });
     ed.say(format!("{} copies made ({first} to {})", n as u32, first + n as u32 - 1));
@@ -2301,6 +2410,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Hazard(x) => x.place.size[0],
         Piece::Plants(x) => x.place.size[0],
         Piece::Game(x) => x.place.size[0].max(2.0),
+        Piece::Mover(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -2314,6 +2424,9 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         if let Some(n) = name {
             e.names.insert(new, n);
         }
+        // In the group the piece is in (part 43), as Unity's copy keeps its parent.
+        let up = e.in_group(id);
+        e.set_group(new, up);
     });
     ed.pick_only(Sel::Piece(new));
     ed.say(format!("Copied to {new}"));
@@ -2656,7 +2769,7 @@ fn box_select(ed: &mut Editor, play: &crate::play::Play, camera: &Camera, cam: &
     let (lo, hi) = (a.min(b), a.max(b));
     let shown = |hidden: bool| !hidden || ed.show_hidden;
     let mut all: Vec<Sel> = drawn.into_iter().filter(|s| !matches!(s, Sel::Object(i) if !shown(ed.edits.objects.get(i).is_some_and(|o| o.hidden)))).collect();
-    for (id, p) in &ed.edits.pieces {
+    for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| ed.pickable(**id)) {
         match p {
             Piece::Added(x) if shown(x.hidden) => all.push(Sel::Piece(*id)),
             Piece::Solid(_) | Piece::Event(_) | Piece::Path(_) => all.push(Sel::Piece(*id)),
@@ -2748,6 +2861,7 @@ fn remove(ed: &mut Editor, play: &mut crate::play::Play) {
                 Sel::Piece(id) => {
                     e.pieces.remove(&id);
                     e.names.remove(&id);
+                    e.marks.remove(&id);
                 }
                 Sel::PathPoint(..) => {}
             }
@@ -2769,6 +2883,178 @@ fn remove(ed: &mut Editor, play: &mut crate::play::Play) {
             }
         }
     }
+}
+
+/// The Hierarchy's groups (docs/EDITOR-ROADMAP.md part 43, as Unity's parents): the pieces a pick holds, the picked
+/// group whole (none of its pieces on their own).
+fn picked_for_group(ed: &Editor) -> Vec<u32> {
+    let mut ids: Vec<u32> = Vec::new();
+    if let Some(g) = ed.group {
+        ids.push(g);
+    }
+    for s in ed.picked() {
+        if let Sel::Piece(id) | Sel::PathPoint(id, _) = s {
+            if !ids.contains(&id) && !ed.group.is_some_and(|g| ed.edits.ancestors(id).contains(&g)) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// A new group (Ctrl+G, the + menu's Group, a script's `group new`) holding what is picked, in the group the first of
+/// it was in; named `name`, or "Group N". It is picked after. Its id, or None when nothing could go in it.
+pub(crate) fn group_new(ed: &mut Editor, play: &mut crate::play::Play, name: Option<String>) -> Option<u32> {
+    let ids = picked_for_group(ed);
+    let up = ids.first().and_then(|id| ed.edits.in_group(*id));
+    let g = ed.edits.next_id();
+    let name = name.filter(|n| !n.trim().is_empty()).map(|n| n.trim().to_string()).unwrap_or_else(|| {
+        let mut k = ed.edits.groups.len() + 1;
+        while ed.edits.groups.values().any(|x| x.name == format!("Group {k}")) {
+            k += 1;
+        }
+        format!("Group {k}")
+    });
+    let said = name.clone();
+    ed.change(play, |e| {
+        e.groups.insert(g, neopets_sim::level_edit::Group { name, mark: neopets_sim::level_edit::Mark { group: up, ..default() } });
+        for id in &ids {
+            e.set_group(*id, Some(g));
+        }
+    });
+    pick_group(ed, g);
+    ed.say(if ids.is_empty() {
+        format!("Group {g} \"{said}\" made, empty: drag rows of the Hierarchy onto it to put things in it")
+    } else {
+        format!("Group {g} \"{said}\" made with {} {} in it (Ctrl+Z undoes it)", ids.len(), if ids.len() == 1 { "thing" } else { "things" })
+    });
+    Some(g)
+}
+
+/// Group `g` picked: its pieces (and those of the groups in it), so the handles and the Inspector move them together.
+pub(crate) fn pick_group(ed: &mut Editor, g: u32) {
+    let ids = ed.edits.group_pieces(g);
+    ed.selected = ids.first().map(|id| Sel::Piece(*id));
+    ed.also = ids.iter().skip(1).map(|id| Sel::Piece(*id)).collect();
+    ed.group = Some(g);
+}
+
+/// Pieces and groups put in group `to` (None: at the top) by a drag in the Hierarchy or a script, as one change; a
+/// group never goes inside itself. How many moved.
+pub(crate) fn group_put(ed: &mut Editor, play: &mut crate::play::Play, ids: &[u32], to: Option<u32>) -> usize {
+    let mut test = ed.edits.clone();
+    let moving: Vec<u32> = ids.iter().copied().filter(|id| test.in_group(*id) != to && test.set_group(*id, to)).collect();
+    let name = |ed: &Editor, g: u32| ed.edits.groups.get(&g).map_or(String::new(), |x| x.name.clone());
+    if moving.is_empty() {
+        ed.say(match to {
+            Some(g) if ids.contains(&g) || ids.iter().any(|id| ed.edits.ancestors(g).contains(id)) => format!("A group can't go inside itself (\"{}\")", name(ed, g)),
+            _ => "Nothing moved".to_string(),
+        });
+        return 0;
+    }
+    ed.change(play, |e| {
+        for id in &moving {
+            e.set_group(*id, to);
+        }
+    });
+    let n = moving.len();
+    let what = if n == 1 { "1 thing".to_string() } else { format!("{n} things") };
+    ed.say(match to {
+        Some(g) => format!("{what} put in group \"{}\"", name(ed, g)),
+        None => format!("{what} taken out of their groups"),
+    });
+    n
+}
+
+/// The picked group taken away with everything in it (Delete with a group's row picked, as Unity's), as one change.
+pub(crate) fn group_delete(ed: &mut Editor, play: &mut crate::play::Play) {
+    let Some(g) = ed.group.filter(|g| ed.edits.groups.contains_key(g)) else { return };
+    let groups: Vec<u32> = std::iter::once(g).chain(ed.edits.groups_inside(g)).collect();
+    let pieces = ed.edits.group_pieces(g);
+    let name = ed.edits.groups[&g].name.clone();
+    ed.change(play, |e| {
+        for x in &groups {
+            e.groups.remove(x);
+        }
+        for id in &pieces {
+            e.pieces.remove(id);
+            e.names.remove(id);
+            e.marks.remove(id);
+        }
+    });
+    ed.group = None;
+    ed.selected = None;
+    ed.also.clear();
+    ed.say(format!("Group \"{name}\" removed with the {} {} in it (Ctrl+Z brings them back)", pieces.len(), if pieces.len() == 1 { "piece" } else { "pieces" }));
+}
+
+/// Group `g` taken away, what it held put in the group it was in (a script's `ungroup`).
+pub(crate) fn ungroup(ed: &mut Editor, play: &mut crate::play::Play, g: u32) -> bool {
+    if !ed.edits.groups.contains_key(&g) {
+        return false;
+    }
+    ed.change(play, |e| {
+        e.ungroup(g);
+    });
+    if ed.group == Some(g) {
+        ed.group = None;
+    }
+    true
+}
+
+/// A piece or a group renamed (the Hierarchy's row typed in, the Inspector's name, a script's `rename`), as one
+/// change. A piece's name emptied goes back to its own; a group keeps one.
+pub(crate) fn rename(ed: &mut Editor, play: &mut crate::play::Play, id: u32, name: &str) -> bool {
+    let name = name.trim().to_string();
+    if let Some(g) = ed.edits.groups.get(&id) {
+        if name.is_empty() {
+            ed.say("A group needs a name");
+            return false;
+        }
+        if g.name == name {
+            return false;
+        }
+        ed.change(play, |e| {
+            if let Some(g) = e.groups.get_mut(&id) {
+                g.name = name;
+            }
+        });
+        return true;
+    }
+    if !ed.edits.pieces.contains_key(&id) || ed.edits.name(id).unwrap_or("") == name {
+        return false;
+    }
+    ed.change(play, |e| {
+        if name.is_empty() {
+            e.names.remove(&id);
+        } else {
+            e.names.insert(id, name);
+        }
+    });
+    true
+}
+
+/// A piece's or a group's own hide (or lock, with `lock`) in the editor's view set (the Hierarchy's eye and lock
+/// boxes, a script's `hide` and `lock`), as one change: it is the file's (`editor` and `group` lines).
+pub(crate) fn set_view_mark(ed: &mut Editor, play: &mut crate::play::Play, id: u32, lock: bool, on: bool) -> bool {
+    let was = ed.edits.mark(id);
+    if (if lock { was.lock } else { was.hide }) == on || !(ed.edits.groups.contains_key(&id) || ed.edits.pieces.contains_key(&id)) {
+        return false;
+    }
+    ed.change(play, |e| {
+        e.set_view(id, lock, on);
+    });
+    let what = match ed.edits.groups.get(&id) {
+        Some(g) => format!("Group \"{}\"", g.name),
+        None => format!("Piece {id}"),
+    };
+    ed.say(match (lock, on) {
+        (false, true) => format!("{what} hidden in the editor's view (the game still has it)"),
+        (false, false) => format!("{what} shown in the editor's view"),
+        (true, true) => format!("{what} locked: the Scene view won't pick or move it (the Hierarchy still does)"),
+        (true, false) => format!("{what} unlocked"),
+    });
+    true
 }
 
 fn to_floor(ed: &mut Editor, play: &mut crate::play::Play, sel: Sel) {
@@ -2822,19 +3108,27 @@ fn spot_ahead(ed: &Editor, play: &crate::play::Play, camera: &Transform, toward:
     ([snap(spot.x, step), floor, snap(spot.z, step)], yaw)
 }
 
-/// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
-/// Project dragged into the scene), facing it (`level_add`), and picked. A model's own centre can be far from its mesh
-/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
+/// Where `add_thing` puts a thing of that size (and, for a model, that box in its own frame): ahead of the camera or
+/// where the line `toward` meets the floor, facing the camera. The Project's ghost of a thing dragged into the scene
+/// stands there too (part 44).
+pub(crate) fn drop_place(ed: &Editor, play: &crate::play::Play, camera: &Transform, toward: Option<Vec3>, size: [f32; 3], bounds: Option<(Vec3, Vec3)>) -> Place {
     let (at, yaw) = spot_ahead(ed, play, camera, toward);
     let mut place = Place { at, turn: [wrap_degrees(yaw + 180.0), 0.0, 0.0], size };
     if let Some((lo, hi)) = bounds {
         let base = Mat4::from_cols_array(&place.matrix()).transform_point3(Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0));
         place.at = (Vec3::from(at) * 2.0 - base).to_array().map(|v| (v * 100.0).round() / 100.0);
-        if let Thing::Model { pack, object } = thing {
-            ed.models.insert((pack, object), (lo, hi));
-        }
+    }
+    place
+}
+
+/// A thing from the disc added ahead of the camera (or where the line `toward` from it meets the floor: a tile of the
+/// Project dragged into the scene), facing it (`level_add`), and picked. A model's own centre can be far from its mesh
+/// (`bounds`, its box in its own frame): the box's middle goes on the spot and its bottom on the floor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_thing(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, thing: Thing, size: [f32; 3], bounds: Option<(Vec3, Vec3)>, name: &str) {
+    let place = drop_place(ed, play, camera, toward, size, bounds);
+    if let (Some((lo, hi)), Thing::Model { pack, object }) = (bounds, &thing) {
+        ed.models.insert((*pack, *object), (lo, hi));
     }
     let id = ed.edits.next_id();
     ed.change(play, |e| {
@@ -3795,6 +4089,8 @@ pub(crate) enum DoKind {
     Effect,
     Clock,
     Game,
+    Mover,
+    Animate,
     If,
     Else,
     End,
@@ -3862,6 +4158,8 @@ impl DoKind {
         DoKind::Effect,
         DoKind::Clock,
         DoKind::Game,
+        DoKind::Mover,
+        DoKind::Animate,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -3929,6 +4227,8 @@ impl DoKind {
             EvAction::Effect { .. } => DoKind::Effect,
             EvAction::Clock(_) => DoKind::Clock,
             EvAction::Game { .. } => DoKind::Game,
+            EvAction::Mover { .. } => DoKind::Mover,
+            EvAction::Animate { .. } => DoKind::Animate,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -3997,6 +4297,8 @@ impl DoKind {
             DoKind::Effect => "Effect",
             DoKind::Clock => "Clock",
             DoKind::Game => "Game",
+            DoKind::Mover => "Mover",
+            DoKind::Animate => "Animate",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -4116,6 +4418,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 39: the HUD clock counting up; the first game started.
         DoKind::Clock => EvAction::Clock(neopets_sim::level_edit::ClockDo::Up(None)),
         DoKind::Game => EvAction::Game { id: first_game(ed), on: true },
+        // Part 45: the first mover started; the first added model's clip played once.
+        DoKind::Mover => EvAction::Mover { id: first_mover(ed), go: neopets_sim::level_edit::MoverDo::Start, wait: false },
+        DoKind::Animate => EvAction::Animate { id: first_model(ed), object: false, how: neopets_sim::level_edit::AnimDo::Play(1.0), wait: false },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -4245,6 +4550,77 @@ fn game_description(id: u32, g: &neopets_sim::level_edit::Game) -> String {
             from.map_or("an event's game ID start".to_string(), |f| format!("talking to {f}"))
         ),
     }
+}
+
+/// The level's first mover's id (0 when it has none).
+pub(crate) fn first_mover(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mover(_))).map_or(0, |(id, _)| *id)
+}
+
+/// The level's first added disc model's id (0 when it has none): an animate action's first thing.
+pub(crate) fn first_model(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(a) if matches!(a.thing, Thing::Model { .. }))).map_or(0, |(id, _)| *id)
+}
+
+/// The + menu's Mover (part 45): the picked thing (an added model or scenery, a solid, an effect) made to go up 4
+/// and down again over 3 s each way, a second's pause at each end, as a lift; with none of those picked, a new 4 by
+/// 0.5 by 4 platform ahead of the camera made to slide 8 along its own x and back over 4 s.
+pub(crate) fn new_mover(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform) {
+    use neopets_sim::level_edit::{Mover, MoverCycle, MoverMotion};
+    let picked = match ed.selected {
+        Some(Sel::Piece(id)) if matches!(ed.edits.pieces.get(&id), Some(Piece::Added(_) | Piece::Solid(_) | Piece::Effect(_))) => Some(id),
+        _ => None,
+    };
+    let id = ed.edits.next_id();
+    let (mover, platform, say) = match picked {
+        Some(t) => {
+            let at = ed.edits.pieces.get(&t).map_or([0.0; 3], |p| p.place().at);
+            let place = Place { at, turn: [0.0; 3], size: [1.0; 3] };
+            (Mover { place, motion: MoverMotion::Slide([0.0, 4.0, 0.0]), seconds: 3.0, cycle: MoverCycle::Back, pause: 1.0, smooth: true, things: vec![t], off: false }, None, format!("Mover {id}: {t} goes up 4 and back, a lift (the Inspector's Settings: slide, turn or swing, seconds, loop, once, pause, smooth, things, off)"))
+        }
+        None => {
+            let (at, yaw) = spot_ahead(ed, play, camera, None);
+            let at = [at[0], at[1] + 1.0, at[2]];
+            let turn = [wrap_degrees(yaw), 0.0, 0.0];
+            let solid = Solid { shape: Shape::Box, place: Place { at, turn, size: [4.0, 0.5, 4.0] }, invisible: false };
+            let place = Place { at, turn, size: [1.0; 3] };
+            (
+                Mover { place, motion: MoverMotion::Slide([8.0, 0.0, 0.0]), seconds: 4.0, cycle: MoverCycle::Back, pause: 1.0, smooth: false, things: vec![id + 1], off: false },
+                Some(solid),
+                format!("Mover {id}: platform {} slides 8 along its x and back; the hero standing on it rides it (the Inspector's Settings: slide, turn or swing, seconds, loop, once, pause, smooth, things, off)", id + 1),
+            )
+        }
+    };
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Mover(mover));
+        if let Some(s) = platform {
+            e.pieces.insert(id + 1, Piece::Solid(s));
+        }
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(say);
+}
+
+/// What a mover does, said for the Inspector (part 45; the motions are this build's own).
+fn mover_description(id: u32, m: &neopets_sim::level_edit::Mover) -> String {
+    use neopets_sim::level_edit::{MoverCycle, MoverMotion};
+    let things = if m.things.is_empty() { "nothing yet".to_string() } else { m.things.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(", ") };
+    let motion = match m.motion {
+        MoverMotion::Slide([x, y, z]) => format!("slides {x} {y} {z} along its own axes over {} s", m.seconds),
+        MoverMotion::Turn(d) => format!("turns {d} degrees about its own up, through its middle, over {} s", m.seconds),
+        MoverMotion::Swing(d) => format!("swings {d} degrees each way about its own x, through its middle, there and back in {} s, over and over", m.seconds),
+    };
+    let cycle = match (m.motion, m.cycle) {
+        (MoverMotion::Swing(_), _) => String::new(),
+        (_, MoverCycle::Loop) => ", on and on the same way".to_string(),
+        (_, MoverCycle::Once) => ", once (a door: a mover ID start opens it, back shuts it)".to_string(),
+        (_, MoverCycle::Back) => format!(", then back{}", if m.pause > 0.0 { format!(", resting {} s at each end", m.pause) } else { String::new() }),
+    };
+    format!(
+        "Mover {id}: {things} {motion}{cycle}{}{}. Their floors and walls go with them and the hero standing on one rides it, sideways and round too. An event's mover ID start, stop or back works it; wait waits for it to get to its end.",
+        if m.smooth { ", easing in and out" } else { "" },
+        if m.off { "; it starts still" } else { "" }
+    )
 }
 
 /// The level's first minigame's id (0 when it has none).
@@ -4410,6 +4786,11 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
+        // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
+        (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Mover { .. }, true) => (rest_words(a).split_once(' ').map_or(String::new(), |(_, r)| r.to_string()), Words),
+        (EvAction::Animate { id, object, .. }, false) => (if *object { format!("object {id}") } else { id.to_string() }, Words),
+        (EvAction::Animate { how, wait, .. }, true) => (format!("{}{}", neopets_sim::level_edit::anim_do_text(how), if *wait { " wait" } else { "" }), Words),
         (EvAction::Clock(_), false) => (rest_words(a), Words),
         (EvAction::If(_), false) => (rest_words(a), Words),
         (EvAction::Repeat(n), false) => (n.to_string(), Count),
@@ -4593,6 +4974,27 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         }
         // The new kinds (part 31): their words read as on a level's line.
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => *id = n(),
+        // Part 45: their words read as on a level's line.
+        (EvAction::Mover { id, .. }, false) => *id = n(),
+        (x @ EvAction::Mover { .. }, true) => {
+            let id = if let EvAction::Mover { id, .. } = x { *id } else { 0 };
+            *x = neopets_sim::level_edit::action_from_text(&format!("mover {id} {v}")).map_err(|_| "start, stop or back, then wait if wanted: back wait")?;
+        }
+        (EvAction::Animate { id, object, .. }, false) => {
+            let w: Vec<&str> = v.split_whitespace().collect();
+            let (o, rest) = match w.as_slice() {
+                ["object", rest @ ..] => (true, rest),
+                rest => (false, rest),
+            };
+            let [n] = rest else { return Err("An added model's id, or object N (the level's own placed object): 4, object 12") };
+            *id = n.parse().map_err(|_| "An added model's id, or object N (the level's own placed object): 4, object 12")?;
+            *object = o;
+        }
+        (x @ EvAction::Animate { .. }, true) => {
+            let (id, object) = if let EvAction::Animate { id, object, .. } = x { (*id, *object) } else { (0, false) };
+            *x = neopets_sim::level_edit::action_from_text(&format!("animate {}{id} {v}", if object { "object " } else { "" }))
+                .map_err(|_| "play [SPEED], loop [SPEED], time SECONDS, stop, first or last; wait after play: play 2 wait")?;
+        }
         (x @ EvAction::Clock(_), false) => {
             *x = neopets_sim::level_edit::action_from_text(&format!("clock {v}")).map_err(|_| "up [SECONDS], down SECONDS, stop, go or off: up 600")?;
         }
@@ -5103,6 +5505,30 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         }
         // A music zone (part 41): its box.
         Piece::MusicZone(z) => area_edges(&z.place, false),
+        // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
+        // swing) goes, and lines to where its things rest.
+        Piece::Mover(m) => {
+            use neopets_sim::level_edit::MoverMotion;
+            let at = Vec3::from(m.place.at);
+            let [side, up, fwd] = m.place.axes().map(Vec3::from);
+            let a = 0.5;
+            let mut v = vec![(at - side * a, at + side * a), (at - up * a, at + up * a), (at - fwd * a, at + fwd * a)];
+            let start = match m.motion {
+                MoverMotion::Slide(_) => at,
+                MoverMotion::Turn(_) => at + side * 2.0,
+                MoverMotion::Swing(_) => at - up * 3.0,
+            };
+            const N: usize = 24;
+            let way: Vec<Vec3> = (0..=N).map(|k| Vec3::from(m.point_at(k as f32 / N as f32, 0.0, start.to_array()))).collect();
+            v.extend(way.windows(2).map(|w| (w[0], w[1])));
+            if let (MoverMotion::Slide(_), Some(&end)) = (m.motion, way.last()) {
+                let d = (end - at).normalize_or_zero();
+                let s = if d.cross(Vec3::Y).length() > 0.1 { d.cross(Vec3::Y).normalize() } else { side };
+                v.extend([(end, end - d * 0.5 + s * 0.3), (end, end - d * 0.5 - s * 0.3)]);
+            }
+            v.extend(m.things.iter().filter_map(|t| play.world.mover_rests.get(t)).map(|r| (at, Vec3::from(r.at))));
+            v
+        }
         // An effect (part 38): a small cross and an arrow up its own up (where most send their particles).
         Piece::Effect(x) => {
             let at = Vec3::from(x.place.at);
@@ -5964,6 +6390,11 @@ pub fn editor_mouse(
     let Some(cursor) = ui.cursor else { return };
     let Ok(ray) = camera.viewport_to_world(at, cursor) else { return };
     let (o, d) = (ray.origin, *ray.direction);
+    // Stamping (part 44): the Project's clicks in the view place its thing (`level_add`); nothing is picked.
+    if ed.stamping {
+        ed.hover = None;
+        return;
+    }
     // The measuring tool (M, part 29): a click sets its first end on what is under the mouse, the next its second
     // (the line follows the mouse between), a third starts again. Nothing is picked while it is on.
     if ed.measuring {
@@ -6077,7 +6508,8 @@ pub fn editor_mouse(
                 }
                 Grip::Ring(_) | Grip::SizeAll => f.o,
             };
-            let others = ed.others(play, sel);
+            // What the Scene view can't move (part 43: hidden or locked there) stays where it is.
+            let others = ed.others(play, sel).into_iter().filter(|(s, _)| ed.movable(*s)).collect();
             ed.drag = Some(Drag { sel, before: ed.edits.clone(), start, others, handle, on_handle: true, frame: f, grab, cursor0: cursor, tangent, moved: false });
             return;
         }
@@ -6088,7 +6520,7 @@ pub fn editor_mouse(
                 *best = Some((t, s));
             }
         }
-        for (id, p) in &ed.edits.pieces {
+        for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| ed.pickable(**id)) {
             let boxes = match p {
                 Piece::Solid(s) => s.boxes(),
                 // A user's world's rock, by its blocks.
@@ -6102,7 +6534,7 @@ pub fn editor_mouse(
             }
         }
         // The level's placed objects and the added models, by their drawn triangles.
-        let rooted = roots.iter().filter(|(r, _)| r.0 == ed.pack).map(|(r, c)| (Sel::Object(r.1 as u32), c)).chain(added_roots.iter().filter(|(r, _)| r.0 == ed.pack).map(|(r, c)| (Sel::Piece(r.1), c)));
+        let rooted = roots.iter().filter(|(r, _)| r.0 == ed.pack).map(|(r, c)| (Sel::Object(r.1 as u32), c)).chain(added_roots.iter().filter(|(r, _)| r.0 == ed.pack && ed.pickable(r.1)).map(|(r, c)| (Sel::Piece(r.1), c)));
         for (sel, children) in rooted {
             let mut stack: Vec<Entity> = children.iter().collect();
             while let Some(e) = stack.pop() {
@@ -6131,7 +6563,7 @@ pub fn editor_mouse(
             }
         }
         // The added characters and item pickups, by their boxes (hidden ones only while shown).
-        for (id, p) in &ed.edits.pieces {
+        for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| ed.pickable(**id)) {
             let Piece::Added(a) = p else { continue };
             if matches!(a.thing, Thing::Model { .. }) || (a.hidden && !ed.show_hidden) {
                 continue;
@@ -6175,7 +6607,7 @@ pub fn editor_mouse(
             }
         }
         // A walking path where the ray meets its strip (taken as a little nearer than the ground it lies on).
-        for (id, p) in &ed.edits.pieces {
+        for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| ed.pickable(**id)) {
             let Piece::Path(x) = p else { continue };
             if d.y.abs() < 1e-4 {
                 continue;
@@ -6196,7 +6628,7 @@ pub fn editor_mouse(
         // An event area by its outline (as Unity draws a trigger): a press within a few pixels of one of its edges
         // picks it; inside it, the press goes through to what is there.
         let mut edge: Option<(f32, Sel)> = None;
-        for (id, p) in &ed.edits.pieces {
+        for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| ed.pickable(**id)) {
             for (a, b) in piece_edges(p, play) {
                 let (Ok(sa), Ok(sb)) = (camera.world_to_viewport(at, a), camera.world_to_viewport(at, b)) else { continue };
                 let ahead = at.forward().as_vec3();
@@ -6210,7 +6642,7 @@ pub fn editor_mouse(
             }
         }
         // The picked path's points, by their squares (drawn over everything).
-        if let Some((pid, _, x)) = picked_path(&ed) {
+        if let Some((pid, _, x)) = picked_path(&ed).filter(|(pid, ..)| ed.pickable(*pid)) {
             let ahead = at.forward().as_vec3();
             for (k, q) in x.world_points().into_iter().enumerate() {
                 let q = Vec3::from(q);
@@ -6645,7 +7077,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             g.line(corners[a], corners[b], color);
         }
     };
-    for (id, p) in &ed.edits.pieces {
+    for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)) {
         if let Piece::Solid(s) = p {
             let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
             let color = if picked {
@@ -6662,7 +7094,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
     // The event areas: green outlines, as Unity draws a trigger; events with no area as small diamonds, with a line
     // to the thing they wait for while picked; entry points as blue posts with an arrow (none drawn in play).
-    for (id, p) in &ed.edits.pieces {
+    for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)) {
         let picked = ed.is_picked(Sel::Piece(*id));
         let color = match p {
             _ if picked => PICKED,
@@ -6682,6 +7114,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Hazard(_) => HAZARD_COLOR,
             Piece::Plants(_) => PLANT_COLOR,
             Piece::Effect(_) => EFFECT_COLOR,
+            Piece::Mover(_) => MOVER_COLOR,
             Piece::MusicZone(_) => MUSIC_COLOR,
             _ => EVENT_COLOR,
         };
@@ -6703,7 +7136,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
         }
     }
     // The walking paths: a line along the middle (gold while the path or one of its points is picked).
-    for (id, p) in &ed.edits.pieces {
+    for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)) {
         let Piece::Path(x) = p else { continue };
         let picked = ed.is_picked(Sel::Piece(*id)) || matches!(ed.selected, Some(Sel::PathPoint(i, _)) if i == *id);
         let color = if picked { PICKED } else { PATH_COLOR };
@@ -6757,7 +7190,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
     // Added things: the picked in gold; the characters and items faintly (they are found by them while killed or
     // picked up), hidden ones in red while shown.
-    for (id, p) in &ed.edits.pieces {
+    for (id, p) in ed.edits.pieces.iter().filter(|(id, _)| !ed.unseen(**id)) {
         let Piece::Added(a) = p else { continue };
         let picked = ed.selected == Some(Sel::Piece(*id)) || ed.also.contains(&Sel::Piece(*id));
         let color = if picked {
@@ -6786,7 +7219,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
     // The picked path's points: squares about 10 pixels across facing the camera, over everything (the picked one
     // yellow), with lines between them.
-    if let Some((_, k, x)) = picked_path(&ed) {
+    if let Some((_, k, x)) = picked_path(&ed).filter(|(id, ..)| !ed.unseen(*id)) {
         let pts: Vec<Vec3> = x.world_points().into_iter().map(Vec3::from).collect();
         for (i, q) in pts.iter().enumerate() {
             let px = match (camera.world_to_viewport(cam, *q), camera.world_to_viewport(cam, *q + cam.right().as_vec3())) {
@@ -6860,9 +7293,9 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
     }
 }
 
-/// A user solid's drawn block (this build's own look: plain stone).
+/// A user solid's drawn block (this build's own look: plain stone), by its place among the level's own solids.
 #[derive(Component)]
-pub struct SolidPart;
+pub struct SolidPart(pub usize);
 
 /// The ramp's wedge in its own frame: from the front bottom edge (−Z) up to the full height at the back (+Z).
 fn wedge(w: f32, h: f32, d: f32) -> Mesh {
@@ -6900,7 +7333,7 @@ pub fn sync_solids(
     mut commands: Commands,
     play: Option<Res<PlayState>>,
     ed: Res<Editor>,
-    parts: Query<Entity, With<SolidPart>>,
+    mut parts: Query<(Entity, &SolidPart, &mut Transform)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut built: Local<(u32, Vec<Solid>, bool)>,
@@ -6913,8 +7346,22 @@ pub fn sync_solids(
     if built.0 == w.pack && built.1 == own && built.2 == ed.open {
         return;
     }
+    // Part 45: only moved (a mover carries them): the parts are put where they are now.
+    let moved = built.0 == w.pack && built.2 == ed.open && built.1.len() == own.len() && built.1.iter().zip(own).all(|(a, b)| a.shape == b.shape && a.invisible == b.invisible && a.place.size == b.place.size);
+    built.1 = own.to_vec();
+    if moved {
+        for (_, part, mut t) in &mut parts {
+            if let Some(s) = own.get(part.0) {
+                let m = solid_transform(s);
+                if *t != m {
+                    *t = m;
+                }
+            }
+        }
+        return;
+    }
     *built = (w.pack, own.to_vec(), ed.open);
-    for e in &parts {
+    for (e, _, _) in &parts {
         commands.entity(e).despawn();
     }
     let (stone, ghost) = looks
@@ -6931,24 +7378,32 @@ pub fn sync_solids(
             (stone, ghost)
         })
         .clone();
-    for s in own {
+    for (i, s) in own.iter().enumerate() {
         if s.invisible && !ed.open {
             continue;
         }
         let look = if s.invisible { ghost.clone() } else { stone.clone() };
         let [wd, h, d] = s.place.size;
-        let rot = rotation(&s.place);
-        let (mesh, at) = match s.shape {
-            Shape::Ramp => (wedge(wd, h, d), Vec3::from(s.place.at)),
-            Shape::Cylinder => (crate::quest_view::cylinder_mesh(wd, h, d), Vec3::from(s.place.at)),
-            Shape::Steps => (crate::quest_view::quads_mesh(&crate::quest_view::stair_quads(wd, h, d, 0.0), |p, _| [p.x, p.z]), Vec3::from(s.place.at)),
-            _ => (Mesh::from(Cuboid::new(wd, h, d)), Vec3::from(s.place.point([0.0, h / 2.0, 0.0]))),
+        let mesh = match s.shape {
+            Shape::Ramp => wedge(wd, h, d),
+            Shape::Cylinder => crate::quest_view::cylinder_mesh(wd, h, d),
+            Shape::Steps => crate::quest_view::quads_mesh(&crate::quest_view::stair_quads(wd, h, d, 0.0), |p, _| [p.x, p.z]),
+            _ => Mesh::from(Cuboid::new(wd, h, d)),
         };
-        let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), Transform::from_translation(at).with_rotation(rot), SolidPart));
+        let mut part = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(look), solid_transform(s), SolidPart(i)));
         if s.invisible {
             part.insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
+}
+
+/// Where a solid's drawn part stands: a box's middle, or the place of the others (their meshes start at their bottom).
+fn solid_transform(s: &Solid) -> Transform {
+    let at = match s.shape {
+        Shape::Ramp | Shape::Cylinder | Shape::Steps => Vec3::from(s.place.at),
+        _ => Vec3::from(s.place.point([0.0, s.place.size[1] / 2.0, 0.0])),
+    };
+    Transform::from_translation(at).with_rotation(rotation(&s.place))
 }
 
 /// A walking path's drawn strip (this build's own look).
@@ -7346,6 +7801,12 @@ pub fn editor_script(
             println!("script: particles {}", play.effects.live_particles());
         }
         ["fight"] => println!("script: {}", play.fight_report()),
+        // Part 45: the hero and what he rides, the movers and the animated added models as they stand.
+        ["movers"] => {
+            for l in play.mover_report() {
+                println!("script: {l}");
+            }
+        }
         // Part 39: the level's minigames as they stand, and the HUD clock.
         ["games"] => {
             for l in play.game_report() {
@@ -7706,6 +8167,21 @@ mod tests {
         assert_eq!(GridSet::next(&GRID_STEPS, 1.0), 2.0);
         assert_eq!(GridSet::next(&GRID_STEPS, 10.0), 0.1);
         assert_eq!(GridSet::next(&ANGLE_STEPS, 7.0), 15.0);
+    }
+
+    #[test]
+    fn the_layers_hidden_are_kept_with_the_other_settings() {
+        // Part 43: the Layers' line among the grid's and the favourites', each kept by the others.
+        let old = "# mine\nfavourite model 3 4\nlayers_hidden lamp solid\ngrid_step 0.5\n";
+        assert_eq!(read_layers(old), ["lamp", "solid"].map(String::from).into_iter().collect());
+        let text = layers_text(old, &["event".to_string()].into_iter().collect());
+        assert_eq!(text, "# mine\nfavourite model 3 4\ngrid_step 0.5\nlayers_hidden event\n");
+        assert_eq!(GridSet::read(&text).step, 0.5);
+        assert!(GridSet { step: 2.0, ..GridSet::default() }.into_text(&text).contains("layers_hidden event\n"));
+        assert!(crate::level_add::favourites_text(&text, &[]).contains("layers_hidden event\n"));
+        // Every kind shown: no line.
+        assert_eq!(layers_text(&text, &Default::default()), "# mine\nfavourite model 3 4\ngrid_step 0.5\n");
+        assert!(read_layers("layers_hiddenx solid\n").is_empty());
     }
 
     #[test]
