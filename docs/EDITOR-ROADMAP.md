@@ -330,7 +330,7 @@ Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 53: push blocks, pressure pl
 - **Checked by:** traces.
 
 ### 54. Petpets (gameplay)
-Status: to do.
+Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 54: wild petpets fed and joining by the game's rule and coming back once the hero's is gone, the `petpet` trigger and test, and the Petpet shrine's Mortog yard as a minigame; asked: R-0358).
 
 - **Wild petpets:** placed, and fed by the game's rule.
 - **New test:** which petpet the hero has.

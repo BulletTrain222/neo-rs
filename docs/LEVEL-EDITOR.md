@@ -1184,7 +1184,14 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    - **In the editor:** six + menu entries with plain looks and pink outlines; the trigger Puzzle piece switched; the tests Switch, Gate and Facing; the actions Block, Gate, Flip, Turn and React.
    - **Tools:** `--level-check`; the script words `puzzle WORD` and `puzzles`.
    Verified: sim tests; scripts/scenarios.py "puzzles of the user's" (block onto plate, switch struck, statue turned, gate walked through); pictures.
-54. **Later:** the roadmap's parts 54 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+54. **Petpets** (roadmap part 54, built 2026-12-10; feeding and joining are the game's own, SPEC-0047; the shrine is the Petpet shrine's Mortog yard, SPEC-0041 module 1363; the come-back, the trigger, the test and the words are this build's own).
+   - **Wild petpets:** `add ID character 534|535|537|540|541 0`, fed with a petpet food (Square in front of it), joins the hero as in the game. While a petpet of its kind is his it stays away; once that one is gone it is back where it ate.
+   - **Trigger and test:** `petpet [KIND]` runs when a petpet joins; `petpet none|any|KIND` asks which petpet the hero has.
+   - **The shrine:** `shrine` is the Mortog yard: the world's Mortogs (`add ID character 539 0`) flee the hero, and one that flees into its disc holds for 25 to 30 s, every odd rise adding 5 s. When `need` (4) hold at once the game is won and `won ID` runs.
+   - **In the editor:** the trigger Petpet joins, the test Petpet, and the + menu's Petpet shrine (Mortog yard).
+   - **Tools:** the script words `petpet` and `give ITEM [N]`; `games` shows the shrine.
+   Verified: sim and app tests; scripts/scenarios.py "petpets of the user's" (fed, joined, taken away and back, the shrine won); pictures.
+55. **Later:** the roadmap's parts 55 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 
