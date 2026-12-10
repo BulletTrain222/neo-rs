@@ -10,7 +10,7 @@
 //! follows the one in front, and a winning bet is paid in coins.
 use super::*;
 use neopets_sim::level_edit::{self as le, Piece, Place};
-use neopets_sim::race::{Bet, Race, RUNNERS, STAKE};
+use neopets_sim::race::{place_name, Race, RUNNERS, STAKE};
 use neopets_sim::whinny;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -202,13 +202,12 @@ pub struct RaceState {
     /// The racers' character ids, in lane order (empty until they arrive).
     pub runners: Vec<u64>,
     wanted: bool,
-    /// The betting screen while it is open: the Whinny picked and the bet's kind (index into
-    /// `Bet::ALL`).
-    pub screen: Option<(usize, usize)>,
-    /// The bet placed for the race under way.
-    pub bet: Option<(usize, Bet)>,
-    /// The last Whinny and bet picked (the screen opens on them).
-    pick: (usize, usize),
+    /// The betting screen while it is open: the Whinny picked.
+    pub screen: Option<usize>,
+    /// The Whinny bet on for the race under way.
+    pub bet: Option<usize>,
+    /// The last Whinny picked (the screen opens on it).
+    pick: usize,
     pub race: Option<Race>,
     pub phase: Phase,
     clock: u32,
@@ -814,13 +813,15 @@ impl Play {
         let Some(r) = self.race.race.as_ref() else { return };
         let o = &r.order;
         let mut text = format!("1st {}, 2nd {}, 3rd {}", NAMES[o[0]], NAMES[o[1]], NAMES[o[2]]);
-        if let Some((pick, bet)) = self.race.bet {
-            let won = r.payout(pick, bet);
+        if let Some(pick) = self.race.bet {
+            let won = r.payout(pick);
+            // The result shows when the first three are over the line: a Whinny behind them has no place yet.
+            let came = r.place(pick).map_or_else(|| "wasn't in the first three".to_string(), |p| format!("came {}", place_name(p)));
             if won > 0 {
-                text += &format!("\nYour {} to {} pays {won} NP!", NAMES[pick], bet.name().to_lowercase());
+                text += &format!("\nYour {} {came}: {won} NP!", NAMES[pick]);
                 self.party_add(COIN, won);
             } else {
-                text += &format!("\nYour {} to {} lost. Better luck next race!", NAMES[pick], bet.name().to_lowercase());
+                text += &format!("\nYour {} {came}. Better luck next race!", NAMES[pick]);
             }
         }
         self.race_banner(text, RESULT_TICKS as u64);
@@ -986,31 +987,26 @@ impl Play {
         if self.world.pack != RACE_WORLD {
             return;
         }
-        if let Some((mut k, mut b)) = self.race.screen {
+        if let Some(mut k) = self.race.screen {
             let panel = std::mem::take(&mut self.panel_latch);
-            let moved = panel.left || panel.right || panel.up || panel.down;
-            if panel.left {
+            // Left and Right (or Up and Down) go round the Whinnies (report 382: one bet, on a colour).
+            let back = panel.left || panel.up;
+            let on = panel.right || panel.down;
+            if back {
                 k = (k + RUNNERS - 1) % RUNNERS;
-            }
-            if panel.right {
+            } else if on {
                 k = (k + 1) % RUNNERS;
             }
-            if panel.up {
-                b = (b + Bet::ALL.len() - 1) % Bet::ALL.len();
-            }
-            if panel.down {
-                b = (b + 1) % Bet::ALL.len();
-            }
-            if moved {
+            if back || on {
                 self.cue(MENU_MOVE_CUE);
             }
-            self.race.screen = Some((k, b));
-            self.race.pick = (k, b);
+            self.race.screen = Some(k);
+            self.race.pick = k;
             if panel.triangle {
                 self.race.screen = None;
                 self.cue(MENU_BACK_CUE);
             } else if input.attack || input.jump || panel.circle || panel.cross {
-                self.race_bet(k, Bet::ALL[b]);
+                self.race_bet(k);
             }
             *input = HeroInput::default();
             return;
@@ -1043,7 +1039,7 @@ impl Play {
     }
 
     /// The bet: the stake taken, the paces drawn, the countdown begun.
-    fn race_bet(&mut self, k: usize, bet: Bet) {
+    fn race_bet(&mut self, k: usize) {
         self.race.screen = None;
         if !neopets_sim::race::can_bet(self.state.neopoints) {
             self.race_banner(format!("You need {STAKE} NP to bet"), 180);
@@ -1051,7 +1047,7 @@ impl Play {
             return;
         }
         self.state.neopoints -= STAKE;
-        self.race.bet = Some((k, bet));
+        self.race.bet = Some(k);
         self.race.watch = None;
         self.race.race = Some(Race::new(Track::new().length, &mut self.rng));
         self.race.phase = Phase::Countdown;
@@ -1059,25 +1055,24 @@ impl Play {
         self.cue(MENU_OPEN_CUE);
     }
 
-    /// The betting screen while it is open (race_view.rs): the Whinny and the bet's kind picked,
-    /// and the purse.
-    pub fn race_screen(&self) -> Option<(usize, usize, i32)> {
-        self.race.screen.filter(|_| self.world.pack == RACE_WORLD).map(|(k, b)| (k, b, self.state.neopoints))
+    /// The betting screen while it is open (race_view.rs): the Whinny picked and the purse.
+    pub fn race_screen(&self) -> Option<(usize, i32)> {
+        self.race.screen.filter(|_| self.world.pack == RACE_WORLD).map(|k| (k, self.state.neopoints))
     }
 
     /// The race's lines at the top right while one runs: the bet, then the places.
     pub fn race_lines(&self) -> Vec<String> {
         let (Some(r), true) = (self.race.race.as_ref(), self.world.pack == RACE_WORLD) else { return Vec::new() };
         let mut v = Vec::new();
-        if let Some((k, b)) = self.race.bet {
-            v.push(format!("Your bet: {} to {}", NAMES[k], b.name().to_lowercase()));
+        if let Some(k) = self.race.bet {
+            v.push(format!("Your bet: {}", NAMES[k]));
         }
         if self.race.phase == Phase::Countdown {
             return v;
         }
         let watched = self.race.watch.unwrap_or_else(|| r.leader());
         for (place, &k) in r.standings().iter().enumerate() {
-            let mine = self.race.bet.is_some_and(|(p, _)| p == k);
+            let mine = self.race.bet == Some(k);
             let seen = if k == watched { "  (watching)" } else { "" };
             v.push(format!("{}. {}{}{seen}", place + 1, NAMES[k], if mine { "  <" } else { "" }));
         }

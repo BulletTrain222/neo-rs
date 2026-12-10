@@ -152,6 +152,8 @@ impl Play {
             Test::Movie { n, seen } => u16::try_from(*n).is_ok_and(|m| self.state.movies.contains(&m)) == *seen,
             Test::Clock { op, s } => op.holds(self.clock_seconds(), *s),
             Test::Score { id, op, n } => op.holds(self.game_score(*id), *n),
+            // Part 47: the element of the Mote in the played hero's word (0 for an empty word).
+            Test::Mote { word, element } => neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][(*word as usize).min(2)]) == *element as i32,
         }
     }
 
@@ -365,9 +367,11 @@ impl Play {
         self.lane_cuts = self.lane_cuts.wrapping_add(1);
     }
 
-    /// The running actions, as far as they go this tick.
+    /// The running actions, as far as they go this tick. They wait while a hero switch runs, as the game's level
+    /// scripts do (SPEC-0053 3.4: their threads don't run during a swap): the events don't step then, and this holds
+    /// a lane run from elsewhere too (a `fire`; part 47).
     fn lane_run(&mut self) {
-        while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() {
+        while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() && self.swap.is_none() {
             if self.event_wait > 0 {
                 self.event_wait -= 1;
                 break;
@@ -714,6 +718,17 @@ impl Play {
             Do::Status { code, seconds } => {
                 self.hero_status(code as i32, seconds);
             }
+            // Part 47: the hero, the party and Motes.
+            Do::Switch { hero, effects, fade } => self.user_switch(hero, effects, fade),
+            Do::Swap(mode) => {
+                self.swap_mode = mode;
+                self.last_swap = format!("level: swap mode {mode} on tick {}", self.ticks);
+                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    println!("      PARTY swap mode {mode} on tick {}", self.ticks);
+                }
+            }
+            Do::Equip { mote, word, hero } => self.user_equip(mote, word, hero),
+            Do::Charge { mote, word, n } => self.user_charge(mote, word, n),
             Do::Kill => {
                 if self.player.loco.state != hero_states::DEAD {
                     self.default_death();
@@ -733,6 +748,63 @@ impl Play {
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
+            // Part 45: a disc world's own placed object's clip, by the game's own object actions (SPEC-0028 section 7.1).
+            Do::Animate { id, object: true, how, wait } => {
+                let (pack, obj) = (self.world.pack, id as usize);
+                let a = match how {
+                    le::AnimDo::Play(speed) => Action::PlayAnim { obj, speed, wait: false },
+                    le::AnimDo::Loop(speed) => Action::LoopAnim { obj, speed },
+                    le::AnimDo::Time(seconds) => Action::SetObjTime { obj, seconds },
+                    le::AnimDo::Stop => Action::StopAnim { obj },
+                    le::AnimDo::First => Action::InitObjOn { obj, end: false },
+                    le::AnimDo::Last => Action::InitObjOn { obj, end: true },
+                };
+                let _ = self.execute(a, pack);
+                if let (true, le::AnimDo::Play(speed), Some(m)) = (wait, how, self.world.motions.get(obj)) {
+                    self.event_wait = clip_ticks(m, speed);
+                }
+            }
+            // Part 45: an added model's own clip, through the game's object states (SPEC-0028 section 7.1). A model
+            // whose disc object isn't read yet (the world just came in) holds the actions a tick, for up to 10 s.
+            Do::Animate { id, object: false, how, wait } => {
+                let Some(le::Thing::Model { pack, object }) = self.world.added.get(&id).map(|a| a.thing.clone()) else { return };
+                let s = match self.model_solids.get(&(pack, object)) {
+                    Some(Some(s)) => s.clone(),
+                    Some(None) => return,
+                    None => {
+                        if self.world.visit_tick < 600 {
+                            self.event_queue.push_front(Do::Animate { id, object: false, how, wait });
+                            self.event_wait = 1;
+                        }
+                        return;
+                    }
+                };
+                let Some(m) = s.motion.as_ref() else { return };
+                let a = self.world.added_anims.entry(id).or_default();
+                match how {
+                    le::AnimDo::Play(speed) => {
+                        a.play(m, speed);
+                        if wait {
+                            self.event_wait = clip_ticks(m, speed);
+                        }
+                    }
+                    le::AnimDo::Loop(speed) => a.looped(speed),
+                    le::AnimDo::Time(t) => a.set_time(m, t),
+                    le::AnimDo::Stop => a.stop(),
+                    le::AnimDo::First => a.init_on(m, false),
+                    le::AnimDo::Last => a.init_on(m, true),
+                }
+            }
+            // Part 45: a mover started, stopped or sent back.
+            Do::Mover { id, go, wait } => {
+                let w = &mut self.world;
+                let Some(m) = w.user_movers.get(&id) else { return };
+                let r = w.mover_runs.entry(id).or_insert_with(|| m.run());
+                m.act(r, go);
+                if let Some(n) = m.left(r).filter(|_| wait) {
+                    self.event_wait = n;
+                }
+            }
             // Part 38: a running effect on or off; a `once` one played through again.
             Do::Effect { id, on } => {
                 let Some(e) = self.world.user_effects.get(&id) else { return };
@@ -2026,6 +2098,41 @@ pub struct ModelSolid {
     pub any: bool,
     pub header: Option<neopets_data::trigger::ObjectHeader>,
     pub floor: Option<neopets_data::ground::ObjectFloor>,
+    /// Its disc object's own clip (part 45: an `animate` plays it), when it has one whose pose changes.
+    pub motion: Option<neopets_sim::object::Motion>,
+}
+
+impl ModelSolid {
+    /// Its disc object's placement (the rest with its size).
+    pub fn placement(&self) -> [f32; 16] {
+        let mut m = self.rest;
+        for k in 0..3 {
+            for j in 0..3 {
+                m[4 * k + j] *= self.size[k];
+            }
+        }
+        m
+    }
+}
+
+/// The ticks an `animate ... play SPEED wait` waits (part 45): a forward play takes floor(4 (F - 1) / speed) + 1
+/// advances (SPEC-0028 section 7.1), backward the same.
+fn clip_ticks(m: &neopets_sim::object::Motion, speed: f32) -> u32 {
+    (4.0 * m.keys.saturating_sub(1) as f32 / speed.abs().max(0.01)).floor() as u32 + 1
+}
+
+/// A transform with its axes made unit (its translation kept).
+fn unit_axes(m: &[f32; 16]) -> [f32; 16] {
+    let mut out = *m;
+    for k in 0..3 {
+        let l = (m[4 * k] * m[4 * k] + m[4 * k + 1] * m[4 * k + 1] + m[4 * k + 2] * m[4 * k + 2]).sqrt();
+        if l > 1e-6 {
+            for j in 0..3 {
+                out[4 * k + j] /= l;
+            }
+        }
+    }
+    out
 }
 
 /// A chest of the disc as the user's chests use it, read from its own world by `added_view::sync_chests`: its placed
@@ -2229,9 +2336,16 @@ impl Play {
             m.tick < m.ticks
         });
         self.world.added_moves = moves;
+        // Part 45: the movers a tick further (after the moves: a mover wins), and the added models' own clips.
+        self.movers_step();
+        self.added_anims_step();
+        // The added models a mover or a move moves: this build's rigid carry rides them, even with a clip of their own.
+        let moved: std::collections::BTreeSet<u32> = self.world.user_movers.values().flat_map(|m| m.things.iter().copied()).chain(self.world.added_moves.iter().map(|m| m.id)).collect();
         let mut models = Vec::new();
+        let mut ids = Vec::new();
         let mut boxes = Vec::new();
-        for a in self.world.added.values() {
+        let mut box_ids = Vec::new();
+        for (&id, a) in &self.world.added {
             if a.hidden {
                 continue;
             }
@@ -2239,6 +2353,7 @@ impl Play {
             if a.solid == le::Collide::Box {
                 if let Some(Some((lo, hi))) = crate::added_view::Look::of(&a.thing).and_then(|l| self.drawn_boxes.get(&l)) {
                     boxes.push(le::drawn_box(&a.place, *lo, *hi));
+                    box_ids.push(id);
                 }
                 continue;
             }
@@ -2250,22 +2365,133 @@ impl Play {
             if (0..3).any(|k| (a.place.size[k] - s.size[k]).abs() > 1e-3 * s.size[k].abs().max(1.0)) {
                 continue;
             }
-            let mut unit = a.place;
-            unit.size = [1.0; 3];
-            models.push((ground::OwnerPose { current: unit.matrix(), rest: s.rest }, s.clone()));
+            // Posed by its clip: its walls and floors where its clip has it (its transform with unit axes).
+            let posed = self.world.added_posed.get(&id);
+            let current = match posed {
+                Some(m) => unit_axes(m),
+                None => {
+                    let mut unit = a.place;
+                    unit.size = [1.0; 3];
+                    unit.matrix()
+                }
+            };
+            models.push((ground::OwnerPose { current, rest: s.rest }, s.clone()));
+            ids.push((id, posed.is_some() && !moved.contains(&id)));
         }
         self.world.user_models = models;
+        self.world.user_model_ids = ids;
         let w = &mut self.world;
         if boxes != w.added_solids {
             // The last ones taken off the ends of both lists, the new ones put there.
             let old = w.added_solids.len();
             let old_boxes: usize = w.added_solids.iter().map(|s| s.boxes().len()).sum();
             w.user_solids.truncate(w.user_solids.len().saturating_sub(old));
+            w.user_solid_ids.truncate(w.user_solid_ids.len().saturating_sub(old));
             w.user_boxes.truncate(w.user_boxes.len().saturating_sub(old_boxes));
             w.user_solids.extend(boxes.iter().copied());
+            w.user_solid_ids.extend(box_ids);
             w.user_boxes.extend(boxes.iter().flat_map(|s| s.boxes()));
             w.added_solids = boxes;
         }
+        // NEOPETS_TRACE_MOVERS (part 45): the hero, what he rides, the movers and the animated models, every 20 ticks.
+        if std::env::var_os("NEOPETS_TRACE_MOVERS").is_some() && self.ticks % 20 == 0 {
+            println!("      MOVERS tick {}: {}", self.ticks, self.mover_report().join("; "));
+        }
+    }
+
+    /// Part 45: each mover a tick further, its things put where it carries them from where they rest (an added
+    /// thing's place, a solid's, an effect's); the solids' push boxes built again when one moved (the level's own
+    /// solids', then the rocks', then the added things' boxes, as `apply_edits` and `user_models_step` lay them).
+    fn movers_step(&mut self) {
+        let w = &mut self.world;
+        if w.user_movers.is_empty() {
+            return;
+        }
+        let mut solids_moved = false;
+        for (id, m) in &w.user_movers {
+            let r = w.mover_runs.entry(*id).or_insert_with(|| m.run());
+            m.step(r);
+            let r = *r;
+            for t in &m.things {
+                let Some(rest) = w.mover_rests.get(t) else { continue };
+                let place = m.carry(&r, rest);
+                if let Some(a) = w.added.get_mut(t) {
+                    a.place = place;
+                } else if let Some(e) = w.user_effects.get_mut(t) {
+                    e.place = le::Place { size: e.place.size, ..place };
+                } else if let Some(k) = w.user_solid_ids.iter().position(|s| s == t) {
+                    if w.user_solids[k].place != place {
+                        w.user_solids[k].place = place;
+                        solids_moved = true;
+                    }
+                }
+            }
+        }
+        if solids_moved {
+            let own = w.user_solids.len().saturating_sub(w.added_solids.len());
+            w.user_boxes = w.user_solids[..own].iter().flat_map(|s| s.boxes()).chain(w.user_rocks.iter().copied()).chain(w.added_solids.iter().flat_map(|s| s.boxes())).collect();
+        }
+    }
+
+    /// Part 45: the added models' clips a tick further (SPEC-0028 section 7.1's per-tick update), and the transform
+    /// each is drawn with: its place x inverse(its disc object's placement) x the clip's transform, so the clip moves
+    /// the copy about its place as it moves the object about its own.
+    fn added_anims_step(&mut self) {
+        let mut posed = std::collections::BTreeMap::new();
+        for (id, anim) in self.world.added_anims.iter_mut() {
+            let Some(a) = self.world.added.get(id) else { continue };
+            let le::Thing::Model { pack, object } = a.thing else { continue };
+            let Some(Some(s)) = self.model_solids.get(&(pack, object)) else { continue };
+            let Some(m) = s.motion.as_ref() else { continue };
+            anim.tick(m);
+            let rest = s.placement();
+            let now = neopets_sim::object::posed(m, anim.time, [rest[12], rest[13], rest[14]]);
+            if let Some(x) = neopets_sim::object::posed_copy(&a.place.matrix(), &rest, &now) {
+                posed.insert(*id, x);
+            }
+        }
+        self.world.added_posed = posed;
+    }
+
+    /// Part 45: where the hero is and what he rides, each mover (how far along, going back, stopped, held) with
+    /// where its things are, and each animated added model (its state, time and where its clip has it): the script's
+    /// `movers` and NEOPETS_TRACE_MOVERS.
+    pub(crate) fn mover_report(&self) -> Vec<String> {
+        let w = &self.world;
+        let p = self.player.loco.position();
+        let f = self.player.loco.facing;
+        let mut out = vec![format!(
+            "hero at {:.2} {:.2} {:.2} facing {:.2} {:.2} gap {:.2} riding {}",
+            p[0],
+            p[1],
+            p[2],
+            f[0],
+            f[2],
+            self.player.loco.body.gap,
+            self.player.user_ride.map_or("nothing".to_string(), |r| r.1.to_string())
+        )];
+        let place_of = |t: u32| -> Option<le::Place> {
+            w.added.get(&t).map(|a| a.place).or_else(|| w.user_effects.get(&t).map(|e| e.place)).or_else(|| w.user_solid_ids.iter().position(|s| *s == t).map(|k| w.user_solids[k].place))
+        };
+        for (id, m) in &w.user_movers {
+            let r = w.mover_runs.get(id).copied().unwrap_or_default();
+            let mut s = format!("mover {id} at {:.3}{}{}{}", m.along(&r), if r.back { " back" } else { "" }, if r.on { "" } else { " stopped" }, if r.hold > 0 { " held" } else { "" });
+            for &t in &m.things {
+                if let Some(q) = place_of(t) {
+                    s.push_str(&format!(", {t} at {:.2} {:.2} {:.2} turn {:.1} {:.1} {:.1}", q.at[0], q.at[1], q.at[2], q.turn[0], q.turn[1], q.turn[2]));
+                }
+            }
+            out.push(s);
+        }
+        for (id, a) in &w.added_anims {
+            let at = w.added_posed.get(id).map_or(String::new(), |m| format!(" at {:.2} {:.2} {:.2}", m[12], m[13], m[14]));
+            out.push(format!("animated {id} state {} time {:.2}{at}", a.state, a.time));
+        }
+        // The added models with walls and floors of their own in play.
+        if !w.user_model_ids.is_empty() {
+            out.push(format!("solid models {}", w.user_model_ids.iter().map(|(id, clip)| format!("{id}{}", if *clip { " (its clip)" } else { "" })).collect::<Vec<_>>().join(", ")));
+        }
+        out
     }
 
     /// The disc worlds whose lights or haze this world's file or events name (read by `added_view::sync_chests`).
@@ -2819,7 +3045,7 @@ impl Play {
                 let src = self.chest_sources.get(&(c.pack, c.group))?.as_ref()?;
                 let (index, _, m) = src.seal?;
                 let m = src.frame(&c.place) * bevy::math::Mat4::from_cols_array(&m);
-                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true, after: None }))
+                Some((id, le::Breakable { pack: c.pack, index, place: le::Place::from_matrix(&m.to_cols_array()), reward: le::Reward::Nothing, once: true, after: None, element: None }))
             })
             .collect()
     }
@@ -3018,6 +3244,10 @@ impl Play {
             b.script = -1;
             b.drop = -1;
             b.spawn_key = -1;
+            // Part 47: an element gate's class, for the break routes' own gate (SPEC-0048 Break routes, step 2).
+            if let Some(k) = p.element {
+                b.element = k;
+            }
             // Its mesh is a range of its own world's bytes: the editor's view draws it (`added_view`).
             b.mesh = None;
             // A chain's stage (`after`) starts disabled (state 0: not drawn, not hit; SPEC-0048 Switch groups,
@@ -3577,6 +3807,131 @@ impl Play {
         self.player.hero_mp = from.player.hero_mp;
         self.equipment_step();
         self.weapon = self.equipment.entries[0][self.hero_index.min(1)];
+    }
+
+    /// A `switch` action (part 47): SwitchHero (SPEC-0053 3.2 and 3.3), with what became of the request.
+    fn user_switch(&mut self, hero: u32, effects: bool, fade: bool) {
+        let (was, running) = (self.hero_index, self.swap.is_some());
+        self.switch_hero(hero as i32, effects, fade);
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            let outcome = if hero as usize == was {
+                "no request (that hero is played)".to_string()
+            } else if running {
+                "refused (a switch runs)".to_string()
+            } else if self.swap.is_some() {
+                "accepted".to_string()
+            } else {
+                format!("refused (swap mode {})", self.swap_mode)
+            };
+            println!("      PARTY switch to {} on tick {}: {outcome}", le::SWAP_WORDS[(hero as usize).min(1)], self.ticks);
+        }
+    }
+
+    /// An `equip` action (part 47): Mote `mote` into word `word` of hero `hero` (the played one when None) as the Mote
+    /// picker equips it (SPEC-0021 Second quick panel, steps 12 to 16): held, the shield word only with a shield and
+    /// the weapon word only with a weapon, and not in the word already; then cue 0xA3 and the word's HUD panel shown
+    /// (the played hero's). None empties the word (cue 0xA4 when it held one). Otherwise nothing changes: the picker
+    /// would empty the word, which a level's action doesn't (this build's choice).
+    fn user_equip(&mut self, mote: Option<u32>, word: u8, hero: Option<u32>) {
+        let h = hero.map_or(self.hero_index.min(1), |h| (h as usize).min(1));
+        let k = (word as usize).min(2);
+        let played = h == self.hero_index.min(1);
+        let outcome = match mote.and_then(|m| u16::try_from(m).ok()) {
+            None => {
+                if self.equipment.clear_mote(h, k) {
+                    self.cue(0xA4);
+                    if played {
+                        self.hud.rearm_word(k);
+                    }
+                    "emptied"
+                } else {
+                    "empty already"
+                }
+            }
+            Some(id) => {
+                let held = self.state.items.get(&id).is_some_and(|&n| n > 0);
+                // The weapon family's entry is 0, the shield's 1 (SPEC-0021 Equipment slots).
+                let fits = match k {
+                    1 => self.equipment.entries[1][h].is_some(),
+                    2 => self.equipment.entries[0][h].is_some(),
+                    _ => true,
+                };
+                if !held {
+                    "not held"
+                } else if !fits {
+                    if k == 1 { "no shield" } else { "no weapon" }
+                } else if self.equipment.set_mote(h, k, id) {
+                    self.cue(0xA3);
+                    if played {
+                        self.hud.rearm_word(k);
+                    }
+                    "equipped"
+                } else {
+                    "there already"
+                }
+            }
+        };
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      PARTY equip {:?} in hero {h}'s {} word on tick {}: {outcome}; words {:?}", mote, le::MOTE_WORDS[k], self.ticks, self.equipment.motes);
+        }
+    }
+
+    /// A `charge` action (part 47; SPEC-0021 Mote charge): `n` above 0 added to the Mote's count as a script's give
+    /// adds it (the party add), below 0 used as an attack uses it (`spend_charge`: all that's left takes the Mote and
+    /// empties the words holding it). The Mote is `mote`, or the one in the played hero's word `word` (none: nothing).
+    fn user_charge(&mut self, mote: Option<u32>, word: u8, n: i32) {
+        let h = self.hero_index.min(1);
+        let k = (word as usize).min(2);
+        let id = match mote {
+            Some(m) => u16::try_from(m).ok(),
+            None => self.equipment.motes[h][k],
+        };
+        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let Some(id) = id else {
+            if trace {
+                println!("      PARTY charge {n} on tick {}: the {} word is empty", self.ticks, le::MOTE_WORDS[k]);
+            }
+            return;
+        };
+        if n > 0 {
+            self.party_add(id, n);
+        } else {
+            // The word the use spends from: the one named, or the first of the played hero's that holds the Mote.
+            let w = if mote.is_none() { k } else { self.equipment.motes[h].iter().position(|w| *w == Some(id)).unwrap_or(2) };
+            self.spend_charge(w, id, -n);
+        }
+        if trace {
+            println!("      PARTY charge {n} of Mote {id} on tick {}: {} left; words {:?}", self.ticks, self.state.items.get(&id).copied().unwrap_or(0), self.equipment.motes);
+        }
+    }
+
+    /// Whether a `used ... instead` event of this world can take a use of item `id` now (part 47): one for any item or
+    /// this one, not spent and with its tests holding.
+    pub(super) fn user_use_hooked(&self, id: u16) -> bool {
+        self.world
+            .user_events
+            .iter()
+            .any(|(&eid, e)| matches!(e.trigger, Trigger::Used { item, instead: true } if item.is_none_or(|t| t == id as u32)) && !self.world.event_run.spent(eid, e) && self.event_ok(eid, e))
+    }
+
+    /// The party as it stands (the level script's `party`; part 47): the hero played, the swap mode, the partner's
+    /// health, both heroes' Mote words and weapon and shield entries, the Motes' charges and the played hero's
+    /// statuses.
+    pub fn party_report(&self) -> String {
+        let charges: Vec<(u16, u32)> = (160..=173u16).filter_map(|id| self.state.items.get(&id).filter(|&&n| n > 0).map(|&n| (id, n))).collect();
+        let statuses: Vec<usize> = (0..14).filter(|&c| self.player.statuses.active(c)).collect();
+        format!(
+            "hero {} ({}), swap mode {}, switching {}, partner hp {:?}, Mote words {:?}, weapons {:?}, shields {:?}, Motes {charges:?}, statuses {statuses:?}, weapon drawn {}",
+            self.hero_index,
+            le::SWAP_WORDS[self.hero_index.min(1)],
+            self.swap_mode,
+            self.swap.is_some(),
+            self.parked.as_ref().map(|p| p.hp),
+            self.equipment.motes,
+            self.equipment.entries[0],
+            self.equipment.entries[1],
+            self.player.weapon_drawn
+        )
     }
 
     /// How a boss fight stands, for a test script's `fight`.

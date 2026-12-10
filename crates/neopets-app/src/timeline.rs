@@ -140,7 +140,7 @@ fn layout(keys: &[TlKey]) -> (Vec<TlRow>, Vec<(usize, TlKey)>) {
 
 /// The lanes' pixels a second: `span` seconds (4 at least) across them.
 fn per_second(ui: &EditorUi, span: f32) -> f32 {
-    (ui.size.x - INSP_W - LABEL_W).max(60.0) / span.max(4.0)
+    (ui.size.x - insp_w() - LABEL_W).max(60.0) / span.max(4.0)
 }
 
 /// The time under the mouse's x (the lanes start after the rows' names, at the window's left).
@@ -251,14 +251,15 @@ pub(crate) fn spawn(commands: &mut Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
-                right: px(INSP_W),
+                right: px(insp_w()),
                 bottom: px(STATUS_H),
-                height: px(PROJ_H),
+                height: px(proj_h()),
                 flex_direction: FlexDirection::Column,
                 border: UiRect::top(px(1)),
                 display: Display::None,
                 ..default()
             },
+            Docked { right: Some(by_insp(0.0)), height: Some(by_proj(0.0)), ..default() },
             BackgroundColor(BG),
             BorderColor::all(EDGE),
             GlobalZIndex(5005),
@@ -344,13 +345,16 @@ pub(crate) fn spawn(commands: &mut Commands) {
             });
         });
     // Over the view while previewing: the fade, the bars and the words.
-    let view = |top: Val, bottom: Val, height: Val| Node { position_type: PositionType::Absolute, left: px(HIER_W), right: px(INSP_W), top, bottom, height, ..default() };
-    commands.spawn((view(px(TOOLBAR_H + TAB_H), px(PROJ_H + STATUS_H), Val::Auto), BackgroundColor(Color::NONE), GlobalZIndex(5003), EditorPanel, TlPart::Fade, Visibility::Hidden));
-    commands.spawn((view(px(TOOLBAR_H + TAB_H), Val::Auto, px(0)), BackgroundColor(Color::BLACK), GlobalZIndex(5004), EditorPanel, TlPart::Bar(true), Visibility::Hidden));
-    commands.spawn((view(Val::Auto, px(PROJ_H + STATUS_H), px(0)), BackgroundColor(Color::BLACK), GlobalZIndex(5004), EditorPanel, TlPart::Bar(false), Visibility::Hidden));
+    let view = |top: Val, bottom: Val, height: Val| Node { position_type: PositionType::Absolute, left: px(hier_w()), right: px(insp_w()), top, bottom, height, ..default() };
+    // Their edges follow the panels' sizes (report 379).
+    let dock = |bottom: bool| Docked { left: Some(by_hier(0.0)), right: Some(by_insp(0.0)), bottom: bottom.then(|| by_proj(STATUS_H)), ..default() };
+    commands.spawn((view(px(TOOLBAR_H + TAB_H), px(proj_h() + STATUS_H), Val::Auto), dock(true), BackgroundColor(Color::NONE), GlobalZIndex(5003), EditorPanel, TlPart::Fade, Visibility::Hidden));
+    commands.spawn((view(px(TOOLBAR_H + TAB_H), Val::Auto, px(0)), dock(false), BackgroundColor(Color::BLACK), GlobalZIndex(5004), EditorPanel, TlPart::Bar(true), Visibility::Hidden));
+    commands.spawn((view(Val::Auto, px(proj_h() + STATUS_H), px(0)), dock(true), BackgroundColor(Color::BLACK), GlobalZIndex(5004), EditorPanel, TlPart::Bar(false), Visibility::Hidden));
     commands
         .spawn((
-            Node { position_type: PositionType::Absolute, left: px(HIER_W + 40.0), right: px(INSP_W + 40.0), bottom: px(PROJ_H + STATUS_H + 36.0), justify_content: JustifyContent::Center, ..default() },
+            Node { position_type: PositionType::Absolute, left: px(hier_w() + 40.0), right: px(insp_w() + 40.0), bottom: px(proj_h() + STATUS_H + 36.0), justify_content: JustifyContent::Center, ..default() },
+            Docked { left: Some(by_hier(40.0)), right: Some(by_insp(40.0)), bottom: Some(by_proj(STATUS_H + 36.0)), ..default() },
             GlobalZIndex(5004),
             EditorPanel,
             TlPart::Caption,
@@ -623,7 +627,7 @@ pub fn tl_show(
     let pps = per_second(&ui, span);
     let screen = ev.filter(|_| tl.live && tl.shown).map(|(_, e)| cutscene::screen_at(&e.actions, tl.t, &g));
     let step = [0.25f32, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0].into_iter().find(|s| s * pps >= 44.0).unwrap_or(120.0);
-    let view_h = (ui.size.y - TOOLBAR_H - TAB_H - PROJ_H - STATUS_H).max(0.0);
+    let view_h = (ui.size.y - TOOLBAR_H - TAB_H - proj_h() - STATUS_H).max(0.0);
     let hover = |h: TlHit| ui.under == Some(Hit::Tl(h));
     for (part, mut node, mut vis, bg) in &mut parts {
         let mut colour: Option<Color> = None;

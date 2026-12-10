@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 
 use crate::PlayState;
-use neopets_sim::race::{Bet, STAKE};
+use neopets_sim::race::{place_name, PAYS, STAKE};
 
 #[derive(Component)]
 pub struct BetScreen;
@@ -104,7 +104,7 @@ impl Canvas {
 /// Each frame: the screen built again when what it shows changes (or the window's size or the button pictures), and
 /// gone when it closes. It is drawn as the game draws its own boxes (report 376: "I want the menu to look like it came
 /// from the original game"): the dialogue box's frame (front-end sprite 0x19, nine-sliced as SPEC-0022's box), its
-/// fonts and colours (the box words: the title and the picked bet in the name's colour, the lines in the body's, the
+/// fonts and colours (the box words: the title and the Whinny's name in the name's colour, the lines in the body's, the
 /// prompts in font 1 in the prompt's), the Neopoints glyph ('$', character 36) and the button pictures of its Yes/No
 /// prompt (0x79 for Circle, 0x78 for Triangle), on the game's 512 by 448 canvas scaled to the window. The layout is
 /// this build's own.
@@ -117,14 +117,14 @@ pub fn show_bet_screen(
     mut images: ResMut<Assets<Image>>,
     windows: Query<&Window>,
     screens: Query<Entity, With<BetScreen>>,
-    mut last: Local<Option<(usize, usize, i32, u32, u32, u32)>>,
+    mut last: Local<Option<(usize, i32, u32, u32, u32)>>,
 ) {
     // Not over a menu page.
     let playing = menu.as_ref().is_none_or(|m| m.flow.current == crate::menus::PLAY);
     let window = windows.iter().next().map(|w| (w.width(), w.height()));
     let screen = play.as_ref().filter(|_| playing).and_then(|p| p.play.race_screen());
     let now = match (screen, window, art.as_ref()) {
-        (Some((k, b, purse)), Some((ww, wh)), Some(a)) => Some((k, b, purse, ww as u32, wh as u32, a.style)),
+        (Some((k, purse)), Some((ww, wh)), Some(a)) => Some((k, purse, ww as u32, wh as u32, a.style)),
         _ => None,
     };
     if now == *last {
@@ -134,7 +134,7 @@ pub fn show_bet_screen(
     for e in &screens {
         commands.entity(e).despawn();
     }
-    let (Some((k, b, purse, _, _, _)), Some((ww, wh)), Some(art), Some(play)) = (now, window, art, play) else { return };
+    let (Some((k, purse, _, _, _)), Some((ww, wh)), Some(art), Some(play)) = (now, window, art, play) else { return };
     let crate::hud_view::HudArtParts { f, mem } = art.parts();
     let w = &play.play.box_words;
     let scale = (ww / 512.0).min(wh / 448.0);
@@ -149,7 +149,7 @@ pub fn show_bet_screen(
             cv.put(commands, images, Some(img), x, base - b);
         }
     };
-    // The box: a title row, the Whinny, the three bets, the purse, and the prompts. (Font 0 has no '<' or '>'.)
+    // The box: a title row, the Whinny, what 1st, 2nd and 3rd pay, the purse, and the prompts. (Font 0 has no '<' or '>'.)
     let (bw, bh) = (400, 6 * h + 72);
     let (x0, y0) = (256 - bw / 2, 214 - bh / 2);
     cv.put(&mut commands, images, f.key(0x19).and_then(|n| f.nine_slice(mem, n, bw as u32, bh as u32, [15, 28, 14, 26])), x0, y0);
@@ -168,19 +168,12 @@ pub fn show_bet_screen(
     swatch.border_radius = BorderRadius::all(px(sw * scale / 2.0));
     let e = commands.spawn((swatch, BackgroundColor(Color::srgb(c[0], c[1], c[2])))).id();
     commands.entity(root).add_child(e);
-    // The bets: the picked one in the name's colour, the others in the body's; what each pays back at the right.
-    for (i, bet) in Bet::ALL.iter().enumerate() {
-        let picked = i == b;
-        let colour = if picked { w.name_colour } else { w.body_colour };
-        let what = match bet {
-            Bet::Win => "1st",
-            Bet::Place => "1st or 2nd",
-            Bet::Show => "1st to 3rd",
-        };
+    // What the Whinny's place pays back (report 382: one bet, paid by where it comes in), at the right.
+    for (i, pays) in PAYS.iter().enumerate() {
         let y = row(2 + i as i32);
-        line(&mut commands, images, 0, &format!("{} ({what})", bet.name()), left, y, colour);
-        let pays = format!("{}$", bet.pays());
-        line(&mut commands, images, 0, &pays, right - measure(0, &pays), y, colour);
+        line(&mut commands, images, 0, &format!("Comes {}", place_name(i)), left, y, w.body_colour);
+        let pays = format!("{pays}$");
+        line(&mut commands, images, 0, &pays, right - measure(0, &pays), y, w.body_colour);
     }
     let have = format!("You have {purse}$");
     line(&mut commands, images, 0, &have, right - measure(0, &have), row(5), w.body_colour);
@@ -191,5 +184,5 @@ pub fn show_bet_screen(
         cv.put(&mut commands, images, f.key(key).and_then(|n| f.sprite_image(mem, n, 32, 32)), x - 16, py - 16);
         line(&mut commands, images, 1, label, x + 18, py + 6, w.prompt_colour);
     }
-    line(&mut commands, images, 1, "Arrows: Whinny, bet", left, py + 6, w.body_colour);
+    line(&mut commands, images, 1, "Arrows: Whinny", left, py + 6, w.body_colour);
 }

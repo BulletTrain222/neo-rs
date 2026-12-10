@@ -256,9 +256,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
-                right: px(INSP_W),
+                right: px(insp_w()),
                 bottom: px(STATUS_H),
-                height: px(PROJ_H),
+                height: px(proj_h()),
                 flex_direction: FlexDirection::Column,
                 border: UiRect::top(px(1)),
                 display: Display::None,
@@ -270,6 +270,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
             Hit::Pane(Pane::Timeline),
             EditorPanel,
             FlPart::Panel,
+            Docked { right: Some(by_insp(0.0)), height: Some(by_proj(0.0)), ..default() },
             Visibility::Hidden,
         ))
         .with_children(|p| {

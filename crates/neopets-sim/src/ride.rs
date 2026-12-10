@@ -73,6 +73,68 @@ pub fn carry(p: Vec3, facing: Vec3, m: &[f32; 16], q_prev: Quat, t_prev: Vec3, v
     (out, f)
 }
 
+/// A column-major 4 x 4 affine transform's inverse (None when it has no size along some axis).
+pub fn affine_inverse(m: &[f32; 16]) -> Option<[f32; 16]> {
+    let a = |r: usize, c: usize| m[4 * c + r];
+    let det = a(0, 0) * (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1)) - a(0, 1) * (a(1, 0) * a(2, 2) - a(1, 2) * a(2, 0)) + a(0, 2) * (a(1, 0) * a(2, 1) - a(1, 1) * a(2, 0));
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let k = 1.0 / det;
+    // The inverse's rows and columns of the linear part (the adjugate over the determinant).
+    let i = |r: usize, c: usize| -> f32 {
+        let (r0, r1) = ((c + 1) % 3, (c + 2) % 3);
+        let (c0, c1) = ((r + 1) % 3, (r + 2) % 3);
+        (a(r0, c0) * a(r1, c1) - a(r0, c1) * a(r1, c0)) * k
+    };
+    let mut out = [0.0; 16];
+    for c in 0..3 {
+        for r in 0..3 {
+            out[4 * c + r] = i(r, c);
+        }
+    }
+    for r in 0..3 {
+        out[12 + r] = -(0..3).map(|c| out[4 * c + r] * m[12 + c]).sum::<f32>();
+    }
+    out[15] = 1.0;
+    Some(out)
+}
+
+/// The product a x b of two column-major 4 x 4 affine transforms (b applied first).
+pub fn affine_mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+    let mut out = [0.0; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[4 * c + r] = (0..4).map(|k| a[4 * k + r] * b[4 * c + k]).sum();
+        }
+    }
+    out
+}
+
+/// A point through a column-major affine transform.
+pub fn affine_point(m: &[f32; 16], p: Vec3) -> Vec3 {
+    std::array::from_fn(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r])
+}
+
+/// The carry of one tick on a thing this build moves by itself, not by a recorded clip (the level editor's movers and
+/// its `move` action, docs/EDITOR-ROADMAP.md part 45; this build's own rule): the point under the character goes
+/// where the thing's change of transform since the last tick (`now` x inverse(`prev`), each the thing's whole
+/// transform) takes it, x and z clamped to 1.5 as the game's carry clamps them; y is the platform's rise there, for
+/// the body's platform constraint. The facing is turned as the thing turned about the vertical. The game's own carry
+/// (`carry`) keeps a character on a platform that slides or rises, but its rotation term (written as the spec gives
+/// it) doesn't take one round a turning platform, which this build's movers do.
+pub fn carry_rigid(p: Vec3, facing: Vec3, now: &[f32; 16], prev: &[f32; 16]) -> (Vec3, Vec3) {
+    let Some(back) = affine_inverse(prev) else { return ([0.0; 3], facing) };
+    let step = affine_mul(now, &back);
+    let q = affine_point(&step, p);
+    let mut out: Vec3 = std::array::from_fn(|k| q[k] - p[k]);
+    out[0] = out[0].clamp(-1.5, 1.5);
+    out[2] = out[2].clamp(-1.5, 1.5);
+    let f = [step[0] * facing[0] + step[8] * facing[2], 0.0, step[2] * facing[0] + step[10] * facing[2]];
+    let l = f[0].hypot(f[2]);
+    (out, if l > 1e-6 { [f[0] / l, 0.0, f[2] / l] } else { facing })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +166,38 @@ mod tests {
         // qprev identity, q a +90-degree yaw: a +X facing becomes +Z (SPEC-0018 facing test).
         let (_, f) = carry([0.0; 3], [1.0, 0.0, 0.0], &yaw(std::f32::consts::FRAC_PI_2), [0.0, 0.0, 0.0, 1.0], [0.0; 3], false);
         assert!(f[0].abs() < 1e-5 && (f[2] - 1.0).abs() < 1e-5, "{f:?}");
+    }
+
+    #[test]
+    fn rigid_carry_goes_round_a_turning_platform() {
+        // A platform 2 wide (its scale), turning a quarter about +Y at (1, 0, 1): a rider at (3, 0, 1) goes to (1, 0,
+        // -1), clamped to 1.5 in x and z; his facing +X becomes -Z.
+        let at = |a: f32| {
+            let mut m = yaw(a);
+            for k in [0, 1, 2, 4, 5, 6, 8, 9, 10] {
+                m[k] *= 2.0;
+            }
+            // Its origin, the turn's middle.
+            m[12] = 1.0;
+            m[14] = 1.0;
+            m
+        };
+        let (d, f) = carry_rigid([3.0, 0.0, 1.0], [1.0, 0.0, 0.0], &at(std::f32::consts::FRAC_PI_2), &at(0.0));
+        assert!((d[0] + 1.5).abs() < 1e-4 && d[1].abs() < 1e-4 && (d[2] + 1.5).abs() < 1e-4, "{d:?}");
+        assert!(f[0].abs() < 1e-4 && (f[2] + 1.0).abs() < 1e-4, "{f:?}");
+        // A small turn: unclamped, along the circle.
+        let (d, _) = carry_rigid([3.0, 0.0, 1.0], [1.0, 0.0, 0.0], &at(0.1), &at(0.0));
+        assert!((d[0] - (2.0 * 0.1f32.cos() - 2.0)).abs() < 1e-4 && (d[2] + 2.0 * 0.1f32.sin()).abs() < 1e-4, "{d:?}");
+        // A rise: y kept (the platform constraint's), x and z untouched.
+        let mut up = at(0.0);
+        up[13] = 0.25;
+        let (d, f) = carry_rigid([3.0, 0.0, 1.0], [0.0, 0.0, 1.0], &up, &at(0.0));
+        assert!(d[0].abs() < 1e-5 && (d[1] - 0.25).abs() < 1e-5 && d[2].abs() < 1e-5 && f == [0.0, 0.0, 1.0], "{d:?} {f:?}");
+        // The inverse undoes the transform.
+        let m = at(0.7);
+        let i = affine_inverse(&m).unwrap();
+        let p = affine_point(&affine_mul(&i, &m), [0.3, -2.0, 5.0]);
+        assert!((p[0] - 0.3).abs() < 1e-4 && (p[1] + 2.0).abs() < 1e-4 && (p[2] - 5.0).abs() < 1e-4, "{p:?}");
     }
 
     #[test]
