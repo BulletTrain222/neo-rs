@@ -6,7 +6,7 @@
 Each scenario gives the world, the switches and a test of the run's output. Add one for every bug fixed, so that it stays
 fixed. They need the ISO, so they are not part of Check.cmd.
 """
-import math, os, re, shutil, struct, subprocess, sys
+import json, math, os, re, shutil, struct, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
@@ -2009,6 +2009,35 @@ def open_ground_fought(out):
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
 TEST_FRESH = ['shop_import']
+# Part 76 (text that fits): a world of the user's with two `say`s of Tor's, each fired by the script (their boxes are
+# out of the way): one short line that fits the dialogue box, and one too long for it (more lines than the box shows
+# with its Next row on the screen).
+TEXTFIT_SHORT = 'Hello there! Lovely day for a walk.'
+TEXTFIT_LONG = ('Welcome to the meadow, traveller. The wind here carries the smell of the sea from far away, and on a clear '
+                'day you can see the towers of Meridell over the hills. Many have walked this path before you, and few came '
+                'back the same. Take this lantern, and keep it lit when the sun goes down, for the woods grow dark and the '
+                'paths turn about themselves. If you find the old well, drop a coin in it and make a wish, for they say it '
+                'listens to those who are kind.')
+TEST_LEVELS['textfit'] = {91000: 'name "Text that fits"\nstart at 0 0 0\n'
+                                 f'event 3 box at 300 0 300 size 2 2 2 do say "Tor" "{TEXTFIT_SHORT}"\n'
+                                 f'event 4 box at 300 0 -300 size 2 2 2 do say "Tor" "{TEXTFIT_LONG}"\n'}
+# Played: the short line's box opened and read, closed, then the long line's, each pictured once typed out.
+EDITOR_SCRIPTS['textfit'] = '''world open 91000
+wait 6
+play
+wait 3
+fire 3
+wait 4
+textbox
+shot private/shots/textfit_short.png
+pad SQUARE 0.1
+wait 2
+textbox
+fire 4
+wait 30
+textbox
+shot private/shots/textfit_long.png
+'''
 # Part 64 (the user: "is there the ability to save and load levels yet?"): the File menu in world 91000 of the user's.
 # Opened, a version of it as it was found is kept; a box makes it changed; Save keeps a version; two more boxes,
 # then Revert to saved takes them away; the version as found brought back, and saved; the menu pictured; the Saved
@@ -4178,6 +4207,50 @@ SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it st
                   {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_cloud'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_CLOUD': '1',
                    'NEOPETS_TRACE_FIGHT': '1:die@300;2:god@1;2:defeat@300', **STILL}, both(both(boss_piece_fought, has(r'CLOUD arena \[\[0\.0, 0\.0, 12\.0\], \[-12\.99')),
                        both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
+
+
+def text_that_fits(out):
+    """Part 76: the dialogue box's lines as the game draws them (the script's `textbox`) are the lines
+    --level-text-fit gives, for the short line (which fits) and the long one (which doesn't); --level-check warns of
+    the long line only, with the lines it takes, the lines the box shows and where to split it."""
+    boxes = []
+    for l in out.splitlines():
+        if re.match(r'script: textbox \d+ lines$', l):
+            boxes.append([])
+        elif boxes and l.startswith('script: textbox line '):
+            boxes[-1].append(l.split(': ', 2)[2] if l.count(': ') >= 2 else '')
+    if len(boxes) != 2 or 'script: textbox closed' not in out:
+        return f'the script printed {len(boxes)} open boxes (not 2) or no closed one: {out[-800:]}'
+    env = dict(env0, NEOPETS_LEVELS_DIR=os.path.join(LEVELS, 'textfit'))
+    fits = []
+    for words in (TEXTFIT_SHORT, TEXTFIT_LONG):
+        r = subprocess.run([exe, '--level-text-fit', words, '--where', 'dialogue', '--speaker', 'Tor', '--json'], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=120)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+        if len(lines) != 1 or 'error' in lines[0]:
+            return f'--level-text-fit answered {r.stdout[:300]} {r.stderr[:300]}'
+        fits.append(lines[0])
+    short, long = fits
+    if not short['fits'] or long['fits']:
+        return f"--level-text-fit says the short line fits {short['fits']}, the long one {long['fits']}"
+    for name, fit, drawn in (('short', short, boxes[0]), ('long', long, boxes[1])):
+        if [l.rstrip() for l in drawn] != fit['lines']:
+            return f"the {name} line's box draws {drawn}, --level-text-fit gives {fit['lines']}"
+    if not (long['line_count'] > long['most_lines'] and len(long['split']) >= 2 and long['speaker']['fits']):
+        return f"the long line's answer: {long}"
+    if ' '.join(long['split']).split() != TEXTFIT_LONG.split():
+        return f"the long line's pieces aren't its words: {long['split']}"
+    r = subprocess.run([exe, '--level-check', '91000'], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=120)
+    warned = re.findall(r'91000\.txt:(\d+): warning: ([^\n]*)', r.stdout)
+    text_warnings = [(n, m) for n, m in warned if 'dialogue box' in m or 'font' in m or 'empty' in m or 'character of this world' in m]
+    if [n for n, _ in text_warnings] != ['5'] or f"{long['line_count']} lines" not in text_warnings[0][1] or 'split it into' not in text_warnings[0][1]:
+        return f'--level-check warned of {text_warnings}, not of the long line (line 5) alone: {r.stdout[-600:]}'
+    print(f"      the long line: {long['line_count']} lines, {long['most_lines']} shown; the warning: {text_warnings[0][1]}")
+    return None
+
+
+SCENARIOS.append(("text that fits (roadmap part 76): a short say of Tor's and a long one each drawn in the dialogue box with the lines --level-text-fit gives, the long one too long for it and --level-check warning of it alone",
+                  "SPEC-0022 (Text layout and glyph drawing: the wrap; Dialogue box layout: the box's size by its lines and its prompt row); the measuring tool, the warnings and what counts as too long are this build's own (docs/EDITOR-ROADMAP.md part 76)",
+                  0, 91000, ['--level-script', 'textfit'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'textfit'), 'NEOPETS_NO_MOVIES': '1'}, text_that_fits))
 
 
 def main():

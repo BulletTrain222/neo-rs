@@ -55,6 +55,7 @@ pub fn run() -> Option<i32> {
         "--level-import" => import(rest),
         "--level-export" => export(rest),
         "--campaign-check" => campaign_check(rest),
+        "--level-text-fit" => crate::text_fit::cli(rest),
         _ => return None,
     })
 }
@@ -104,10 +105,19 @@ fn check(rest: &[String]) -> i32 {
     };
     let user = crate::play::quests::is_user_world(pack);
     let (edits, mut problems) = le::check(&text, pack, user);
-    match Catalog::get(false) {
-        Ok(cat) => cat.problems(&edits, &le::piece_lines(&text), pack, &mut problems),
-        Err(e) => out!("(the disc's own things weren't checked: {e})"),
-    }
+    let catalog = match Catalog::get(false) {
+        Ok(cat) => {
+            cat.problems(&edits, &le::piece_lines(&text), pack, &mut problems);
+            Some(cat.lines)
+        }
+        Err(e) => {
+            out!("(the disc's own things weren't checked: {e})");
+            None
+        }
+    };
+    // Part 76: the text against where the game shows it, in the disc's fonts.
+    let disc_text = crate::text_fit::DiscText::load().map_err(|e| out!("(the text wasn't measured: the game's fonts weren't read: {e})")).ok();
+    problems.extend(crate::text_fit::check(&edits, &text, pack, catalog.as_deref(), disc_text.as_ref().map(|d| d.measures()).as_ref()));
     // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
     // sculpted ground from the land file beside it.
     if user && edits.level.as_ref().is_none_or(|l| l.base.is_none()) {
