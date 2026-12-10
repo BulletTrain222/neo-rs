@@ -398,6 +398,11 @@ user approved parts 59 to 63 on 2026-12-10 ("Approve 59 to 63, keep going").
     walls. Place them only on open ground the hero can reach (the land's floors and walls too), and give them a way
     to come at the hero off the mesh. The play-test's God on keeps the hero's health full but doesn't keep him out
     of deadly water; it could.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 61: spawn places ranked, open ground in the hero's sight
+    first (on the mesh, then off it), never a roof, water or deadly ground when better is found;
+    in a user's world an enemy no mesh holds goes straight at the hero, and with a wall or trunk in the way walks to
+    the nearest mesh triangle first; god mode puts the hero back on his last dry ground from deadly ground and deep
+    water).
 62. **Townsfolk who stay put but keep their own talk (story).** An imported villager keeps the game's own behaviour
     (`own`): it wanders the land's ways, so a quest giver walks off (Sir Aldwin went 56 units in 13 seconds). Without
     `own` it stands but loses its own talk and alarm. Add `own stay` (its own talk and looks, standing where put, or
