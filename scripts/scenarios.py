@@ -6,7 +6,7 @@
 Each scenario gives the world, the switches and a test of the run's output. Add one for every bug fixed, so that it stays
 fixed. They need the ISO, so they are not part of Check.cmd.
 """
-import math, os, re, shutil, struct, subprocess, sys
+import json, math, os, re, shutil, struct, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
@@ -4179,6 +4179,94 @@ SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it st
                    'NEOPETS_TRACE_FIGHT': '1:die@300;2:god@1;2:defeat@300', **STILL}, both(both(boss_piece_fought, has(r'CLOUD arena \[\[0\.0, 0\.0, 12\.0\], \[-12\.99')),
                        both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
+# Part 68 (where things are): a world of the user's on Meridell Village's land asked about with `--level-query --json`.
+# The house north of the river between the east road (x -30) and the west one (x -86): its east wall crosses z 486 near
+# x -33.9 and z 490 near x -34.5. The river by the bridge's west (-30 458). Guardsman Hector stands at -85.7 497.1 (the
+# land's character, not brought in). A box of the user's on the road east of the bridge.
+TEST_LEVELS['where'] = {91000: 'name "Where"\nbase 1023\nstart at 40 28 412 turn 0 0 0\nsolid 1 box at 20 27.5 412 size 4 4 4'}
+QUERY_FILES = {'where': '''# Part 68's scenario: the answers come back in this order.
+height -30 458
+line -30 29.5 486 -86 29.5 486
+line -30 29.5 490 -86 29.5 490
+walk -30 27.5 486 -86 27.5 486
+free -33.5 27.5 486 2
+line 40 29 412 0 29 412
+{"query": "near", "at": [-85.7, 28, 497], "radius": 6}
+["height", "20", "412"]
+fly 1 2
+'''}
+
+
+def where_answered(out):
+    """Part 68: the river is deep water; a line through the house's east wall is blocked by the wall there; the walk from
+    one road to the other goes round the house (longer than the straight line, every point on the ground and no leg
+    through a wall); the free spot asked for at the wall is on the road's side, its body clear of the wall; the box of
+    the user's blocks the line through it and has its top as the ground; near lists the land's guardsman, not here; a
+    query that isn't one is an error with its fix."""
+    answers = [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+    if len(answers) != 9:
+        return f'{len(answers)} answers, not 9: {out[-600:]}'
+    river, wall486, wall490, walk, free, box, near, top, bad = answers
+    if river.get('is') != 'water' or river.get('water') != 'deep':
+        return f'the river is {river.get("is")} {river.get("water")}, not deep water'
+    walls = []
+    for line, z in ((wall486, 486), (wall490, 490)):
+        hit = line.get('hit') or {}
+        if line.get('clear') is not False or hit.get('what') != 'wall' or not -36.5 < hit['at'][0] < -32:
+            return f'the line at z {z} through the house: {line}'
+        walls.append((hit['at'][0], hit['at'][2]))
+    if walk.get('reachable') is not True:
+        return f'no walk round the house: {walk}'
+    route = walk['route']
+    if walk['distance'] < 1.5 * walk['straight'] or len(route) < 3:
+        return f"the walk didn't go round the house: {walk['distance']} against {walk['straight']} straight"
+    (x0, z0), (x1, z1) = walls
+    nx, nz = z1 - z0, -(x1 - x0)
+    norm = math.hypot(nx, nz)
+    side = lambda x, z: ((x - x0) * nx + (z - z0) * nz) / norm
+    road = side(-30, 486)
+    spot = free.get('at')
+    if not spot or abs(spot[1] - 27.55) > 0.5:
+        return f'the free spot: {free}'
+    if side(spot[0], spot[2]) * road <= 0 or abs(side(spot[0], spot[2])) < 1 - 0.05:
+        return f'the free spot {spot} is {side(spot[0], spot[2]):.2f} from the wall (the road side {road:.2f}), not 1 out on the road side'
+    hit = box.get('hit') or {}
+    if hit.get('what') != 'piece' or hit.get('id') != 1 or hit.get('kind') != 'box' or abs(hit['at'][0] - 22) > 0.05:
+        return f'the line through the box: {box}'
+    if abs(top.get('at', [0, 0])[1] - 31.5) > 0.05:
+        return f"the box's top isn't the ground at 20 412: {top}"
+    hector = [t for t in near.get('things', []) if t.get('name') == 'Guardsman Hector']
+    if not hector or hector[0].get('of') != 'land' or hector[0].get('here') is not False or hector[0].get('kind') != 'character':
+        return f'near the guardsman: {near}'
+    if not bad.get('error') or not bad.get('fix'):
+        return f'a query that is not one: {bad}'
+    # The route, asked about again: each point on a dry floor, and each leg's line 1.5 above it through no wall or thing
+    # (a rise of the road between two far points may come above the line: the route follows the ground there).
+    check = os.path.join(LEVELS, 'where-check.txt')
+    with open(check, 'w', encoding='utf-8', newline='\n') as f:
+        for x, y, z in route:
+            f.write(f'height {x} {z}\n')
+        for (ax, ay, az), (bx, by, bz) in zip(route, route[1:]):
+            f.write(f'line {ax} {ay + 1.5} {az} {bx} {by + 1.5} {bz}\n')
+    r = subprocess.run([exe, '--level-query', '91000', '--from', check, '--json'], env=dict(env0, NEOPETS_LEVELS_DIR=os.path.join(LEVELS, 'where')),
+                       capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+    os.remove(check)
+    again = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+    if len(again) != 2 * len(route) - 1:
+        return f'{len(again)} answers about the route, not {2 * len(route) - 1}'
+    for (x, y, z), h in zip(route, again):
+        if not any(abs(f['y'] - y) < 0.05 and f['is'] == 'floor' for f in h.get('floors', [])):
+            return f'the route point {x} {y} {z} is not on the ground: {h}'
+    for leg in again[len(route):]:
+        if leg.get('clear') is not True and leg.get('hit', {}).get('what') != 'ground':
+            return f'a leg of the route goes through something: {leg}'
+    return None
+
+
+SCENARIOS.append(("where things are (roadmap part 68): on Meridell Village's land, a line through a house's wall is blocked by it, the walk between the roads on either side of the house goes round it on the ground, the river is deep water, a free spot asked for at the wall is clear of it, and a box of the user's and the land's guardsman are where they are",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 68, docs/LEVEL-AI.md Where things are), answered from the game's ground probe and death rules (SPEC-0018, SPEC-0055 8A), its walls (SPEC-0018 frame records), the autopilot's route search (docs/AUTOPLAY.md) and the land's regions (SPEC-0038)",
+                  0, 91000, ['--level-query', 'where'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'where')}, where_answered))
+
 
 def main():
     words = sys.argv[1:]
@@ -4238,6 +4326,12 @@ def main():
             with open(path, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(EDITOR_SCRIPTS[args[1]])
             cmd = [exe, '--level-script', path]
+        elif args[:1] == ['--level-query']:
+            # Part 68: one of QUERY_FILES asked of a world, one load, the answers as JSON lines.
+            path = os.path.join(LEVELS, args[1] + '-queries.txt')
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(QUERY_FILES[args[1]])
+            cmd = [exe, '--level-query', str(pack), '--from', path, '--json']
         else:
             cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:
