@@ -68,6 +68,7 @@ pub mod mote;
 pub mod motion;
 pub mod music;
 pub mod nav;
+pub mod navbuild;
 pub mod terrain;
 pub mod projectile;
 pub mod quick;

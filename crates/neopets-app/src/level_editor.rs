@@ -653,6 +653,8 @@ pub struct Editor {
     pub(crate) name_was: String,
     /// Each piece's id written over it in the view (the scene bar's Piece ids; a script's `ids on`).
     pub(crate) show_ids: bool,
+    /// The world's navigation meshes drawn in the view (part 42; the scene bar's Nav; a script's `nav on`).
+    pub(crate) nav_shown: bool,
     /// When the file was last written or read here, and the seconds to the next look at it (a change by another
     /// program has it read again).
     file_time: Option<std::time::SystemTime>,
@@ -993,6 +995,8 @@ impl Editor {
                         Trigger::Leave => "when the hero walks out".to_string(),
                         Trigger::Enters(t) => format!("when {t} walks in"),
                         Trigger::Hit => "when the hero's blow, shot or Mote power meets it".to_string(),
+                        Trigger::Won(t) => format!("when game {t} is won"),
+                        Trigger::Lost(t) => format!("when game {t} is lost"),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1168,6 +1172,7 @@ impl Editor {
                 ),
                 Some(Piece::Hazard(h)) => hazard_description(id, h),
                 Some(Piece::Effect(x)) => effect_description(id, x),
+                Some(Piece::Game(g)) => game_description(id, g),
                 Some(Piece::MusicZone(z)) => format!(
                     "Music zone {id}: while the hero is inside this box ({} by {}, {} high) the music is {}; the level's own music comes back when he leaves. Where zones overlap the smallest wins, and an event's music action wins over them all for the rest of the visit. The music changes as the game changes its music between worlds: the old fades out, the new comes in.",
                     z.place.size[0],
@@ -1447,6 +1452,11 @@ pub fn editor_keys(
 ) {
     let Some(mut play) = play else { return };
     let play = &mut play.play;
+    // A user's world's navigation meshes made again as it is edited (part 42): the game is paused while the editor is
+    // open, so the game's own look at them doesn't come.
+    if ed.open {
+        play.user_nav_step(None);
+    }
     // The grid's settings, read once from the user's settings file (not in a test's run).
     if ed.open && !ed.grid_read {
         ed.grid_read = true;
@@ -2281,6 +2291,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Shop(x) => x.place.size[0],
         Piece::Hazard(x) => x.place.size[0],
         Piece::Plants(x) => x.place.size[0],
+        Piece::Game(x) => x.place.size[0].max(2.0),
     };
     {
         let place = piece.place_mut();
@@ -3514,7 +3525,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 18] = [
+pub(crate) const TRIGGERS: [&str; 20] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -3533,6 +3544,8 @@ pub(crate) const TRIGGERS: [&str; 18] = [
     "Hero leaves area",
     "Character enters area",
     "Area hit",
+    "Game won",
+    "Game lost",
 ];
 
 /// The trigger button's position for an event.
@@ -3556,6 +3569,8 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Leave => 15,
         Trigger::Enters(_) => 16,
         Trigger::Hit => 17,
+        Trigger::Won(_) => 18,
+        Trigger::Lost(_) => 19,
     }
 }
 
@@ -3593,6 +3608,14 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         15 => Trigger::Leave,
         16 => Trigger::Enters(target.unwrap_or_else(|| target_for(ed, false))),
         17 => Trigger::Hit,
+        // Part 39: the game it named, else the level's first.
+        18 | 19 => {
+            let game = match e.trigger {
+                Trigger::Won(t) | Trigger::Lost(t) => t,
+                _ => first_game(ed),
+            };
+            if k % TRIGGERS.len() == 18 { Trigger::Won(game) } else { Trigger::Lost(game) }
+        }
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -3756,6 +3779,8 @@ pub(crate) enum DoKind {
     Drop,
     Hazard,
     Effect,
+    Clock,
+    Game,
     If,
     Else,
     End,
@@ -3817,6 +3842,8 @@ impl DoKind {
         DoKind::Drop,
         DoKind::Hazard,
         DoKind::Effect,
+        DoKind::Clock,
+        DoKind::Game,
         DoKind::If,
         DoKind::Else,
         DoKind::End,
@@ -3878,6 +3905,8 @@ impl DoKind {
             EvAction::Drop(_) => DoKind::Drop,
             EvAction::Hazard { .. } => DoKind::Hazard,
             EvAction::Effect { .. } => DoKind::Effect,
+            EvAction::Clock(_) => DoKind::Clock,
+            EvAction::Game { .. } => DoKind::Game,
             EvAction::If(_) => DoKind::If,
             EvAction::Else => DoKind::Else,
             EvAction::End => DoKind::End,
@@ -3940,6 +3969,8 @@ impl DoKind {
             DoKind::Drop => "Drop",
             DoKind::Hazard => "Hazard",
             DoKind::Effect => "Effect",
+            DoKind::Clock => "Clock",
+            DoKind::Game => "Game",
             DoKind::If => "If",
             DoKind::Else => "Else",
             DoKind::End => "End",
@@ -4050,6 +4081,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Hazard => EvAction::Hazard { id: first_hazard(ed), on: false },
         // Part 38: the first effect started.
         DoKind::Effect => EvAction::Effect { id: first_effect(ed), on: true },
+        // Part 39: the HUD clock counting up; the first game started.
+        DoKind::Clock => EvAction::Clock(neopets_sim::level_edit::ClockDo::Up(None)),
+        DoKind::Game => EvAction::Game { id: first_game(ed), on: true },
         // Part 35: an if on the editor's flag, a block run twice.
         DoKind::If => EvAction::If(vec![Test::Flag { flag: USER_FLAG, on: true }]),
         DoKind::Else => EvAction::Else,
@@ -4146,6 +4180,78 @@ fn effect_description(id: u32, x: &neopets_sim::level_edit::Effect) -> String {
         if x.once { "played through once when the hero comes in and at each start" } else { "started again each time its emitters run out" },
         if x.off { "; it starts off" } else { "" }
     )
+}
+
+/// The Inspector's words for a minigame (part 39).
+fn game_description(id: u32, g: &neopets_sim::level_edit::Game) -> String {
+    use neopets_sim::level_edit::GameKind;
+    let off = if g.off { " It starts off: an event's game ID start opens it." } else { "" };
+    match &g.kind {
+        GameKind::Wheel { copy, model } => format!(
+            "Prize wheel {id}: the game's {copy} wheel (its fee, lines, pay-outs and rules). Standing in its box shows the game's Square prompt; Square checks the fee, asks, takes the fee, lights the cells and spins: Square stops it, a lit cell wins and goes on or cashes out. {}{off} Its end runs the won or lost events; score is the wins.",
+            model.map_or("Give it model ID (an added model, the 1023 wheel's object 0) to turn and light.".to_string(), |m| format!("It turns and lights model {m}."))
+        ),
+        GameKind::Trial { limit, down, finish } => format!(
+            "Time trial {id}: walking through this gate starts the HUD clock ({}); {} stops it and shows the time.{off} Won at the finish (score: the seconds taken), lost when the clock runs out.",
+            if *down { format!("down from {limit} s") } else { format!("up, to {limit} s") },
+            finish.map_or("walking through this gate again".to_string(), |p| format!("walking through the same gate on point {p}"))
+        ),
+        GameKind::Find { things, spots, limit } => format!(
+            "Find game {id}: walking into its box sets out {} things ({}){}; picking up an item or talking to a character finds it.{}{off} Won when all are found, lost when the clock runs out; score is how many were found.",
+            things.len(),
+            things.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" "),
+            if spots.is_empty() { String::new() } else { format!(", each at its own random point of {}", spots.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" ")) },
+            limit.map_or(String::new(), |l| format!(" The clock counts down from {l} s, blinking red under 10."))
+        ),
+        GameKind::Targets { things, hits, limit } => format!(
+            "Targets {id}: walking into its box puts up {} targets; each falls after {hits} of the hero's blows, shots or Mote powers.{}{off} Won when all are down, lost when the clock runs out; score is how many are down.",
+            things.len(),
+            limit.map_or(String::new(), |l| format!(" The clock counts down from {l} s."))
+        ),
+        GameKind::Delivery { item, count, from, to } => format!(
+            "Delivery {id}: {} gives the hero {count} of item {item}; talking to {to} while he carries it takes every one, done for good in the saved game (score 2), and runs the won events.{off}",
+            from.map_or("an event's game ID start".to_string(), |f| format!("talking to {f}"))
+        ),
+    }
+}
+
+/// The level's first minigame's id (0 when it has none).
+pub(crate) fn first_game(ed: &Editor) -> u32 {
+    ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Game(_))).map_or(0, |(id, _)| *id)
+}
+
+/// A new minigame of kind `word` (part 39) ahead of the camera: a wheel of the 1023 copy, a trial gate (600 s up), a
+/// find or targets field naming the nearest added things (items and characters, or models), or a delivery of item 33
+/// to the first added character.
+pub(crate) fn new_game(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, word: &str) {
+    use neopets_sim::level_edit::{Game, GameKind, FIELD_SIZE, TRIAL_SIZE, TRIAL_LIMIT, WHEEL_SIZE};
+    let (at, yaw) = spot_ahead(ed, play, camera, None);
+    let near = |want: &[&str]| -> Vec<u32> {
+        let mut v: Vec<(f32, u32)> = ed
+            .edits
+            .pieces
+            .iter()
+            .filter(|(_, p)| want.contains(&neopets_sim::level_edit::piece_word(p)))
+            .map(|(&id, p)| ((Vec3::from(p.place().at) - Vec3::from(at)).length(), id))
+            .collect();
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v.into_iter().take(3).map(|x| x.1).collect()
+    };
+    let character = ed.edits.pieces.iter().find(|(_, p)| neopets_sim::level_edit::piece_word(p) == "character").map_or(0, |(id, _)| *id);
+    let (kind, size, say) = match word {
+        "trial" => (GameKind::Trial { limit: TRIAL_LIMIT, down: false, finish: None }, TRIAL_SIZE, "A time trial's gate: walking through it starts the clock, walking through it again stops it (finish POINT: another gate)"),
+        "find" => (GameKind::Find { things: near(&["item", "character"]), spots: Vec::new(), limit: None }, FIELD_SIZE, "A find game: its things are the items and characters to find (the Inspector's Settings: things, spots, limit)"),
+        "targets" => (GameKind::Targets { things: near(&["model"]), hits: 1, limit: None }, FIELD_SIZE, "Targets: the added models it names fall to the hero's blows (the Inspector's Settings: things, hits, limit)"),
+        "delivery" => (GameKind::Delivery { item: 33, count: 1, from: None, to: character }, [1.0; 3], "A delivery: give it from and to characters and the item (the Inspector's Settings)"),
+        _ => (GameKind::Wheel { copy: 1023, model: None }, WHEEL_SIZE, "A prize wheel (the 1023 copy): add the 1023 wheel's model and give the wheel model ID to turn it"),
+    };
+    let place = Place { at, turn: [yaw, 0.0, 0.0], size };
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        e.pieces.insert(id, Piece::Game(Game { place, kind, off: false }));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("{} {id}: {say}", word));
 }
 
 /// The + menu's Hazard (part 34): a 4 by 3 by 4 area ahead of the camera that takes 2 HP every half second from the
@@ -4270,7 +4376,8 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Clock(_), false) => (rest_words(a), Words),
         (EvAction::If(_), false) => (rest_words(a), Words),
         (EvAction::Repeat(n), false) => (n.to_string(), Count),
         (EvAction::Set { n, .. } | EvAction::Add { n, .. }, true) => (n.to_string(), Signed),
@@ -4452,7 +4559,10 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             (*look, *at) = read_look_words(&w)?;
         }
         // The new kinds (part 31): their words read as on a level's line.
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. }, false) => *id = n(),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => *id = n(),
+        (x @ EvAction::Clock(_), false) => {
+            *x = neopets_sim::level_edit::action_from_text(&format!("clock {v}")).map_err(|_| "up [SECONDS], down SECONDS, stop, go or off: up 600")?;
+        }
         // Part 35: an if's tests as on a level's line; a repeat's times.
         (x @ EvAction::If(_), false) => {
             *x = neopets_sim::level_edit::action_from_text(&format!("if {v}")).map_err(|_| "Tests joined by and, as on a level's line: value count >= 3 and hp hero < 5")?;
@@ -4506,7 +4616,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 13] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie"];
+pub(crate) const TEST_KINDS: [&str; 15] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -4523,6 +4633,8 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Chance(_) => 10,
         Test::Time { .. } => 11,
         Test::Movie { .. } => 12,
+        Test::Clock { .. } => 13,
+        Test::Score { .. } => 14,
     }
 }
 
@@ -4549,6 +4661,9 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         10 => Test::Chance(50),
         11 => Test::Time { op: Op::Ge, s: 30 },
         12 => Test::Movie { n: 0, seen: true },
+        // Part 39: half a minute on the clock; the first game's score at least 1.
+        13 => Test::Clock { op: Op::Ge, s: 30 },
+        14 => Test::Score { id: first_game(ed), op: Op::Ge, n: 1 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -4566,9 +4681,9 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         (Test::Flag { flag, .. }, false) => (flag.to_string(), Count),
         (Test::Value { name, .. }, false) => (name.clone(), Name),
         (Test::Item { id, .. }, false) => (id.to_string(), Count),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. }, true) => (n.to_string(), Signed),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => (n.to_string(), Signed),
         (Test::Quest { name, .. }, false) => (name.clone(), Words),
-        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. }, false) => (id.to_string(), Count),
+        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => (id.to_string(), Count),
         (Test::Near { r, .. }, true) => (r.to_string(), Words),
         (Test::Chance(n), true) => (n.to_string(), Count),
         _ => return None,
@@ -4582,8 +4697,8 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Flag { flag, .. }, false) => *flag = v.parse().unwrap_or(0),
         (Test::Value { name, .. } | Test::Quest { name, .. }, false) => *name = v,
         (Test::Item { id, .. }, false) => *id = v.parse().unwrap_or(0),
-        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. }, true) => *n = v.parse().unwrap_or(0),
-        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Value { n, .. } | Test::Item { n, .. } | Test::Money { n, .. } | Test::Alive { n, .. } | Test::Hp { n, .. } | Test::HeroHp { n, .. } | Test::Time { s: n, .. } | Test::Clock { s: n, .. } | Test::Score { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Movie { n: id, .. } | Test::Score { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Near { r, .. }, true) => *r = v.trim().parse::<f32>().ok().filter(|r| *r > 0.0 && r.is_finite()).ok_or("A distance above 0")?,
         (Test::Chance(n), true) => *n = v.parse::<u32>().unwrap_or(0).min(100),
         _ => {}
@@ -4603,7 +4718,7 @@ pub(crate) fn test_switch(t: &mut Test) {
                 QuestIs::Done => QuestIs::New,
             }
         }
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } => {
             let i = Op::ALL.iter().position(|o| o == op).unwrap_or(0);
             *op = Op::ALL[(i + 1) % Op::ALL.len()];
         }
@@ -4971,7 +5086,20 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             }
             v
         }
-        Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. }) | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. }) | Piece::Shop(neopets_sim::level_edit::Shop { place: z, .. }) => {
+        // A delivery (part 39) has no area: a diamond where it is kept.
+        Piece::Game(g) if matches!(g.kind, neopets_sim::level_edit::GameKind::Delivery { .. }) => {
+            let c = Vec3::from(g.place.at) + Vec3::Y * 1.5;
+            let r = 0.6;
+            let side = [c + Vec3::X * r, c + Vec3::Z * r, c - Vec3::X * r, c - Vec3::Z * r];
+            let (top, bottom) = (c + Vec3::Y * r * 1.4, c - Vec3::Y * r * 1.4);
+            let mut v: Vec<(Vec3, Vec3)> = side.iter().flat_map(|&q| [(q, top), (q, bottom)]).collect();
+            v.extend((0..4).map(|k| (side[k], side[(k + 1) % 4])));
+            v
+        }
+        Piece::HazeZone(neopets_sim::level_edit::HazeZone { place: z, .. })
+        | Piece::Spawner(neopets_sim::level_edit::Spawner { place: z, .. })
+        | Piece::Shop(neopets_sim::level_edit::Shop { place: z, .. })
+        | Piece::Game(neopets_sim::level_edit::Game { place: z, .. }) => {
             // Its box.
             let z = neopets_sim::level_edit::HazeZone { place: *z, haze: neopets_sim::level_edit::Haze::Off, fade: 0.0, hero: false };
             let [w, h, d] = z.place.size;
@@ -6272,6 +6400,58 @@ fn grab_point(f: &Frame, tool: Tool, name: &str, camera: &Camera, cam: &GlobalTr
     }
 }
 
+/// The navigation meshes' colours (part 42), one a mesh in turn, and how far from where the view looks they are drawn.
+const NAV_COLOURS: [Color; 6] = [Color::srgb(0.2, 0.9, 1.0), Color::srgb(1.0, 0.85, 0.2), Color::srgb(1.0, 0.4, 0.9), Color::srgb(0.5, 1.0, 0.4), Color::srgb(1.0, 0.55, 0.25), Color::srgb(0.6, 0.6, 1.0)];
+const NAV_REACH: f32 = 250.0;
+
+/// A script's `nav` lines (part 42): the world's meshes, made first if they are being made; the meshes holding a
+/// point; or the way between two points.
+fn script_nav(play: &mut crate::play::Play, rest: &[&str]) -> String {
+    use neopets_sim::navbuild;
+    let num = |s: &str| s.parse::<f32>().ok();
+    let w = &play.world;
+    match rest {
+        [] => {
+            play.user_nav_step(Some(std::time::Duration::from_secs(120)));
+            let w = &play.world;
+            let tris: usize = w.navmeshes.iter().map(|m| m.len()).sum();
+            if w.user_nav.active() {
+                format!("nav of world {}: {}, made in {} ms{}", w.pack, w.user_nav.summary, w.user_nav.millis, if w.user_nav.ready() { "" } else { " (being made again)" })
+            } else {
+                format!("nav of world {}: {} meshes from the disc ({tris} triangles)", w.pack, w.navmeshes.len())
+            }
+        }
+        ["at", x, z] => {
+            let (Some(x), Some(z)) = (num(x), num(z)) else { return "nav at X Z".into() };
+            let picked = navbuild::pick(&w.navmeshes, [x, 0.0, z]);
+            let held: Vec<String> = w
+                .navmeshes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| m.first_holding([x, 0.0, z]).map(|t| format!("mesh {i} triangle {t} height {:.2}{}", navbuild::height_at(m, t, x, z), if picked == Some((i, t)) { " (a walker's pick)" } else { "" })))
+                .collect();
+            format!("nav at {x} {z}: {}", if held.is_empty() { "no mesh holds it".into() } else { held.join("; ") })
+        }
+        ["route", x0, z0, x1, z1] => {
+            let (Some(x0), Some(z0), Some(x1), Some(z1)) = (num(x0), num(z0), num(x1), num(z1)) else { return "nav route X Z X Z".into() };
+            let Some((i, a)) = navbuild::pick(&w.navmeshes, [x0, 0.0, z0]) else { return format!("nav route from {x0} {z0}: no ground mesh holds it") };
+            let m = &w.navmeshes[i];
+            let Some(b) = m.first_holding([x1, 0.0, z1]) else { return format!("nav route from {x0} {z0} to {x1} {z1}: mesh {i} doesn't reach it (no way)") };
+            match navbuild::route_path(m, a, b) {
+                Some(path) => {
+                    let mut pts: Vec<[f32; 3]> = vec![[x0, 0.0, z0]];
+                    pts.extend(path.iter().skip(1).take(path.len().saturating_sub(2)).map(|&t| m.centroid(t)));
+                    pts.push([x1, 0.0, z1]);
+                    let long: f32 = pts.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][2] - p[0][2])).sum();
+                    format!("nav route from {x0} {z0} to {x1} {z1}: mesh {i}, {} triangles, about {long:.0} long (straight {:.0})", path.len(), (x1 - x0).hypot(z1 - z0))
+                }
+                None => format!("nav route from {x0} {z0} to {x1} {z1}: mesh {i} has no way"),
+            }
+        }
+        _ => "nav, nav on|off, nav at X Z, nav route X Z X Z, nav walkers".into(),
+    }
+}
+
 /// The handles' lines: over everything, and thicker than the outlines.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorHandles;
@@ -6313,6 +6493,29 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
                     } else {
                         gizmos.line(Vec3::new(v, y, lo), Vec3::new(v, y, hi), color);
                     }
+                }
+            }
+        }
+    }
+    // The navigation meshes (part 42): each mesh's triangles in a colour of its own, its edges (where walkers stop)
+    // brighter, those near where the view looks.
+    if ed.nav_shown {
+        let look = cameras.iter().next().map(|(_, cam)| cam.translation() + cam.forward().as_vec3() * ed.view_dist);
+        for (i, m) in play.world.navmeshes.iter().enumerate() {
+            let colour = NAV_COLOURS[i % NAV_COLOURS.len()];
+            for (t, tri) in m.triangles.iter().enumerate() {
+                let c = m.centroid(t);
+                if look.is_some_and(|l| (c[0] - l.x).hypot(c[2] - l.z) > NAV_REACH) {
+                    continue;
+                }
+                for k in 0..3 {
+                    let n = m.neighbours[t][k];
+                    if n >= 0 && n < t as i32 {
+                        continue;
+                    }
+                    let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                    let (a, b) = (Vec3::new(a[0], a[1] + 0.08, a[2]), Vec3::new(b[0], b[1] + 0.08, b[2]));
+                    gizmos.line(a, b, if n < 0 { colour } else { colour.with_alpha(0.3) });
                 }
             }
         }
@@ -6420,7 +6623,7 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
             Piece::Fall(_) => WATER_COLOR,
-            Piece::Spawner(_) | Piece::Shop(_) => GAME_COLOR,
+            Piece::Spawner(_) | Piece::Shop(_) | Piece::Game(_) => GAME_COLOR,
             Piece::Hazard(_) => HAZARD_COLOR,
             Piece::Plants(_) => PLANT_COLOR,
             Piece::Effect(_) => EFFECT_COLOR,
@@ -7088,6 +7291,12 @@ pub fn editor_script(
             println!("script: particles {}", play.effects.live_particles());
         }
         ["fight"] => println!("script: {}", play.fight_report()),
+        // Part 39: the level's minigames as they stand, and the HUD clock.
+        ["games"] => {
+            for l in play.game_report() {
+                println!("script: game {l}");
+            }
+        }
         ["lights"] => println!("script: hero lights {}", play.light_summary()),
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
         ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
@@ -7179,6 +7388,16 @@ pub fn editor_script(
             }
             _ => println!("script: plants at|erase X Z [SECONDS]"),
         },
+        // The navigation meshes (part 42): drawn or not, and what they are.
+        ["nav", "on" | "off"] => ed.nav_shown = words[1] == "on",
+        ["nav", "walkers"] => {
+            let lines = play.nav_walkers();
+            println!("script: {} walkers in world {}", lines.len(), play.world.pack);
+            for l in lines {
+                println!("script: {l}");
+            }
+        }
+        ["nav", rest @ ..] => println!("script: {}", script_nav(play, rest)),
         // The texture brush (part 40): on or off, its look (a floor look, a disc world's ground texture or the floor's
         // own), its repeat, size and strength, a stroke held at a place (or taking its look away there), the layers'
         // weights at a place, and the ground textures read from the disc so far.

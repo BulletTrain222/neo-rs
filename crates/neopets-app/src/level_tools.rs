@@ -104,6 +104,18 @@ fn check(rest: &[String]) -> i32 {
         Ok(cat) => cat.problems(&edits, &le::piece_lines(&text), pack, &mut problems),
         Err(e) => out!("(the disc's own things weren't checked: {e})"),
     }
+    // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
+    // sculpted ground from the land file beside it.
+    if user && edits.level.as_ref().is_none_or(|l| l.base.is_none()) {
+        let mut src = neopets_sim::navbuild::Source::of(&edits);
+        if let (Some(t), Ok(bytes)) = (src.terrain.as_mut(), std::fs::read(file.with_extension("land"))) {
+            let _ = t.read_bytes(&bytes);
+        }
+        let lines = le::piece_lines(&text);
+        for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &src.build().meshes) {
+            problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message });
+        }
+    }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {
         if let Some(n) = p.message.strip_prefix("layer ").and_then(|r| r.split_whitespace().next()) {
@@ -265,6 +277,10 @@ impl Catalog {
                 // A spawner's enemy, and what any enemy drops (docs/EDITOR-ROADMAP.md part 28).
                 Piece::Spawner(x) if !characters.contains(&vec![x.region, x.ordinal]) => {
                     err(id, format!("spawner {id} brings region {} record {}, which the disc doesn't have (--level-catalog character enemy)", x.region, x.ordinal))
+                }
+                // A delivery's item (part 39).
+                Piece::Game(le::Game { kind: le::GameKind::Delivery { item: i, .. }, .. }) if !item(*i) => {
+                    err(id, format!("delivery {id} carries item {i}, which the disc doesn't have (--level-catalog item)"))
                 }
                 // An effect (part 38): one of the table's definitions.
                 Piece::Effect(x) if !effects.contains(&x.fx) => err(id, format!("effect {id} is effect {}, which the game's effect table doesn't have (--level-catalog effect)", x.fx)),

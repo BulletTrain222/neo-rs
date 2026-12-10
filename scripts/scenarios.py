@@ -690,6 +690,51 @@ TEST_LEVELS = {
                         'event 2 enter once do set coins 3; quest "Bell" "Ring the bell"; timer bell 30; counter coins "Coins" of 5\n'
                         'event 3 box at 60 0 60 size 4 3 4 do add coins 1; flag 300 on\n'
                         'event 4 when once if value coins >= 4 do set rang 1; done "Bell"'},
+    # A walled maze for the navigation mesh (docs/EDITOR-ROADMAP.md part 42): Lucy on the south side, two walls with
+    # their gaps at opposite ends (the first on a flat hill), a point past them, and a ramp up onto a box; two events
+    # far off walk her to the point and then onto the box.
+    'navmesh': {91000: 'name "Maze"\nstart at 0 0 -40\n'
+                       'solid 1 box at -12.5 0 8 size 1 3 46\nsolid 2 box at 12.5 0 8 size 1 3 46\n'
+                       'solid 3 box at 0 0 -14.5 size 26 3 1\nsolid 4 box at 0 0 30.5 size 26 3 1\n'
+                       'solid 5 box at -3.5 0 -5 size 17 3 1\nsolid 6 box at 3.5 0 5 size 17 3 1\n'
+                       'solid 7 ramp at 0 0 16 size 6 2 10\nsolid 8 box at 0 0 25 size 8 2 8\n'
+                       'hill 9 flat at 8.5 0 -9 size 14 1 14\n'
+                       'add 10 character 914 0 at 0 0 -10\nname 10 "Lucy"\n'
+                       'point 11 at -6 0 10 turn 90 0 0\npoint 12 at 0 2 26\n'
+                       'event 13 box at 60 0 60 size 4 3 4 do walk 10 11\nevent 14 box at 70 0 60 size 4 3 4 do walk 10 12'},
+    # Minigames of the user's (docs/EDITOR-ROADMAP.md part 39), one after another: the 758 prize wheel (the hero starts
+    # in its box; its go-on prompt answered no, so a won spin cashes out), a time trial to a finish gate, a find game
+    # (two items at random spots and a character), two targets of two blows each, a delivery, and an arena's two
+    # waves timed by the HUD clock. Each won or lost event moves the hero on to the next (the hero given a sword for the
+    # targets, swung once a second from tick 1550, each swing's lunge undone by a drop on his stand each second; a swing
+    # meets the target ahead and to his right).
+    'minigames': {909: 'event 1 enter once ever do go 91000 0',
+                  91000: 'name "Fair"\nstart at 0 0 0\n'
+                         'add 1 model 1023 0 at 0 4 10\nwheel 2 copy 758 model 1 at 0 0 0 size 8 4 8\n'
+                         'event 3 enter once do money 100\n'
+                         'event 4 won 2 do set wheel 1; drop 10; wait 1; walk hero 12 wait\n'
+                         'event 5 lost 2 do set wheel 2; drop 10; wait 1; walk hero 12 wait\n'
+                         'point 10 at 40 0 -10\npoint 12 at 40 0 25\n'
+                         'trial 20 limit 120 finish 12 at 40 0 5\n'
+                         'event 21 won 20 if score 20 <= 30 do set trial 1; wait 1; drop 45; wait 1; walk hero 43 wait; walk hero 44 wait; walk hero 49 wait\n'
+                         'add 41 item 50 at -50 0 -5 hide\nadd 42 item 50 at -50 0 -8 hide\nadd 48 character 1026 3 at -30 0 5 turn 180 0 0 hide\n'
+                         'point 43 at -45 0 8\npoint 44 at -35 0 -6\npoint 45 at -40 0 -25\npoint 49 at -30 0 2\n'
+                         'find 40 things 41 42 48 spots 43 44 limit 90 at -40 0 0 size 30 4 30\n'
+                         'event 46 won 40 do set find 1; drop 56; wait 1; walk hero 53 wait; timer back 1 repeat\n'
+                         'add 51 model 909 9 at 43 0 -40\nadd 52 model 909 9 at 67 0 -40\n'
+                         'point 53 at 37 0 -44\npoint 54 at 61 0 -44\npoint 56 at 37 0 -52\n'
+                         'targets 50 things 51 52 hits 2 at 52 0 -40 size 36 4 12\n'
+                         'event 55 timer back if score 50 = 0 do drop 53\n'
+                         'event 58 timer back if score 50 = 1 do drop 54\n'
+                         'event 57 won 50 do set targets 1; timer back off; drop 63\n'
+                         'add 61 character 914 0 at -40 0 -40 turn 180 0 0\nadd 62 character 1026 4 at -60 0 -40 turn 180 0 0\n'
+                         'point 63 at -40 0 -42.5\npoint 64 at -60 0 -42.5\n'
+                         'delivery 60 51 count 2 from 61 to 62\n'
+                         'event 65 when once if score 60 = 1 do walk hero 64 wait; face hero 62\n'
+                         'event 66 won 60 do set delivery 1; drop 73; clock up; spawn 70\n'
+                         'spawner 70 character 754 0 count 1 alive 1 every 0.5 waves 2 rest 1 off at 0 0 -80 size 16 4 16\n'
+                         'point 73 at 0 0 -75\n'
+                         'event 72 cleared 70 2 do clock stop; if clock <= 60; money 7; set arena 1; end'},
     # The Project panel's second round (part 44): an empty world to place in.
     'browser': {91000: 'name "Browser"\nstart at 0 0 -12\n'},
 }
@@ -1011,6 +1056,22 @@ plants erase 0 20
 plants size 10
 plants at 40 20 1
 ''',
+    'navmesh': '''world open 91000
+nav
+nav at 0 -10
+nav at 0 -5
+nav at 8.5 -5
+nav at 0 26
+nav route 0 -10 -6 10
+nav route -6 10 0 26
+nav on
+play
+wait 2
+fire 13
+''' + 'nav walkers\n' * 140 + 'fire 14\n' + 'nav walkers\n' * 90 + '''editor
+wait 2
+nav walkers
+''',
 }
 
 
@@ -1142,9 +1203,11 @@ def playtest_checked(out):
     if abs(point[0] - 20) > 0.5 or abs(point[2] - 10) > 0.5:
         return f'Play from point 1 put the hero at {point}'
     watch = re.findall(r'script: watch (.*)', out)
-    if len(watch) != 27:
-        return f'the watch printed {len(watch)} lines, not 3 times 9'
-    first, fired, again = watch[:9], watch[9:18], watch[18:]
+    # Three watches of the same lines (as many as the panel has: part 39 added Games).
+    n = len(watch) // 3
+    if len(watch) != 3 * n or n < 9:
+        return f'the watch printed {len(watch)} lines, not 3 times the same 9 or more'
+    first, fired, again = watch[:n], watch[n:2 * n], watch[2 * n:]
     want = [(first, ['Values: coins = 3', 'Quests: Bell (started)', 'Counters: Coins: 3 / 5', 'Flags since the test began: on none; off none']),
             (fired, ['Values: coins = 4, rang = 1', 'Quests: Bell (done)', 'Flags since the test began: on 300; off none']),
             (again, ['Values: coins = 3', 'Quests: Bell (started)', 'Flags since the test began: on none; off none'])]
@@ -1210,6 +1273,66 @@ def effects_traced(out):
     two = moved[0]
     if two[0] != (10.0, 30.0) or two[1] != 'running' or two[2] == 0 or not near(two[3], 10, 30):
         return f'after event 6 effect 2 is {two}, not running at point 1 (10 30) with its particles there'
+    return None
+
+
+# The navmesh level's walls (x0, z0, x1, z1) and its points.
+NAV_WALLS = [(-13, -15, -12, 31), (12, -15, 13, 31), (-13, -15, 13, -14), (-13, 30, 13, 31), (-12, -5.5, 5, -4.5), (-5, 4.5, 12, 5.5)]
+
+
+def navmesh_walked(out):
+    """The maze's meshes are made (the floor's and the box top's joined by the ramp, a wall's middle in none); the
+    route from Lucy to the point goes round, and so does Lucy: through the first wall's gap at the east (over the
+    hill), the second's at the west, never inside a wall and never placed (no jump); then up the ramp onto the box
+    top, where she stands at its height."""
+    made = re.search(r'script: nav of world 91000: (\d+) meshes \((\d+) triangles', out)
+    if not made or int(made.group(1)) < 1:
+        return 'the maze has no navigation mesh'
+    if not re.search(r'script: nav at 0 -5: no mesh holds it', out):
+        return "the first wall's middle is on a mesh"
+    if not re.search(r'script: nav at 0 26: mesh \d+ triangle \d+ height 2\.00 \(a walker', out):
+        return "the box top isn't a walker's mesh at height 2"
+    r = re.search(r'script: nav route from 0 -10 to -6 10: mesh (\d+), \d+ triangles, about (\d+) long \(straight (\d+)\)', out)
+    if not r or int(r.group(2)) < int(r.group(3)) + 10:
+        return f'the route through the maze is {r.group(0) if r else None}, not round the walls'
+    up = re.search(r'script: nav route from -6 10 to 0 26: mesh (\d+)', out)
+    if not up or up.group(1) != r.group(1):
+        return "the box top isn't on the floor's mesh (the ramp doesn't join them)"
+    if 'script: event 14 fired' not in out:
+        return 'event 14 was not fired'
+    first_walk, second_walk = out.split('script: event 14 fired', 1)
+    sample = lambda text: [tuple(float(v) for v in m) for m in re.findall(r'script: walker "Lucy" at (\S+) (\S+) (\S+) mesh \d+', text)]
+    walk1, walk2 = sample(first_walk), sample(second_walk)
+    trace = walk1 + walk2
+    if len(walk1) < 100 or len(walk2) < 50:
+        return f'Lucy was on a mesh in {len(walk1)} and {len(walk2)} samples, not 100 and 50'
+    for x, y, z in trace:
+        for x0, z0, x1, z1 in NAV_WALLS:
+            if x0 - 0.25 < x < x1 + 0.25 and z0 - 0.25 < z < z1 + 0.25:
+                return f'Lucy at {x} {y} {z} is inside a wall'
+    for (a, b) in zip(trace, trace[1:]):
+        if math.hypot(b[0] - a[0], b[2] - a[2]) > 4.0:
+            return f'Lucy jumped from {a} to {b}'
+    def crossing(zc):
+        for a, b in zip(trace, trace[1:]):
+            if a[2] < zc <= b[2]:
+                return a[0] + (b[0] - a[0]) * (zc - a[2]) / max(b[2] - a[2], 1e-6)
+        return None
+    first, second = crossing(-5.0), crossing(5.0)
+    if first is None or not 5 < first < 12:
+        return f'Lucy crossed the first wall at x {first}, not through its gap (5 to 12)'
+    if second is None or not -12 < second < -5:
+        return f'Lucy crossed the second wall at x {second}, not through its gap (-12 to -5)'
+    if not any(5 < x < 12 and -7 < z < -3 and y > 0.3 for x, y, z in trace):
+        return 'Lucy went through the first gap without going up the hill'
+    # A walk ends within 1 of its point (positions printed to 2 decimals).
+    if math.hypot(walk1[-1][0] + 6, walk1[-1][2] - 10) > 1.05:
+        return f'the first walk ended at {walk1[-1]}, not at point 11 (-6 10)'
+    if not any(12 < z < 20 and 0.3 < y < 1.8 for x, y, z in trace):
+        return 'Lucy never walked on the ramp'
+    x, y, z = trace[-1]
+    if math.hypot(x, z - 26) > 1.05 or abs(y - 2.0) > 0.25:
+        return f'Lucy ended at {x} {y} {z}, not on the box top at point 12 (0 2 26)'
     return None
 
 
@@ -1569,6 +1692,35 @@ def waves_cleared(out):
     return None
 
 
+def minigames_played(out):
+    """Each minigame of the user's from its start to its prize: the wheel's fee taken, a spin won and the go-on prompt
+    answered no, paying the 758 copy's 45 NP; the trial's clock up from its gate to the finish (its time shown held);
+    the find game's three things found before its clock ran out; the targets down after two blows each; the delivery's
+    two items given and taken; and the arena's two waves cleared on the HUD clock, with the prize for under a minute."""
+    steps = [r'GAME wheel 2 \(copy 758\) pressed with \d+ NP', r'GAME wheel 2 answered yes', r'GAME wheel 2 stopped at \S+ on cell \d: win \(round 0\)',
+             r'GAME wheel 2 answered no', r'GAME wheel 2 paid 45 NP', r'GAME wheel 2 of 91000 won with score 1', r'EVENT 4 of 91000',
+             r'GAME trial 20 of 91000 started', r'GAME trial 20 of 91000 won with score \d+', r'EVENT 21 of 91000',
+             r'GAME find 40 of 91000 started', r'GAME find 40 of 91000 won with score 3', r'EVENT 46 of 91000',
+             r'GAME targets 50 of 91000 started', r'GAME targets 50: target 51 hit \(1 of 2\)', r'GAME targets 50: target 51 hit \(2 of 2\)', r'EVENT 58 of 91000',
+             r'GAME targets 50: target 52 hit \(1 of 2\)', r'GAME targets 50: target 52 hit \(2 of 2\)',
+             r'GAME targets 50 of 91000 won with score 2', r'EVENT 57 of 91000',
+             r'GAME delivery 60 gave 2 of item 51', r'EVENT 65 of 91000', r'GAME delivery 60 of 91000 won with score 2', r'EVENT 66 of 91000',
+             r'CLEARED 70 wave 1 of 2', r'CLEARED 70 wave 2 of 2', r'EVENT 72 of 91000']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    if re.search(r'GAME \w+ \d+ of 91000 lost', out):
+        return 'a game was lost: ' + re.search(r'GAME \w+ \d+ of 91000 lost.*', out).group(0)
+    if not re.search(r'timer on tick \d+: \S+ s \(up, limit 120\)', out):
+        return "the trial's clock was never seen counting up"
+    if not re.search(r'timer on tick \d+: \S+ s \(down, limit 0\)', out):
+        return "the find game's clock was never seen counting down"
+    return None
+
+
 def hero_track(out):
     """The hero's positions in a NEOPETS_TRACE_GOD run."""
     return [tuple(float(v) for v in m.groups()) for m in re.finditer(r'^\s*\d+ pos \(\s*(\S+)\s+(\S+)\s+(\S+)\)', out, re.M)]
@@ -1860,6 +2012,7 @@ SCENARIOS = [
     ("ground textures of the user's: the texture brush paints a layer of a floor look and one of a disc world's ground texture over it with a soft edge between them, erases, undoes and takes them away with the floor's look, a paint takes another world's texture, and all are read back from the files (roadmap part 40)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 40; Unity's Paint Texture, not the game's); the textures are the disc worlds' material groups' (SPEC-0003 textures, SPEC-0004 scene leaves' groups)", 0, 91000, ['--level-script', 'grounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grounds')}, grounds_painted),
     ("editor plants: the brush fills its circle to its density and no more, erasing takes them and their piece away, and the world's file keeps what is painted (roadmap part 36)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 36; Unity's Paint Trees, with the game's own plants, SPEC-0060)", 0, 91000, ['--level-script', 'plants'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'plants')}, plants_painted),
     ("effects of the user's: a running fire in the editor's view and in play, an off one, an event that stops it, starts the other and plays a once burst, and one that starts it again and moves it to a point (roadmap part 38)", "SPEC-0034 sections 6 and 2.2 (the placed records' objects, started again when their emitters run out; the definitions), SPEC-0030 section 2 rows 5 and 6 (StopEffect, StartEffect); the effect piece and its actions are this build's own level editor (docs/EDITOR-ROADMAP.md part 38)", 0, 91000, ['--level-script', 'effects'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'effects')}, effects_traced),
+    ("navigation mesh of the user's: a walled maze's meshes made from its solids, a hill and a ramp onto a box, the route round the walls, and Lucy walking it through both gaps, over the hill, never in a wall, then up the ramp onto the box (roadmap part 42)", "the mesh is this build's own, made from the user's pieces (docs/EDITOR-ROADMAP.md part 42); the walking on it is SPEC-0056 (navigation step, route table, confinement) and SPEC-0018 (the mesh's form)", 0, 91000, ['--level-script', 'navmesh'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'navmesh')}, navmesh_walked),
     ("music and sounds of the user's: the world's music, a music zone's and a silent one's as the hero is put in them, an event's music for a while and the world's back, stingers by the game's rules, sounds from the main bank and another, a loop on and off, and a point's own loop stopped and brought back (roadmap part 41)", "SPEC-0009 (music rows, the bank fades and stop rows, stingers: one at a time, stinger 4's 40 s); SPEC-0031 (sound slots, keep-alive voices, KillSound); the music zones, the music and loop actions and the banks named are this build's own level editor (docs/EDITOR-ROADMAP.md part 41)", 1800, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'music'), 'NEOPETS_TRACE_MUSIC': '1', 'NEOPETS_TRACE_VOICES': '1', 'NEOPETS_TRACE_PLACE': '500:0,40;800:0,80;1100:0,0;1300:0,-40;1450:0,0', **STILL}, music_traced),
     ("editor sound list: sounds named and kept, the Sounds folder's tiles with the names, one named from its search box, one played with its bank read from the disc, an event's sound actions shown with the names, and a music zone's settings (roadmap part 41)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 41; the sounds are SPEC-0031's sound blocks, the names the user's own)", 0, 91000, ['--level-script', 'sounds'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sounds')}, sounds_named),
     ("editor asset browser: a search in every folder, Solid and World filters, the Recent folder kept in the settings file, a tile dragged in with its ghost, and Stamp placing copies (roadmap part 44)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 44; Unity's Project search, not the game's)", 0, 91000, ['--level-script', 'browser'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'browser')}, browser_checked),
@@ -1871,6 +2024,7 @@ SCENARIOS = [
     ("script logic of the user's: two meanwhile lanes beside the main actions, a repeat, ifs on hp hero, hero, time, near, movie and chance with an else, leave areas walked out of but not left by a drop, a guard entering an area, a hit area struck once an attack, and the game's numbers in a text (roadmap part 35)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 35); `hero` tests SPEC-0053's active hero, `movie` SPEC-0026's played words (HasMoviePlayed), `hit` the hero's melee window (SPEC-0036 Hit detection), shots and Mote powers", 900, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'logic'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_ATTACK': '300,420,540,660'}, script_logic),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
+    ("minigames of the user's: the 758 prize wheel won and cashed out, a time trial, a find game, targets, a delivery and a timed arena, each from its start to its prize (roadmap part 39)", "SPEC-0059 section 2 (the prize wheel's fee, prompts, light show, pattern, spin, result, round step and pay-outs) and section 5 (the trial's clock), SPEC-0023 section 31 (the HUD timer); the find game, targets and delivery are this build's own, after SPEC-0059 sections 6 and 7 (docs/EDITOR-ROADMAP.md part 39)", 4800, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'minigames'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NO': '2', 'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(1550, 2400, 60)), 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(100, 4800, 20))}, minigames_played),
 ]
 
 
