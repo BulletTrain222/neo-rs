@@ -322,16 +322,18 @@ impl Catalog {
                     err(id, format!("breakable {id} is breakable {} of world {}, which isn't one (--level-catalog breakable)", b.index, b.pack))
                 }
                 Piece::Door(d) => way(id, &d.to, &mut err),
-                // A boss fight: the boss that stands for it and its arena, on this disc.
+                // A boss fight: the boss that stands for it (one the catalogue lists; an arena's own record is listed once,
+                // under another world) and its arena, on this disc. The Cloud Beast is fought here (part 55).
                 Piece::Boss(b) => {
                     if let Some(Thing::Character { region, ordinal }) = crate::play::quests::boss_look(b.fight) {
-                        if !characters.contains(&vec![region, ordinal]) {
+                        if crate::play::quests::boss_look_listed(b.fight) && !characters.contains(&vec![region, ordinal]) {
                             err(id, format!("boss {id} stands as character {ordinal} of region {region}, which this disc doesn't have"));
                         }
                     }
-                    match crate::play::quests::boss_fight_of(b.fight).map(|k| crate::play::BOSSES[k].pack) {
+                    match crate::play::quests::boss_start(b.fight).map(|s| s.pack) {
                         Some(arena) if !worlds.contains(&arena) => err(id, format!("boss {id}'s arena, world {arena}, isn't on this disc")),
                         Some(_) => {}
+                        None if le::boss_fought_here(b.fight) => {}
                         None => err(id, format!("boss {id} names a fight this build doesn't have")),
                     }
                 }

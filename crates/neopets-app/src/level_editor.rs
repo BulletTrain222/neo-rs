@@ -1243,8 +1243,18 @@ impl Editor {
                     },
                     if crate::play::quests::is_user_world(self.pack) { ". Your own worlds have no floors or walls of the disc to cut" } else { "" }
                 ),
+                Some(Piece::Boss(b)) if neopets_sim::level_edit::boss_fought_here(b.fight) => format!(
+                    "Boss fight {id}: the Cloud Beast (this build's stand-in body; the disc has none) floats here, still and unhurt, until the hero comes {}; then it fights him here, moving between six points (points 101 to 106 when all six are placed, else a ring of six ahead of it), with his own things. Beaten (its health run out: its own bolts turned back by a guard with the Fog Mote on the shield), it is gone for good in this saved game, the Defeat and Won {id} events run and the hero goes {}. The hero's death loses it with no game over: he is back where he stood when it began, with the health he had then, the Lost {id} events run and it stands again.{}",
+                    if b.near > 0.0 { format!("within {} units (or an event's Fight action)", b.near) } else { "and an event's Fight action starts it".to_string() },
+                    match b.back {
+                        Some(0) => "to the world's start".to_string(),
+                        Some(n) => format!("to entry point {n}"),
+                        None => "nowhere (he stays)".to_string(),
+                    },
+                    if b.hidden { " Hidden until an event shows it." } else { "" }
+                ),
                 Some(Piece::Boss(b)) => format!(
-                    "Boss fight {id}: {} stands here, still and unhurt, until the hero comes {}; then the screen goes dark and he fights it in its own arena of the disc, as the game stages it, with {}. Won, he comes back {}, the boss is gone for good in this saved game and the Defeat {id} events run.{}",
+                    "Boss fight {id}: {} stands here, still and unhurt, until the hero comes {}; then the screen goes dark and he fights it in its own arena of the disc, as the game stages it, with {}. Won, he comes back {}, the boss is gone for good in this saved game and the Defeat {id} events run; not won (lost, or left), the Lost {id} events run.{}",
                     crate::play::quests::boss_name(b.fight),
                     if b.near > 0.0 { format!("within {} units (or an event's Fight action)", b.near) } else { "and an event's Fight action starts it".to_string() },
                     if b.kit { "the game's own things for that point of the story (he comes back as he went)" } else { "his own things (he keeps what is left)" },
@@ -5779,6 +5789,14 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
             let r = if b.near > 0.0 { b.near } else { 1.5 };
             let ring: Vec<Vec3> = (0..N).map(|k| base + Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / N as f32) * Vec3::X * r).collect();
             v.extend((0..N).filter(|k| b.near > 0.0 || k % 2 == 0).map(|k| (ring[k], ring[(k + 1) % N])));
+            // The Cloud Beast's six points (part 55): points 101 to 106 when all six are placed, else its own ring.
+            if neopets_sim::level_edit::boss_fought_here(b.fight) {
+                let users: Vec<Vec3> = (101..=106u32).filter_map(|k| play.world.user_points.get(&k)).map(|p| Vec3::from(p.at)).collect();
+                let six: Vec<Vec3> = if users.len() == 6 { users } else { neopets_sim::level_edit::cloud_ring(&b.place).iter().map(|(p, _)| Vec3::from(*p)).collect() };
+                let lift = Vec3::Y * 0.1;
+                v.extend((0..6).map(|k| (six[k] + lift, six[(k + 1) % 6] + lift)));
+                v.extend(six.iter().map(|&p| (p + lift, p + Vec3::Y * 2.0)));
+            }
             v
         }
         // A music zone (part 41): its box.

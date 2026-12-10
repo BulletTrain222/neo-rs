@@ -1638,7 +1638,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         label(r, "Fights with");
                         button(r, "", Hit::BossKit, Some(Txt::BossKit));
                     });
-                    t.spawn((Text::new("The game's own fight in the boss's own arena. Events: Defeat (this id) runs when it is won; the Fight action starts it."), font(11.0), TextColor(DIM)));
+                    t.spawn((Text::new("The game's own fight in the boss's own arena (the Cloud Beast's here, on points 101 to 106 or a ring). Events: Defeat and Won (this id) run when it is won, Lost when it isn't; the Fight action starts it."), font(11.0), TextColor(DIM)));
                 });
                 // A lamp's, a haze zone's or a fall's settings, typed as the file has them (as a light's, a volume's or a
                 // particle system's component in Unity), and a fall's water look.
@@ -5080,6 +5080,7 @@ pub fn ui_show(
                             Some(Piece::Water(w)) if w.deep => "Deep water (the game's deadly water)".to_string(),
                             Some(Piece::Water(_)) => "Wading water".to_string(),
                             Some(Piece::Cut(_)) => "Cut (the level's own floors and walls gone inside it)".to_string(),
+                            Some(Piece::Boss(b)) if neopets_sim::level_edit::boss_fought_here(b.fight) => "Boss fight (the Cloud Beast, fought here)".to_string(),
                             Some(Piece::Boss(_)) => "Boss fight (the game's own, in the boss's arena)".to_string(),
                             Some(Piece::Camera(_)) => "Camera (a view for cutscenes)".to_string(),
                             Some(Piece::Lamp(_)) => "Lamp (lights the characters, the ground and the models)".to_string(),
@@ -5402,6 +5403,7 @@ pub fn ui_show(
                 _ => (String::new(), DIM),
             },
             Txt::BossKit => match picked_piece(ed) {
+                Some(Piece::Boss(b)) if neopets_sim::level_edit::boss_fought_here(b.fight) => ("His own things (fought here)".to_string(), DIM),
                 Some(Piece::Boss(b)) => ((if b.kit { "The game's kit for it" } else { "His own things" }).to_string(), TEXT),
                 _ => (String::new(), DIM),
             },

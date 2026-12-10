@@ -819,6 +819,26 @@ TEST_LEVELS = {
                  91001: 'name "Hall"\nstart at 0 0 0\nevent 1 enter do go 91000 0'},
 }
 
+
+def boss_level(word, kit=' kit', extra=''):
+    """A user's world with boss piece 1 (docs/EDITOR-ROADMAP.md part 55): its fight starts as the hero arrives and again,
+    once, when it is lost; its defeat, won and lost events set values."""
+    return {909: 'event 1 enter once ever do go 91000 0',
+            91000: 'name "Bosses"\nstart at 0 0 0\npoint 2 at 0 0 -10\n'
+                   f'boss 1 {word} near 0 back 2{kit} at 0 0 12 turn 180 0 0\n'
+                   'event 3 enter once do fight 1\nevent 4 lost 1 once do fight 1\n'
+                   'event 5 defeat 1 do set beaten 1\nevent 6 won 1 do set won 1\nevent 7 lost 1 do set lost 1' + extra}
+
+
+# Part 55: every fight the boss piece offers, from a user's world.
+BOSS_WORDS = ['juppie1', 'gnarfas', 'serpent', 'knight', 'juppie3', 'ixi', 'king', 'gelert', 'draik', 'sisters', 'darkest', 'fyora',
+              'arena1', 'arena2', 'arena3', 'arena4', 'arena5']
+for _w in BOSS_WORDS:
+    TEST_LEVELS['boss_' + _w] = boss_level(_w)
+# The Cloud Beast, fought here: on the user's six points 101 to 106 (a ring 15 round the middle 15 ahead of it).
+TEST_LEVELS['boss_cloud'] = boss_level('cloud', kit='', extra=''.join(
+    f'\npoint {101 + k} at {15 * math.sin(math.radians(60 * k + 180)):.2f} 0 {12 + 15 + 15 * math.cos(math.radians(60 * k + 180)):.2f}' for k in range(6)))
+
 # The editor's own settings file a scenario's levels folder starts with (`level-editor.txt`, where a script's run
 # keeps the Project's recent list, part 44), by folder: another setting's line and one recent thing.
 TEST_SETTINGS = {
@@ -1923,6 +1943,33 @@ def waves_cleared(out):
     return None
 
 
+def boss_piece_fought(out):
+    """A boss piece's fight from a user's world (roadmap part 55): the first lost (the hero killed: the game over's
+    page left in the arena's game, an arena round's own loss, or the Cloud Beast's hero death), its lost events run and
+    nothing beaten (the Cloud Beast's: the hero back where it began, alive); the second won, its defeat and won events run, and no lost event after it. A fight in an arena
+    comes back to the user's world both times."""
+    m = re.search(r'level editor: boss fight 1 \(.+?\) (?:left after \d+ ticks, lost|lost after \d+ ticks)', out)
+    if not m:
+        return 'the first fight was not lost'
+    won = re.search(r'level editor: boss fight 1 \(.+?\) won on its tick \d+', out[m.end():])
+    if not won:
+        return 'the second fight was not won'
+    between, after = out[m.end():m.end() + won.start()], out[m.end() + won.end():]
+    for e in ('EVENT 7 of 91000 ran', 'EVENT 4 of 91000 ran'):
+        if e not in between:
+            return f'no {e} after the loss'
+    if 'EVENT 5 of 91000' in out[:m.end() + won.start()]:
+        return 'a defeat event ran before the win'
+    for e in ('EVENT 5 of 91000 ran', 'EVENT 6 of 91000 ran'):
+        if e not in after:
+            return f'no {e} after the win'
+    if 'EVENT 7 of 91000' in after:
+        return 'a lost event ran after the win'
+    if 'boss fight 1 on tick' in out and len(re.findall(r'boss fight over on its game\'s tick \d+: back in 91000', out)) != 2:
+        return 'not back in the user\'s world after each fight'
+    return None
+
+
 def party_played(out):
     """The party's steps in order: the Rock Mote equipped in Tor's weapon word, a Lava Mote he doesn't hold refused, the
     Water Mote in his armour word, and a switch to Roberta refused by a new game's swap mode (0); with the leaf test
@@ -2662,6 +2709,49 @@ SCENARIOS = [
     ("animated models of the user's: an added disc model looping its own clip carries the hero standing on it (roadmap part 45)", "SPEC-0028 section 7.1 (the object clip's states and per-tick update, LoopAnim, played on an added copy of a disc object), SPEC-0018 (the riding carry) and SPEC-0040 item 6b; the animate action's words are this build's own level editor (docs/EDITOR-ROADMAP.md part 45)", 0, 91001, ['--level-script', 'movers-clip'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'movers')}, clip_ridden),
     ("treasure of the user's: a Treasure Map picked up, its dig site dug for 37 NP, pickups gone after leaving and coming back (a second Red Negg kept off), all back after a new game (roadmap part 48)", "SPEC-0051 section 10 (the dig: the second tick in the sphere with the map held, the hero at P - 2.2 D, the sequence and its reward, dug once), SPEC-0021 (the map add and cue 159, the region-load vetoes and the once-per-area items); the pickups kept in the saved game are this build's own (docs/EDITOR-ROADMAP.md part 48)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'treasure'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_PLACE': '30:20,0;60:0,27.5;600:-20,20;720:-20,0;840:60,-60;960:0,27.5', 'NEOPETS_TRACE_QUIT': '1050', **STILL}, treasure_kept),
 ]
+
+# Part 55: every fight the boss piece offers, lost then won from a user's world (`boss_level`): the first fight's hero
+# is killed 600 ticks in (and again every 300), the second, started by the lost event, is won by the developer kill
+# (from 600, every 300) in god mode; the Darkest Faerie's and Queen Fyora's by their own endings, as below.
+BOSS_SPEC = ("SPEC-0062 (the developer menu's fight in the boss's own arena) and SPEC-0055 section 4 (the game over's page, whose "
+             "Continue here ends the fight lost); the boss piece, its trip and its win and loss are this build's own level editor "
+             "(docs/EDITOR-ROADMAP.md parts 21 and 55)")
+BOSS_NAMES = {'juppie1': 'the Juppie (Act 1)', 'gnarfas': 'Gnarfas', 'serpent': 'the Plague Serpent', 'knight': 'the Black Knight',
+              'juppie3': 'the Juppie (Act 3)', 'ixi': 'the Ixi Chieftain', 'king': 'the Werelupe King', 'gelert': 'the Gelert Assassin',
+              'draik': 'the Undead Draik', 'sisters': 'the Faerie Sisters', 'darkest': "the Darkest Faerie's final fight",
+              'fyora': "Queen Fyora's chamber", 'arena1': 'the Meridell arena\'s Rogue',
+              'arena2': 'the Meridell arena\'s Ixi Henchman', 'arena3': 'the Meridell arena\'s Sludgy',
+              'arena4': 'the Meridell arena\'s Skeleton Fighter', 'arena5': 'the Meridell arena\'s Werelupe Elite'}
+
+
+def boss_row(word, spec, fight, ticks=5000, extra=None):
+    return (f"boss fights of the user's: {BOSS_NAMES.get(word, word)}, lost then won from a user's world (roadmap part 55)", spec, ticks, 909, [],
+            {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_' + word), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_MOVIES': '1',
+             'NEOPETS_TRACE_FIGHT': fight, **STILL, **(extra or {})}, boss_piece_fought)
+
+
+for _w in BOSS_WORDS:
+    if _w.startswith('arena'):
+        SCENARIOS.append(boss_row(_w, 'SPEC-0063 and SPEC-0041 1176 (the round by its rank flags; its own win and loss, the opponent dead or the '
+                                      'hero-death marker, for world 90); ' + BOSS_SPEC, '1:die@600;2:god@1;2:defeat@600'))
+    elif _w == 'darkest':
+        SCENARIOS.append(boss_row(_w, "SPEC-0054 (the entry plane, the shove within 10, the developer kill's stun and absorb steps, the swaps, "
+                                      'the landed window and the finale setting 365; a hero death in 1432 is the game over at once); ' + BOSS_SPEC,
+                                  '1:die@600;2:god@1;2:place 35.5 -325.72@300;2:place 21 -326@500;2:defeat@600', extra={'NEOPETS_TRACE_FAERIE_DRIVE': '1'}))
+    elif _w == 'fyora':
+        SCENARIOS.append(boss_row(_w, 'SPEC-0041 1428 and SPEC-0058 goals 503 to 513 (the entry plane and the boss-room return, 330 by the '
+                                      "switches' check, the exit sphere setting 331 and the act start); the puzzle's flags 327 to 329 are set by the "
+                                      'trace, not played; ' + BOSS_SPEC,
+                                  '1:die@600;2:god@1;2:place 0 -277.3@300;2:flag 327@900;2:flag 328@960;2:flag 329@1020;2:place 43.5 -326.96@1500'))
+    else:
+        SCENARIOS.append(boss_row(_w, BOSS_SPEC, '1:die@600;2:god@1;2:defeat@600'))
+SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it stands, on the user's points 101 to 106, lost then won (roadmap part 55)",
+                  "SPEC-0010 (the class-9 controller and its companion on six points; hero blows never hurt it; the developer kill sets its "
+                  "health to 0) and SPEC-0062 (no arena of its own); its stand-in body, its standing, its win at 0 health and its loss at "
+                  "the hero's death (no game over: he is back as the fight began) are this build's own level editor (docs/EDITOR-ROADMAP.md part 55)", 4000, 909, [],
+                  {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'boss_cloud'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_CLOUD': '1',
+                   'NEOPETS_TRACE_FIGHT': '1:die@300;2:god@1;2:defeat@300', **STILL}, both(both(boss_piece_fought, has(r'CLOUD arena \[\[0\.0, 0\.0, 12\.0\], \[-12\.99')),
+                       both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
 
 def main():
