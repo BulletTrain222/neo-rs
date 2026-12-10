@@ -12,6 +12,7 @@ use crate::orbit::Orbit;
 use crate::PlayState;
 use bevy::prelude::*;
 use neopets_data::model::{MeshPart, ModelData};
+use neopets_sim::prefab::{Copied, WorldFile};
 use neopets_sim::terrain::{Brush, Terrain};
 use neopets_sim::level_edit::{NewLevel, NodeNext, Once, Op, QuestIs, Speaker, TalkWho, Test, Trigger, Action as EvAction, Added, Edits, Event, ObjectEdit, Path as WalkPath, Piece, Place, SceneryKey, Shape, Solid, Thing, PATH_POINTS};
 use std::collections::HashMap;
@@ -581,6 +582,8 @@ pub struct Editor {
     pub(crate) sculpt: Sculpt,
     stroke: Option<Stroke>,
     sculpt_hover: Option<Vec3>,
+    /// A prefab or a world file was written (part 33): the Project panel reads its folders again.
+    pub(crate) prefabs_changed: bool,
     /// The handles' tool, whether they follow the picked thing's own axes (X) and the one under the mouse.
     tool: Tool,
     local: bool,
@@ -1540,6 +1543,13 @@ pub fn editor_keys(
             ed.search = Some(ui::Search::Project);
         }
     }
+    // The clipboard (part 33): Ctrl+C copies the pieces picked, Ctrl+X cuts them, Ctrl+V pastes.
+    if ctrl && keys.just_pressed(KeyCode::KeyV) {
+        clip_paste(&mut ed, play, None);
+    }
+    if ctrl && keys.any_just_pressed([KeyCode::KeyC, KeyCode::KeyX]) {
+        clip_copy(&mut ed, play, keys.just_pressed(KeyCode::KeyX));
+    }
     let Some(sel) = ed.selected else { return };
     if keys.just_pressed(KeyCode::Delete) {
         remove(&mut ed, play);
@@ -1829,6 +1839,232 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
     });
     ed.pick_only(Sel::Piece(new));
     ed.say(format!("Copied to {new}"));
+}
+
+/// The editor's clipboard (docs/EDITOR-ROADMAP.md part 33, as Unity's copy and paste): the pieces Ctrl+C copied, as
+/// text (`prefab::Copied`), kept in the levels folder so they paste into any world, in this run or the next; the text
+/// can be read and written by hand.
+pub fn clip_path() -> PathBuf {
+    folder().join("clipboard.txt")
+}
+
+/// The prefabs (part 33, as Unity's): each a file of copied pieces about their middle, named as the Project panel's
+/// Prefabs folder shows it.
+pub fn prefab_folder() -> PathBuf {
+    folder().join("prefabs")
+}
+
+/// The world files exported, which the Project panel's World files folder lists to bring in (part 33).
+pub fn world_folder() -> PathBuf {
+    folder().join("worlds")
+}
+
+/// A name fit for a file: letters, digits, spaces, '-', '_', '(' and ')' kept, the rest left out; None if nothing is
+/// left.
+pub(crate) fn file_name(name: &str) -> Option<String> {
+    let s: String = name.chars().filter(|c| c.is_alphanumeric() || " -_()".contains(*c)).collect();
+    let s = s.trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// The user's pieces picked (a path's point picked counts as its path), each once, the main one first.
+fn picked_pieces(ed: &Editor) -> Vec<u32> {
+    let mut out = Vec::new();
+    for s in ed.picked() {
+        if let Sel::Piece(id) | Sel::PathPoint(id, _) = s {
+            if !out.contains(&id) && ed.edits.pieces.contains_key(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+fn pieces_word(n: usize) -> String {
+    format!("{n} piece{}", if n == 1 { "" } else { "s" })
+}
+
+/// Ctrl+C: the picked pieces to the clipboard; Ctrl+X (`cut`): and taken away, as one undo step.
+pub(crate) fn clip_copy(ed: &mut Editor, play: &mut crate::play::Play, cut: bool) {
+    let ids = picked_pieces(ed);
+    if ids.is_empty() {
+        ed.say("Pick some of your own pieces to copy (the level's own things can't be copied)");
+        return;
+    }
+    let c = Copied::of(&ed.edits, ed.pack, &ids);
+    if let Err(e) = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(clip_path(), c.to_text())) {
+        ed.say(format!("The clipboard ({}) couldn't be written: {e}", clip_path().display()));
+        return;
+    }
+    let n = pieces_word(ids.len());
+    if cut {
+        ed.change(play, |e| {
+            for id in &ids {
+                e.pieces.remove(id);
+                e.names.remove(id);
+                e.anim_names.retain(|(who, _), _| *who != Some(*id));
+            }
+        });
+        ed.selected = None;
+        ed.also.clear();
+        ed.say(format!("Cut {n}: Ctrl+V puts them back, here or in another world"));
+    } else {
+        ed.say(format!("Copied {n}: Ctrl+V pastes them, here or in another world"));
+    }
+}
+
+/// Copied pieces put into this world moved by `by` (one undo step) and picked. Returns their ids.
+fn put_copied(ed: &mut Editor, play: &mut crate::play::Play, c: &Copied, by: [f32; 3], what: &str) -> Vec<u32> {
+    if c.pieces.is_empty() {
+        ed.say(format!("{what} has no pieces"));
+        return Vec::new();
+    }
+    let pack = ed.pack;
+    let mut new = Vec::new();
+    ed.change(play, |e| new = c.paste(e, pack, by));
+    if let Some((&first, rest)) = new.split_first() {
+        ed.pick_only(Sel::Piece(first));
+        ed.also = rest.iter().map(|&i| Sel::Piece(i)).collect();
+    }
+    let last = new.last().copied().unwrap_or(0);
+    let ids = if new.len() > 1 { format!("{}-{last}", new[0]) } else { last.to_string() };
+    ed.say(format!("{what}: {} put in ({ids})", pieces_word(new.len())));
+    new
+}
+
+/// Ctrl+V: the clipboard's pieces into this world where they were copied (with `at`, their middle there), picked.
+pub(crate) fn clip_paste(ed: &mut Editor, play: &mut crate::play::Play, at: Option<Vec3>) -> Vec<u32> {
+    let Ok(text) = std::fs::read_to_string(clip_path()) else {
+        ed.say("The clipboard is empty: Ctrl+C copies the pieces picked");
+        return Vec::new();
+    };
+    match Copied::read(&text) {
+        Ok(c) => {
+            let by = at.map_or([0.0; 3], |a| (a - Vec3::from(c.middle)).to_array());
+            put_copied(ed, play, &c, by, "Pasted")
+        }
+        Err(e) => {
+            ed.say(format!("The clipboard ({}) can't be read: {e}", clip_path().display()));
+            Vec::new()
+        }
+    }
+}
+
+/// The picked pieces saved as a prefab (about their middle) in the prefabs folder, named `name`, or the main piece's
+/// name, or "Prefab N"; one of that name is replaced. Returns its file.
+pub(crate) fn prefab_save(ed: &mut Editor, name: Option<&str>) -> Option<PathBuf> {
+    let ids = picked_pieces(ed);
+    if ids.is_empty() {
+        ed.say("Pick some of your own pieces to make a prefab of");
+        return None;
+    }
+    let dir = prefab_folder();
+    let name = name.and_then(file_name).or_else(|| ed.edits.name(ids[0]).and_then(file_name));
+    let name = name.unwrap_or_else(|| (1..).map(|k| format!("Prefab {k}")).find(|n| !dir.join(format!("{n}.txt")).exists()).unwrap_or_default());
+    let file = dir.join(format!("{name}.txt"));
+    let c = Copied::of(&ed.edits, ed.pack, &ids).centred();
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, c.to_text())) {
+        ed.say(format!("The prefab couldn't be saved to {}: {e}", file.display()));
+        return None;
+    }
+    ed.prefabs_changed = true;
+    ed.say(format!("Prefab \"{name}\" saved ({}): the Project panel's Prefabs folder puts it in any world", pieces_word(ids.len())));
+    Some(file)
+}
+
+/// Prefab file `file` put into this world with its middle at `at` (one undo step), its pieces picked.
+pub(crate) fn prefab_place(ed: &mut Editor, play: &mut crate::play::Play, file: &std::path::Path, at: [f32; 3]) -> Vec<u32> {
+    let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| Copied::read(&t)) {
+        Ok(c) => {
+            let by = (Vec3::from(at) - Vec3::from(c.middle)).to_array();
+            put_copied(ed, play, &c, by, &format!("Prefab \"{name}\""))
+        }
+        Err(e) => {
+            ed.say(format!("Prefab \"{name}\" can't be read: {e}"));
+            Vec::new()
+        }
+    }
+}
+
+/// A prefab from the Project panel: double-clicked, ahead of the camera on the floor; dragged, where it is let go.
+pub(crate) fn prefab_drop(ed: &mut Editor, play: &mut crate::play::Play, camera: &Transform, toward: Option<Vec3>, file: &std::path::Path) {
+    let (at, _) = spot_ahead(ed, play, camera, toward);
+    prefab_place(ed, play, file, at);
+}
+
+/// World `pack` (one of the user's) as a world file's text, from its level file and land file as saved, and the name
+/// its file is given (the world's).
+pub(crate) fn world_file(pack: u32) -> Result<(String, String), String> {
+    if !crate::play::quests::is_user_world(pack) {
+        return Err(format!("world {pack} is a world of the disc; only the user's own worlds are exported"));
+    }
+    let level = std::fs::read_to_string(path(pack)).map_err(|e| format!("{}: {e}", path(pack).display()))?;
+    let land = std::fs::read(land_path(pack)).ok();
+    let name = Edits::parse(&level).0.level.and_then(|l| file_name(&l.name)).unwrap_or_else(|| format!("World {pack}"));
+    Ok((name, WorldFile { from: pack, level, land }.to_text()))
+}
+
+/// A world file's text brought in as a new world of the user's (the first free number): its level file and land file
+/// written, its `go`s and `warp`s to itself sent to the new number. Returns the new world and how many of its lines
+/// couldn't be read (left out, as a level file's are).
+pub(crate) fn world_import_text(text: &str) -> Result<(u32, usize), String> {
+    use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
+    let w = WorldFile::read(text)?;
+    let (mut edits, errors) = Edits::parse(&w.level);
+    if edits.level.is_none() {
+        return Err("it holds no world of the user's (its level has no name line)".into());
+    }
+    let pack = (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()).ok_or("there are a thousand worlds already")?;
+    neopets_sim::prefab::rehome(&mut edits, w.from, pack);
+    if let (Some(t), Some(land)) = (edits.terrain.as_mut(), w.land.as_deref()) {
+        t.read_bytes(land).map_err(|e| format!("its land: {e}"))?;
+    }
+    save(pack, &edits)?;
+    Ok((pack, errors.len()))
+}
+
+/// The World section's Export: this world written to the worlds folder as a world file named after it (one of that
+/// name replaced). Returns the file.
+pub(crate) fn world_export(ed: &mut Editor) -> Option<PathBuf> {
+    match world_file(ed.pack) {
+        Ok((name, text)) => {
+            let file = world_folder().join(format!("{name}.world"));
+            match std::fs::create_dir_all(world_folder()).and_then(|_| std::fs::write(&file, text)) {
+                Ok(()) => {
+                    ed.prefabs_changed = true;
+                    ed.say(format!("World saved as {}: the Project panel's World files folder brings it in as a new world, in this copy of the game or another", file.display()));
+                    Some(file)
+                }
+                Err(e) => {
+                    ed.say(format!("{}: {e}", file.display()));
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            ed.say(e);
+            None
+        }
+    }
+}
+
+/// A world file brought in as a new world, which the hero goes to and the editor opens on.
+pub(crate) fn world_import(ed: &mut Editor, play: &mut crate::play::Play, file: &std::path::Path) -> Option<u32> {
+    match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| world_import_text(&t)) {
+        Ok((pack, bad)) => {
+            play.enter_user_world(pack, None);
+            ed.reopen = true;
+            let left = if bad > 0 { format!(" ({bad} of its lines couldn't be read and were left out)") } else { String::new() };
+            ed.say(format!("{} brought in as world {pack}{left}", file.display()));
+            info!("World file {} brought in as world {pack}", file.display());
+            Some(pack)
+        }
+        Err(e) => {
+            ed.say(format!("{} can't be brought in: {e}", file.display()));
+            None
+        }
+    }
 }
 
 /// Z: the handles on the picked thing's own point (Pivot) or its middle (Center).
@@ -4429,6 +4665,46 @@ pub fn editor_mouse(
             }
             ["delete"] => remove(&mut ed, play),
             ["copy"] => duplicate(&mut ed, play),
+            // The clipboard, prefabs and world files (part 33).
+            ["clip", "copy"] => clip_copy(&mut ed, play, false),
+            ["clip", "cut"] => clip_copy(&mut ed, play, true),
+            ["clip", "paste", rest @ ..] => {
+                let v: Vec<f32> = rest.iter().filter_map(|w| w.parse().ok()).collect();
+                let new = clip_paste(&mut ed, play, (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2])));
+                println!("script: pasted {new:?} into world {}", ed.pack);
+            }
+            ["clip", "print"] => {
+                for l in std::fs::read_to_string(clip_path()).unwrap_or_default().lines() {
+                    println!("script: clip: {l}");
+                }
+            }
+            ["prefab", "save", rest @ ..] => {
+                let name = rest.join(" ");
+                if let Some(f) = prefab_save(&mut ed, (!name.is_empty()).then_some(name.as_str())) {
+                    println!("script: prefab saved to {}", f.display());
+                }
+            }
+            ["prefab", "place", rest @ ..] if rest.len() >= 4 => {
+                let (name, at) = rest.split_at(rest.len() - 3);
+                let v: Vec<f32> = at.iter().filter_map(|w| w.parse().ok()).collect();
+                if v.len() == 3 {
+                    let file = prefab_folder().join(format!("{}.txt", name.join(" ")));
+                    let new = prefab_place(&mut ed, play, &file, [v[0], v[1], v[2]]);
+                    println!("script: prefab {} put {new:?} into world {}", name.join(" "), ed.pack);
+                }
+            }
+            ["world", "export"] => {
+                if let Some(f) = world_export(&mut ed) {
+                    println!("script: world {} exported to {}", ed.pack, f.display());
+                }
+            }
+            ["world", "import", rest @ ..] => {
+                let name = rest.join(" ");
+                let file = if name.ends_with(".world") { PathBuf::from(&name) } else { world_folder().join(format!("{name}.world")) };
+                if let Some(p) = world_import(&mut ed, play, &file) {
+                    println!("script: {} brought in as world {p}", file.display());
+                }
+            }
             ["active", v] => set_active(&mut ed, play, *v == "on"),
             ["reset"] => reset_to_level(&mut ed, play),
             ["shift"] => ed.test_shift = !ed.test_shift,
@@ -5861,7 +6137,7 @@ pub fn editor_script(
             }
             Err(_) => println!("script: world warp NUMBER [ENTRY]"),
         },
-        ["play"] | ["world", "new"] => {
+        ["play"] | ["world", "new"] | ["world", "import", ..] => {
             ed.test_do.push(line.clone());
             run.next = Some(now + 2.0);
         }

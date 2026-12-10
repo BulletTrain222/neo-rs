@@ -10,7 +10,10 @@
 //! - `--level-script FILE [--show]`: the game run with the editor's script commands, in a hidden window unless
 //!   `--show` (`level_editor::script_plan`).
 //! - `--level-import WORLD [--show]`: a new world of the user's built on a disc world's land, with the characters
-//!   and items the game puts there brought in as pieces; prints its number and file.
+//!   and items the game puts there brought in as pieces; prints its number and file. `--level-import FILE.world`:
+//!   a world file brought in as a new world of the user's.
+//! - `--level-export WORLD [FILE.world]`: one of the user's worlds as one world file (its level file and its sculpted
+//!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
 //!   id written on it.
 
@@ -47,6 +50,7 @@ pub fn run() -> Option<i32> {
         "--level-script" => script(rest),
         "--level-shot" => shot(rest),
         "--level-import" => import(rest),
+        "--level-export" => export(rest),
         _ => return None,
     })
 }
@@ -643,8 +647,22 @@ fn script(rest: &[String]) -> i32 {
 /// (`level_editor::new_land_world`); its number and file printed.
 fn import(rest: &[String]) -> i32 {
     use crate::play::quests::{is_user_world, USER_WORLDS, USER_WORLD_COUNT};
+    // A world file (part 33): brought in as a new world.
+    if let Some(f) = rest.iter().find(|a| a.ends_with(".world")) {
+        return match std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| crate::level_editor::world_import_text(&t)) {
+            Ok((pack, bad)) => {
+                let left = if bad > 0 { format!(" ({bad} of its lines couldn't be read and were left out)") } else { String::new() };
+                out!("{pack} {}{left}", shown(&path(pack)));
+                0
+            }
+            Err(e) => {
+                eprintln!("{f}: {e}");
+                1
+            }
+        };
+    }
     let Some(world) = rest.iter().find(|a| !a.starts_with("--")).and_then(|w| w.parse::<u32>().ok()).filter(|w| !is_user_world(*w)) else {
-        eprintln!("--level-import WORLD [--show] (a world of the disc: --level-catalog world)");
+        eprintln!("--level-import WORLD [--show] (a world of the disc: --level-catalog world), or --level-import FILE.world");
         return 2;
     };
     let Some(pack) = (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()) else {
@@ -667,6 +685,37 @@ quit
     let edits = crate::level_editor::stored(pack);
     out!("{pack} {} ({} pieces)", shown(&path(pack)), edits.pieces.len());
     0
+}
+
+/// `--level-export WORLD [FILE.world]`: one of the user's worlds as a world file (part 33: its level file and its
+/// sculpted ground), written to FILE or to the levels folder's worlds folder under its name; the file printed.
+fn export(rest: &[String]) -> i32 {
+    let Some(world) = rest.first().and_then(|w| w.parse::<u32>().ok()) else {
+        eprintln!("--level-export WORLD [FILE.world] (one of the user's worlds, 91000 and up)");
+        return 2;
+    };
+    match crate::level_editor::world_file(world) {
+        Ok((name, text)) => {
+            let file = rest.get(1).map_or_else(|| crate::level_editor::world_folder().join(format!("{name}.world")), std::path::PathBuf::from);
+            if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(d);
+            }
+            match std::fs::write(&file, text) {
+                Ok(()) => {
+                    out!("{}", shown(&file));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{}: {e}", shown(&file));
+                    1
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
 }
 
 /// `--level-shot WORLD [VIEW...] OUT.png [--show]`: a script that opens the world, writes the ids, sets the view and

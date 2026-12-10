@@ -110,7 +110,10 @@ Not verified: sculpting by hand with the real mouse.
 - **Checked by:** pictures of a sculpted valley; the hero walks up and down it, and can't climb a slope that's too steep.
 
 ### 33. Prefabs and the clipboard (workflow)
-Status: to do.
+Status: built 2026-12-09 (docs/LEVEL-EDITOR.md part 33). Ctrl+C, Ctrl+X and Ctrl+V through a clipboard file; prefabs
+in the levels folder's prefabs folder, placed from the Project panel; Export world and the World files folder
+(`--level-export`, `--level-import FILE.world`). The prefabs live in the levels folder (private/levels/prefabs), not
+private/prefabs, so a test folder keeps its own. Not verified: the keys and buttons pressed by hand.
 
 - **Prefabs:** save the selection as a prefab, kept in private/prefabs. A Prefabs folder in the Project panel lets the user places one.
 - **The clipboard:** copy and paste between worlds, as level text.

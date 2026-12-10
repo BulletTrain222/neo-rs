@@ -129,6 +129,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Conversation (talk)", Hit::CreateTalk),
     ("Enemy spawner", Hit::CreateSpawner),
     ("Shop", Hit::CreateShop),
+    ("Paste  Ctrl+V", Hit::ClipPaste),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
 ];
@@ -166,6 +167,12 @@ pub(crate) enum Hit {
     Floor,
     Copy,
     Delete,
+    /// The clipboard, a prefab of the pieces picked and the world exported (part 33).
+    ClipCopy,
+    ClipCut,
+    ClipPaste,
+    PrefabSave,
+    WorldExport,
     ProjSearch,
     Folder(usize),
     Tile(usize),
@@ -913,6 +920,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     anim_rows(t, true);
                     t.spawn(line()).with_children(|r| {
                         button(r, "Start here", Hit::WorldStart, None);
+                        button(r, "Export world", Hit::WorldExport, None);
                     });
                 });
                 // The ground's sculpting (part 32, as Unity's Terrain's Paint Terrain tools): on, the brush, its size and
@@ -1342,6 +1350,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     button(r, "Drop to floor  G", Hit::Floor, None);
                     button(r, "Duplicate  Ctrl+D", Hit::Copy, None);
                     button(r, "Delete  Del", Hit::Delete, None);
+                    button(r, "Copy  Ctrl+C", Hit::ClipCopy, None);
+                    button(r, "Cut  Ctrl+X", Hit::ClipCut, None);
+                    button(r, "Save as prefab", Hit::PrefabSave, None);
                 });
             });
         });
@@ -3162,6 +3173,18 @@ pub fn ui_input(
         }
         Hit::Copy => duplicate(&mut ed, play),
         Hit::Delete => remove(&mut ed, play),
+        Hit::ClipCopy => clip_copy(&mut ed, play, false),
+        Hit::ClipCut => clip_copy(&mut ed, play, true),
+        Hit::ClipPaste => {
+            clip_paste(&mut ed, play, None);
+            ui.menu = false;
+        }
+        Hit::PrefabSave => {
+            prefab_save(&mut ed, None);
+        }
+        Hit::WorldExport => {
+            world_export(&mut ed);
+        }
         Hit::Undo => {
             if !ed.undo_step(play) {
                 ed.say("Nothing to undo");
@@ -4060,6 +4083,7 @@ pub fn ui_show(
             Hit::GridStep | Hit::Angle | Hit::Align(_) | Hit::Spread(_) => pressed(false),
             Hit::Create => pressed(ui.menu),
             Hit::Pivot | Hit::Space | Hit::Play | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
+            Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
             Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter => pressed(false),

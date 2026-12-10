@@ -25,6 +25,20 @@ yours on world 1023's land (Meridell Village here: `--level-catalog world` lists
 characters and items the game puts there written into its file as pieces, and prints its number and file. Its
 pieces are yours to move, change or delete like any other.
 
+Pieces to reuse (part 33): a prefab is a file in the levels folder's `prefabs` folder (private/levels/prefabs),
+and the editor's clipboard is `clipboard.txt` beside the levels. Both are copied pieces' text: a first line
+`neo-rs pieces 1`, then `from WORLD` (the world they were copied from), `middle X Y Z` (a prefab's is 0 0 0, its
+pieces placed about it), then the pieces' lines as a level file has them (with their `name`, `node` and `animname`
+lines). You can write one by hand: the editor's Project panel lists the prefabs, and putting one in gives each piece
+the next free id there, changing the ids they name among themselves to match (a `talk` of its character, a `walk`
+to its point, a `go WORLD POINT` to its point goes to the new point in the world it is put in). Ids of pieces that
+aren't in it stay as they are.
+
+A whole world in one file (to keep or share): `neopets-app --level-export WORLD [FILE.world]` writes one of your
+worlds as `neo-rs world 1`, `from WORLD`, `level N` and its level file's N lines, then (with sculpted ground)
+`land N` and N lines of its land file in base64. `neopets-app --level-import FILE.world` brings one in as a new
+world (the first free number, printed), its `go`s and `warp`s to itself sent to that number.
+
 While the editor is open in the game, it reads the file again whenever the file changes, so a person can watch
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
@@ -492,6 +506,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   terrain's points made CELL apart, the ground kept), `sculpt at X Z [SECONDS]` (the brush held there that long,
   1 s if not given, as one undo step; flatten draws to the height there), `sculpt clear` (the sculpted ground
   gone). `land X Z`: prints the ground's height and slope there, and whether it is too steep to walk up.
+- The editor's clipboard, prefabs and world files (part 33): `clip copy` and `clip cut` (the pieces picked; `pick
+  ID`, `pick also ID`), `clip paste [X Y Z]` (where they were copied, or their middle at X Y Z; prints the new ids),
+  `clip print` (the clipboard's text), `prefab save [NAME]` (the pieces picked, named NAME, the main piece's name or
+  "Prefab N"), `prefab place NAME X Y Z` (its middle there; prints the new ids), `world export` (this world to the
+  worlds folder; prints the file), `world import NAME|FILE.world` (a new world from it, opened).
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank and each point's looping sound, playing or not (a hidden window's sound is
   off, so use `--show` to hear them start).

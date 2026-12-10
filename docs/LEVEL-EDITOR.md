@@ -785,7 +785,40 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    wading water, smoothing, noise, a steep ridge, a cliff on raised ground, paint on the slope), the brush ring and
    a stroke made with the mouse. Not verified: sculpting by hand with the real mouse (the script drives it), the
    frame rate while sculpting a large brush on 1-unit points, the Spacing and Flatten all buttons pressed by hand.
-33. **Later:** the roadmap's parts 33 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
+33. **Prefabs and the clipboard** (roadmap part 33, built 2026-12-09; this build's own, as Unity's copy and paste,
+   prefabs and exported packages).
+   - **The clipboard:** Ctrl+C copies the pieces picked (the Inspector's Copy), Ctrl+X cuts them (Cut: taken away as
+     one undo step), Ctrl+V pastes them where they were copied, in this world or another, picked and as one undo step
+     (also the Hierarchy's + menu, Paste). The clipboard is a text file, `clipboard.txt` in the levels folder, so it
+     lasts to the next run and can be read or written by hand (docs/LEVEL-AI.md). The level's own things (the disc's
+     objects and scenery) aren't copied.
+   - **Prefabs:** the Inspector's Save as prefab writes the pieces picked, about their middle (across, the middle of
+     their places; up, the lowest), to the levels folder's `prefabs` folder, named after the main piece's name (or
+     Prefab N). The Project panel's Prefabs folder lists them, with the picture of the first thing added in each (a
+     green P otherwise): double-clicked, one goes ahead of the camera on the floor; dragged, where it is let go.
+   - **Pieces that name each other stay together:** each piece put in gets the next free id, and the ids they name
+     among themselves change to match: a talk's character, a walk's point, a track's cameras, a breakable's chain, a
+     shop's keeper, an event's trigger and tests, and a `go` to a point among them (which goes to the new point in
+     the world it is put in). Ids of pieces that weren't copied stay as they are: in the same world they are the same
+     pieces; in another the checker says what's missing. Names and animation names come with them (the hero's only
+     where the world hasn't given that name yet).
+   - **Whole worlds:** the World section's Export world writes the world as one file in the levels folder's `worlds`
+     folder (its level file, and its land file in base64 with sculpted ground), named after it. The Project panel's
+     World files folder lists those files; one double-clicked becomes a new world of the user's (the first free
+     number), its `go`s and `warp`s to itself sent there, and the editor opens on it. On the command line:
+     `--level-export WORLD [FILE.world]` and `--level-import FILE.world`.
+   - **Level script commands:** `clip copy|cut|paste [X Y Z]|print`, `prefab save [NAME]`, `prefab place NAME X Y
+     Z`, `world export`, `world import NAME|FILE.world` (docs/LEVEL-AI.md).
+   Verified: sim tests (the copied text read back, a paste into another world and its own with each id named among
+   them changed, a `go` to a point not copied kept, the hero's animation names, a prefab about its middle, bad text
+   refused, base64, the world file with its land read back, a world given a new number), scripts/scenarios.py
+   "editor prefabs" (a character, its talk, a point and an area copied, pasted into another world and placed there as
+   a prefab, each copy naming its own pieces in the file; a box cut and pasted with its middle elsewhere; the world
+   exported and brought in again, the same but its `go` home), the command-line export and import (a world of the
+   disc refused), pictures of the Inspector's buttons, the pasted and placed camp, the Prefabs and World files
+   folders and Export world. Not verified: the keys and buttons pressed by hand (the script calls what they call),
+   dragging a prefab from the Project panel into the scene.
+34. **Later:** the roadmap's parts 34 to 58 (approved 2026-12-09) are in docs/EDITOR-ROADMAP.md.
 
 ## Toward the whole game
 

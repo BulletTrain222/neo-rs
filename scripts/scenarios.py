@@ -605,6 +605,14 @@ TEST_LEVELS = {
     'grid': {91000: 'name "Grid"\nstart at 0 0 -12\n'
                     'solid 1 box at 0.3 0 0.4 size 2 2 2\nsolid 2 box at 4.2 0 1 size 2 2 2\n'
                     'solid 3 box at 9.7 1 3 size 2 2 2\nsolid 4 box at 2 0 8 size 1 3 1'},
+    # A camp (Lucy, her talk that walks her to a point, an area that sends the hero to that point) to copy, and a
+    # field to paste it into.
+    'prefab': {91000: 'name "Camp"\nstart at 0 0 -12\n'
+                      'add 1 character 914 0 at 4 0 8 turn 180 0 0\nname 1 "Lucy"\npoint 2 at 10 0 8 turn 90 0 0\n'
+                      'talk 3 1 at 4 2.5 8\nnode 3 1 "Lucy" "Shall I walk?" do walk 1 2\n'
+                      'event 4 box at -10 0 8 turn 0 0 0 size 4 3 4 do go 91000 2\n'
+                      'solid 5 box at 0 0 14 size 4 2 4\nhill 6 round at 30 0 30 size 10 2 10',
+               91001: 'name "Field"\nstart at 0 0 -12\nsolid 1 box at 0 0 -10 size 2 2 2\nsolid 2 box at 6 0 -10 size 2 2 2'},
 }
 
 # Level scripts (`--level-script`) the editor's scenarios run, by name.
@@ -713,7 +721,78 @@ down
 up
 measure say
 ''',
+    'prefab': '''world open 91000
+pick 1
+pick also 2
+pick also 3
+pick also 4
+clip copy
+clip print
+prefab save Lucy camp
+pick 5
+prefab save
+world export
+world open 91001
+clip paste
+prefab place Lucy camp 20 0 0
+pick 1
+clip cut
+clip paste 0 0 20
+world import Camp
+''',
 }
+
+
+def prefab_pasted(out):
+    """The camp copied as text, pasted into the field where it was and placed as a prefab, each copy's talk, walk and
+    go naming its own Lucy and point; a box cut and pasted with its middle elsewhere; and the camp's world file
+    brought in as a new world the same as the camp but for its go, which goes to its own point."""
+    clip = re.findall(r'script: clip: (.*)', out)
+    if clip[:3] != ['neo-rs pieces 1', 'from 91000', 'middle 0 0 8']:
+        return f'the clipboard begins {clip[:3]}'
+    if not re.search(r'script: prefab saved to .*prefabs[/\\]Lucy camp\.txt', out):
+        return 'the prefab "Lucy camp" was not saved'
+    # The box's prefab got the next free name; it goes, so the next run's is Prefab 1 again.
+    for f in re.findall(r'script: prefab saved to (.*Prefab \d+\.txt)', out):
+        if os.path.exists(f.strip()):
+            os.remove(f.strip())
+    if not re.search(r'script: world 91000 exported to .*worlds[/\\]Camp\.world', out):
+        return 'the camp was not exported'
+    if 'script: pasted [3, 4, 5, 6] into world 91001' not in out:
+        return 'the paste into the field: ' + str(re.findall(r'script: pasted .*', out)[:1])
+    if 'script: prefab Lucy camp put [7, 8, 9, 10] into world 91001' not in out:
+        return 'the prefab into the field: ' + str(re.findall(r'script: prefab .* put .*', out)[:1])
+    if 'script: pasted [11] into world 91001' not in out:
+        return 'the cut box pasted: ' + str(re.findall(r'script: pasted .*', out)[1:2])
+    folder = os.path.join(LEVELS, 'prefab')
+    field = open(os.path.join(folder, '91001.txt'), encoding='utf-8').read()
+    want = ['add 3 character 914 0 at 4 0 8 turn 180 0 0', 'point 4 at 10 0 8 turn 90 0 0', 'talk 5 3 at 4 2.5 8',
+            'node 5 1 "Lucy" "Shall I walk?" do walk 3 4', 'go 91001 4',
+            'add 7 character 914 0 at 24 0 0 turn 180 0 0', 'point 8 at 30 0 0 turn 90 0 0', 'talk 9 7 at 24 2.5 0',
+            'node 9 1 "Lucy" "Shall I walk?" do walk 7 8', 'event 10 box at 10 0 0', 'go 91001 8',
+            'name 3 "Lucy"', 'name 7 "Lucy"', 'solid 11 box at 0 0 20']
+    lines = field.splitlines()
+    missing = [w for w in want if not any(l.startswith(w) or (w.startswith('go ') and w in l) for l in lines)]
+    if missing:
+        return f'the field (91001.txt) lacks {missing}'
+    if any(l.startswith('solid 1 ') for l in lines):
+        return 'the cut box is still in the field'
+    m = re.search(r'script: .*Camp\.world brought in as world (\d+)', out)
+    if not m:
+        return 'the camp\'s world file was not brought in'
+    new = os.path.join(folder, m.group(1) + '.txt')
+    try:
+        copy = open(new, encoding='utf-8').read()
+    finally:
+        if os.path.exists(new):
+            os.remove(new)
+    camp = open(os.path.join(folder, '91000.txt'), encoding='utf-8').read()
+    # The new world's file is written by the editor: its defaults written out and a turn of 0 left out.
+    def norm(t):
+        return [l.replace(' turn 0 0 0', '') for l in t.splitlines() if l.strip() and l not in ('ground grass', 'sky 1')]
+    if norm(copy) != norm(camp.replace('go 91000 2', 'go ' + m.group(1) + ' 2')):
+        return f'world {m.group(1)} is not the camp with its go home:\n{copy}\n---\n{camp}'
+    return None
 
 
 def cutscene_runs(out):
@@ -1184,6 +1263,7 @@ SCENARIOS = [
     ("a cutscene of the user's: the bars, fades, a camera looking at a character, a walk, a named animation, a shake and a hand-keyed track looking at another, each when the runner lets it (roadmap part 31)", "SPEC-0052 (fades, the bars, camera tracks), SPEC-0027 (scripted cameras, shake) and SPEC-0030 (walks); the timeline, looks at added things and hand-keyed tracks are this build's own level editor (docs/EDITOR-ROADMAP.md part 31)", 1200, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'cutscene'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_EYE': '1', **STILL}, cutscene_runs),
     ("editor terrain: each brush sculpts where it is held, a rock stands on the raised ground, a stroke undone and done again, the ground read back from its land file, and the hero stopped by a slope too steep and walking up a gentle one (roadmap part 32)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 32; Unity's Paint Terrain tools, not the game's); the slope limit is SPEC-0033 Behavior 50's walkable ground", 0, 91000, ['--level-script', 'terrain'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'terrain')}, terrain_sculpted),
     ("editor timeline: an event's actions as keys in time, the preview's camera, bars and walk at a time, and a key moved (roadmap part 31)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 31; Unity's Timeline, not the game's)", 0, 91000, ['--level-script', 'timeline'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'timeline')}, timeline_moves),
+    ("editor prefabs: pieces copied as text and pasted into another world, a prefab saved and placed there, each copy's talk, walk and go naming its own pieces, a box cut and pasted elsewhere, and the world exported to one file and brought in again as a new world (roadmap part 33)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 33; Unity's copy and paste, prefabs and exported packages, not the game's)", 0, 91000, ['--level-script', 'prefab'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'prefab')}, prefab_pasted),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, and every rock is a whole boulder (reports 369, 370 and 371)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), lacks(r'level edits of 92000: .*scenery piece of')))),
 ]
