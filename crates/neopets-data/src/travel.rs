@@ -51,6 +51,24 @@ fn c_string(b: &[u8], at: usize) -> Option<&[u8]> {
     Some(&tail[..tail.iter().position(|&c| c == 0)?])
 }
 
+/// Whether a pack's module imports the host function `name` (import names are the function name, two underscores and
+/// the encoded parameter list; SPEC-0030 section 2).
+pub fn module_imports(bytes: &[u8], top: &[Chunk], name: &str) -> bool {
+    let Some(c) = top.iter().find(|c| c.kind == MODULE) else { return false };
+    let m = &bytes[c.payload.clone()];
+    if m.get(..4) != Some(b"SNR2") {
+        return false;
+    }
+    let (Some(table), Some(count)) = (u32_at(m, 0x0C), u32_at(m, 0x10)) else { return false };
+    let prefix = [name.as_bytes(), b"__"].concat();
+    (1..count.min(1 << 16) as usize).any(|i| {
+        let r = table as usize + 12 * i;
+        let kind = u32_at(m, r + 8).map(|k| (k >> 16) & 0xFF);
+        let n = u32_at(m, r).and_then(|at| c_string(m, at as usize));
+        kind != Some(2) && n.is_some_and(|n| n.starts_with(&prefix))
+    })
+}
+
 /// The boot-program tables travel needs.
 #[derive(Clone, Debug)]
 pub struct BootTravel {
@@ -101,22 +119,9 @@ impl BootTravel {
         !self.block_pairs.iter().any(|&(a, b)| (a, b) == (current, q) || (b, a) == (current, q))
     }
 
-    /// Whether a pack's module imports the host function `name` (import names are the function
-    /// name, two underscores and the encoded parameter list; SPEC-0030 section 2).
+    /// Whether a pack's module imports the host function `name` (`module_imports`).
     pub fn imports(&self, bytes: &[u8], top: &[Chunk], name: &str) -> bool {
-        let Some(c) = top.iter().find(|c| c.kind == MODULE) else { return false };
-        let m = &bytes[c.payload.clone()];
-        if m.get(..4) != Some(b"SNR2") {
-            return false;
-        }
-        let (Some(table), Some(count)) = (u32_at(m, 0x0C), u32_at(m, 0x10)) else { return false };
-        let prefix = [name.as_bytes(), b"__"].concat();
-        (1..count.min(1 << 16) as usize).any(|i| {
-            let r = table as usize + 12 * i;
-            let kind = u32_at(m, r + 8).map(|k| (k >> 16) & 0xFF);
-            let n = u32_at(m, r).and_then(|at| c_string(m, at as usize));
-            kind != Some(2) && n.is_some_and(|n| n.starts_with(&prefix))
-        })
+        module_imports(bytes, top, name)
     }
 
     /// The host-table record (397 to 405) that a pack's module exports as one of the family

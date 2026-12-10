@@ -11,6 +11,9 @@ and play it. Nothing here needs the mouse. This guide is complete: every kind of
    (A file named after a world of the disc, such as `private/levels/909.txt`, changes that world instead.)
 2. **Find what to put in it**: `neopets-app --level-catalog` lists the kinds; `--level-catalog item coin`,
    `--level-catalog character enemy`, `--level-catalog line 909` give the numbers the file uses.
+   `--level-catalog door 1023` lists a world's doors (`door PACK N at ... size W H 1, PROMPT, to WORLD...`: the
+   place a door piece takes, and the worlds it can lead to by the story's flags) and `--level-catalog entry 1023`
+   its entry records (`entry PACK N at X Y Z turn YAW 0 0`).
 3. **Write the file** (the lines below). Add to it in small steps.
 4. **Check it**: `neopets-app --level-check 91003`. Each problem comes as `FILE:LINE: error|warning: what and how to
    fix it`. The exit code is 1 while there are errors. Fix every error; read every warning.
@@ -23,7 +26,9 @@ and play it. Nothing here needs the mouse. This guide is complete: every kind of
 To build on the game's own land instead of a flat floor: `neopets-app --level-import 1023` makes a new world of
 yours on world 1023's land (Meridell Village here: `--level-catalog world` lists the disc's worlds), with the
 characters and items the game puts there written into its file as pieces, and prints its number and file. Its
-pieces are yours to move, change or delete like any other.
+doors come too, as `door ID land N` pieces (the land's own doors, below), and so do its arrival spots: entry 0 and
+each entry record standing at a door, as points named "Entry N". Its pieces are yours to move, change or delete
+like any other. Its chests, save points and breakables come with the land itself.
 
 Pieces to reuse (part 33): a prefab is a file in the levels folder's `prefabs` folder (private/levels/prefabs),
 and the editor's clipboard is `clipboard.txt` beside the levels. Both are copied pieces' text: a first line
@@ -94,9 +99,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
 - `start at X Y Z turn YAW 0 0`: where the hero arrives.
 - `base PACK`: the world is built on disc world PACK's land instead of a flat floor: its ground, buildings, scenery,
   floors and walls, the ways its characters walk, its plants, lights, sky, haze, save points and breakables.
-  None of its characters, scripts, items or doors come with it (`--level-import` writes its characters and items
-  into the file as pieces), and the worlds next to it aren't joined on, so put invisible walls across its ways
-  out. On a land, `ground`, `sky 1|2|3`, `light` and `haze` are the land's own (the lines are kept but do nothing);
+  None of its characters, scripts, items or doors come with it (`--level-import` writes its characters, items and
+  doors into the file as pieces), and the worlds next to it aren't joined on, so put invisible walls across its ways
+  out. Its chests do come with it (as the game's, opened once in the saved game). On a land, `ground`, `sky 1|2|3`, `light` and `haze` are the land's own (the lines are kept but do nothing);
   `music`, `sky PACK`, `sun` and `ambient` still choose the music, the sky and the light. Hills and ground paint are made only on a flat floor (`--level-check` warns);
   cuts cut the land's floors and walls; places aren't held to the floor's 600 each way.
 
@@ -236,6 +241,14 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   exit: the trip starts as the hero walks into it, with no prompt and no Square (as the game's doors that have no
   prompt). One he arrives standing in doesn't send him back until he has stepped out of it, so a point inside the
   way back is safe; still, put the arrival point a few steps in front of the way back.
+- `door ID land N [exit] [touch] at ... turn ... size W H 1` (part 59; a world with `base PACK` only): the land's own
+  door N (`--level-catalog door PACK` lists them with their places, prompts and where they go): the hero takes it as
+  the game takes him through that door of the land, by the game's own rule and the story's flags. Its prompt is the
+  game's for that door (walk-in, Enter or Exit). Into an interior (a house, the inn): the interior loads as the
+  game's do, and leaving it brings him back out at this door, in your world. A door the game opens only at some
+  point of the story (most of Meridell Village's open with flag 136) does nothing before then; a door to another
+  outdoor world of the disc (the dark village, the sewers) leaves your world for the disc's, and the way back from
+  there is the disc's own. `--level-import` writes these for you.
 - `mapicon ID main|side|treasure "LABEL" at X Y Z`: an icon on this world's map page (the world needs a map picture:
   `mapshot` in a script, or the editor's Create menu, Map picture of this world), in the art of the game's main-quest, side-quest or
   treasure icons, at X and Z (its height and turn are unused). The map page's cursor goes from icon to icon (Up or
@@ -681,6 +694,8 @@ Actions (in order):
 - `exit PACK POINT`: the way a door goes, from an event: the screen fades to black, stays dark a moment, the hero
   goes to point POINT of world PACK (this world too) and it fades in. To another world it ends the actions, as `go`
   does.
+- `landdoor N` (part 59; a world on a land): the hero takes the land's own door N, as a `door ID land N` takes him
+  (its rule, its flags, its fades). A trip ends the actions, as `go` does.
 - `credits`: the game's credits roll, as its last chapter rolls them: no button skips them, and their end goes back
   to the title (the game isn't saved). In a game a campaign began, the campaign's `credit` lines roll with them (see
   A campaign). Put it last; nothing after it runs.

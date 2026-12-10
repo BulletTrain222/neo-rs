@@ -1765,6 +1765,64 @@ def village_rebuilt(out):
     return None
 
 
+# Part 59: the land's own doors, brought in as pieces: a door piece that is the land's tavern door (door 1) and a box
+# event whose action takes the land's door 8 (a house); story flag 136 opens them (NEOPETS_START_FLAGS).
+LAND_DOORS_LEVEL = (
+    'name "Land doors"\n'
+    'base 1023\n'
+    'start at -118 27.6 490 turn -133 0 0\n'
+    'door 1 land 1 at -125.99 24.38 482.04 turn 47 0 0 size 5.33 9.4 1\n'
+    'event 2 box at -100 27.6 470 size 4 6 4 once do landdoor 8'
+)
+TEST_LEVELS['land_doors'] = {91000: LAND_DOORS_LEVEL}
+EDITOR_SCRIPTS['land_doors'] = '''world open 91000
+wait 2
+play
+wait 2
+hero
+hero to -124.5 25 483.5
+wait 1
+pad SQUARE
+wait 10
+hero
+hero to 5.5 0.2 8.3
+wait 1
+pad SQUARE
+wait 10
+hero
+hero to -100 28 470
+wait 10
+hero
+hero to 0 0.2 18
+wait 1
+pad SQUARE
+wait 10
+hero
+shot private/shots/p59_land_doors.png
+'''
+
+
+def land_doors_taken(out):
+    """Part 59: in world 91000 on Meridell Village's land, the door piece that is the land's door 1 takes the hero
+    into the inn (1150) by the land's own door script, and its way out brings him back to that door in world 91000;
+    the box event's `landdoor 8` takes him into the house 1140, and its way out brings him back to door 8."""
+    heroes = re.findall(r'script: hero at (\S+) \S+ (\S+) in world (\d+)( \(the land of user world 91000\))?', out)
+    if len(heroes) != 5:
+        return f'{len(heroes)} hero reports, not 5'
+    land = lambda h: h[2] == '1023' and h[3] != ''
+    near = lambda h, x, z: math.hypot(float(h[0]) - x, float(h[1]) - z) < 7
+    if not land(heroes[0]):
+        return f"the hero didn't start in world 91000 on the village's land: {heroes[0]}"
+    if heroes[1][2] != '1150':
+        return f"the land's door 1 didn't take the hero into the inn (1150): {heroes[1]}"
+    if not (land(heroes[2]) and near(heroes[2], -125.99, 482.04)):
+        return f"leaving the inn didn't bring the hero back to the land's door 1 in world 91000: {heroes[2]}"
+    if heroes[3][2] != '1140' or 'LANDDOOR 8 of 1023' not in out:
+        return f"the event's landdoor 8 didn't take the hero into the house (1140): {heroes[3]}"
+    if not (land(heroes[4]) and near(heroes[4], -27.92, 390.8)):
+        return f"leaving the house didn't bring the hero back to the land's door 8 in world 91000: {heroes[4]}"
+    return None
+
 
 def campaign_played(out):
     """Part 51: the map picture saved and the world's map page with its icons, the title offering the campaign and its
@@ -3648,6 +3706,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
+    ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),
     ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),
 ]
 

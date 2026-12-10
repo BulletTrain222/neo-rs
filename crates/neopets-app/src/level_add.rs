@@ -416,6 +416,12 @@ fn pic_of(e: &Entry, here: u32) -> Option<crate::asset_pics::PicKey> {
 pub(crate) struct WorldObjects {
     pub(crate) pack: u32,
     pub(crate) area: Option<i32>,
+    /// Its doors (part 59): its teleport planes in disc order (SPEC-0006), and whether its own script decides where
+    /// they go (it registers a teleport callback).
+    pub(crate) doors: Vec<neopets_data::ground::TeleportPlane>,
+    pub(crate) scripted_doors: bool,
+    /// Its entry records (SPEC-0006): where the game puts the hero arriving at each, and his facing.
+    pub(crate) entries: Vec<([f32; 3], [f32; 3])>,
     pub(crate) objects: Vec<(u32, Option<[f32; 3]>)>,
     /// Its music record's key (the user's worlds can take a world's music).
     pub(crate) music: Option<i32>,
@@ -727,7 +733,10 @@ pub(crate) fn world_objects(disc: &mut Disc, index: &ArchiveIndex, pack: u32) ->
     effects.sort_unstable();
     effects.dedup();
     let kit = world_kit(&bytes, &chain.chunks, pack);
-    Some(WorldObjects { pack, area, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips, kit })
+    let doors = neopets_data::ground::teleport_planes(&bytes, &chain.chunks);
+    let scripted_doors = neopets_data::travel::module_imports(&bytes, &chain.chunks, "RegisterTeleportCallback");
+    let entries = (0..4096).map_while(|i| neopets_data::ground::entry_record(&bytes, &chain.chunks, i)).collect();
+    Some(WorldObjects { pack, area, doors, scripted_doors, entries, objects, music, chests, sealed, digs, folk, breakables, lines, solid, haze, lights, ambience, water, plants, effects, grounds, clips, kit })
 }
 
 #[derive(Resource)]

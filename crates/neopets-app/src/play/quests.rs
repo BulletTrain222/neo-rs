@@ -712,6 +712,13 @@ impl Play {
                     self.cut_lanes();
                 }
             }
+            // The land's own door (part 59): taken as the game's door of that number takes the hero; a trip ends the
+            // actions, as go does.
+            Do::LandDoor { door } => {
+                if self.land_door(door as usize) {
+                    self.cut_lanes();
+                }
+            }
             // The credits roll (part 51): the host opens them as the game's finale gate does (SPEC-0026 Credits), with
             // the campaign's lines when the game is a campaign's.
             Do::Credits => {
@@ -1845,8 +1852,11 @@ impl Play {
     /// The current disc world's characters and placed items as pieces of one of the user's worlds built on its land
     /// (`base PACK`, docs/EDITOR-ROADMAP.md part 26): each character the game has put here and shown (its region
     /// record, where it stands and its facing, acting as the game placed it: `own`) and each item lying here for good
-    /// (not a shop's). Its save points and breakables, and the land itself, come with the land.
-    pub fn import_pieces(&self) -> Vec<le::Piece> {
+    /// (not a shop's). Its save points, breakables and chests, and the land itself, come with the land. Part 59: each
+    /// of its upright doors as a door piece that is the land's own door (`land N`: its rectangle, its prompt, and where
+    /// it goes by the game's rule), and each of its entry records as a point named "Entry N" (where the game puts the
+    /// hero arriving at that entry). With the names the pieces get.
+    pub fn import_pieces(&self) -> Vec<(le::Piece, Option<String>)> {
         let pack = self.world.pack;
         let mut out = Vec::new();
         let yaw = |f: [f32; 3]| wrap_yaw(f[0].atan2(f[2]).to_degrees());
@@ -1858,13 +1868,37 @@ impl Play {
             };
             let (Some(region), Ok(ordinal)) = (region, u32::try_from(c.ordinal)) else { continue };
             let place = le::Place { at: c.position, turn: [yaw(c.facing), 0.0, 0.0], size: [1.0; 3] };
-            out.push(le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default(), sale: None }));
+            out.push((le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: true, fight: Default::default(), sale: None }), None));
         }
         if let Some(pool) = self.pools.get(&pack) {
             for it in pool.slots.iter().flatten().filter(|i| i.lifetime.is_infinite() && i.price == 0 && !i.reserved) {
                 let place = le::Place { at: it.position, turn: [yaw(it.direction), 0.0, 0.0], size: [1.0; 3] };
-                out.push(le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }));
+                out.push((le::Piece::Added(le::Added { thing: le::Thing::Item { id: u32::from(it.id) }, place, hidden: false, walks: None, emerge: None, solid: le::Collide::Own, own: false, fight: Default::default(), sale: None }), None));
             }
+        }
+        let mut doors = Vec::new();
+        for (n, pl) in self.world.planes.iter().enumerate() {
+            if let Some(place) = plane_place(pl) {
+                doors.push((place.at, place.turn[0]));
+                let context = if self.world.scripted_doors { neopets_sim::level::teleport_context(pack, n) } else { None };
+                let door = le::Door { place, to: Do::LandDoor { door: n as u32 }, exit: context == Some(26), touch: context == Some(0) };
+                out.push((le::Piece::Door(door), None));
+            }
+        }
+        // Entry 0 (where the game starts the hero here) and the entries standing just outside a door facing out of it
+        // (where it puts him arriving there); a world's other entry records are its script's spots (the catalogue lists
+        // them all).
+        let at_door = |at: [f32; 3], f: [f32; 3]| {
+            doors.iter().any(|&(d, turn): &([f32; 3], f32)| {
+                let (s, c) = turn.to_radians().sin_cos();
+                let (dx, dz) = (at[0] - d[0], at[2] - d[2]);
+                let off = ((yaw(f) - turn + 540.0) % 360.0 - 180.0).abs();
+                dx.hypot(dz) < 7.0 && dx * s + dz * c > 0.0 && off < 10.0
+            })
+        };
+        for (k, &(at, f)) in self.world.entries.iter().enumerate().filter(|&(k, &(at, f))| k == 0 || at_door(at, f)) {
+            let place = le::Place { at, turn: [yaw(f), 0.0, 0.0], size: [1.0; 3] };
+            out.push((le::Piece::Point(le::Point { place, sound: None }), Some(format!("Entry {k}"))));
         }
         out
     }
@@ -2409,9 +2443,16 @@ impl Play {
         let found = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned();
         // An area exit (part 51) starts as the hero walks into it, with no prompt and no press (SPEC-0006 Doors, step
         // 5: a door whose callback has context 0); not while he still stands in one he arrived in.
-        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(|d| d.touch));
+        // Part 59: the land's own door keeps its own prompt (SPEC-0006 Doors: the context its callback registered; 0
+        // starts it on contact).
+        let context = |d: &le::Door| match d.to {
+            Do::LandDoor { door } if self.world.scripted_doors => neopets_sim::level::teleport_context(self.world.pack, door as usize),
+            _ => None,
+        };
+        let touch = |d: &le::Door| d.touch || context(d) == Some(0);
+        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(touch));
         let Some(door) = found else { return };
-        if door.touch {
+        if touch(&door) {
             if armed {
                 self.door_go(door.to);
             }
@@ -2421,13 +2462,55 @@ impl Play {
             self.confirm = false;
             self.door_go(door.to);
         } else {
-            self.door_prompt = Some(if door.exit { 26 } else { 13 });
+            self.door_prompt = Some(context(&door).unwrap_or(if door.exit { 26 } else { 13 }));
         }
+    }
+
+    /// The land's own door `n` taken (docs/EDITOR-ROADMAP.md part 59), in a world built on a disc world's land: as the
+    /// game's door of that number takes the hero (SPEC-0006 Doors): the land's door script, with the story's flags,
+    /// when its doors have one (the land's script runs for nothing else in the user's world), else the default rule.
+    /// Whether a trip started.
+    pub(super) fn land_door(&mut self, n: usize) -> bool {
+        let pack = self.world.pack;
+        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        if self.world.land_of.is_none() || n >= self.world.planes.len() {
+            self.last_door = format!("land door {n}: world {pack} isn't one of the user's worlds on a land with that door");
+            if trace {
+                println!("      LANDDOOR {n} of {pack}: no such door of a land on tick {}", self.ticks);
+            }
+            return false;
+        }
+        let trip = if self.world.scripted_doors {
+            let actions = neopets_sim::level::on_teleport(pack, n, &mut self.state);
+            let trip = actions.iter().any(|a| {
+                matches!(a, Action::EnterInterior { .. } | Action::LeaveInterior { .. } | Action::ReplaceExterior { .. } | Action::ReplaceExteriorNoFade { .. } | Action::ReturnTransition { .. })
+            });
+            if trace {
+                println!("      LANDDOOR {n} of {pack} on tick {}: {actions:?}", self.ticks);
+            }
+            self.apply_for(&actions, Some((pack, DOOR_THREAD + n as u16)));
+            trip
+        } else {
+            self.default_door(n);
+            if trace {
+                println!("      LANDDOOR {n} of {pack} on tick {}: {}", self.ticks, self.last_door);
+            }
+            self.job.is_some()
+        };
+        if trip {
+            self.land_went_in = Some(n);
+        }
+        trip
     }
 
     /// A user's door trip (or an area exit's): to a world of the disc as its doors load one (`start_load_trip`), else
     /// the fade-out, a moment dark and the trip (`door_trip_step`).
     fn door_go(&mut self, to: Do) {
+        // The land's own door (part 59) goes as the game's door goes, with its own fades and loads.
+        if let Do::LandDoor { door } = to {
+            self.land_door(door as usize);
+            return;
+        }
         if matches!(to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {
             self.start_load_trip(to);
         } else {
@@ -3624,6 +3707,19 @@ impl Play {
 
 /// A user's door as the game's teleport plane: its bottom left corner, facing along the place's turn, `size[0]` wide
 /// and `size[1]` high.
+/// A disc world's door as a door piece's place (part 59; the other way from `door_plane`): its foot's middle, turned to
+/// face along the plane's normal, its width and height (1 deep). None for a door lying flat (SPEC-0006 Teleport
+/// landing's flat planes), which a door piece can't be.
+pub fn plane_place(pl: &TeleportPlane) -> Option<le::Place> {
+    if pl.f[1].abs() > 0.85 || pl.w <= 0.0 || pl.h <= 0.0 {
+        return None;
+    }
+    let at = [pl.p[0] + pl.d[0] * pl.w * 0.5, pl.p[1], pl.p[2] + pl.d[2] * pl.w * 0.5];
+    let yaw = (pl.f[0].atan2(pl.f[2]).to_degrees() * 10.0).round() / 10.0;
+    let r = |v: f32| (v * 1000.0).round() / 1000.0;
+    Some(le::Place { at: at.map(r), turn: [yaw, 0.0, 0.0], size: [r(pl.w), r(pl.h), 1.0] })
+}
+
 pub fn door_plane(place: &le::Place) -> TeleportPlane {
     let [x, _, z] = place.axes();
     let f = bevy::math::Vec3::new(z[0], 0.0, z[2]).normalize_or(bevy::math::Vec3::Z);
@@ -4560,6 +4656,24 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Part 59: a disc world's upright door becomes a door piece that stands where the door does (its foot's middle,
+    /// facing along its normal, its width and height), and the piece's own door is the same rectangle; a flat one
+    /// can't be a piece.
+    #[test]
+    fn a_disc_door_becomes_a_door_piece_and_back() {
+        let pl = TeleportPlane { p: [10.0, 2.0, 7.0], f: [1.0, 0.0, 0.0], d: [0.0, 0.0, -1.0], q: [0.0, 1.0, 0.0], w: 4.0, h: 6.0 };
+        let place = plane_place(&pl).expect("an upright door");
+        assert_eq!(place.at, [10.0, 2.0, 5.0]);
+        assert_eq!(place.turn, [90.0, 0.0, 0.0]);
+        assert_eq!(place.size, [4.0, 6.0, 1.0]);
+        let back = door_plane(&place);
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        assert!(near(back.p, pl.p) && near(back.f, pl.f) && near(back.d, pl.d), "{back:?}");
+        assert_eq!((back.w, back.h), (4.0, 6.0));
+        let flat = TeleportPlane { f: [0.0, 1.0, 0.0], ..pl };
+        assert!(plane_place(&flat).is_none());
+    }
 
     #[test]
     fn every_boss_fight_has_its_fight_and_its_look() {
