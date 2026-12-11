@@ -13,11 +13,12 @@ gui = []
 bevy.workspace = true
 neopets-data = { path = "../neopets-data" }
 neopets-sim = { path = "../neopets-sim" }
-# The level tools' JSON answers (docs/EDITOR-ROADMAP.md Roadmap 2), already in Cargo.lock.
+# JSON for the level tools' answers, the MCP server and the names file's answers (docs/EDITOR-ROADMAP.md parts 65,
+# 66 and 71); already in Cargo.lock through the workspace's other crates.
 serde_json = "1.0.151"
 
 # The player setup's file window, shortcuts and window icon (docs/RELEASE.md): Microsoft's
 # Windows bindings and the window handle type, both already in Cargo.lock through wgpu and winit.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = "0.6.2"

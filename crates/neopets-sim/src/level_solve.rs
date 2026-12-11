@@ -209,7 +209,8 @@ impl Answers {
             }
         }
         for f in &self.findings {
-            out.push(format!("{}: {} (fix: {})", f.kind, f.message, f.fix));
+            out.push(format!("{}: {}", f.kind, f.message));
+            out.push(format!("    fix: {}", f.fix));
         }
         for n in &self.notes {
             out.push(format!("note: {}", n.message));

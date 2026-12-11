@@ -70,6 +70,7 @@ pub mod mortog;
 pub mod mote;
 pub mod motion;
 pub mod music;
+pub mod names;
 pub mod nav;
 pub mod navbuild;
 pub mod terrain;

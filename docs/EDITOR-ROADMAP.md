@@ -530,6 +530,9 @@ scenario, Check.cmd, docs, a commit, no push. And:
     An optional pass has a vision model name things from the contact sheets (part 69), run only when the user asks.
     The file stays under private/.
     Checked by: a catalogue search by name and tag on a test names file.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 71: names.txt with twelve kinds, `--level-name`,
+    `--level-catalog --find`, `find` and `--unnamed`, JSON answers, the Project panel's names, naming and search; the
+    vision naming pass waits until the user asks).
 72. **The AI's guide, second edition (AI, docs).** docs/LEVEL-AI.md split into a short start (the loop: make, look,
     check, play, fix) and the reference. A tool reference generated from the MCP tool list. Three worked examples
     from an empty world to a finished one: a fetch quest, an arena and a small minigame. A Claude Code skill file that

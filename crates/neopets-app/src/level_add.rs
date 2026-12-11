@@ -889,6 +889,44 @@ pub struct AddWindow {
     tree_rows: usize,
     /// The kit pieces read (part 56), by what they show: each one's kind and its world.
     pub(crate) kit_kinds: std::collections::HashMap<crate::added_view::Look, (neopets_sim::kit::KitKind, u32)>,
+    /// Part 71: the user's names and tags for the disc's things (names.txt beside the levels, `thing_names`), read
+    /// again when the file changes (an AI naming things while the editor is open), with when it was last changed and
+    /// when it is looked at next; and a thing being named (its key and the words so far; the search box takes the
+    /// keys).
+    names: neopets_sim::names::Names,
+    names_stamp: Option<std::time::SystemTime>,
+    names_check: f32,
+    naming_thing: Option<(neopets_sim::names::Key, String)>,
+}
+
+/// Part 71: the thing a tile is, as the names file says it (a model, a scenery piece, a character, an effect, a plant
+/// or a ground texture); None for what has its own name (items, sounds) or isn't the disc's (prefabs, worlds).
+pub(crate) fn entry_key(e: &Entry) -> Option<neopets_sim::names::Key> {
+    use neopets_sim::names::Key;
+    if e.file.is_some() || e.world.is_some() || e.sound.is_some() {
+        return None;
+    }
+    if let Some((id, _)) = e.effect {
+        return u32::try_from(id).ok().map(|id| Key { kind: "effect", numbers: vec![id] });
+    }
+    if let Some((w, k)) = e.plant {
+        return Some(Key { kind: "foliage", numbers: vec![w, k] });
+    }
+    if let Some((w, g, _)) = e.ground {
+        return Some(Key { kind: "texture", numbers: vec![w, g] });
+    }
+    thing_key(&e.thing)
+}
+
+/// Part 71: a model, scenery piece or character as the names file says it.
+pub(crate) fn thing_key(t: &Thing) -> Option<neopets_sim::names::Key> {
+    use neopets_sim::names::Key;
+    match *t {
+        Thing::Model { pack, object } => Some(Key { kind: "model", numbers: vec![pack, object] }),
+        Thing::Scenery { pack, tree, leaf, piece } => Some(Key { kind: "scenery", numbers: vec![pack, tree, leaf, piece] }),
+        Thing::Character { region, ordinal } => Some(Key { kind: "character", numbers: vec![region, ordinal] }),
+        Thing::Item { .. } | Thing::SceneryNear { .. } => None,
+    }
 }
 
 impl Default for AddWindow {
@@ -949,6 +987,10 @@ impl Default for AddWindow {
             tree_top: 0,
             tree_rows: 0,
             kit_kinds: Default::default(),
+            names: Default::default(),
+            names_stamp: None,
+            names_check: 0.0,
+            naming_thing: None,
         }
     }
 }
@@ -988,7 +1030,10 @@ impl AddWindow {
     fn matches(&self, f: usize, word: &str) -> Vec<usize> {
         let here = self.here;
         let list = &self.lists[folder_list(f)];
-        let mut view: Vec<usize> = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && self.in_kit_folder(f, &list[i]) && (list[i].name.to_lowercase().contains(word) || list[i].detail.to_lowercase().contains(word)) && self.passes(&list[i])).collect();
+        // Part 71: the user's names and tags for the things find them too (every word in the name or a tag).
+        let by = neopets_sim::names::search_words(&[word]);
+        let named = |e: &Entry| !self.names.things.is_empty() && entry_key(e).and_then(|k| self.names.get(&k)).is_some_and(|n| neopets_sim::names::matches(n, &by));
+        let mut view: Vec<usize> = (0..list.len()).filter(|&i| in_folder(f, &list[i], here) && self.in_kit_folder(f, &list[i]) && (list[i].name.to_lowercase().contains(word) || list[i].detail.to_lowercase().contains(word) || named(&list[i])) && self.passes(&list[i])).collect();
         // The recent ones as they came, the latest first; so are the saved versions (part 64).
         if f == RECENT || f == VERSIONS {
             return view;
@@ -1079,9 +1124,78 @@ impl AddWindow {
         }
     }
 
-    /// Report 405: a thing's name as the Project panel's folders list it (by its numbers while they are still read).
+    /// Report 405: a thing's name as the Project panel's folders list it (by its numbers while they are still read);
+    /// part 71: the user's name for it first.
     pub(crate) fn thing_name(&self, t: &Thing) -> String {
-        self.thing_entry(t).name
+        let listed = self.thing_entry(t).name;
+        match self.user_name(t) {
+            Some(n) => format!("{n} ({listed})"),
+            None => listed,
+        }
+    }
+
+    /// Part 71: the user's name for a model, scenery piece or character (names.txt).
+    pub(crate) fn user_name(&self, t: &Thing) -> Option<&str> {
+        thing_key(t).and_then(|k| self.names.get(&k)).map(|n| n.name.as_str())
+    }
+
+    /// Part 71: the user's name and tags for a tile's thing.
+    fn named(&self, e: &Entry) -> Option<&neopets_sim::names::Named> {
+        entry_key(e).and_then(|k| self.names.get(&k))
+    }
+
+    /// Part 71: the names file read again when it has changed since it was last read (looked at once a second), the
+    /// tiles found again with the new names. Its first line that can't be read is said.
+    fn reread_names(&mut self, now: f32) {
+        if now < self.names_check {
+            return;
+        }
+        self.names_check = now + 1.0;
+        let stamp = std::fs::metadata(crate::thing_names::path()).and_then(|m| m.modified()).ok();
+        if stamp == self.names_stamp {
+            return;
+        }
+        self.names_stamp = stamp;
+        let (names, problems) = crate::thing_names::load();
+        if let Some(p) = problems.first() {
+            self.note = format!("{} line {}: {} ({} line{} of it can't be read: --level-name check lists them)", crate::thing_names::shown_path(), p.line, p.message, problems.len(), if problems.len() == 1 { "" } else { "s" });
+        }
+        if names != self.names {
+            self.names = names;
+            self.refilter();
+        }
+    }
+
+    /// Part 71: a thing named from what was typed (`stone well tags well, stone`; empty: its name taken away), the
+    /// names file read first and written again (an AI's names made meanwhile are kept); what was done.
+    fn name_thing(&mut self, key: neopets_sim::names::Key, typed: &str) -> String {
+        let (mut names, _) = crate::thing_names::load();
+        let (name, tags) = neopets_sim::names::name_and_tags(typed);
+        let said = if name.is_empty() && tags.is_none() {
+            names.clear(&key);
+            format!("{key} has no name now")
+        } else {
+            match names.set(key.clone(), Some(name.as_str()).filter(|n| !n.is_empty()), tags) {
+                Ok(n) => format!("{key} is \"{}\" now{} (kept in {})", n.name, if n.tags.is_empty() { String::new() } else { format!(", tags {}", n.tags.join(", ")) }, crate::thing_names::shown_path()),
+                Err(e) => return e,
+            }
+        };
+        if let Err(e) = crate::thing_names::save(&names) {
+            return e;
+        }
+        self.names_stamp = std::fs::metadata(crate::thing_names::path()).and_then(|m| m.modified()).ok();
+        self.names = names;
+        self.refilter();
+        said
+    }
+
+    /// Part 71: what the naming box starts with for a thing: its name and tags as they are.
+    fn naming_text(&self, key: &neopets_sim::names::Key) -> String {
+        match self.names.get(key) {
+            Some(n) if n.tags.is_empty() => n.name.clone(),
+            Some(n) => format!("{} tags {}", n.name, n.tags.join(", ")),
+            None => String::new(),
+        }
     }
 
     /// The World filter set (None: any world), the tiles found again.
@@ -1360,8 +1474,11 @@ impl AddWindow {
         })
     }
 
-    /// The name the Project gives a thing (the Hierarchy's names for the things added).
+    /// The name the Project gives a thing (the Hierarchy's names for the things added): part 71, the user's own first.
     pub(crate) fn name_of(&self, t: &Thing) -> Option<&str> {
+        if let Some(n) = self.user_name(t) {
+            return Some(n);
+        }
         let list = match t {
             Thing::Character { .. } => &self.lists[0],
             Thing::Model { .. } => &self.lists[1],
@@ -1723,16 +1840,28 @@ pub struct AddPreviewText(usize);
 pub struct AddGhost(Option<crate::asset_pics::PicKey>);
 
 /// A tile's words: a model's number first (its world's name after it), so the end that tells them apart isn't cut.
-fn tile_text(e: &Entry) -> String {
+/// Part 71: a thing the user has named shows its name first, the first of its own words under it when the name fits on
+/// one line (`TILE_CHARS`); a longer name takes both lines.
+fn tile_text(e: &Entry, user: Option<&neopets_sim::names::Named>) -> String {
     // A sound (part 41): its name (the user's, or its cue) and its bank.
     if let Some((b, c)) = e.sound {
         return if e.name == format!("Sound {c}") { format!("Sound {c}\nbank {b}") } else { format!("{}\n{b}: {c}", e.name) };
     }
-    match (&e.thing, e.name.rsplit_once(", object ")) {
+    let own = match (&e.thing, e.name.rsplit_once(", object ")) {
         (Thing::Model { object, .. }, Some((area, _))) => format!("Object {object}\n{area}"),
         _ => e.name.clone(),
+    };
+    match user {
+        Some(n) if n.name.chars().count() <= TILE_CHARS => format!("{}\n{}", n.name, own.lines().next().unwrap_or("")),
+        Some(n) => n.name.clone(),
+        None => own,
     }
 }
+
+/// Part 71: the letters a tile's line holds (its 10-point words in its width).
+const TILE_CHARS: usize = 13;
+/// Part 71: a named tile's words, set apart from the disc's own.
+const NAMED_TEXT: Color = Color::srgb(0.96, 0.84, 0.52);
 
 /// A favourite's star, and another's under the mouse (and with the mouse on the star itself).
 const STAR_ON: Color = Color::srgb(1.0, 0.80, 0.22);
@@ -2095,6 +2224,8 @@ pub fn add_input(
     if (renamed || win.lists[9].len() != sounds) && win.name_sounds(&ed.sound_names) && (win.folder == SOUNDS || win.searching) {
         win.refilter();
     }
+    // Part 71: the names file read again when it changes (the tiles show the names as an AI gives them).
+    win.reread_names(time.elapsed_secs());
     // Report 405: the kit pieces found so far, for the editor (the level's own pieces are kit pieces too).
     if win.kit_kinds.len() != ed.panel_kits.len() {
         ed.panel_kits = win.kit_kinds.iter().map(|(l, (k, _))| (*l, *k)).collect();
@@ -2159,10 +2290,15 @@ pub fn add_input(
             Some("print") => {
                 for &i in win.view.iter().take(40) {
                     let e = &win.list()[i];
+                    // Part 71: a thing the user has named says its name and tags (and its key) last.
+                    let named = match (entry_key(e), win.named(e)) {
+                        (Some(k), Some(n)) => format!(" | named \"{}\"{} ({k}) | tile {:?}", n.name, if n.tags.is_empty() { String::new() } else { format!(" tags {}", n.tags.join(", ")) }, tile_text(e, Some(n))),
+                        _ => String::new(),
+                    };
                     // A search across every folder (part 44) says each one's folder too.
                     match win.found_in.get(i).filter(|_| win.searching) {
-                        Some(&f) => info!("add window: {} | {} | in {}", e.name, e.detail, FOLDERS[f].0),
-                        None => info!("add window: {} | {}", e.name, e.detail),
+                        Some(&f) => info!("add window: {} | {} | in {}{named}", e.name, e.detail, FOLDERS[f].0),
+                        None => info!("add window: {} | {}{named}", e.name, e.detail),
                     }
                 }
             }
@@ -2218,9 +2354,15 @@ pub fn add_input(
             }
             // Part 41: `add name WORDS` starts naming the picked sound with WORDS typed (as a right click and typing
             // do), `add enter` keeps the name (as Enter does).
+            // Part 71: the same for the picked thing of the disc (a model, a scenery piece, a character, an effect, a
+            // plant or a ground texture): `add name stone well tags well, stone`.
             Some("name") => {
-                if let Some((b, c)) = win.picked().and_then(|e| e.sound) {
+                let picked = win.picked();
+                if let Some((b, c)) = picked.as_ref().and_then(|e| e.sound) {
                     win.naming = Some((b, c, words[2..].join(" ")));
+                    ed.search = Some(Search::Project);
+                } else if let Some(k) = picked.as_ref().and_then(entry_key) {
+                    win.naming_thing = Some((k, words[2..].join(" ")));
                     ed.search = Some(Search::Project);
                 }
             }
@@ -2228,6 +2370,10 @@ pub fn add_input(
                 if let Some((b, c, name)) = win.naming.take() {
                     win.note = crate::level_editor::name_sound(&mut ed, b, c, &name);
                     ed.search = None;
+                } else if let Some((k, typed)) = win.naming_thing.take() {
+                    win.note = win.name_thing(k, &typed);
+                    ed.search = None;
+                    info!("add window: {}", win.note);
                 }
             }
             Some(kind) => {
@@ -2254,14 +2400,19 @@ pub fn add_input(
     let focused = ed.search == Some(Search::Project);
     if !focused {
         win.naming = None;
+        win.naming_thing = None;
     }
     // A sound's name being typed (part 41): letters, digits and spaces (Shift for capitals), Enter keeps it (an
-    // empty one takes its name away), Esc leaves it as it was.
-    if focused && win.typing && win.naming.is_some() {
+    // empty one takes its name away), Esc leaves it as it was. Part 71: a thing's the same, with commas between its
+    // tags (`stone well tags well, stone`).
+    if focused && win.typing && (win.naming.is_some() || win.naming_thing.is_some()) {
         let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-        if let Some((_, _, name)) = &mut win.naming {
+        let thing = win.naming_thing.is_some();
+        let most = if thing { neopets_sim::names::NAME_MOST + 200 } else { 60 };
+        if let Some(name) = win.naming.as_mut().map(|n| &mut n.2).or(win.naming_thing.as_mut().map(|n| &mut n.1)) {
             for key in keys.get_just_pressed() {
-                if let Some(ch) = crate::dev_spawn::typed(*key).filter(|_| name.len() < 60) {
+                let ch = crate::dev_spawn::typed(*key).or_else(|| (thing && *key == KeyCode::Comma).then_some(','));
+                if let Some(ch) = ch.filter(|_| name.len() < most) {
                     name.push(if shift { ch.to_ascii_uppercase() } else { ch });
                 }
             }
@@ -2273,10 +2424,14 @@ pub fn add_input(
             if let Some((b, c, name)) = win.naming.take() {
                 win.note = crate::level_editor::name_sound(&mut ed, b, c, &name);
                 ed.search = None;
+            } else if let Some((k, typed)) = win.naming_thing.take() {
+                win.note = win.name_thing(k, &typed);
+                ed.search = None;
             }
         }
         if keys.just_pressed(KeyCode::Escape) {
             win.naming = None;
+            win.naming_thing = None;
             ed.search = None;
         }
     } else if focused && win.typing {
@@ -2327,12 +2482,24 @@ pub fn add_input(
         Some(Hit::Tile(k) | Hit::Star(k)) if mouse.just_pressed(MouseButton::Right) => Some(k),
         _ => None,
     };
-    // A sound's (part 41) starts naming it instead: the search box takes the name.
+    // A sound's (part 41) starts naming it instead: the search box takes the name. Part 71: so does a right click on
+    // the tile of a thing of the disc names are kept for (its star still makes it a favourite; an item's right click
+    // too).
+    let right_on_tile = matches!(eui.under, Some(Hit::Tile(_))) && mouse.just_pressed(MouseButton::Right);
     match starred.and_then(|k| win.tile_entry(k).cloned().map(|e| (k, e))) {
         Some((k, Entry { sound: Some((b, c)), .. })) => {
             win.at = Some(win.top * win.cols.max(1) + k);
             win.naming = Some((b, c, ed.sound_names.get(&(b, c)).cloned().unwrap_or_default()));
             ed.search = Some(Search::Project);
+        }
+        Some((k, e)) if right_on_tile && entry_key(&e).is_some() => {
+            if let Some(key) = entry_key(&e) {
+                win.at = Some(win.top * win.cols.max(1) + k);
+                let text = win.naming_text(&key);
+                win.naming_thing = Some((key, text));
+                win.naming = None;
+                ed.search = Some(Search::Project);
+            }
         }
         Some((_, e)) if e.file.is_none() && e.ground.is_none() => win.toggle_favourite(&e.thing),
         _ => {}
@@ -2488,7 +2655,7 @@ pub fn add_show(
     ed: Res<Editor>,
     eui: Res<ui::EditorUi>,
     grid: Query<&ComputedNode, With<AddGrid>>,
-    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &AddName)>, Query<&mut Text, With<AddDragText>>, Query<(&mut Text, &AddBarText)>, Query<(&mut Text, &AddWorldRow)>)>,
+    mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &mut TextColor, &AddName)>, Query<&mut Text, With<AddDragText>>, Query<(&mut Text, &AddBarText)>, Query<(&mut Text, &AddWorldRow)>)>,
     mut hits: Query<(&Hit, &mut BackgroundColor, &mut Node, &mut Visibility), Without<AddIcon>>,
     mut drag: Query<(&mut Node, &mut Visibility), (With<AddDrag>, Without<Hit>)>,
     mut world_list: Query<&mut Visibility, (With<AddWorldList>, Without<Hit>, Without<AddDrag>)>,
@@ -2516,6 +2683,7 @@ pub fn add_show(
     for (mut t, mut c) in &mut texts.p0() {
         let (s, color) = match (focused, win.filter.is_empty()) {
             (true, _) if win.naming.is_some() => (format!("{}_", win.naming.as_ref().map_or("", |n| n.2.as_str())), ui::TEXT),
+            (true, _) if win.naming_thing.is_some() => (format!("{}_", win.naming_thing.as_ref().map_or("", |n| n.1.as_str())), ui::TEXT),
             (true, _) if ed.search_all => (win.filter.clone(), Color::WHITE),
             (true, _) => (format!("{}_", win.filter), ui::TEXT),
             (false, true) => ("Search (A)".to_string(), ui::DIM),
@@ -2530,6 +2698,8 @@ pub fn add_show(
     for mut t in &mut texts.p1() {
         let s = if let Some((b, c, _)) = win.naming.as_ref().filter(|_| focused) {
             format!("Naming sound {c} of bank {b}: type its name in the search box; Enter keeps it (empty: no name), Esc leaves it")
+        } else if let Some((key, _)) = win.naming_thing.as_ref().filter(|_| focused) {
+            format!("Naming {key}: type its name in the search box, then tags and its tags (stone well tags well, stone); Enter keeps it (empty: no name), Esc leaves it")
         } else if !win.note.is_empty() {
             win.note.clone()
         } else if let Some(s) = &win.stamp {
@@ -2540,7 +2710,15 @@ pub fn add_show(
                 Some(&f) => Entry { detail: format!("{}, in {}", e.detail, FOLDERS[f].0), ..e.clone() },
                 None => e.clone(),
             };
+            // Part 71: the user's name and tags first.
+            let nameable = entry_key(e).is_some();
+            let e = &match win.named(e) {
+                Some(n) => Entry { name: format!("\"{}\"{} {}", n.name, if n.tags.is_empty() { String::new() } else { format!(" (tags {})", n.tags.join(", ")) }, e.name), ..e.clone() },
+                None => e.clone(),
+            };
             match &e.file {
+                None if nameable && e.ground.is_none() => format!("{}  ({})  double-click or drag it into the scene to add it; a right click names it, its star makes it a favourite", e.name, e.detail),
+                None if nameable => format!("{}  ({})  double-click it or drag it into the scene to paint it on your ground with the texture brush (L), or to give it to the picked paint; a right click names it", e.name, e.detail),
                 _ if e.sound.is_some() => format!("{}  ({})  double-click it to hear it; a right click names it; drag it into the scene for a point with it looping", e.name, e.detail),
                 _ if matches!(e.world, Some(WorldTile::Open(_))) => format!("{}  ({})  double-click it to go there with the editor open", e.name, e.detail),
                 _ if e.world.is_some() => format!("{}  ({})  double-click it to put it back as this world (Ctrl+Z undoes it)", e.name, e.detail),
@@ -2596,8 +2774,14 @@ pub fn add_show(
         }
     }
     let entry = |k: usize| win.tile_entry(k);
-    for (mut t, n) in &mut texts.p3() {
-        set(&mut t, entry(n.0).map_or(String::new(), tile_text));
+    for (mut t, mut c, n) in &mut texts.p3() {
+        let named = entry(n.0).and_then(|e| win.named(e));
+        set(&mut t, entry(n.0).map_or(String::new(), |e| tile_text(e, named)));
+        // Part 71: the user's names in their own colour.
+        let color = if named.is_some() { NAMED_TEXT } else { ui::TEXT };
+        if c.0 != color {
+            c.0 = color;
+        }
     }
     let dragged = win.press.and_then(|(i, _)| win.view.get(i)).map(|&i| &list[i]);
     for mut t in &mut texts.p4() {
@@ -2850,7 +3034,8 @@ pub fn add_preview(
     }
     for (mut t, which) in &mut texts {
         let s = match (&entry, which.0) {
-            (Some(e), 0) => e.name.clone(),
+            // Part 71: the user's name first.
+            (Some(e), 0) => win.named(e).map_or_else(|| e.name.clone(), |n| format!("{} ({})", n.name, e.name)),
             (Some(e), _) => e.detail.clone(),
             (None, _) => String::new(),
         };
@@ -3012,6 +3197,50 @@ mod tests {
         w.set_folder(4);
         assert_eq!(w.view, [1]);
         assert_eq!(w.name_of(&Thing::Character { region: 914, ordinal: 3 }), Some("Lucy"));
+    }
+
+    #[test]
+    fn named_things_show_their_names_and_the_search_finds_them() {
+        // Part 71: made-up names for a model, a scenery kit piece, a character and an effect.
+        let mut w = AddWindow { here: 909, folder: 8, ..Default::default() };
+        w.names = neopets_sim::names::read("neo-rs names 1\nmodel 909 3 \"stone well\" tags well, village\nscenery 909 0 77 2 \"farm fence\" tags wood\ncharacter 910 0 \"Whinny the bold\"\neffect 12 \"camp fire\" tags smoke\n").0;
+        w.lists[1] = vec![entry("Farm, object 3", Thing::Model { pack: 909, object: 3 }), entry("Farm, object 4", Thing::Model { pack: 909, object: 4 })];
+        w.refilter();
+        assert_eq!(w.view, [0, 1]);
+        // By the name's words, by a tag; not by words no name or tile has.
+        for (word, view) in [("stone well", vec![0]), ("village", vec![0]), ("WELLS", vec![0]), ("object 4", vec![1]), ("dragon", vec![])] {
+            w.filter = word.into();
+            w.refilter();
+            assert_eq!(w.view, view, "{word}");
+        }
+        // A tile shows the name over its own first words; one with no name as before.
+        let (well, other) = (w.lists[1][0].clone(), w.lists[1][1].clone());
+        assert_eq!(tile_text(&well, w.named(&well)), "stone well\nObject 3");
+        assert_eq!(tile_text(&other, w.named(&other)), "Object 4\nFarm");
+        // A name longer than a tile's line takes both of its lines.
+        let long = neopets_sim::names::Named { name: "the old stone well".into(), tags: vec![] };
+        assert_eq!(tile_text(&other, Some(&long)), "the old stone well");
+        // The keys of the tiles: a kit piece's scenery, an effect's, a plant's, a ground texture's; none for an item,
+        // a sound or a prefab.
+        let fx = Entry { effect: Some((12, 1)), ..entry("Effect 12", Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }) };
+        assert_eq!(entry_key(&fx).map(|k| k.to_string()).as_deref(), Some("effect 12"));
+        assert_eq!(tile_text(&fx, w.named(&fx)), "camp fire\nEffect 12");
+        let plant = Entry { plant: Some((909, 4)), ..entry("Farm: bushes", Thing::SceneryNear { pack: 909, at: [0.0; 2], radius: 0.0 }) };
+        assert_eq!(entry_key(&plant).map(|k| k.to_string()).as_deref(), Some("foliage 909 4"));
+        let ground = Entry { ground: Some((909, 5, 8.0)), ..entry("Farm: texture 5", Thing::SceneryNear { pack: 909, at: [0.0; 2], radius: 0.0 }) };
+        assert_eq!(entry_key(&ground).map(|k| k.to_string()).as_deref(), Some("texture 909 5"));
+        let kit = entry("Farm: wall 1", Thing::Scenery { pack: 909, tree: 0, leaf: 77, piece: 2 });
+        assert_eq!(w.named(&kit).map(|n| n.name.as_str()), Some("farm fence"));
+        assert_eq!(entry_key(&entry("Apple", Thing::Item { id: 3 })), None);
+        assert_eq!(entry_key(&Entry { sound: Some((347, 1)), ..entry("Sound 1", Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }) }), None);
+        // The Hierarchy and the Inspector take the user's names.
+        w.lists[0] = vec![entry("Whinny", Thing::Character { region: 910, ordinal: 0 })];
+        assert_eq!(w.name_of(&Thing::Character { region: 910, ordinal: 0 }), Some("Whinny the bold"));
+        assert_eq!(w.thing_name(&Thing::Model { pack: 909, object: 3 }), "stone well (Farm, object 3)");
+        assert_eq!(w.thing_name(&Thing::Model { pack: 909, object: 4 }), "Farm, object 4");
+        // What the naming box starts with.
+        assert_eq!(w.naming_text(&neopets_sim::names::Key::new("model", &[909, 3]).unwrap()), "stone well tags well, village");
+        assert_eq!(w.naming_text(&neopets_sim::names::Key::new("character", &[910, 0]).unwrap()), "Whinny the bold");
     }
 
     #[test]
