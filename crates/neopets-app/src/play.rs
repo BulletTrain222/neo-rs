@@ -26,6 +26,7 @@ pub mod minigames;
 pub mod puzzles;
 pub(crate) mod place;
 pub(crate) mod layout;
+pub(crate) mod houses;
 pub(crate) mod query;
 pub(crate) mod reach;
 pub mod quests;
@@ -184,6 +185,15 @@ pub struct World {
     /// One of the user's worlds built on this disc world's land (`base PACK`, docs/EDITOR-ROADMAP.md part 26): its
     /// level file applies here, and this world's own level script, characters and doors don't run (`script_pack`).
     pub land_of: Option<u32>,
+    /// Part 102: that user's world keeps this land's own level script (`base PACK script`): the script runs as in the
+    /// game (`script_pack`), its characters come and its doors open, beside the user's pieces and events; what of it
+    /// the user switched off (`script trigger N off`, `script character REGION RECORD off`), and the land's own
+    /// characters (region and record) a character of the user's stands in for (an added character with `own` of a
+    /// region and record the land's entity table has: the land's isn't brought, and the script's calls for its entity
+    /// reach the user's).
+    pub land_script: bool,
+    pub script_off: neopets_sim::level_edit::ScriptOff,
+    pub taken_over: std::collections::BTreeSet<(u32, u32)>,
     /// The level editor's solids here (docs/LEVEL-EDITOR.md; this build's own feature): their push
     /// boxes, met after the world's own boxes, and the solids whose tops the probe finds.
     pub user_boxes: Vec<BoxShape>,
@@ -580,6 +590,9 @@ impl World {
             user_solids: Vec::new(),
             user_models: Vec::new(),
             land_of: None,
+            land_script: false,
+            script_off: Default::default(),
+            taken_over: Default::default(),
             added_solids: Vec::new(),
             event_haze: None,
             user_look: None,
@@ -827,6 +840,9 @@ impl World {
             user_solids: Vec::new(),
             user_models: Vec::new(),
             land_of: None,
+            land_script: false,
+            script_off: Default::default(),
+            taken_over: Default::default(),
             added_solids: Vec::new(),
             event_haze: None,
             user_look: None,
@@ -1343,6 +1359,56 @@ impl World {
         neopets_sim::level_edit::Land { hills: &self.user_hills, terrain: self.user_terrain.as_ref().filter(|_| self.flat.is_some()) }
     }
 
+    /// A disc world's land under one of the user's worlds that doesn't keep the land's script (`base PACK` without
+    /// `script`, part 26): no script, characters, neighbours or doors of its own.
+    pub fn land_only(&self) -> bool {
+        self.land_of.is_some() && !self.land_script
+    }
+
+    /// Part 102: the script's trigger volumes (each with the index of the trigger it fires), for the listing of a land's
+    /// script (`script_info`).
+    pub fn script_volumes(&self) -> &[neopets_sim::trigger::Volume] {
+        &self.volumes
+    }
+
+    /// Part 102: the world's script knows character `ordinal` of region `region`: its entity table has it (SPEC-0006
+    /// reverse id: region byte 0xFF for the world's own region, else j of region P + 1 + j).
+    pub fn script_knows(&self, region: u32, ordinal: u32) -> bool {
+        let j = if region == self.pack { Some(0xFF) } else { region.checked_sub(self.pack + 1).and_then(|d| u8::try_from(d).ok()) };
+        j.is_some_and(|j| self.entities.iter().any(|&(r, o)| r == j && u32::from(o) == ordinal))
+    }
+
+    /// Part 102: the land's own character of region `region`, record `ordinal` isn't brought in here: the user switched
+    /// it off, or a character of the user's stands in for it.
+    pub fn character_off(&self, region: u32, ordinal: usize) -> bool {
+        self.land_script && u32::try_from(ordinal).is_ok_and(|o| self.script_off.characters.contains(&(region, o)) || self.taken_over.contains(&(region, o)))
+    }
+
+    /// The user's settings of the land's script, from their world's file (`apply_edits`, and before the land's Init).
+    pub fn set_land_script(&mut self, edits: &neopets_sim::level_edit::Edits) {
+        use neopets_sim::level_edit::{Piece, Thing};
+        if self.land_of.is_none() {
+            return;
+        }
+        let level = edits.level.as_ref();
+        self.land_script = level.is_some_and(|l| l.keep_script);
+        self.script_off = level.map(|l| l.script_off.clone()).unwrap_or_default();
+        // A character of the user's with `own` that is one the land's script knows (in its entity table) stands in for
+        // it: the land's isn't brought in, and the script's calls for that entity reach the user's.
+        let taken: std::collections::BTreeSet<(u32, u32)> = edits
+            .pieces
+            .values()
+            .filter_map(|p| match p {
+                Piece::Added(a) if a.own => match a.thing {
+                    Thing::Character { region, ordinal } if self.script_knows(region, ordinal) => Some((region, ordinal)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        self.taken_over = taken;
+    }
+
     /// `land` where it is the ground walked: in a user's flat world (one built on a disc world's land walks the
     /// disc's ground).
     pub fn flat_land(&self) -> Option<neopets_sim::level_edit::Land<'_>> {
@@ -1477,6 +1543,8 @@ impl World {
         if std::env::var_os("NEOPETS_TRACE_EDITS").is_some() {
             println!("      level edits of {}: {}", self.pack, edits_summary(edits));
         }
+        // Part 102: the land's script kept, and what of it is switched off or stood in for.
+        self.set_land_script(edits);
         self.user_solids = edits.pieces.values().filter_map(|p| if let Piece::Solid(s) = p { Some(*s) } else { None }).collect();
         self.user_solid_ids = edits.pieces.iter().filter_map(|(&id, p)| matches!(p, Piece::Solid(_)).then_some(id)).collect();
         // Part 53: the gates', statues' and hit switches' boxes after them (a gate's mover carries its box).
@@ -3543,6 +3611,15 @@ pub struct Play {
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
     door_trip: Option<(neopets_sim::level_edit::Action, u32)>,
+    /// Part 104: a trip into or out of one of the user's interiors under way (play/houses.rs).
+    house_trip: Option<houses::HouseTrip>,
+    /// Part 104: where the next of the user's worlds entered puts the hero instead of its point (the door he came in
+    /// by, leaving an interior): his place and facing.
+    arrive_next: Option<([f32; 3], [f32; 3])>,
+    /// Part 104: a walk across a joined edge of a user's flat world under way (the edge), and an edge whose joined
+    /// world can't be walked into (not looked at again until he is back inside the edges).
+    crossing: Option<neopets_sim::level_edit::Edge>,
+    join_refused: Option<neopets_sim::level_edit::Edge>,
     /// A user's trip to another world of the disc, loading it as the game's doors load one (play/quests.rs).
     load_trip: Option<quests::LoadTrip>,
     /// The user's chests opened this visit and the tick each opened; the drop of the one opening (drop point, the
@@ -3744,6 +3821,10 @@ pub struct Play {
     /// area of each world the hero has been in this run (for their markers).
     quest_book: Vec<quests::QuestDef>,
     areas_seen: std::collections::BTreeMap<u32, i32>,
+    /// Part 124: the worlds each world's ways out lead to, and the worlds' names, as the journal's markers for steps
+    /// done in other worlds read them from the level files (once each, until a world is entered again).
+    world_links: std::sync::Mutex<std::collections::BTreeMap<u32, Option<Vec<u32>>>>,
+    world_names: std::sync::Mutex<std::collections::BTreeMap<u32, String>>,
     pub snapshot: Option<neopets_sim::save::Slot>,
     pub reload_wanted: bool,
     /// The developer menu's cheats (a test tool of this build; no spec).
@@ -4560,6 +4641,10 @@ impl Play {
             spawned_by: HashMap::new(),
             event_wait: 0,
             door_trip: None,
+            house_trip: None,
+            arrive_next: None,
+            crossing: None,
+            join_refused: None,
             load_trip: None,
             chest_open: HashMap::new(),
             chest_drop: None,
@@ -4777,6 +4862,8 @@ impl Play {
             last_area: None,
             quest_book: Vec::new(),
             areas_seen: Default::default(),
+            world_links: Default::default(),
+            world_names: Default::default(),
             snapshot: None,
             reload_wanted: false,
             cheats: Cheats::default(),
@@ -4818,9 +4905,11 @@ impl Play {
         for f in std::env::var("NEOPETS_START_FLAGS").unwrap_or_default().split(',').filter_map(|x| x.trim().parse::<u16>().ok()) {
             play.state.set(f, true);
         }
-        // A land world (`load_land`): no other world, and no script of its own from here on.
+        // A land world (`load_land`): no other world, and no script of its own from here on, unless the user's world
+        // keeps the land's script (part 102), which then runs from its Init on.
         if let Some(user) = land {
             play.world.land_of = Some(user);
+            play.world.set_land_script(&crate::level_editor::stored(user));
             play.other = None;
         }
         // The resident transition world (T, loaded first) runs its Init at load completion too
@@ -5698,10 +5787,11 @@ impl Play {
 
     /// SPEC-0006 Make current: the new world's script runs its activate-world routine.
     /// The world whose level script runs for `pack`: none for a disc world serving as the land of one of the user's
-    /// worlds (its user pack has no module, so every hook keeps its default), else `pack` itself.
+    /// worlds (its user pack has no module, so every hook keeps its default), unless that world keeps the land's
+    /// script (part 102), else `pack` itself.
     pub fn script_pack(&self, pack: u32) -> u32 {
         match self.world.land_of {
-            Some(user) if pack == self.world.pack => user,
+            Some(user) if pack == self.world.pack && !self.world.land_script => user,
             _ => pack,
         }
     }
@@ -5729,8 +5819,9 @@ impl Play {
         let pack = self.world.pack;
         if !self.slot_regions.contains_key(&(pack, EMBEDDED_SLOT)) {
             self.slot_regions.insert((pack, EMBEDDED_SLOT), pack);
-            // A land world brings none of its characters (the user imports them as pieces).
-            if self.world.land_of.is_none() {
+            // A land world brings none of its characters (the user imports them as pieces), unless it keeps its
+            // script (part 102).
+            if !self.world.land_only() {
                 self.region_wanted.push((pack, EMBEDDED_SLOT, pack));
             }
         }
@@ -13612,6 +13703,10 @@ impl Play {
             if slot == EMBEDDED_SLOT && !rebind && level::admits(self.script_pack(pack), pl.ordinal, &self.state) == Some(false) {
                 continue;
             }
+            // Part 102: a land's character the user switched off or stands in for.
+            if self.world.pack == pack && self.world.character_off(region, pl.ordinal) {
+                continue;
+            }
             // SPEC-0006 Kill memory: a record whose bit is set is never bound again (a row with the
             // reanimation flag ignores it; a forced bind clears it first).
             if !rebind && !tuning.as_ref().is_some_and(|t| t.reanimate.is_some()) && self.kill_bit(pack, slot, region, pl.ordinal).is_some_and(|b| self.kill_live.contains(&(pack, b))) {
@@ -13687,6 +13782,10 @@ impl Play {
         let live_type = self.petpet.as_ref().map(|p| p.type_id);
         let eligible = |i: usize, r: &StreamRec| {
             if !free[i] || (slot == EMBEDDED_SLOT && level::admits(self.script_pack(pack), r.pl.ordinal, &self.state) == Some(false)) {
+                return false;
+            }
+            // Part 102: a land's character the user switched off or stands in for.
+            if world.character_off(region, r.pl.ordinal) {
                 return false;
             }
             let entity = self.entity_of(pack, region, r.pl.ordinal);
@@ -15189,7 +15288,8 @@ impl Play {
         let square = self.square_now && !self.dialogue_open;
         self.anim_trigger_step(frame, p, square);
         for i in fired {
-            if self.world.disabled_triggers.contains(&i) {
+            // Part 102: a trigger of the land's script the user switched off (`script trigger N off`).
+            if self.world.disabled_triggers.contains(&i) || (self.world.land_script && self.world.script_off.triggers.contains(&u32::from(i))) {
                 continue;
             }
             let rec = self.world.records.get(&i).copied().unwrap_or_default();
@@ -15957,11 +16057,17 @@ impl Play {
     }
 
     fn door_step(&mut self) {
-        if self.job.is_some() || self.world.land_of.is_some() {
+        // A land world's doors go nowhere, unless it keeps its script (part 102: they open as the game's).
+        if self.job.is_some() || self.world.land_only() {
             return;
         }
         let p = self.player.loco.position();
         let Some(n) = self.world.touched_door(p) else { return };
+        // Part 102: on a copy that keeps its land's script, a door of the user's where the game's door is takes it over
+        // (`user_door_step`, which runs after this one).
+        if self.world.land_script && self.world.user_doors.values().any(|d| door_slab(&quests::door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)) {
+            return;
+        }
         if self.world.scripted_doors {
             // SPEC-0006 Doors, item 5: the registered callback decides. Context 0 starts on
             // contact; otherwise the door posts the context as its prompt and the callback starts
@@ -16343,7 +16449,7 @@ impl Play {
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
-        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
+        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() || self.house_trip.is_some() {
             input = HeroInput::default();
         }
         if let Some((t, face, last)) = self.hero_walk {
@@ -29426,6 +29532,8 @@ impl Play {
             // Part 62: on a disc world's land (`base PACK`), where none of the land's own characters is brought in, one
             // with `own` takes its record's entity id there, so the land's talk routine for it (SPEC-0022's proximity
             // routine) finds it: its own talk. Elsewhere an added character has none (the world's own may be there).
+            // (Part 102: on a land that keeps its script it stands in for the land's own of its record, which then isn't
+            // brought in: `World::taken_over`.)
             if own && self.world.land_of.is_some() && pack == self.world.pack {
                 let entity = self.entity_of(pack, region, ordinal as usize);
                 if let Some(c) = self.characters.iter_mut().find(|c| c.id == id) {
@@ -30485,7 +30593,8 @@ const HERO_SOUND_OWNER: u64 = 0x4845_524F << 32;
 /// probe as its ground step, 2.5 above the feet).
 fn followed(loco: &Locomotion, world: &World) -> Followed {
     let p = loco.position();
-    let ground_kind = world.probe(p[0], p[2], p[1] + 2.5).kind;
+    // Part 104: a user's flat world's floor has no ground kind of its own: its interiors take the interior camera.
+    let ground_kind = world.probe(p[0], p[2], p[1] + 2.5).kind.or_else(|| world.user_ground_kind());
     // SPEC-0033 Behavior 7: the camera follows the drawn copy, whose height lags the world
     // height (so the 0.1 ground-constraint steps on a slope do not shake it).
     let shown = [p[0], loco.follow.shown, p[2]];

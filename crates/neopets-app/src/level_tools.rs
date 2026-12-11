@@ -48,7 +48,8 @@
 //!   part 77; `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the
 //!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
 //! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
-//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
+//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines. WORLD may be
+//!   `campaign` or worlds' numbers with commas (part 124, `neopets_sim::quest_span`): a quest across worlds.
 //! - `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]`: where the hero can go (part 74;
 //!   play/reach.rs): the places he gets to from the world's ways in by walking, jumping, climbing, riding and doors,
 //!   the pieces he has to get to but can't (with the fix), the places that trap him, and a picture of it.
@@ -74,6 +75,11 @@
 //!   all or none.
 //! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
+//! - `--level-interior OUTSIDE DOOR [like PACK] [size W D H] [kit PACK] [into WORLD] [name "NAME"] [--dry]` (part 104,
+//!   level_interior.rs): an interior made for a house's door, linked both ways, all or none.
+//! - `--level-copy PACK [WORLD] [--import] [--show] [--json]` and `--level-script-info WORLD [--json]` (part 102,
+//!   script_info.rs): an editable copy of a world of the disc that keeps its own level script (`base PACK script`),
+//!   and that script listed (its triggers, characters, placed objects, story flags and doors).
 //! - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` (part 125, game_quests.rs): the game's own
 //!   quests from the disc's quest rows, with their steps, flags, areas, worlds and joins, and what they have in common.
 
@@ -147,7 +153,10 @@ pub fn run() -> Option<i32> {
         "--level-notes" => crate::story_notes::command(rest),
         "--level-talk" => crate::talk_outline::run(rest),
         "--level-layout" => crate::play::layout::cli(rest),
+        "--level-interior" => crate::level_interior::cli(rest),
         "--level-proposal" => crate::proposal::command(rest),
+        "--level-script-info" => crate::script_info::command(rest),
+        "--level-copy" => crate::script_info::copy_command(rest),
         "--level-game-quests" => crate::game_quests::command(rest),
         _ => return None,
     })
@@ -385,6 +394,22 @@ pub(crate) fn check_level_with(
                 }
             }
             Err(e) => notes.push(format!("the walks and spawners weren't checked against world {land}'s walking mesh: {e}")),
+        }
+    }
+    // Part 102: a copy that keeps its land's script, against that script: what it switches off, the characters that
+    // stand in for the land's, and where the user's changes and the script clash, each on its line with its fix.
+    if let Some(land) = edits.level.as_ref().filter(|l| l.keep_script && user).and_then(|l| l.base) {
+        match crate::script_info::read(land) {
+            Ok(s) => {
+                for (line, message, fix) in crate::script_info::problems(&s, &edits, text, pack) {
+                    if let Some(f) = fix {
+                        fixes.insert((line, message.clone()), f);
+                    }
+                    from.insert((line, message.clone()), "script");
+                    problems.push(le::Problem { line, error: false, message });
+                }
+            }
+            Err(e) => notes.push(format!("the land's script wasn't checked: {e}")),
         }
     }
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere
@@ -1039,6 +1064,26 @@ impl Catalog {
             let disc: BTreeSet<u32> = self.numbers("world", 1).into_iter().map(|v| v[0]).collect();
             if !disc.contains(&b) {
                 out.push(le::Problem { line: 0, error: true, message: format!("the world is built on world {b}'s land, which isn't a world of the disc (--level-catalog world)") });
+            }
+        }
+        // Part 104: a joined world is a flat one of the user's that isn't an interior and joins this one back.
+        if let Some(level) = edits.level.as_ref().filter(|l| l.base.is_none() && !l.interior && crate::play::quests::is_user_world(pack)) {
+            for (&edge, &w) in &level.joins {
+                let say = |m: String| le::Problem { line: 0, error: true, message: m };
+                if w == pack {
+                    continue;
+                }
+                if !crate::play::quests::is_user_world(w) || w == crate::play::race::RACE_WORLD || !path(w).exists() {
+                    out.push(say(format!("the {} edge joins world {w}, which isn't one of the user's worlds with a level file (--level-new \"NAME\" makes one)", edge.word())));
+                    continue;
+                }
+                let (other, _) = Edits::parse(&std::fs::read_to_string(path(w)).unwrap_or_default());
+                let o = other.level.unwrap_or_default();
+                if o.base.is_some() || o.interior {
+                    out.push(say(format!("the {} edge joins world {w}, which is {}: only the user's flat worlds join edge to edge", edge.word(), if o.interior { "an interior" } else { "built on a disc world's land" })));
+                } else if o.joins.get(&edge.opposite()) != Some(&pack) {
+                    out.push(le::Problem { line: 0, error: false, message: format!("the {} edge joins world {w}, but its {} edge doesn't join this one (add join {pack} {} to world {w}): the hero can walk over but not back", edge.word(), edge.opposite().word(), edge.opposite().word()) });
+                }
             }
         }
         let mut err = |id: u32, message: String| out.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: true, message });

@@ -619,21 +619,33 @@ pub(crate) const TOOLS: &[Tool] = &[
     // Part 81: quests as outlines (quest_outline.rs, `--level-quest`).
     Tool {
         name: "quest_read",
-        description: "Read one of a world's quests as an outline: its name, about and reward, who gives it (giver: what sets it off in needs, what is said in say and ask, actions in do and after), and its steps in order (each: text, marker, reward, needs: one of talk, pickup, defeat, cleared, reach or on, with if, bring, count and once; and what is said when it is done). The outline is what quest_write takes: change it and write it back. Lines of the quest's own that an outline can't say are in kept, as the file writes them; they are written back as they are. Pieces are named by id; from (not read back) gives the world, the quest's id, each part's piece ids, and each named piece's line and name. Read the guide's section Quests as outlines (resources/read neopets://guide). Returns one JSON object: the outline.",
-        schema: || object(&[("world", world_prop("the world's number")), ("name", json!({"type": "string", "description": "the quest's name, exactly as its quest line has it"}))], &["world", "name"]),
+        description: "Read one of a world's quests as an outline: its name, about and reward, who gives it (giver: what sets it off in needs, what is said in say and ask, actions in do and after), and its steps in order (each: text, marker, reward, needs: one of talk, pickup, defeat, cleared, reach or on, with if, bring, count and once; and what is said when it is done). The outline is what quest_write takes: change it and write it back. Lines of the quest's own that an outline can't say are in kept, as the file writes them; they are written back as they are. Pieces are named by id; from (not read back) gives the world, the quest's id, each part's piece ids, and each named piece's line and name. A quest across worlds (given in one world, its steps done in others: part 124): give campaign: true (the campaign's worlds) or worlds: [...] instead of world, and the outline is the whole quest, its home (the world whose level holds its quest line), the giver and each step with its world, and kept lines as {world, lines}; from then has by_world, each world's parts, kept pieces and refs. Read the guide's sections Quests as outlines and Quests across worlds (resources/read neopets://guide). Returns one JSON object: the outline.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number (or give campaign or worlds)")),
+                    ("name", json!({"type": "string", "description": "the quest's name, exactly as its quest line has it"})),
+                    ("campaign", json!({"type": "boolean", "description": "read the quest across the user's campaign's worlds (campaign.txt), as one outline"})),
+                    ("worlds", json!({"type": "array", "items": {"type": "integer"}, "description": "read the quest across these worlds, as one outline"})),
+                ],
+                &["name"],
+            )
+        },
         run: quest_read,
     },
     Tool {
         name: "quest_write",
-        description: "The preferred way to make or change a quest: write it as an outline, and it is compiled into the world's ordinary lines (its quest and steps, a talk with its nodes for each conversation, events for pickups, defeats, cleared waves, places reached and counts). outline is an object: {quest (its name), side, about, reward, at, make (pieces to make first, each part 67's add operation with a name: the outline names them by it; one of that name already there is used, not made again), giver {needs, speaker, say, ask, do, after}, steps [{text, marker, reward, needs {talk | pickup | defeat | cleared (+ wave) | reach (a piece or [x, y, z], + size) | on (any trigger's words) | if alone; if: [tests], bring: [[item, n]], count: a value to count pickups or defeats in, need, once}, speaker, say, ask, do, after}], kept}. A line said is \"words\" (the speaker's), [\"hero\" or \"none\" or a name, \"words\"], or {speaker, text, emote, hero, do}; a choice is {choice, say, ask, accept: true for the one that starts the quest or does the step}. Pieces are named by id or by their name in the Hierarchy. Writing over a quest of the same name replaces that quest's own lines (each part keeps its piece's id) and leaves the rest of the world alone. All or none: an outline with a mistake is refused with each {error, fix, part} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Quests as outlines first. Returns one JSON object a line: {outline, ok, world, written, replaced, id (the quest's), giver, steps [{step, id, counts}], made, reused, kept, removed, warnings, errors, finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written.",
+        description: "The preferred way to make or change a quest: write it as an outline, and it is compiled into the world's ordinary lines (its quest and steps, a talk with its nodes for each conversation, events for pickups, defeats, cleared waves, places reached and counts). outline is an object: {quest (its name), side, about, reward, at, make (pieces to make first, each part 67's add operation with a name: the outline names them by it; one of that name already there is used, not made again), giver {needs, speaker, say, ask, do, after}, steps [{text, marker, reward, needs {talk | pickup | defeat | cleared (+ wave) | reach (a piece or [x, y, z], + size) | on (any trigger's words) | if alone; if: [tests], bring: [[item, n]], count: a value to count pickups or defeats in, need, once}, speaker, say, ask, do, after}], kept}. A line said is \"words\" (the speaker's), [\"hero\" or \"none\" or a name, \"words\"], or {speaker, text, emote, hero, do}; a choice is {choice, say, ask, accept: true for the one that starts the quest or does the step}. Pieces are named by id or by their name in the Hierarchy. Writing over a quest of the same name replaces that quest's own lines (each part keeps its piece's id) and leaves the rest of the world alone. All or none: an outline with a mistake is refused with each {error, fix, part} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Quests as outlines first. Returns one JSON object a line: {outline, ok, world, written, replaced, id (the quest's), giver, steps [{step, id, counts}], made, reused, kept, removed, warnings, errors, finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written. A quest across worlds (part 124; the guide's Quests across worlds): give campaign: true or worlds: [...] instead of world, and in the outline home (the world that holds the quest line; else the giver's), world on the giver, on each step and on each make (where its pieces are, its marker a piece there, named or by id), kept lines as {world, lines}. Its quest and step lines go in the home (a step done elsewhere says in WORLD), each talk and event in the world where it happens. All or none across the files: a mistake in any world's part is refused with {error, fix, part, world} and no file is written; else each file is written through a temporary file once all are ready, a version of each kept. Then {outline, ok, home, id, worlds, written, replaced, files [{world, file, written, version, giver, steps, made, reused, kept, removed, errors}], warnings, errors, finished}, and the solver's lines across the worlds (the campaign from its start, worlds from the first given).",
         schema: || {
             object(
                 &[
-                    ("world", world_prop("the world's number")),
-                    ("outline", json!({"type": "object", "description": "the quest as an outline (quest_read gives one to start from; the guide's Quests as outlines has a full example)"})),
+                    ("world", world_prop("the world's number (or give campaign or worlds)")),
+                    ("outline", json!({"type": "object", "description": "the quest as an outline (quest_read gives one to start from; the guide's Quests as outlines has a full example, Quests across worlds one across worlds)"})),
                     ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                    ("campaign", json!({"type": "boolean", "description": "write the quest across the user's campaign's worlds (campaign.txt)"})),
+                    ("worlds", json!({"type": "array", "items": {"type": "integer"}, "description": "write the quest across these worlds"})),
                 ],
-                &["world", "outline"],
+                &["outline"],
             )
         },
         run: quest_write,
@@ -802,6 +814,27 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: world_layout,
     },
+    // Part 104: houses you can enter (level_interior.rs, neopets_sim::level_house, `--level-interior`).
+    Tool {
+        name: "world_interior",
+        description: "Make an interior for a house's door in one of the user's worlds, linked both ways, all or none: a new world of the user's with the interior line (entered through the door as the game enters its interiors: an 18-frame fade to black, the hero held, the interior camera inside, an 18-frame fade-in; leaving by its door out brings him back out in front of the door he went in by, facing away), its walls of a building kit's walls in rows up to its ceiling, its floor and a ceiling of the kit's floor, a dim warm ambient and warm lamps under the ceiling, the door out (exit) in a gap of its front wall with an invisible wall behind, and a point named Entry 5 inside facing in (its start). The outside door is sent to Entry, and a point 5 out from the door on the side away from the house (\"Back from NAME\") is added for the door out. The size is size [width along the door, depth, height] when given, else like's (a game interior measured from its scenery), else the house's (the floor or model behind the door, measured with the catalogue's sizes), else 16 x 12 x 8; held to 6..80 across and 7..16 high. The kit is kit's (a disc world with a kit, --level-catalog kits), else like's, else the catalogue's first. like also takes the game interior's light and haze. into sends the door to an interior made already (its point named Entry) instead: several doors, even of different worlds, may share one interior, and each comes back out at its own door. Read the guide's section Houses you can enter. Returns one JSON object: {ok, outside, door, interior, made, entry, way_out, back, back_at, size, size_from (size, like, house or default), house {id, width, depth, height} or null, kit, like, light, haze, lamps, pieces, dry, written, files, version (the outside's version kept), errors, warnings, notes}; with into: {ok, outside, door, interior, made: false, entry, ...}. dry: true says what it would make without writing.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the outside world, one of the user's (91000 to 91999), with the house's door")),
+                    ("door", json!({"type": "integer", "description": "the id of the door piece the house is entered by (door ID go ... at X Y Z turn YAW 0 0 size 3 4 1; where it goes now is replaced)"})),
+                    ("like", json!({"type": "integer", "description": "a game interior (a disc world, --level-catalog world) whose size, light, haze and kit it takes"})),
+                    ("size", json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[width along the door, depth, height]"})),
+                    ("kit", json!({"type": "integer", "description": "the disc world whose building kit it is built of (--level-catalog kits)"})),
+                    ("into", world_prop("an interior made already to send the door into, instead of making one")),
+                    ("name", json!({"type": "string", "description": "the interior's name"})),
+                    ("dry", json!({"type": "boolean", "description": "say what it would make without writing anything"})),
+                ],
+                &["world", "door"],
+            )
+        },
+        run: world_interior,
+    },
     // Part 85: changes to look at first (proposal.rs, `--level-op WORLD FILE --propose`, `--level-proposal`).
     Tool {
         name: "world_propose",
@@ -830,6 +863,29 @@ pub(crate) const TOOLS: &[Tool] = &[
         description: "Take back the proposal waiting for a world (world_propose's) whole: none of its changes go in, its file is removed and the editor stops showing it. Returns {world, cleared (how many changes it had)}.",
         schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
         run: proposal_clear,
+    },
+    // Part 102: an editable copy of a world of the game (script_info.rs, `--level-copy`, `--level-script-info`).
+    Tool {
+        name: "world_copy",
+        description: "Make a new world of the user's that is an editable copy of a world of the disc: the world's land with its own level script kept (base PACK script), so its characters talk, its doors open and its story events and flags run as in the game, and the user's pieces and events run beside them. land: the world of the disc (catalog world; 1023 is Meridell Village). world: the new world's number (left out: the first free). import: bring the land's own characters standing there in as pieces that stand in for them (moved, renamed or taken out by the user, the script still drives them by their entity, as own) and its entries as points; the game runs hidden for about 20 seconds. Without import it is written at once (no window). Then script_info lists the script, its file's script trigger N off and script character REGION RECORD off lines switch parts of it off, and check warns where the user's changes and the script clash. Returns {world, land, name, file, kept, pieces, characters, points}.",
+        schema: || {
+            object(
+                &[
+                    ("land", world_prop("the world of the disc to copy (catalog world)")),
+                    ("world", world_prop("the new world's number (91000 and up; left out: the first free)")),
+                    ("import", json!({"type": "boolean", "description": "bring the land's characters in as pieces that stand in for them (the game runs hidden)"})),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs (with import)"})),
+                ],
+                &["land"],
+            )
+        },
+        run: world_copy,
+    },
+    Tool {
+        name: "script_info",
+        description: "What a world of the game's own level script does, for an editable copy of it (world_copy) or a world of the disc itself: found by running the script with many sets of story flags (what a flag set only in a state those don't make isn't listed). world: one of the user's worlds on a disc world's land (what of the script it keeps, switches off and stands in for is said) or a world of the disc. Takes a few seconds; no window. Returns one JSON object a line: {world, land, area, kept, samples, triggers, characters, objects, flags, doors, found}, then each trigger {trigger, routine, at, shape, size, does (in words), reads, sets, clears (story flags), characters (entity ids), objects, lines [{line, speaker, text}], scene, hero_to, off}, each door and other hook {door|hook, does, reads, sets, clears, characters, objects, lines, scene}, each character {character (its entity), region, record, name, at, talk (its talk routine), says (lines), used_by [{by, how}], off, taken_by (the piece that stands in for it)}, each placed object it acts on {object, at, used_by, hidden, moved}, each story flag {flag, read_by, set_by, cleared_by}.",
+        schema: || object(&[("world", world_prop("one of the user's worlds on a disc world's land, or a world of the disc"))], &["world"]),
+        run: script_info,
     },
     // Part 125: the game's own quests (game_quests.rs, `--level-game-quests`).
     Tool {
@@ -982,6 +1038,16 @@ fn world_layout(server: &mut Server, args: &Value) -> Done {
     let answers = crate::play::layout::layout(pack, &input, dry, kept);
     let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// Part 104: an interior made for a house's door, linked both ways (`level_interior::interior`).
+fn world_interior(server: &mut Server, args: &Value) -> Done {
+    let ask = crate::level_interior::from_json(args).map_err(|e| Fail::Params(format!("{} ({})", e["error"].as_str().unwrap_or(""), e["fix"].as_str().unwrap_or(""))))?;
+    server.queried = None;
+    server.reached = None;
+    let a = crate::level_interior::interior(&ask);
+    let ok = a.get("ok").and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(vec![a])]) } else { Err(Fail::Tool(json!({"content": [lines(vec![a])]}))) }
 }
 
 /// Part 85: world_change's operations kept as a proposal (`proposal::propose`), nothing written into the level.
@@ -1219,6 +1285,24 @@ fn import(_: &mut Server, args: &Value) -> Done {
         return Err(fail(format!("world {world}'s land couldn't be made into a world (the run ended with {})", done.exit), "see that it is a world of the disc with a land (catalog world)"));
     }
     Ok(vec![lines([made(pack, 0)])])
+}
+
+fn world_copy(_: &mut Server, args: &Value) -> Done {
+    let land = need(arg_u32(args, "land")?, "land")?;
+    let v = crate::script_info::copy(land, arg_u32(args, "world")?, arg_bool(args, "import")?, arg_bool(args, "show")?);
+    if v.get("error").is_some() {
+        return Err(Fail::Tool(v));
+    }
+    Ok(vec![lines([v])])
+}
+
+fn script_info(_: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let out = crate::script_info::info(world);
+    if let Some(e) = out.first().filter(|v| v.get("error").is_some()) {
+        return Err(Fail::Tool(e.clone()));
+    }
+    Ok(vec![lines(out)])
 }
 
 fn export(_: &mut Server, args: &Value) -> Done {
@@ -1482,9 +1566,11 @@ fn balance(server: &mut Server, args: &Value) -> Done {
 
 /// Part 81: a quest read back as an outline (`quest_outline::read_quest`).
 fn quest_read(_: &mut Server, args: &Value) -> Done {
-    let pack = need(arg_u32(args, "world")?, "world")?;
     let name = need(arg_str(args, "name")?, "name")?;
-    let out = crate::quest_outline::read_quest(pack, name);
+    let out = match quest_scope(args)? {
+        Some(sc) => crate::quest_outline::read_quest_span(&sc, name),
+        None => crate::quest_outline::read_quest(need(arg_u32(args, "world")?, "world (or campaign: true, or worlds)")?, name),
+    };
     match out.first() {
         Some(v) if v.get("error").is_some() => Err(Fail::Tool(v.clone())),
         _ => Ok(vec![lines(out)]),
@@ -1494,7 +1580,11 @@ fn quest_read(_: &mut Server, args: &Value) -> Done {
 /// Part 81: an outline compiled into a world (`quest_outline::write_quest`), the solver's answer after it; an outline
 /// refused is the tool's failure, with every answer.
 fn quest_write(server: &mut Server, args: &Value) -> Done {
-    let pack = need(arg_u32(args, "world")?, "world")?;
+    let scope = quest_scope(args)?;
+    let pack = match scope {
+        Some(_) => 0,
+        None => need(arg_u32(args, "world")?, "world (or campaign: true, or worlds)")?,
+    };
     let outline = match args.get("outline") {
         Some(o @ Value::Object(_)) => o.clone(),
         None | Some(Value::Null) => return Err(Fail::Params("outline is needed".into())),
@@ -1502,9 +1592,25 @@ fn quest_write(server: &mut Server, args: &Value) -> Done {
     };
     let allow_disc = arg_bool(args, "allow_disc")?;
     let atlas = lt::SolveAtlas::of(server.catalog().ok().map(|c| &*c));
-    let answers = crate::quest_outline::write_quest(pack, &outline, allow_disc, &atlas);
+    let answers = match &scope {
+        Some(sc) => crate::quest_outline::write_quest_span(sc, &outline, allow_disc, &atlas),
+        None => crate::quest_outline::write_quest(pack, &outline, allow_disc, &atlas),
+    };
     let ok = answers.iter().any(|a| a.get("outline").is_some() && a.get("ok") == Some(&Value::Bool(true)));
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// Part 124: the worlds quest_read and quest_write work across (campaign: true, or worlds), None for one world.
+fn quest_scope(args: &Value) -> Result<Option<crate::quest_outline::Scope>, Fail> {
+    let campaign = arg_bool(args, "campaign")?;
+    let worlds = arg_u32s(args, "worlds")?;
+    match (campaign, worlds) {
+        (true, Some(_)) => Err(Fail::Params("give campaign: true or worlds, not both".into())),
+        (true, None) => Ok(Some(crate::quest_outline::Scope::Campaign)),
+        (false, Some(w)) if w.is_empty() => Err(Fail::Params("worlds is an empty list (give the quest's worlds' numbers)".into())),
+        (false, Some(w)) => Ok(Some(crate::quest_outline::Scope::Worlds(w))),
+        (false, None) => Ok(None),
+    }
 }
 
 /// Part 78: a world's or the campaign's report made and written (`level_report::make`, `write`), its lines, then each
@@ -1866,7 +1972,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear", "game_quests"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_interior", "world_propose", "proposal_read", "proposal_clear", "world_copy", "script_info", "game_quests"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.
