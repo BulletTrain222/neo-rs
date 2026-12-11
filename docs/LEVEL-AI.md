@@ -545,8 +545,8 @@ a script's `place ...` answer where things would go without writing anything.
 
 ```json
 {"op": "add", "kind": "lamp", "place": {"ring": 8, "round": 3, "radius": 6, "facing": "out"}}
-{"op": "add", "kind": "chest", "chest": [909, 1], "at": [10, 0, 40], "place": {"wall": true}}
-{"op": "add", "kind": "character", "character": [910, 3], "place": {"near": 5, "side": "front", "gap": 2, "facing": 5}}
+{"op": "add", "kind": "chest", "chest": [790, 1], "at": [10, 0, 40], "place": {"wall": true}}
+{"op": "add", "kind": "character", "character": [914, 0], "place": {"near": 5, "side": "front", "gap": 2, "facing": 5}}
 {"op": "add", "kind": "lamp", "place": {"along": 7, "every": 5, "side": "left", "facing": "in"}}
 {"op": "move", "id": 12, "place": {"near": "start", "side": "left"}}
 {"op": "turn", "id": 12, "place": {"facing": 5}}
