@@ -1351,6 +1351,10 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
     Verified: unit test; scenario "minigame templates" (each made, checked, and played to a win and a loss).
 104. **Houses you can enter** (roadmap part 104, built 2026-12-11; mostly this build's own; neopets-sim level_house.rs, play/houses.rs, level_interior.rs). A world marked `interior` entered by a door of an outside world, with the game's fade, and left at the door used; `--level-interior OUTSIDE DOOR [like PACK] [size W D H]` makes one in a step, sized from the house, with kit walls, floor, ceiling and lamps; MCP `world_interior`; script `interior`. `join WORLD EDGE` walks from one flat world into the next.
     Verified: unit tests; scenario "houses you can enter" (in and out of three doors, a save inside, a joined edge); pictures.
+124. **Quests across worlds** (roadmap part 124, built 2026-12-11; this build's own; neopets-sim quest_span.rs, app quest_outline.rs). A quest declared once in its home world, with steps `in WORLD` elsewhere; `--level-quest campaign|W1,W2 read|write` reads and writes it across the worlds, all or none; the journal and map markers follow it from world to world; MCP `quest_read`/`quest_write` with `campaign` or `worlds`.
+    Verified: unit tests; scenario "quests across worlds" (three worlds, played through the doors with a save and a load); map pictures.
+102. **An editable copy of a game world** (roadmap part 102, built 2026-12-11; this build's own, running the specs' level scripts; neopets-sim land_script.rs, app script_info.rs). `base PACK script` keeps a disc world's own script in a user's world, with `script trigger N off` and `script character REGION RECORD off`; `--level-copy PACK [--import]`, "Editable copy of this world" in the editor, `--level-script-info`, MCP `world_copy` and `script_info`; check warnings where the user's changes clash with the script.
+    Verified: unit tests; scenarios "an editable copy of a game world" and "the doors of an editable copy"; pictures.
 
 ## Toward the whole game
 

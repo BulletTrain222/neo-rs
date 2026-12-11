@@ -72,6 +72,7 @@ mod quest_view;
 mod race_view;
 mod score_view;
 mod level_tools;
+mod script_info;
 mod level_balance;
 mod mcp;
 mod thing_names;
