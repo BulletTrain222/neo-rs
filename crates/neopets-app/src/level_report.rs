@@ -3,7 +3,7 @@
 //!
 //! - the world's pieces by kind, its quests and their steps (with how far the solver gets in each), and the story flags
 //!   and values it sets, tests and shows (with the game's own words for a story flag and the user's notes, part 49;
-//!   part 84's story notes will add their meanings, `story_meaning`);
+//!   and each one's meaning in the story notes, part 84);
 //! - `--level-check`'s problems (`level_tools::check_level_with`, its solver's and balance's findings taken from the
 //!   runs below), the text that doesn't fit among them (part 76) apart;
 //! - the solver's answer (part 73), the fights', prices' and time trials' verdicts (part 77);
@@ -144,11 +144,13 @@ pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &st
     let mut sections = Vec::new();
     let mut pictures = Vec::new();
     let notes = flag_notes();
+    let story = crate::story_notes::of_report(of);
+    let story = story.as_ref().map(|(n, f)| (n, f.as_path()));
     for ((pack, text), reach) in worlds.iter().zip(&maps) {
         let grid = opts.picture.then(|| out.join(format!("{pack}-grid.png")));
         let reach_png = opts.picture.then(|| out.join(format!("{pack}-reach.png")));
         let shots = Shots { grid: grid.as_deref(), reach: reach_png.as_deref() };
-        sections.extend(world_sections(*pack, text, &atlas, cat, lands, &solved, &balanced, &notes, reach, shots, opts.tests));
+        sections.extend(world_sections(*pack, text, &atlas, cat, lands, &solved, &balanced, (&notes, story), reach, shots, opts.tests));
         pictures.extend([grid, reach_png].into_iter().flatten().filter(|p| p.exists()));
     }
     sections.push(solve_section(&solved));
@@ -173,7 +175,7 @@ struct Shots<'a> {
 /// it is taken, `tests`), the check given the map of where the hero can go and the solver's and the balance's answers
 /// already found.
 #[allow(clippy::too_many_arguments)]
-fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalog, &str>, lands: Lands, solved: &neopets_sim::level_solve::Answers, balanced: &neopets_sim::level_balance::Balance, notes: &le::FlagNotes, reach: &Result<Reach, String>, shots: Shots, run_tests: bool) -> Vec<Value> {
+fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalog, &str>, lands: Lands, solved: &neopets_sim::level_solve::Answers, balanced: &neopets_sim::level_balance::Balance, notes: (&le::FlagNotes, Story), reach: &Result<Reach, String>, shots: Shots, run_tests: bool) -> Vec<Value> {
     let edits = Edits::parse(text).0;
     let unreached = Some(reach.as_ref().map(|r| &r.unreached).map_err(String::clone));
     let checked = lt::check_level_with(text, pack, &path(pack).with_extension("land"), cat, lands, unreached, Ran { solved: Some(solved), balanced: Some(balanced) });
@@ -185,7 +187,7 @@ fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalo
     })];
     out.push(pieces_section(pack, &edits));
     out.push(quests_section(pack, &edits, solved));
-    out.push(flags_section(pack, &edits, atlas, notes));
+    out.push(flags_section(pack, &edits, atlas, notes.0, notes.1));
     let problems: Vec<Value> = checked
         .problems
         .iter()
@@ -254,16 +256,24 @@ fn flag_notes() -> le::FlagNotes {
     le::read_flag_notes(&std::fs::read_to_string(crate::level_editor::ui::flags_panel::notes_path()).unwrap_or_default())
 }
 
-/// Part 84's hook: what a story flag or a value means in the campaign's story notes, when that part is built (the
-/// notes file of each campaign: its flags and what they mean). None until then.
-fn story_meaning(_flag: Option<u32>, _value: Option<&str>) -> Option<String> {
-    None
+/// The story notes a report's worlds are in (part 84, story_notes.rs), and their file; None when there are none.
+type Story<'a> = Option<(&'a neopets_sim::story_notes::Notes, &'a Path)>;
+
+/// What a story flag or a value means in the story notes (part 84): its campaign's, or its world's own.
+fn story_meaning(story: Story, flag: Option<u32>, value: Option<&str>) -> Option<String> {
+    let (n, _) = story?;
+    match (flag, value) {
+        (Some(f), _) => n.flag(f).map(str::to_string),
+        (None, Some(v)) => n.value(v).map(str::to_string),
+        _ => None,
+    }
 }
 
 /// The story flags and values the world uses (`Edits::uses`: "event 4 sets it on", "talk 6 tests it"), each with
 /// whether it is set, cleared, tested or shown here, the game's own words for a story flag (its quest rows'), the
-/// user's note (part 49) and its meaning (part 84, null until then).
-fn flags_section(pack: u32, edits: &Edits, atlas: &SolveAtlas, notes: &le::FlagNotes) -> Value {
+/// user's note (part 49) and its meaning in the story notes (part 84; null when they give none), and the notes' file
+/// (`story_notes`, null when there are none).
+fn flags_section(pack: u32, edits: &Edits, atlas: &SolveAtlas, notes: &le::FlagNotes, story: Story) -> Value {
     let uses = edits.uses();
     let has = |u: &[String], ends: &[&str]| u.iter().any(|w| ends.iter().any(|e| w.ends_with(e)));
     let flags: Vec<Value> = uses
@@ -272,7 +282,7 @@ fn flags_section(pack: u32, edits: &Edits, atlas: &SolveAtlas, notes: &le::FlagN
         .map(|(f, u)| {
             json!({
                 "flag": f, "uses": u, "set": has(u, &["sets it on", "gives it"]), "cleared": has(u, &["clears it"]), "tested": u.iter().any(|w| w.contains(" tests it")),
-                "game": atlas.story_flag(*f), "note": notes.flags.get(f), "meaning": story_meaning(Some(*f), None),
+                "game": atlas.story_flag(*f), "note": notes.flags.get(f), "meaning": story_meaning(story, Some(*f), None),
             })
         })
         .collect();
@@ -282,11 +292,11 @@ fn flags_section(pack: u32, edits: &Edits, atlas: &SolveAtlas, notes: &le::FlagN
         .map(|(name, u)| {
             json!({
                 "value": name, "uses": u, "set": has(u, &["sets it", "adds to it"]), "tested": has(u, &["tests it"]), "shown": has(u, &["shows it", "shows it as a counter"]),
-                "note": notes.values.get(name), "meaning": story_meaning(None, Some(name)),
+                "note": notes.values.get(name), "meaning": story_meaning(story, None, Some(name)),
             })
         })
         .collect();
-    json!({"section": "flags", "world": pack, "flags": flags, "values": values})
+    json!({"section": "flags", "world": pack, "flags": flags, "values": values, "story_notes": story.map(|(_, f)| lt::shown(f))})
 }
 
 /// Where the hero can go (part 74, `--level-reach`'s answers): `{section, world, checked: true, from, places, area,
@@ -516,16 +526,16 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
                     let _ = writeln!(s, "None used.\n");
                 }
                 if !fl.is_empty() {
-                    let _ = writeln!(s, "| Flag | Set | Tested | The game's | Note | Uses |\n| --- | --- | --- | --- | --- | --- |");
+                    let _ = writeln!(s, "| Flag | Set | Tested | The game's | Meaning (story notes) | Note | Uses |\n| --- | --- | --- | --- | --- | --- | --- |");
                     for f in fl {
-                        let _ = writeln!(s, "| {} | {} | {} | {} | {} | {} |", f["flag"], yes(&f["set"]), yes(&f["tested"]), md(&f["game"]), md(f.get("meaning").filter(|m| !m.is_null()).unwrap_or(&f["note"])), md(&f["uses"]));
+                        let _ = writeln!(s, "| {} | {} | {} | {} | {} | {} | {} |", f["flag"], yes(&f["set"]), yes(&f["tested"]), md(&f["game"]), md(&f["meaning"]), md(&f["note"]), md(&f["uses"]));
                     }
                     s.push('\n');
                 }
                 if !vl.is_empty() {
-                    let _ = writeln!(s, "| Value | Set | Tested | Shown | Note | Uses |\n| --- | --- | --- | --- | --- | --- |");
+                    let _ = writeln!(s, "| Value | Set | Tested | Shown | Meaning (story notes) | Note | Uses |\n| --- | --- | --- | --- | --- | --- | --- |");
                     for x in vl {
-                        let _ = writeln!(s, "| {} | {} | {} | {} | {} | {} |", md(&x["value"]), yes(&x["set"]), yes(&x["tested"]), yes(&x["shown"]), md(x.get("meaning").filter(|m| !m.is_null()).unwrap_or(&x["note"])), md(&x["uses"]));
+                        let _ = writeln!(s, "| {} | {} | {} | {} | {} | {} | {} |", md(&x["value"]), yes(&x["set"]), yes(&x["tested"]), yes(&x["shown"]), md(&x["meaning"]), md(&x["note"]), md(&x["uses"]));
                     }
                     s.push('\n');
                 }
@@ -695,7 +705,8 @@ pub(crate) fn script_report(pack: u32, edits: &Edits, reach: Reach) -> Vec<Value
     let atlas = SolveAtlas::of(cat.ok()).with_reach(pack, &reach.unreached);
     let solved = neopets_sim::level_solve::solve_text(pack, &text, &atlas, neopets_sim::level_solve::MOST);
     let balanced = crate::level_balance::judge_world(pack, edits, &atlas, false);
-    let mut sections = world_sections(pack, &text, &atlas, cat, &mut lt::land_meshes, &solved, &balanced, &flag_notes(), &Ok(reach), Shots::default(), false);
+    let story = crate::story_notes::for_world(pack);
+    let mut sections = world_sections(pack, &text, &atlas, cat, &mut lt::land_meshes, &solved, &balanced, (&flag_notes(), story.as_ref().map(|(n, f)| (n, f.as_path()))), &Ok(reach), Shots::default(), false);
     sections.push(solve_section(&solved));
     sections.push(balance_section(&balanced));
     let head = json!({"report": [pack], "of": "world", "name": edits.level.as_ref().map(|l| l.name.clone()), "summary": summary(&sections)});
@@ -824,14 +835,19 @@ mod tests {
         assert_eq!((bells["name"].as_str(), bells["side"].as_bool(), bells["reward"].clone()), (Some("Bells"), Some(true), json!(["money 50"])));
         assert_eq!(bells["steps"], json!([{"step": 1, "text": "Ring the bell ({rung}/1)", "marker": 1, "reward": []}]));
         assert_eq!((bells["started"].as_bool(), bells["done"].as_bool()), (Some(true), Some(true)));
-        let f = flags_section(91000, &e, &SolveAtlas::of(None), &le::FlagNotes { flags: [(301, "the bell rang".to_string())].into(), values: BTreeMap::new() });
+        let f = flags_section(91000, &e, &SolveAtlas::of(None), &le::FlagNotes { flags: [(301, "the bell rang".to_string())].into(), values: BTreeMap::new() }, None);
         let flags = f["flags"].as_array().unwrap();
         assert_eq!(flags.iter().map(|x| x["flag"].as_u64().unwrap()).collect::<Vec<_>>(), [300, 301]);
         assert_eq!((flags[0]["set"].as_bool(), flags[0]["tested"].as_bool()), (Some(true), Some(false)));
         assert_eq!((flags[1]["set"].as_bool(), flags[1]["tested"].as_bool(), flags[1]["note"].as_str()), (Some(false), Some(true), Some("the bell rang")));
-        assert!(flags[1]["meaning"].is_null());
+        assert!(flags[1]["meaning"].is_null() && f["story_notes"].is_null());
         let v = &f["values"][0];
         assert_eq!((v["value"].as_str(), v["set"].as_bool(), v["shown"].as_bool()), (Some("rung"), Some(true), Some(true)));
+        // Part 84: the meanings from the story notes, beside the user's notes.
+        let story = neopets_sim::story_notes::Notes::read("## Flags and values\n- flag 300 \"the bell is rung\"\n- value rung \"bells rung so far\"\n");
+        let f = flags_section(91000, &e, &SolveAtlas::of(None), &le::FlagNotes::default(), Some((&story, Path::new("x/campaign.notes.md"))));
+        assert_eq!((f["flags"][0]["meaning"].as_str(), f["flags"][1]["meaning"].as_str(), f["values"][0]["meaning"].as_str()), (Some("the bell is rung"), None, Some("bells rung so far")));
+        assert_eq!(f["story_notes"].as_str(), Some("x/campaign.notes.md"));
     }
 
     /// A map as part 74's answers give it: piece 3 got to, piece 2 too high, a pit.

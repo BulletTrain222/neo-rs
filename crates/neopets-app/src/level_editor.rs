@@ -10192,6 +10192,13 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 84: the story notes the world being edited is in (or a named world's, or the campaign's) read, or an
+        // entry changed (`notes set flag 300 "..."`), or a JSON list of changes made, all or none.
+        ["notes", ..] => {
+            for a in crate::story_notes::script(line["notes".len()..].trim(), play.edit_pack()) {
+                println!("script: notes {a}");
+            }
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).

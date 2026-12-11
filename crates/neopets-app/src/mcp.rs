@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, the world `world_query` (or a placement, part 79) last loaded, and the map of where the hero
@@ -730,6 +730,29 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: template_make,
     },
+    // Part 84: the story notes (story_notes.rs, `--level-notes`).
+    Tool {
+        name: "notes_read",
+        description: "Read the story notes before writing a world's quests, characters or lines, so that they fit the rest of the user's story: the notes of the user's campaign (campaign: true), or of a world (the campaign's notes when the campaign holds it, else the world's own). Returns one JSON object: {notes (campaign or the world), of (campaign or world), file, exists (false: there are none yet, and what follows is empty), worlds (the worlds they are about), title, story (the story so far, free text), places [{world, name, line}], characters [{name, line}], flags [{flag, meaning}], values [{value, meaning}], style (how names and lines are written), sections [{heading, text}] (the user's own), unreadable [{line, text, why, fix}] (lines of the file that couldn't be read), unnoted {flags, values} (what the worlds' levels use that the notes give no meaning: add them with notes_write)}.",
+        schema: || object(&[("world", world_prop("a world's number: the notes it is in")), ("campaign", json!({"type": "boolean", "description": "the user's campaign's notes"}))], &[]),
+        run: notes_read,
+    },
+    Tool {
+        name: "notes_write",
+        description: "Add to or change the story notes after writing: a story flag's or value's meaning for each one the world now sets or tests (check warns of a flag set or tested with no meaning, once there are notes), a character and their line, a world's line among the places, a paragraph added to the story so far, the style. changes is a list, all made or none (the first refused is said, with its index as change): each {\"story\": TEXT, \"add\": true} (add false or left out: the story so far replaced), {\"style\": TEXT, \"add\": true}, {\"title\": TEXT}, {\"place\": WORLD, \"line\": TEXT}, {\"character\": NAME, \"line\": TEXT}, {\"character\": NAME, \"remove\": true}, {\"flag\": N, \"meaning\": TEXT}, {\"value\": NAME, \"meaning\": TEXT}, {\"section\": HEADING, \"text\": TEXT} (a section of the user's own), or one string of --level-notes' words (\"set flag 300 the sword is mended\"); an empty text, or remove: true, takes an entry away. Or text: the whole file at once (Markdown; notes_read's fields are its sections). The file is made when there is none. Give world or campaign: true as notes_read does. Returns {notes, ok, file, written (false: nothing changed), made, done (what each change did)} then the notes as notes_read gives them; refused: {error, fix, change} and {ok: false}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("a world's number: the notes it is in")),
+                    ("campaign", json!({"type": "boolean", "description": "the user's campaign's notes"})),
+                    ("changes", json!({"type": "array", "description": "the changes, in order, all or none", "items": {"type": ["object", "string"]}})),
+                    ("text", json!({"type": "string", "description": "instead of changes: the notes file's whole text"})),
+                ],
+                &[],
+            )
+        },
+        run: notes_write,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -1428,6 +1451,41 @@ fn template_make(server: &mut Server, args: &Value) -> Done {
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
+/// Whose story notes a tool names: `campaign: true`, else `world`'s (part 84).
+fn notes_of(args: &Value) -> Result<crate::story_notes::Whose, Fail> {
+    if arg_bool(args, "campaign")? {
+        return Ok(crate::story_notes::Whose::Campaign(crate::play::campaign::path()));
+    }
+    let pack = need(arg_u32(args, "world")?, "world (or campaign: true)")?;
+    Ok(crate::story_notes::of_world(pack))
+}
+
+/// Part 84: the story notes read (`story_notes::read_json`).
+fn notes_read(_: &mut Server, args: &Value) -> Done {
+    let out = crate::story_notes::read_json(&notes_of(args)?);
+    match out.first() {
+        Some(v) if v.get("error").is_some() => Err(Fail::Tool(v.clone())),
+        _ => Ok(vec![lines(out)]),
+    }
+}
+
+/// Part 84: changes made to the story notes, all or none, or their whole text written (`story_notes::write_changes`,
+/// `write_text`); refused, the tool's failure with every answer.
+fn notes_write(_: &mut Server, args: &Value) -> Done {
+    let whose = notes_of(args)?;
+    let answers = match (args.get("changes").filter(|v| !v.is_null()), arg_str(args, "text")?) {
+        (Some(_), Some(_)) => return Err(Fail::Params("give changes or text, not both".into())),
+        (None, Some(t)) => crate::story_notes::write_text(&whose, t),
+        (None, None) => return Err(Fail::Params("changes is needed (or text, the whole file)".into())),
+        (Some(c), None) => match crate::story_notes::changes_from(c) {
+            Ok(c) => crate::story_notes::write_changes(&whose, &c),
+            Err((error, fix, k)) => vec![json!({"error": error, "fix": fix, "change": k}), json!({"ok": false, "written": false})],
+        },
+    };
+    let ok = answers.iter().any(|a| a.get("ok") == Some(&Value::Bool(true)));
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -1610,7 +1668,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5012,7 +5012,9 @@ def mcp_server(env):
     high out of reach with its fix, then its picture), part 79's world_place and world_change with a place, part
     78's world_test (tests written on the wave's world again, one failing; a line that can't be read refused) and
     report (its sections, files and pictures), and part 80's template_list and template_make (the fetch quest made
-    and finished, a wrong value and a template there isn't refused), each answer checked; it ends when its input ends.
+    and finished, a wrong value and a template there isn't refused), and part 84's notes_read and notes_write (the
+    world's own notes, none at first, a list with a change refused, then written and read back), each answer checked;
+    it ends when its input ends.
     The files it made are taken away."""
     import base64
     import json
@@ -5058,7 +5060,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5433,6 +5435,22 @@ def mcp_server(env):
         bad, lines, _ = tool(113, 'template_make', {'world': world, 'template': 'no such template', 'at': [0, 0, 0]})
         if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix'):
             return f'template_make of a template there isn\'t: {bad} {lines}'
+        # Part 84: the story notes of the world (in no campaign here: its own), none at first, then written (one list
+        # refused, nothing written) and read back.
+        notes_file = os.path.join(folder, f'{world}.notes.md')
+        made_files.append(notes_file)
+        bad, lines, _ = tool(140, 'notes_read', {'world': world})
+        if bad or len(lines) != 1 or lines[0].get('notes') != world or lines[0].get('of') != 'world' or lines[0].get('exists') is not False or lines[0].get('worlds') != [world]:
+            return f'notes_read with none: {bad} {lines}'
+        bad, lines, _ = tool(141, 'notes_write', {'world': world, 'changes': [{'character': 'Lucy', 'line': 'Asks the hero for her things.'}, {'flag': 900, 'meaning': 'too high'}]})
+        if not bad or lines[0].get('change') != 1 or not lines[0].get('fix') or lines[-1].get('ok') is not False or os.path.exists(notes_file):
+            return f'notes_write refused: {bad} {lines}'
+        bad, lines, _ = tool(142, 'notes_write', {'world': world, 'changes': [{'character': 'Lucy', 'line': 'Asks the hero for her things.'}, 'set flag 300 the errand is done', {'story': 'Lucy lost her things.', 'add': True}]})
+        if bad or lines[0].get('ok') is not True or lines[0].get('made') is not True or len(lines[0].get('done', [])) != 3 or not os.path.exists(notes_file):
+            return f'notes_write: {bad} {lines}'
+        bad, lines, _ = tool(143, 'notes_read', {'world': world})
+        if bad or lines[0].get('exists') is not True or lines[0].get('flags') != [{'flag': 300, 'meaning': 'the errand is done'}] or lines[0].get('characters') != [{'name': 'Lucy', 'line': 'Asks the hero for her things.'}] or lines[0].get('story') != 'Lucy lost her things.':
+            return f'notes_read after notes_write: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -6183,6 +6201,154 @@ SCENARIOS.append(("quests as outlines (roadmap part 81): the rebuilt village's q
 SCENARIOS.append(("quests as outlines (roadmap part 81): the editor's script command quest read gives the open world's quest as one JSON line, and a quest it hasn't as an error with its fix",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 81; not in the original game)", 0, 91000, ['--level-script', 'outline'], {'NEOPETS_LEVELS_DIR': OUTLINES},
                   both(has(r'script: quest \{"about":"Sir Aldwin[^\n]*"giver":\{[^\n]*"needs":\{"talk":6\}[^\n]*"quest":"The broken sword"'), has(r'script: quest \{"error":"the world has no quest line named \\"No such quest\\"","fix":"give one of its quests\' names exactly: \\"The broken sword\\""\}'))))
+
+
+# Part 84, the story notes: a campaign of two worlds (the bell's world sets flag 300 and tests 301; the mill's tests
+# 300 and sets 302) and a world in no campaign. The campaign's notes read before there are any, written an entry at a
+# time and as a list of changes (one refused, nothing written), read back as the file and as JSON; a world in the
+# campaign writes to the campaign's notes, the lone world to its own; --level-check warns of flag 301 (tested, no
+# meaning) and not of 300 once there are notes, and of none before; the report gives each flag's meaning; the flag
+# browser shows the meanings (its picture taken, its flags print checked), and the script's notes command reads and
+# changes them. Every file it made is then taken away.
+NOTES = os.path.abspath(os.path.join(LEVELS, 'notes'))
+TEST_LEVELS['notes'] = {
+    91000: 'name "Bell tower"\nstart at 0 0 0\nevent 1 enter once do flag 300 on; set rung 1\nevent 2 when if flag 301 on do heal',
+    91001: 'name "Mill"\nstart at 0 0 0\nevent 1 enter if flag 300 on do flag 302 on',
+    91002: 'name "Lone isle"\nstart at 0 0 0\nevent 1 enter do flag 5 on',
+}
+TEST_CAMPAIGNS['notes'] = 'neo-rs campaign 1\nname "Reed Tales"\nworld 91000\nworld 91001\nstart 91000\n'
+
+
+def story_notes(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    notes = os.path.join(folder, 'campaign.notes.md')
+    lone = os.path.join(folder, '91002.notes.md')
+    changes = os.path.join(folder, 'notes-changes.json')
+    script = os.path.join(folder, 'notes-script.txt')
+    shot = os.path.join(folder, 'notes-flags.png')
+    out_dir = os.path.join(folder, 'notes-report')
+    made = [notes, lone, changes, script, shot] + [os.path.join(out_dir, f'91000{e}') for e in ('.md', '.json', '-grid.png', '-reach.png')]
+
+    def run(*args, given=None, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def file_text(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    for f in made:
+        if os.path.exists(f):
+            os.remove(f)
+    try:
+        # Before there are notes: empty, what the campaign's worlds use unnoted, and no warning from the check.
+        code, out, err = run('--level-notes', 'campaign', '--json')
+        n = jl(out)
+        if code != 0 or len(n) != 1 or n[0].get('exists') is not False or n[0].get('worlds') != [91000, 91001] or n[0].get('unnoted', {}).get('flags') != [300, 301, 302] or n[0].get('unnoted', {}).get('values') != ['rung']:
+            return f'--level-notes campaign --json with none: {code} {out[:400]} {err[-300:]}'
+        code, out, err = run('--level-check', '91000', '--json')
+        if any('story notes' in p.get('message', '') for p in jl(out)):
+            return f'--level-check warned of the notes with none: {out[:400]}'
+        # An entry at a time: the campaign's, then world 91000's (the campaign's too).
+        code, out, err = run('--level-notes', 'campaign', 'set', 'flag', '300', 'the bell is rung')
+        a = jl(out)
+        if code != 0 or not a or a[0].get('ok') is not True or a[0].get('made') is not True or a[0].get('done') != ['flag 300\'s meaning set'] or not os.path.exists(notes):
+            return f'set flag 300: {code} {out[:400]} {err[-300:]}'
+        code, out, err = run('--level-notes', '91000', 'set', 'character', 'Lucy', '"The baker\'s daughter, worried about her neggs."')
+        a = jl(out)
+        if code != 0 or a[0].get('notes') != 'campaign' or a[1].get('characters') != [{'name': 'Lucy', 'line': 'The baker\'s daughter, worried about her neggs.'}]:
+            return f'world 91000\'s character: {code} {out[:400]}'
+        # A list of changes with one refused: nothing written, and the refusal says which.
+        before = file_text(notes)
+        good = [{'story': 'The hero came to find the bell ringer.', 'add': True}, {'place': 91001, 'line': 'The old mill north of the tower.'}, {'value': 'rung', 'meaning': 'how many times the bell rang'}, 'set flag 302 "the mill wheel turns"']
+        with open(changes, 'w', encoding='utf-8') as f:
+            json.dump(good + [{'flag': 900, 'meaning': 'past the last flag'}], f)
+        code, out, err = run('--level-notes', 'campaign', 'write', changes)
+        a = jl(out)
+        if code != 1 or not a or a[0].get('change') != 4 or 'flag 900' not in a[0].get('error', '') or '0 to 742' not in a[0].get('fix', '') or a[-1].get('ok') is not False or file_text(notes) != before:
+            return f'a list with a refused change: {code} {out[:400]}'
+        code, out, err = run('--level-notes', 'campaign', 'write', '-', given=json.dumps(good))
+        a = jl(out)
+        if code != 0 or a[0].get('ok') is not True or len(a[0].get('done', [])) != 4 or a[0].get('made') is not False:
+            return f'a list of changes: {code} {out[:400]} {err[-300:]}'
+        n = a[1]
+        if [f['flag'] for f in n.get('flags', [])] != [300, 302] or n.get('values') != [{'value': 'rung', 'meaning': 'how many times the bell rang'}] or n.get('places') != [{'world': 91001, 'name': 'Mill', 'line': 'The old mill north of the tower.'}] or n.get('unnoted') != {'flags': [301], 'values': []}:
+            return f'the notes after the list: {n}'
+        # The file as it is, Markdown with its sections.
+        code, text, err = run('--level-notes', 'campaign')
+        for want in ['<!-- neo-rs notes 1 -->', '## The story so far\n\nThe hero came to find the bell ringer.', '- world 91001 "The old mill north of the tower."', '- character "Lucy" "The baker\'s daughter, worried about her neggs."', '## Flags and values\n\n- flag 300 "the bell is rung"\n- flag 302 "the mill wheel turns"\n- value rung "how many times the bell rang"']:
+            if want not in text:
+                return f'the notes file has no {want!r}: {text}'
+        # The lone world keeps its own.
+        code, out, err = run('--level-notes', '91002', 'set', 'flag', '5', 'the isle is reached')
+        a = jl(out)
+        if code != 0 or a[0].get('notes') != 91002 or not os.path.exists(lone) or 'flag 5' in file_text(notes):
+            return f'the lone world\'s notes: {code} {out[:300]}'
+        code, out, err = run('--level-notes', '91000', 'set', 'colour', 'red')
+        a = jl(out)
+        if code != 1 or not a[0].get('error') or 'set flag N TEXT' not in a[0].get('fix', ''):
+            return f'words that aren\'t a change: {code} {out[:300]}'
+        # The check: flag 301 is tested with no meaning (its fix the command to write one); 300 has one.
+        code, out, err = run('--level-check', '91000', '--json')
+        warned = [p for p in jl(out) if 'story notes' in p.get('message', '')]
+        if len(warned) != 1 or 'story flag 301 is tested' not in warned[0].get('message', '') or warned[0].get('line') != 5 or '--level-notes campaign set flag 301' not in warned[0].get('fix', '') or warned[0].get('level') != 'warning':
+            return f'the check\'s notes warnings: {warned} {out[:400]}'
+        # The report: each flag's meaning, and the notes' file.
+        code, out, err = run('--level-report', '91000', '--json', '--no-bot', '--no-picture', '--out', out_dir)
+        by = {l.get('section'): l for l in jl(out)}
+        fl = {f.get('flag'): f.get('meaning') for f in by.get('flags', {}).get('flags', [])}
+        if code != 0 or fl != {300: 'the bell is rung', 301: None} or by['flags'].get('values', [{}])[0].get('meaning') != 'how many times the bell rang' or not by['flags'].get('story_notes', '').endswith('campaign.notes.md'):
+            return f'the report\'s meanings: {code} {by.get("flags")} {err[-300:]}'
+        md = file_text(os.path.join(out_dir, '91000.md'))
+        if '| Meaning (story notes) |' not in md or '| the bell is rung |' not in md:
+            return f'the report\'s Markdown: {md[:600]}'
+        # The flag browser and the script's notes command.
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('world open 91000\nwait 6\neditor\nwait 3\nflags\nwait 1\nnotes\nnotes set flag 301 "the bell rope is mended"\nnotes 91002 set flag 5 "x\nflags print\n'
+                    f'wait 2\nshot {shot}\nwait 1\n')
+        code, out, err = run('--level-script', script, wait=400)
+        said = [l for l in out.splitlines() if l.startswith('script: ')]
+        reads = [json.loads(l[len('script: notes '):]) for l in said if l.startswith('script: notes {')]
+        if len(reads) != 4 or reads[0].get('notes') != 'campaign' or [f['flag'] for f in reads[0].get('flags', [])] != [300, 302] or reads[1].get('done') != ['flag 301\'s meaning set'] or reads[2].get('unnoted') != {'flags': [], 'values': []} or not reads[3].get('error'):
+            return f'the script\'s notes: {reads} {out[-600:]} {err[-300:]}'
+        rows = {l[len('script: '):].split(':')[0]: l for l in said if l.startswith('script: flag ') or l.startswith('script: value ')}
+        if 'story notes' not in ''.join(l for l in said if l.startswith('script: flags: ')) or 'meaning "the bell is rung"' not in rows.get('flag 300 off', rows.get('flag 300 on', '')) or 'meaning "the bell rope is mended"' not in rows.get('flag 301 off', '') or 'meaning "the mill wheel turns"' not in rows.get('flag 302 off', ''):
+            return f'flags print: {said}'
+        if not [r for k, r in rows.items() if k.startswith('value rung') and 'meaning "how many times the bell rang"' in r]:
+            return f'flags print\'s values: {said}'
+        if not os.path.exists(shot):
+            return f'the flag browser\'s picture wasn\'t taken: {out[-400:]}'
+        with open(shot, 'rb') as f:
+            bad = png_problem(f.read())
+        if bad:
+            return f'the flag browser\'s picture: {bad}'
+        return None
+    finally:
+        # (NEOPETS_SCEN_KEEP=1 keeps the flag browser's picture, to look at.)
+        for f in made:
+            if os.path.exists(f) and not (f == shot and os.environ.get('NEOPETS_SCEN_KEEP')):
+                os.remove(f)
+        if os.path.isdir(out_dir) and not os.listdir(out_dir):
+            os.rmdir(out_dir)
+        # The version the editor kept as it opened the world.
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['notes'] = story_notes
+SCENARIOS.append(("story notes (roadmap part 84): a campaign's notes read before there are any, written an entry at a time and as a list (one change refused, nothing written), "
+                  "read back as Markdown and JSON, a lone world's own; the check warns of a flag tested with no meaning, the report gives each flag's meaning, "
+                  "and the flag browser shows them (its flags print, its picture) while the script's notes command reads and changes them",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 84; not in the original game)", 0, 91000, ['--py', 'notes'], {'NEOPETS_LEVELS_DIR': NOTES}, None))
 
 
 # Part 78, the level report and tests kept with a world: the rebuilt village (world 91000, as "can it be finished" has

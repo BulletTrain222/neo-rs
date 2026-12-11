@@ -139,7 +139,9 @@ put their pieces, nothing written; the world kept loaded as for `world_query`); 
 `campaign`, and `bot`, `picture`, `tests`, `out`: the level report below, written as files, its lines and pictures)
 and `world_test` (`world`, `text`, `run`: the tests a world keeps, below, written and run); and templates (part 80,
 below): `template_list` (the templates and their blanks) and `template_make` (`world`, `template`, `at`, `turn`,
-`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer). Its resources:
+`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer); and the story
+notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in) and `notes_write` (`world` or
+`campaign`, `changes` or `text`: entries added or changed, all or none). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -1246,10 +1248,10 @@ worlds together (its start world first; the levels folder's campaign.txt when no
 - **Pieces by kind** (how many of each, their ids and names), **the quests** and their steps (text, marker,
   rewards) with how far the solver gets in each, and **the story flags and values** the world uses: what sets,
   clears, tests or shows each (`event 4 sets it on`), the game's own words for a story flag of its quests, the
-  user's note on it (the flag browser's, `flags.txt`) and its meaning (`meaning`: the campaign's story notes give it
-  once roadmap part 84 is built; null until then).
+  user's note on it (the flag browser's, `flags.txt`) and its meaning (`meaning`: what the story notes, part 84,
+  say it means; null when they don't, or there are none).
 - **Problems**: `--level-check`'s errors and warnings, each with where it came from (`from`: `file`, `walk`,
-  `text`, `reach`, `solve` or `balance`), and the text that doesn't fit (part 76) apart.
+  `text`, `reach`, `solve`, `balance` or `notes`), and the text that doesn't fit (part 76) apart.
 - **Can it be finished**: `--level-solve`'s answer (the way through, each quest, the findings).
 - **Fair fights and prices**: `--level-balance`'s verdicts (the player bot through the time trials unless
   `--no-bot`).
@@ -1451,6 +1453,89 @@ event 2 when if value ring{uid} >= {count} do text "All {count} of them! You hav
   than 0 holds).
 - A template holds pieces only: no world lines (`name "..."`, `ground`, `sky`, `start`). A quest's name the world
   already has is refused (give the template's quest blank another name).
+
+### The story notes
+
+The story notes (part 84; this build's own, not the game's) are one file a campaign keeps of its story, so that the
+quests and lines written for one world fit those of the others: the story so far, its places (each world, a line),
+its characters (a name and a line each), its story flags and values with what each means, and a style for names and
+lines. Read them before writing a world's quests or lines, and add to them after: what a new story flag means, a new
+character, a paragraph of what happened.
+
+The campaign's notes are beside its campaign file in the levels folder: `campaign.notes.md` beside `campaign.txt`. A
+world of yours that the campaign doesn't hold keeps its own, beside its level file (`91003.notes.md`); a world the
+campaign holds is in the campaign's. The file is Markdown, to read as it is, with fixed headings:
+
+```text
+<!-- neo-rs notes 1 -->
+# The Reed Tales
+
+## The story so far
+
+The hero came to Reed Village to find his sister. She was last seen at the mill.
+
+## Places
+
+- world 91000 "A fishing village on the lake, where it starts."
+- world 91001 "The old mill north of the village."
+
+## Characters
+
+- character "Lucy" "The baker's daughter, worried about her neggs."
+
+## Flags and values
+
+- flag 300 "the mill's key is found"
+- value neggs "how many of Lucy's neggs the hero has found"
+
+## Style
+
+Short lines. Villagers say "aye"; nobody says "okay".
+```
+
+- The story so far and the style are free text (paragraphs). Places, Characters, and Flags and values are lists: a
+  line each, `- world WORLD "LINE"`, `- character "NAME" "LINE"`, `- flag N "MEANING"` and `- value NAME "MEANING"`.
+  The flag and value lines are the flag browser's own lines (`flags.txt`, part 49) with `- ` before them: a line
+  moves from one file to the other as it is. A section of another heading is yours, kept as it is. A list's line
+  that can't be read is kept too, and said (`unreadable`, with a fix).
+- `neopets-app --level-notes WORLD|campaign` prints the notes (the file as it is; an empty one when there is none);
+  with `--json`, one line: `{"notes": "campaign"|WORLD, "of": "campaign"|"world", "file", "exists", "worlds",
+  "title", "story", "places": [{"world", "name", "line"}], "characters": [{"name", "line"}], "flags": [{"flag",
+  "meaning"}], "values": [{"value", "meaning"}], "style", "sections": [{"heading", "text"}], "unreadable": [{"line",
+  "text", "why", "fix"}], "unnoted": {"flags", "values"}}` (`worlds` the worlds they are about, the campaign's start
+  first; `name` a place's world's name; `unnoted` the story flags and values those worlds' levels use that the notes
+  give no meaning).
+- `neopets-app --level-notes WORLD|campaign set|add|remove WORDS...` adds or changes one entry and writes the file
+  (making it when there is none): `set flag 300 "the mill's key is found"`, `set value neggs "WORDS"`, `set place
+  91001 "WORDS"`, `set character "Sir Aldwin" "WORDS"` (`line` may come before the words), `add story WORDS` (a
+  paragraph after the rest), `set story WORDS` (all of it), `add style WORDS`, `set style WORDS`, `set title WORDS`,
+  `set section HEADING WORDS` (one of yours); `remove flag 300`, `remove value NAME`, `remove place WORLD`, `remove
+  character NAME`, `remove section HEADING`; a `set` with no words takes the entry away. A quoted text is one word;
+  unquoted, the words after the key are the text.
+- `neopets-app --level-notes WORLD|campaign write FILE.json|-` makes a list of changes, all or none: each `{"story":
+  TEXT, "add": true}` (no `add`: all of it), `{"style": TEXT, "add": true}`, `{"title": TEXT}`, `{"place": WORLD,
+  "line": TEXT}`, `{"character": NAME, "line": TEXT}`, `{"character": NAME, "remove": true}`, `{"flag": N,
+  "meaning": TEXT}`, `{"value": NAME, "meaning": TEXT}`, `{"section": HEADING, "text": TEXT}`, or a string of the
+  words above (`"set flag 300 the mill's key is found"`); an empty text or `"remove": true` takes an entry away.
+  `{"text": "..."}` instead writes the whole file. The answer: `{"notes", "ok": true, "file", "written", "made",
+  "done": [what each change did]}` (`written` false: the file was already so; `made`: it was made), then the notes as
+  `--json` gives them. Refused (a flag past 742, a value's name a level can't use, more than one line where one is
+  wanted, a character the notes don't have): `{"error", "fix", "change": K}` (K the change refused, from 0), then
+  `{"notes", "ok": false, "written": false}`, exit code 1, and nothing written.
+- Only your worlds (91000 to 91999) and your campaign have notes; a guest in the host's game (co-op) writes none.
+- In a script: `notes [campaign|WORLD] [read]` (the notes the world being edited is in, unless named), `notes
+  [campaign|WORLD] set|add|remove WORDS...`, and `notes [campaign|WORLD] write [JSON]` (the list on one line), each
+  answer printed as `notes {...}`. The MCP server's tools: `notes_read` (`world`, or `campaign`) and `notes_write`
+  (`world` or `campaign`, and `changes` as the list above or `text`, the whole file).
+- Where the meanings show: the flag browser (the editor's Flags tab, part 49) has a column "What it means (story
+  notes)" beside your own notes, and the values a column "Means (story notes)", for the notes of the world being
+  edited (read again each second, so a change an AI makes shows); with them it lists the flags the notes give a
+  meaning, as it lists those you noted. Its script's `flags print` gives `meaning "..."` beside `note "..."`. The
+  level report (part 78) gives each flag's and value's `meaning` from the notes (and `story_notes`, their file), and
+  its Markdown a Meaning column.
+- `--level-check` (and `check`) warns of each story flag a world of yours sets, clears or tests that its notes give
+  no meaning, on the line that first uses it, with the `--level-notes ... set flag N` to write (`"from": "notes"`);
+  only when the world has notes, so a world with none is left alone. Values aren't warned of.
 
 ## The world
 
@@ -2369,8 +2454,8 @@ the level's last quest.
 The flag browser: the editor's Flags tab, beside the Project and the Timeline along the bottom, lists the game's
 story flags (0 to 742): whether each is on in the game now, what the disc's quest rows say of it ("done T" when it
 is the done flag of the game's quest T, "start T" when it starts it), where this level uses it ("event 6 tests it",
-"quest 3 step 2 gives it") and your own note on it; and beside them the level's values with their numbers now,
-their uses and your notes. Its button lists the flags this level uses or you noted, those on
+"quest 3 step 2 gives it"), what the story notes say it means (part 84, The story notes above) and your own note on
+it; and beside them the level's values with their numbers now, their uses, their meanings and your notes. Its button lists the flags this level uses or you noted, those on
 in the game now, or all; < and > turn its pages. Click a note to type it. The notes are yours, kept in the levels
 folder's `flags.txt` (`flag N "NOTE"` and `value NAME "NOTE"` lines), not in a level.
 
@@ -2845,6 +2930,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
   and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
   above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.
+- `notes [campaign|WORLD] [read]`, `notes [campaign|WORLD] set|add|remove WORDS...` and `notes [campaign|WORLD]
+  write [JSON]` (part 84): the story notes the world being edited is in read, or changed (The story notes above);
+  each answer printed as `notes {...}`.
 - `report` (part 78): the open world's level report as the editor has it now (The level report above; no picture,
   no bot, its tests listed but not run), a `script: report {...}` line each. `holds TEST [and TEST...]`: the
   level's tests, as an event's `if` has them, looked at in the game now, `script: holds {"test", "holds", "now"}`
@@ -2911,8 +2999,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   WORDS` sets its name, `side`, `about` and rewards.
 - The flag browser (part 49): `flags` puts its tab in front (`flags off` the Project again), `flags show
   used|on|all` lists the flags this level uses or you noted, those on in the game, or all, `flags page N` turns to
-  page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", note "..."` and `value NAME
-  = N: level "...", note "..."`). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
+  page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", meaning "...", note "..."` and
+  `value NAME = N: level "...", meaning "...", note "..."`; `meaning` the story notes', part 84). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
 - `quests` (in play): prints each quest of the saved game (`quest "NAME" under way|done step N`) and the journal's
   rows of yours (their words and marker). The journal and the map in a picture: `pad RIGHT` opens the journal,
   `pad LEFT` the map.
