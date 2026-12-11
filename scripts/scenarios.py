@@ -6561,6 +6561,367 @@ SCENARIOS.append(("buttons and modes: a mode turned on by an area takes the came
                   buttons_and_modes))
 
 
+# Part 88 (score and lives): a snapping game. Walking into event 3's box starts a round (no snaps, three lives, the
+# score and lives on the HUD, mode 2 on with lives); each Jump scores (and adds 1 or 2 to bonus, at random), the attack
+# takes a life by an action, Square hurts the hero to death (a life lost, he is spared and put back); the lives
+# running out end the mode, keep the best and roll a die. List 9's pick of points 10 and 11 is the one `near` sees.
+TEST_LEVELS['score'] = {91000: 'name "Snaps"\nground grass\nstart at 0 0 0\n'
+                               'mode 2 camera fixed controls none lives lives at 0 20 4 turn 0 90 0\n'
+                               'point 10 at 4 0 12\npoint 11 at -4 0 12\nlist 9 10 11\n'
+                               'event 3 box at 0 0 6 size 4 4 4 do set snaps 0; set lives 3; counter snaps "Snaps" score; counter lives "Lives" lives; mode 2 on\n'
+                               'event 4 button jump mode 2 do add snaps 1; choose; add bonus 1; or; add bonus 2; end\n'
+                               'event 5 button attack mode 2 do add lives -1\n'
+                               'event 6 button talk mode 2 do hurt 999\n'
+                               'event 7 out lives do if best snaps beaten; add beaten 1; end; best snaps; mode 2 off; random roll 1 6; pick 9\n'
+                               'event 8 when if near 9 3 do add near 1\n'
+                               'solid 12 box at 6 0 6 size 2 2 2'}
+# The hero stands at each of the list's points (only the picked one is near), then two rounds: three snaps, a life
+# taken by the attack, one by a death, the last by the attack (the best kept: 3); then one snap and three attacks (the
+# best stays 3, not beaten).
+EDITOR_SCRIPTS['score'] = """world open 91000
+wait 4
+play
+wait 3
+test panel off
+log STEP start
+score
+hero to 4 0 12
+wait 1
+hero to -4 0 12
+wait 1
+log STEP near
+score
+test watch
+hero to 0 0 6
+wait 2
+log STEP on
+mode
+score
+hero
+pad JUMP
+wait 0.6
+pad JUMP
+wait 0.6
+pad JUMP
+wait 0.6
+log STEP three
+score
+test watch
+shot private/shots/p88_hud.png
+pad ATTACK
+wait 0.8
+log STEP action
+score
+pad TALK
+wait 2
+log STEP died
+score
+hero
+mode
+test watch
+pad ATTACK
+wait 1.5
+log STEP out
+score
+mode
+test watch
+hero to 0 0 20
+wait 1
+hero to 0 0 6
+wait 2
+log STEP again
+score
+shot private/shots/p88_best.png
+pad JUMP
+wait 0.6
+pad ATTACK
+wait 1.2
+pad ATTACK
+wait 1.2
+pad ATTACK
+wait 1.5
+log STEP out2
+score
+mode
+test watch
+"""
+
+
+def score_steps(out, names):
+    steps = {}
+    for block in out.split('script: STEP ')[1:]:
+        name, _, rest = block.partition('\n')
+        steps[name.strip()] = rest
+    return steps if set(names) <= set(steps) else None
+
+
+def score_line(step):
+    m = re.search(r'script: score (none|(.+?) (\S+) best (none|-?\d+)) \| lives (none|(.+?) (\d+)) \| bests (.*?) \| picks (.*)', step)
+    if not m:
+        return None
+    score = None if m.group(1) == 'none' else (m.group(2), m.group(3), None if m.group(4) == 'none' else int(m.group(4)))
+    lives = None if m.group(5) == 'none' else (m.group(6), int(m.group(7)))
+    return score, lives, m.group(8).strip(), m.group(9).strip()
+
+
+def watch_values(step):
+    m = re.search(r'script: watch Values: (.*)', step)
+    return dict((k.strip(), int(v)) for k, v in (p.split('=') for p in m.group(1).split(',') if '=' in p)) if m else {}
+
+
+def score_and_lives(out):
+    """Part 88: the HUD's score and lives as the counters say; a life lost by an action and one by a death (the hero
+    spared, his health full, back where the mode came on); the lives running out run the out event (the best kept,
+    the mode ended, a die rolled and the list picking again); a second, lower round leaves the best; `near` of the list
+    sees only its pick."""
+    names = ['start', 'near', 'on', 'three', 'action', 'died', 'out', 'again', 'out2']
+    steps = score_steps(out, names)
+    if steps is None:
+        return f'the steps printed: {re.findall(r"script: STEP (\w+)", out)}'
+    sc = {k: score_line(steps[k]) for k in names}
+    if any(v is None for v in sc.values()):
+        return f'a score line is missing: {[k for k, v in sc.items() if v is None]}'
+    if sc['start'][:2] != (None, None):
+        return f'a score or lives before the round: {sc["start"]}'
+    pick = re.fullmatch(r'9=(10|11)', sc['start'][3])
+    if not pick:
+        return f'list 9 didn\'t pick one of its points when the hero came in: {sc["start"][3]}'
+    if watch_values(steps['near']).get('near') != 1:
+        return f'near 9 held {watch_values(steps["near"]).get("near")} times for the hero at both points (its pick {pick.group(1)} only: 1)'
+    if not re.search(r'script: mode 2 on', steps['on']) or sc['on'][:2] != (('Snaps', '0', None), ('Lives', 3)):
+        return f'the round didn\'t start: {sc["on"]} {steps["on"][:200]}'
+    if sc['three'][:2] != (('Snaps', '3', None), ('Lives', 3)):
+        return f'after three Jumps: {sc["three"]}'
+    v = watch_values(steps['three'])
+    if not 3 <= v.get('bonus', 0) <= 6:
+        return f'three choices of 1 or 2 made bonus {v.get("bonus")}'
+    if not re.search(r'script: watch Counters: Snaps: 3 \(score\), Lives: 3 \(lives\)', steps['three']):
+        return f'the watch\'s counters: {re.findall(r"script: watch Counters: .*", steps["three"])}'
+    if sc['action'][1] != ('Lives', 2):
+        return f'the attack didn\'t take a life: {sc["action"]}'
+    if sc['died'][1] != ('Lives', 1) or not re.search(r'script: mode 2 on', steps['died']):
+        return f'the death didn\'t take a life and spare him in the mode: {sc["died"]} {steps["died"][:300]}'
+    hp = re.search(r'script: watch Hero at .*?HP (\d+)/(\d+)', steps['died'])
+    if not hp or hp.group(1) != hp.group(2):
+        return f'the spared hero\'s health isn\'t full: {hp.group(0)}'
+    at = re.search(r'script: hero at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', steps['died'])
+    if not at or math.dist([float(at.group(1)), float(at.group(3))], [0, 6]) > 1.0:
+        return f'the spared hero isn\'t back where the mode came on (0 0 6): {at.group(0) if at else steps["died"][:200]}'
+    if sc['out'][:3] != (('Snaps', '3', 3), ('Lives', 0), 'snaps 3') or not re.search(r'script: mode none', steps['out']):
+        return f'the lives running out: {sc["out"]}, {re.findall(r"script: mode.*", steps["out"])}'
+    v = watch_values(steps['out'])
+    if v.get('beaten') != 1 or not 1 <= v.get('roll', 0) <= 6:
+        return f'the out event\'s if and roll: {v}'
+    if sc['again'][:2] != (('Snaps', '0', 3), ('Lives', 3)):
+        return f'the second round, its best shown: {sc["again"]}'
+    if sc['out2'][:3] != (('Snaps', '1', 3), ('Lives', 0), 'snaps 3') or watch_values(steps['out2']).get('beaten') != 1:
+        return f'a lower round changed the best, or beat it: {sc["out2"]} {watch_values(steps["out2"])}'
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in ('p88_hud.png', 'p88_best.png')):
+        return 'no pictures of the HUD'
+    return None
+
+
+SCENARIOS.append(("score and lives: a snapping game's score and lives on the HUD (counters shown as score and lives), Jumps scoring, a life "
+                  "lost by an action and one by a death (the hero spared and put back), the lives running out (an out event keeping the "
+                  "best, a best test, a die rolled, a list's pick and a choose), the best kept across a lower round (the level "
+                  "editor's roadmap part 88)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 88: minigames anyone can make; the game's minigames are "
+                  "fixed code, nothing here is the game's)",
+                  0, 91000, ['--level-script', 'score'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'score'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
+                  score_and_lives))
+
+
+# Part 91 (winning and losing): a snap race. Walking into event 3's box starts a round (no snaps, two lives, the score
+# and lives on the HUD, a 10 s round timer, mode 2 on with its score and prizes: 25 NeoPoints for 2 snaps or more, item
+# 57 for 4 or more); each Jump scores, the attack loses a life by an action; the timer running out wins the round, the
+# lives running out lose it (the timer stopped, a text waiting after the loss).
+TEST_LEVELS['end'] = {91000: 'name "Snap race"\nground grass\nstart at 0 0 0\n'
+                             'mode 2 camera fixed controls none lives lives score snaps prize 2 money 25 prize 4 item 57 at 0 20 4 turn 0 90 0\n'
+                             'event 3 box at 0 0 6 size 4 4 4 do set snaps 0; set lives 2; counter snaps "Snaps" score; counter lives "Lives" lives; timer round 10; mode 2 on\n'
+                             'event 4 button jump mode 2 do add snaps 1\n'
+                             'event 5 button attack mode 2 do add lives -1\n'
+                             'event 6 out lives do timer round off; mode 2 lose; text "Try again?"\n'
+                             'event 7 timer round do mode 2 win\n'
+                             'solid 12 box at 6 0 6 size 2 2 2'}
+# Run 1: four snaps before the timer (a win: both prizes, a new best); Circle retries (the round again, its best
+# shown); one snap and two attacks (a loss: no prize, the best kept); Triangle closes it (the text waiting after the
+# loss shows); the game saved into slot 1 of a test save file. Run 2, from a disc world, loads slot 1 (the hero is
+# put back in the snap race): the best is there.
+EDITOR_SCRIPTS['end'] = """world open 91000
+wait 4
+play
+wait 3
+test panel off
+log STEP start
+end
+test watch
+hero to 0 0 6
+wait 2
+log STEP on
+mode
+score
+end
+pad JUMP
+wait 0.6
+pad JUMP
+wait 0.6
+pad JUMP
+wait 0.6
+pad JUMP
+wait 0.3
+log STEP early
+end
+wait 8
+log STEP won
+end
+mode
+score
+test watch
+shot private/shots/p91_win.png
+pad CIRCLE
+wait 1
+log STEP retry
+end
+mode
+score
+hero
+pad JUMP
+wait 0.6
+pad ATTACK
+wait 0.8
+pad ATTACK
+wait 0.3
+log STEP lost
+end
+mode
+wait 1.5
+log STEP lostready
+end
+score
+test watch
+shot private/shots/p91_lose.png
+pad TRIANGLE
+wait 1
+log STEP closed
+end
+mode
+textbox
+save 1
+"""
+TOOL_FRESH['end'] = ['save.bin', 'save.bin.quests.txt']
+EDITOR_SCRIPTS['endload'] = """world warp 909
+wait 3
+load 1
+wait 8
+log STEP open
+hero
+score
+end
+"""
+
+
+def end_steps(out):
+    steps = {}
+    for block in out.split('script: STEP ')[1:]:
+        name, _, rest = block.partition('\n')
+        steps[name.strip()] = rest
+    return steps
+
+
+def end_line(step):
+    m = re.search(r'script: (end none|end mode (\d+) (won|lost) \| score (.*?) \| best (\S+)( new)? \| prizes (.*?) \| (ready|waiting))', step)
+    if not m:
+        return None
+    if m.group(1) == 'end none':
+        return 'none'
+    return {'mode': int(m.group(2)), 'won': m.group(3) == 'won', 'score': m.group(4), 'best': m.group(5), 'new': bool(m.group(6)), 'prizes': m.group(7), 'ready': m.group(8) == 'ready'}
+
+
+def end_np(step):
+    m = re.search(r'script: watch Hero at .*?, (\d+) NP', step)
+    return int(m.group(1)) if m else None
+
+
+def winning_and_losing(out):
+    """Part 91: the timer's win (the end screen with the score, a new best and both prizes given, its buttons waiting
+    a second, the stinger), Circle's retry (the round again from its event, the best shown), the lives' loss (no prize,
+    the best kept, not new), Triangle closing it (the actions after the loss go on), the save."""
+    steps = end_steps(out)
+    names = ['start', 'on', 'early', 'won', 'retry', 'lost', 'lostready', 'closed']
+    if not set(names) <= set(steps):
+        return f'the steps printed: {sorted(steps)}'
+    e = {k: end_line(steps[k]) for k in names}
+    if any(v is None for v in e.values()):
+        return f'an end line is missing: {[k for k, v in e.items() if v is None]}'
+    if e['start'] != 'none' or e['on'] != 'none' or e['early'] != 'none':
+        return f'an end screen before the round ended: {e["start"]} {e["on"]} {e["early"]}'
+    if not re.search(r'script: mode 2 on', steps['on']):
+        return f'the round didn\'t start: {steps["on"][:200]}'
+    np0 = end_np(steps['start'])
+    won = e['won']
+    if won == 'none' or not won['won'] or won['score'] != 'Snaps 4' or won['best'] != 'none' or not won['new'] or not won['ready']:
+        return f'the win\'s end screen: {won}'
+    if not won['prizes'].startswith('25 NP, ') or len(won['prizes']) <= len('25 NP, '):
+        return f'the win\'s prizes: {won["prizes"]}'
+    if not re.search(r'script: mode none', steps['won']) or end_np(steps['won']) != (np0 or 0) + 25:
+        return f'the win left the mode on, or didn\'t give 25 NP: {re.findall(r"script: mode.*", steps["won"])} {np0} {end_np(steps["won"])}'
+    if not re.search(r'END mode 2 won: score Snaps 4, best before none \(a new best\)', out):
+        return 'no END trace of the win'
+    if not re.search(r'script: score Snaps 4 best 4 \| lives Lives 2 \| bests snaps 4', steps['won']):
+        return f'the win\'s best: {re.findall(r"script: score .*", steps["won"])}'
+    if e['retry'] != 'none' or not re.search(r'script: mode 2 on', steps['retry']) or not re.search(r'script: score Snaps 0 best 4 \| lives Lives 2', steps['retry']):
+        return f'Circle didn\'t start the round over: {e["retry"]} {re.findall(r"script: (?:mode|score) .*", steps["retry"])}'
+    at = re.search(r'script: hero at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', steps['retry'])
+    if not at or math.dist([float(at.group(1)), float(at.group(3))], [0, 6]) > 1.0:
+        return f'the retry didn\'t put the hero back where the round began: {at.group(0) if at else None}'
+    lost = e['lost']
+    if lost == 'none' or lost['won'] or lost['score'] != 'Snaps 1' or lost['best'] != '4' or lost['new'] or lost['prizes'] != 'none' or lost['ready']:
+        return f'the loss\'s end screen (buttons not yet taken): {lost}'
+    ready = e['lostready']
+    if ready == 'none' or not ready['ready']:
+        return f'the loss\'s end screen didn\'t take its buttons after a second: {ready}'
+    if end_np(steps['lostready']) != end_np(steps['won']):
+        return f'a prize for a score under 2: {end_np(steps["won"])} to {end_np(steps["lostready"])}'
+    if not re.search(r'script: score Snaps 1 best 4 \| lives Lives 0 \| bests snaps 4', steps['lostready']):
+        return f'the loss changed the best: {re.findall(r"script: score .*", steps["lostready"])}'
+    if e['closed'] != 'none' or not re.search(r'script: textbox line 1: Try again\?', steps['closed']):
+        return f'Triangle didn\'t close it, or the text after the loss didn\'t show: {e["closed"]} {re.findall(r"script: textbox.*", steps["closed"])}'
+    if not re.search(r'script: saved slot 1 of ', steps['closed']):
+        return f'the save: {re.findall(r"script: save.*", steps["closed"])}'
+    # The jingles: 7 for the win, 3 for the loss (asked for, or refused by the game's own rule when the Sound page's
+    # Master or Jingles level is 0 or another is playing).
+    if not re.search(r'END mode 2 won: .* on tick \d+; stinger 7 (asked for|refused)', out) or not re.search(r'END mode 2 lost: .* on tick \d+; stinger 3 (asked for|refused)', out):
+        return f'the win\'s stinger 7 or the loss\'s 3 wasn\'t chosen: {re.findall(r"END mode 2 .*", out)}'
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in ('p91_win.png', 'p91_lose.png')):
+        return 'no pictures of the end screens'
+    return None
+
+
+def best_loaded(out):
+    """Part 91: the best kept in run 1 comes back with its saved game."""
+    steps = end_steps(out)
+    if 'open' not in steps:
+        return f'the steps printed: {sorted(steps)}'
+    if not re.search(r'script: loading slot 1', out) or not re.search(r'script: hero at [-\d. ]+ in world 91000', steps['open']):
+        return f'the load didn\'t bring the hero back into the snap race: {re.findall(r"script: (?:loading|slot|hero).*", out)}'
+    if not re.search(r'script: score none \| lives none \| bests snaps 4 \|', steps['open']):
+        return f'the loaded game\'s bests: {re.findall(r"script: score .*", steps["open"])}'
+    return None
+
+
+END_ENV = {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'end'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_SAVE_FILE': os.path.join(LEVELS, 'end', 'save.bin')}
+SCENARIOS.append(("winning and losing: a snap race's end screens: the round timer's win (the score, a new best kept, 25 NeoPoints and an item "
+                  "given by the score's prizes, the win stinger), Circle's retry starting the round over, the lives' loss (no prize under "
+                  "its least score, the best kept), Triangle closing it and the actions after the loss going on, the game saved (the level "
+                  "editor's roadmap part 91)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 91: minigames anyone can make; the game's minigames are "
+                  "fixed code, nothing here is the game's; the stingers are SPEC-0009's, 7 the item showcase's and 3 the death's)",
+                  0, 91000, ['--level-script', 'end'], END_ENV, winning_and_losing))
+SCENARIOS.append(("winning and losing: the best kept across a save and load (the level editor's roadmap part 91)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 91); the quests and values kept beside a saved slot (part 49)",
+                  0, 91000, ['--level-script', 'endload'], END_ENV, best_loaded))
+
+
 # Part 74, where the hero can go (docs/LEVEL-AI.md "Where the hero can go"): an island in deep water with a chest on
 # it and an item on the near shore; the same with a bridge to it, and with a platform sliding to it and back; a copy
 # of the rebuilt village (part 58) whose sword pieces 10, 11 and 12 lie 9 to 18 above the road; and the picture.

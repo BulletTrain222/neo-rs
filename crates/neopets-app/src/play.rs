@@ -234,7 +234,8 @@ pub struct World {
     /// The visit's timers (`timer` actions) and the values or timers shown on the screen (`counter`: name, label,
     /// the number to reach).
     pub user_timers: Vec<quests::UserTimer>,
-    pub user_counters: Vec<(String, String, Option<i32>)>,
+    /// Part 88: each counter's place too (the quest list's line, the HUD's score or its lives).
+    pub user_counters: Vec<(String, String, Option<i32>, neopets_sim::level_edit::Shown)>,
     /// The level editor's event areas here, by id, and which of them the hero is in and has set off since the world
     /// loaded (`Play::events_step`).
     pub user_events: std::collections::BTreeMap<u32, neopets_sim::level_edit::Event>,
@@ -315,6 +316,15 @@ pub struct World {
     /// follow camera faces (degrees, eased after the hero's facing). Kept with the world, so leaving it ends the mode.
     pub user_modes: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mode>,
     pub mode_on: Option<(u32, f32)>,
+    /// Part 88: where the hero stood when the mode on came on (a life lost puts him back there), and the ticks left in
+    /// which no other life is taken.
+    pub mode_feet: ([f32; 3], [f32; 3]),
+    pub lives_grace: u32,
+    /// Part 88: the level's lists here, by id, and the piece each has picked.
+    pub user_lists: std::collections::BTreeMap<u32, Vec<u32>>,
+    pub list_picks: std::collections::BTreeMap<u32, u32>,
+    /// Part 91: a minigame's end screen while it is up (quests.rs `EndScreen`): the level waits under it.
+    pub end_screen: Option<quests::EndScreen>,
     pub user_map_rect: Option<([f32; 4], u64)>,
     pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
@@ -619,6 +629,11 @@ impl World {
             user_map_icons: Default::default(),
             user_modes: Default::default(),
             mode_on: None,
+            mode_feet: ([0.0; 3], [0.0, 0.0, 1.0]),
+            lives_grace: 0,
+            user_lists: Default::default(),
+            list_picks: Default::default(),
+            end_screen: None,
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -851,6 +866,11 @@ impl World {
             user_map_icons: Default::default(),
             user_modes: Default::default(),
             mode_on: None,
+            mode_feet: ([0.0; 3], [0.0, 0.0, 1.0]),
+            lives_grace: 0,
+            user_lists: Default::default(),
+            list_picks: Default::default(),
+            end_screen: None,
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -1541,7 +1561,11 @@ impl World {
         self.user_doors = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Door(x) = p { Some((id, x.clone())) } else { None }).collect();
         // Part 51: the map icons, and the world's map picture if it has one.
         self.user_map_icons = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::MapIcon(x) = p { Some((id, x.clone())) } else { None }).collect();
-        self.user_modes = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mode(x) = p { Some((id, *x)) } else { None }).collect();
+        self.user_modes = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mode(x) = p { Some((id, x.clone())) } else { None }).collect();
+        // Part 88: the lists (each picks when the events first step: `lists_step`); a pick of a piece gone is let go.
+        self.user_lists = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::List(x) = p { Some((id, x.members.clone())) } else { None }).collect();
+        let lists = &self.user_lists;
+        self.list_picks.retain(|id, k| lists.get(id).is_some_and(|m| m.contains(k)));
         self.read_map_picture();
         self.user_chests = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(x) = p { Some((id, *x)) } else { None }).collect();
         self.user_digs = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Dig(x) = p { Some((id, *x)) } else { None }).collect();
@@ -3836,6 +3860,8 @@ impl Play {
         self.progress.maps.retain(|(w, _)| *w != pack);
         self.progress.taken.retain(|(w, _)| *w != pack);
         self.progress.stats.retain(|(w, _)| *w != pack);
+        // Part 88: its bests.
+        self.progress.best.retain(|(w, _), _| *w != pack);
         self.treasure.open.retain(|(w, _), _| *w != pack);
         if quests::is_user_world(pack) {
             self.once.retain(|(_, w)| *w != pack);
@@ -16252,6 +16278,8 @@ impl Play {
         // Whinny races (play/race.rs): the betting screen takes the pad, and the hero waits
         // through a race.
         self.race_input(&mut input);
+        // Part 91: a minigame's end screen takes the pad (Circle or Cross retries, Triangle closes it); the hero waits.
+        self.end_input(&mut input);
         // Part 87: a mode on leaves the hero only what its controls do (`le::mode_input`): an aim mode's stick turns him
         // where he stands; with its controls the D-pad's quick items, Triangle's item and L3's HUD wait too. Its
         // buttons reach its `button` triggers all the same (events_step), and the text box above had its own.
@@ -20379,7 +20407,17 @@ impl Play {
     /// deduct and the default death, and the knockback. Returns whether the hero died.
     fn hero_hit(&mut self, damage: f32, knockback: f32, blocked: bool, attacker_facing: [f32; 3], what: String) -> bool {
         // A joiner (net.rs) takes no hits of its own: the host's health comes with each state.
-        if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow {
+        // (Part 91: nor while a minigame's end screen is up.)
+        if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow || self.world.end_screen.is_some() {
+            return false;
+        }
+        // Part 88: a mode with `lives NAME hit` takes a life for a hit that hurts him, instead of health (none in the
+        // second after one was taken); its flash and the hit's cue.
+        if !blocked && damage >= 1.0 && what != "poison" && self.mode_life_lost(false) {
+            if self.world.lives_grace == LIVES_GRACE {
+                self.cue(170);
+                self.last_hurt = format!("a life lost to {what} on tick {}", self.ticks);
+            }
             return false;
         }
         // SPEC-0033 State 27 and SPEC-0036: a hit past the hit-processing gate lets go of the
@@ -20481,6 +20519,11 @@ impl Play {
             return;
         }
         if self.player.loco.state != hero_states::DEAD {
+            // Part 88: a mode's lives: a life taken spares him (put back where the mode came on).
+            if self.mode_life_lost(true) {
+                self.last_fx = format!("a mode's life spared the hero on tick {}", self.ticks);
+                return;
+            }
             if let Some((skip, actions)) = level::on_hero_death(self.script_pack(self.world.pack), self.hero_index, &mut self.state) {
                 self.last_fx = format!("death callback of {} on tick {} (skip {skip})", self.world.pack, self.ticks);
                 self.apply(&actions);
@@ -30616,6 +30659,8 @@ fn boot_string(boot: &[u8], va: u32) -> Vec<u8> {
 /// The hit flash: 14 frames (a 4-frame and a 10-frame stage) with colour-override slot 1 at
 /// (1.5, 0.5, 0.5) (SPEC-0046 Per-frame draw order, step 6).
 pub const HIT_FLASH: u8 = 14;
+/// Part 88: the ticks after a mode's life is lost in which no other is taken (a second; this build's own).
+pub const LIVES_GRACE: u32 = 60;
 
 /// The thread key base of script door callbacks (trigger keys are below it; animated-trigger
 /// records use 0x8000 and above).

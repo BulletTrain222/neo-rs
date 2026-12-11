@@ -923,6 +923,128 @@ event 5 when once if value presses >= 3 do mode 2 off; counter presses off; text
 - **MCP**: no tool of its own: `world_change` (an `add` of a `mode` line, an `event` line with a `button` trigger
   or a `mode` action) and `world_write` make them, `check` checks them, `schema` has their forms.
 
+### Score and lives (part 88)
+
+A minigame's score, lives, best scores and chance, built on part 87's modes and buttons: a minigame is a mode with
+buttons, a score and lives. All of this phase is this build's own (the game's own minigames are fixed code and keep
+no such numbers); nothing in it is the original's.
+
+- **The score**: `counter NAME "LABEL" score` shows value NAME big at the top of the screen, apart from the quest
+  list, its label over it in the game's own font and colours (`counter NAME "LABEL" of N score` shows `3 / N`). Under
+  it, `Best: N` once the world keeps a best for NAME. A timer NAME running shows its time left, as a counter does.
+  The last `score` counter shown is the one the HUD shows; `counter NAME off` takes it away.
+- **Lives**: `counter NAME "LABEL" lives` shows `LABEL: 3` under the score (at the top when there is no score). The
+  value is an ordinary value: `set lives 3` gives three, `add lives -1` takes one (lives lost by an action).
+- **A mode's lives**: `lives NAME [hit]` on a mode piece (`mode ID ... lives NAME [hit] at X Y Z`) makes value NAME
+  the hero's lives while the mode is on. A death (a hit or a hazard's hurt that empties his health, deadly ground,
+  deep water; not a `kill`) with NAME above 0 takes one and spares him: his health and magic filled, put back where
+  he stood when the mode came on. With `hit`, each hit that hurts him (not a poison tick, not one he guards) takes a
+  life instead of health. For a second after a life is lost no other is taken. With NAME at 0 or below his death
+  is the game's own (and ends the mode).
+- **Running out**: the trigger `out NAME` (`event ID out NAME do ...`) runs when value NAME goes from above 0 to 0
+  or below, by a `set`, an `add`, a `random` or a lost life. Its actions run on the next tick.
+- **Best scores**: `best NAME` keeps value NAME as this world's best for it, in the saved game (with the save slot's
+  quests and values), when it is above the best kept, or none is kept yet. The tests `best NAME OP N` (the best
+  kept, 0 while none is) and `best NAME beaten` (value NAME now above the best kept) ask about it; give the test
+  before the `best` action that keeps the new one. The test panel's Reset level forgets the world's bests.
+- **Random numbers**: `random NAME MIN MAX` sets value NAME to a whole number from MIN to MAX (each as likely; MIN may
+  be below 0). `chance N` (a test) rolls N in 100.
+- **Random choices**: `choose`, then actions, `or`, more actions (as many `or`s as you like), then `end`: one of the
+  parts, each as likely, runs. A `choose` can stand inside another block and hold blocks of its own; an `or` outside
+  a `choose` is left out.
+- **Lists of pieces**: `list ID PIECE [PIECE ...] [at X Y Z]` names pieces to pick from (1 to 64). It picks one at
+  random when the hero comes into the world; the action `pick ID` picks again. Any action or test that names the
+  list means the piece it has picked: `show 70`, `hide 70`, `near 70 2`, `drop 70` (a list of points), `move 70 ...`.
+  A trigger names a piece itself (`pickup 70` with 70 a list is an error), and so does every other piece.
+- **Checks** (`--level-check`): an error for a `pick` of something not a list, a list naming no piece or a list, a
+  trigger or piece naming a list, an `or` outside a `choose`, and a list whose pieces aren't what an action wants
+  (`show` of a list holding a point); a warning for an `out` of a value nothing sets, a mode's lives nothing says
+  have run out (no `out` event) or never set, a `best` of a value nothing sets, a best test with nothing keeping it,
+  a `choose` with one part, and a list nothing names.
+- **A snapping game** (the scenario "score and lives" plays this one): walking into event 3's box starts a round: no
+  snaps, three lives, the score and lives shown, mode 2 on. Each Jump scores; the attack loses a life; Square hurts
+  the hero to death (a life is lost and he is spared); when the lives run out the mode ends and the best is kept.
+
+```
+mode 2 camera fixed controls none lives lives at 0 20 4 turn 0 90 0
+point 10 at 4 0 12
+point 11 at -4 0 12
+list 9 10 11
+event 3 box at 0 0 6 size 4 4 4 do set snaps 0; set lives 3; counter snaps "Snaps" score; counter lives "Lives" lives; mode 2 on
+event 4 button jump mode 2 do add snaps 1; choose; add bonus 1; or; add bonus 2; end
+event 5 button attack mode 2 do add lives -1
+event 6 button talk mode 2 do hurt 999
+event 7 out lives do if best snaps beaten; add beaten 1; end; best snaps; mode 2 off; random roll 1 6; pick 9
+event 8 when if near 9 3 do add near 1
+```
+
+- **In a script**: `score` prints the HUD's score and lives, the bests this world keeps and the lists' picks, as
+  `score Snaps 3 best 5 | lives Lives 2 | bests snaps 5 | picks 9=10` (`score none`, `lives none`, `bests none`,
+  `picks none` when there are none); `test watch` prints every counter, the HUD's marked `(score)` or `(lives)`.
+  `--level-schema` has the forms: the line `list` and the mode's `lives`, the trigger `out`, the tests `best` and
+  `best beaten`, the actions `random`, `best`, `pick`, `choose` and `or`, and the counter's `score` and `lives`.
+- **In the editor**: the Inspector's trigger "Value runs out" takes the value's name; its actions "Random" (the
+  value, then the least and most), "Best" (the value), "Pick" (the list), "Choose" and "Or"; the test "Best" (the
+  value, then beats its best or a comparison); a counter's second field takes `score` or `lives` last (`Snaps
+  score`); a mode's and a list's Settings line take their words after the id. A list line is written by hand or by
+  a tool (`world_change`); it shows in the Hierarchy as "List ID (N pieces)".
+- **MCP**: no tool of its own: `world_change` (an `add` of a `list` or `mode` line, an `event` line with an `out`
+  trigger or the new actions and tests) and `world_write` make them, `check` checks them, `schema` has their forms.
+
+### Winning and losing (part 91)
+
+The end of a minigame: a mode ended won or lost, with an end screen that shows the score and the best and offers a
+retry, and prizes by the score. Like all of this phase it is this build's own; the end screen's layout is its own too
+(the game's own minigames' result screens are not in the specs: request R-0364 asks), drawn in the game's own box,
+fonts and button pictures.
+
+- **The mode's score and prizes**: `score NAME` on a mode piece makes value NAME its score; `prize LEAST PRIZE` (as
+  many as 16) gives PRIZE at the mode's end when the score is LEAST or more (LEAST may be below 0). PRIZE is `money N`
+  (NeoPoints), `item ITEM [N]` (N of item ITEM, 1 if left out) or `flag N` (a story flag turned on, not shown). Each
+  prize the score reaches is given, so `prize 10 money 50 prize 20 money 100` gives 150 for 20.
+- **The end**: the action `mode ID win` or `mode ID lose` ends mode ID while it is on (left alone when it isn't): its
+  score (the mode's `score` value, else the value of the HUD's `counter ... score`) is read and kept as this world's
+  best for it when above the best kept (as `best NAME` keeps it, in the saved game), the prizes it reaches are given,
+  won or lost, the game's win or lose jingle is asked for, the mode ends (the camera and controls given back) and
+  the end screen comes up. Each end gives the prizes again; keep a value if they should come once.
+- **The end screen**: a box in the middle of the screen, in the game's own dialogue box and fonts: "You won!" or "You
+  lost", the score as its counter's label shows it (`Snaps: 12`), `Best: N` (the best before this round) or "New
+  best!", a line for each prize (`Prize: 50 NP`, the item's name), and after a second Circle's "Retry" and Triangle's
+  "Done". While it is up the level waits: no events, timers, hazards or actions run, nothing hurts the hero and the pad
+  reaches only the screen. Circle (or Cross) retries: the actions waiting after the win or loss are dropped, the hero
+  is put back where he stood when the mode came on, and the actions of the event that turns it on (the first with
+  `mode ID on`) run again, `once` or not (with no such event the mode just comes on). Triangle closes it: the actions
+  after the win or loss go on. Leaving the world closes it too.
+- **The sounds**: the game's own stingers, as `sting` plays them (one at a time, the Jingles level): stinger 7 for a
+  win (the fanfare of the game's item showcase, SPEC-0021) and stinger 3 for a loss ("Character Dies", the game's
+  death jingle, SPEC-0055); the buttons play the Whinny betting screen's menu cues (0x97 Retry, 0xA2 Done).
+- **Checks** (`--level-check`): an error for `mode ID win|lose` naming no mode piece; a warning for a mode with
+  prizes but no `score`, a score nothing sets, and a score or prizes with no `mode ID win|lose` to end it.
+- **A snap race** (the scenario "winning and losing" plays this one): a round of 10 seconds; each Jump scores, the
+  attack loses a life; the time running out wins (25 NeoPoints for 2 snaps or more, and item 57 too for 4 or more),
+  the lives running out lose. After a loss the text waits until the end screen is closed with Triangle; a retry drops it.
+
+```
+mode 2 camera fixed controls none lives lives score snaps prize 2 money 25 prize 4 item 57 at 0 20 4 turn 0 90 0
+event 3 box at 0 0 6 size 4 4 4 do set snaps 0; set lives 2; counter snaps "Snaps" score; counter lives "Lives" lives; timer round 10; mode 2 on
+event 4 button jump mode 2 do add snaps 1
+event 5 button attack mode 2 do add lives -1
+event 6 out lives do timer round off; mode 2 lose; text "Try again?"
+event 7 timer round do mode 2 win
+```
+
+- **In a script**: `end` prints the end screen, as `end mode 2 won | score Snaps 4 | best none new | prizes 25 NP,
+  ITEM | ready` (`best N` the best before the round, `new` when this one is a new best, `waiting` before it takes
+  buttons), or `end none`; `pad CIRCLE` retries and `pad TRIANGLE` closes it. `save N` saves the game into slot N (1
+  to 4) of a test save file as the save screen does (the slot and, beside it, the quests, values and bests), and
+  `load N` loads it as the Load page does (back into the user's world it was saved in): only with NEOPETS_SAVE_FILE
+  set, never the player's own saves. `--level-schema` has the forms: the mode's `score` and `prize`, and the action
+  `mode win` (`mode ID win|lose`).
+- **In the editor**: the Inspector's action "Mode ends" names the mode, then won or lost (click to turn it over); a
+  mode's Settings line takes `score NAME` and `prize LEAST ...` after its other words.
+- **MCP**: no tool of its own: `world_change` and `world_write` make the mode's words and the action, `check` checks
+  them, `schema` has their forms.
+
 ### Where the hero can go
 
 Whether the hero can get to the things a world asks him to get to (part 74). `neopets-app --level-reach WORLD
@@ -1746,9 +1868,12 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   the sign the model's place. Within `reach` R across (3 when left out; 0.5 to 20) of X Y Z, and 3 up or down,
   facing it, the game's "Examine" prompt shows; Square shows the words in the game's text box (`{name}` puts a
   value in, as `text` does).
-- `mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] at X Y Z
-  [turn YAW PITCH ROLL]` (part 87; this build's own): a minigame's camera and controls, taken over while an event's
-  `mode ID on` has it on. See "Buttons and modes" above.
+- `mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] [lives NAME
+  [hit]] [score NAME] [prize LEAST PRIZE]... at X Y Z [turn YAW PITCH ROLL]` (part 87; this build's own): a
+  minigame's camera and controls, taken over while an event's `mode ID on` has it on. See "Buttons and modes" above;
+  `lives` (part 88) in "Score and lives"; `score` and `prize` (part 91) in "Winning and losing".
+- `list ID PIECE [PIECE ...] [at X Y Z]` (part 88; this build's own): pieces to pick one of at random; an action or
+  test naming the list means its pick. See "Score and lives" above.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -1925,6 +2050,8 @@ Triggers (what sets it off):
 - `button BUTTON [hold SECONDS] [mode MODE]` (part 87; this build's own): the player presses a button (`jump`,
   `attack`, `talk`, `items`, `guard`, `run`, `l2`, `r2`, `l3`, `r3`, `up`, `down`, `left`, `right`), or has held it
   SECONDS; with `mode`, only while that mode is on. See "Buttons and modes" above.
+- `out NAME` (part 88; this build's own): value NAME runs out: an action or a lost life takes it from above 0 to 0
+  or below. See "Score and lives" above.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -1968,6 +2095,8 @@ Tests (all must hold):
   3, 6 or 7). A petpet whose time has run out (below one tick) is none.
 - `players OP N`: how many play in the world: 1 alone, 2 to 4 in co-op (on one computer or online; a joiner off on
   its own in another world isn't counted). `{players}` in a text shows it.
+- `best NAME OP N`, `best NAME beaten` (part 88): the best this world keeps for value NAME (0 while none is), or
+  value NAME now above it. See "Score and lives" above.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -2038,7 +2167,11 @@ Actions (in order):
   stand while a text box is up.
 - `counter NAME "LABEL" [of N]`, `counter NAME off`: shows value NAME as `LABEL: 3 / N` at the top of the quest list
   for the visit; if a timer NAME is running it shows the time left (`LABEL: 0:42`). Example: a `pickup` event
-  with `add coins 1`, and `counter coins "Coins" of 10`.
+  with `add coins 1`, and `counter coins "Coins" of 10`. With `score` or `lives` last (part 88) it shows on the HUD
+  instead: the score big at the top, the lives under it (see "Score and lives" above).
+- `random NAME MIN MAX` (part 88): sets value NAME to a whole number from MIN to MAX, at random. `best NAME`: keeps
+  value NAME as this world's best for it (saved with the game) when above the best kept. `pick LIST`: list LIST
+  picks one of its pieces again. See "Score and lives" above.
 - `anim ID|hero NUMBER|NAME [loop] [wait]`, `anim ID|hero stop`: added character ID (or the hero) plays its own
   animation NUMBER (or the one an `animname` line calls NAME) once (then goes back to what it was doing) or round
   and round until `anim ID stop`; `wait` holds the next actions until a once-through ends. The game's numbers have
@@ -2100,7 +2233,9 @@ Actions (in order):
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
 - `mode ID on`, `mode ID off` (part 87; this build's own): mode piece ID takes over the camera and the controls
-  (another mode on is ended first), or gives them back as they were. See "Buttons and modes" above.
+  (another mode on is ended first), or gives them back as they were. See "Buttons and modes" above. `mode ID win`,
+  `mode ID lose` (part 91): mode ID, while on, ends won or lost with its end screen (its best kept, its prizes
+  given, a retry offered). See "Winning and losing" above.
 - `clock colour R G B`: the HUD clock's text colour (the game's SetTimerColor): red, green and blue, 128 the text's
   own brightness and up to 255 brighter (the clock starts as 128 128 128). `clock up` and `clock down` set it back,
   as the game's do, so give it after them; it stops a count-down's red blink.
@@ -2155,6 +2290,8 @@ Blocks, among the actions (each word is an action of its own, between `;`):
 - `repeat N`, then actions, then `end`: they run N times over (1 to 100).
 - `meanwhile`, then actions, then `end`: they run on their own beside the rest, which goes on at once, so a `wait` or
   a `walk ... wait` inside holds only them. A warp, a `go` to another world or a `fight` ends them all.
+- `choose`, then actions, `or`, actions (`or` again for more parts), then `end` (part 88): one of the parts, picked
+  at random, runs.
 
 Each block needs its own `end` (the checker says when one is missing, and the game ends it with the actions). A text
 box holds every block's actions until it closes. Example: `do add gong 1; if value gong >= 3; text "Done!"; else;
@@ -2619,6 +2756,12 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `mode`: prints the mode on (part 87), as `mode ID on | SETTINGS | follow way DEGREES | own eye X Y Z` (the
   hero's own camera, kept behind it), or `mode none`. `mode ID on` and `mode ID off`: a mode turned on or off as the
   event action does. `mode new` (in the editor): a mode where the view is, as the + menu's Mode puts one.
+- `score`: prints the HUD's score and lives, this world's bests and the lists' picks (part 88), as `score LABEL
+  SHOWN best N|none | lives LABEL N | bests NAME N, ... | picks LIST=PIECE ...` (`none` for each there isn't).
+- `end`: prints a minigame's end screen (part 91), as `end mode ID won|lost | score LABEL N | best N|none [new] |
+  prizes ... | ready|waiting`, or `end none`. `save N`: the game saved into slot N (1 to 4) of the test save file
+  NEOPETS_SAVE_FILE (refused without it), with its quests, values and bests beside it; `load N`: slot N of it loaded
+  as the Load page loads it (prints `loading slot N`). See "Winning and losing".
 - `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.

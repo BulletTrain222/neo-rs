@@ -70,6 +70,7 @@ mod added_view;
 mod sign_view;
 mod quest_view;
 mod race_view;
+mod score_view;
 mod level_tools;
 mod level_balance;
 mod mcp;
@@ -217,6 +218,10 @@ fn check_effects(disc: &mut Disc, index: &ArchiveIndex) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// A level script's `load N` (docs/EDITOR-ROADMAP.md part 91; level_editor.rs): slot N of the test save file, loaded
+/// on the next play frame as the Load page loads it.
+pub(crate) static SCRIPT_LOAD: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
 fn read_save(path: &str) -> Option<neopets_sim::save::SaveFile> {
     std::fs::read(path).ok().and_then(|b| neopets_sim::save::SaveFile::parse(&b).ok())
@@ -1332,6 +1337,10 @@ fn main() {
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
     app.add_systems(Update, race_view::show_bet_screen.after(step_sim));
+    // Part 88: a minigame's score and lives on the HUD.
+    app.add_systems(Update, score_view::show_score_hud.after(step_sim));
+    // Part 91: a minigame's end screen.
+    app.add_systems(Update, score_view::show_end_screen.after(step_sim));
     app.add_systems(Update, race_view::sync_race_edge.after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));
@@ -1949,6 +1958,11 @@ fn step_sim(
                     error!("NEOPETS_LOAD_SLOT: slot {k} is empty or the save file is unreadable");
                 }
             }
+        }
+        // Part 91: a level script's `load N`.
+        if let Some(k) = SCRIPT_LOAD.lock().ok().and_then(|mut l| l.take()) {
+            pending = read_save(&save_file()).and_then(|f| f.slot(k.saturating_sub(1)).cloned());
+            println!("script: {}", if pending.is_some() { format!("loading slot {k}") } else { format!("slot {k} is empty or the save file is unreadable") });
         }
         // Quit's world teardown, run after this frame's ticks.
         let mut quit = false;

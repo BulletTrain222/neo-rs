@@ -1352,6 +1352,7 @@ impl Editor {
                         Trigger::Enter => "when the hero comes into the world".to_string(),
                         Trigger::When => "when its tests come true".to_string(),
                         Trigger::Timer(n) => format!("when timer {n} runs out"),
+                        Trigger::Out(n) => format!("when value {n} runs out (an action or a lost life takes it from above 0 to 0 or below)"),
                         Trigger::Broken(t) => format!("when breakable {t} breaks"),
                         Trigger::Cleared { id: t, wave: None } => format!("when each wave of spawner {t} is cleared (every one, not only the last)"),
                         Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
@@ -1587,6 +1588,13 @@ impl Editor {
                     }
                 ),
                 Some(Piece::Mode(m)) => mode_description(id, m),
+                // Part 88: a list and its pieces.
+                Some(Piece::List(l)) => format!(
+                    "List {id} (this build's own, for minigames): {} piece{} ({}). It picks one at random when the hero comes into the world and at each of an event's pick {id}; an action or test that names {id} means the piece it picked (a trigger names a piece itself). Not drawn in play.",
+                    l.members.len(),
+                    if l.members.len() == 1 { "" } else { "s" },
+                    l.members.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ")
+                ),
                 Some(Piece::Camera(k)) => format!(
                     "Camera {id}: a view for cutscenes, {} degrees high. An event's Camera action cuts to it and Glide moves the view to it; the hero waits while a shot is up. Align with view (Ctrl+Shift+F) puts it where the editor's view is.",
                     k.fov
@@ -2877,6 +2885,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::MapIcon(_) => 2.0,
         Piece::Puzzle(x) => x.place.size[0].max(2.0),
         Piece::Mode(_) => 2.0,
+        Piece::List(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -4820,7 +4829,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 28] = [
+pub(crate) const TRIGGERS: [&str; 29] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -4849,6 +4858,7 @@ pub(crate) const TRIGGERS: [&str; 28] = [
     "Petpet joins",
     "One wave cleared",
     "Button pressed",
+    "Value runs out",
 ];
 
 /// The trigger button's position for an event.
@@ -4882,6 +4892,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Switched { .. } => 24,
         Trigger::Petpet(_) => 25,
         Trigger::Button { .. } => 27,
+        Trigger::Out(_) => 28,
     }
 }
 
@@ -4962,6 +4973,11 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
             Trigger::Button { .. } => e.trigger.clone(),
             _ => Trigger::Button { button: 0, hold_ms: None, mode: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mode(_))).map(|(id, _)| *id) },
         },
+        // Part 88: the value it named, else the level's first mode's lives, else "lives".
+        28 => Trigger::Out(match &e.trigger {
+            Trigger::Out(n) => n.clone(),
+            _ => ed.edits.pieces.values().find_map(|p| if let Piece::Mode(m) = p { m.lives.clone() } else { None }).unwrap_or_else(|| "lives".into()),
+        }),
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -5154,6 +5170,12 @@ pub(crate) enum DoKind {
     End,
     Repeat,
     Meanwhile,
+    Random,
+    Best,
+    Pick,
+    Choose,
+    Or,
+    Finish,
 }
 
 impl DoKind {
@@ -5238,6 +5260,12 @@ impl DoKind {
         DoKind::End,
         DoKind::Repeat,
         DoKind::Meanwhile,
+        DoKind::Random,
+        DoKind::Best,
+        DoKind::Pick,
+        DoKind::Choose,
+        DoKind::Or,
+        DoKind::Finish,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -5322,6 +5350,14 @@ impl DoKind {
             EvAction::End => DoKind::End,
             EvAction::Repeat(_) => DoKind::Repeat,
             EvAction::Meanwhile => DoKind::Meanwhile,
+            // Part 88.
+            EvAction::Random { .. } => DoKind::Random,
+            EvAction::Best(_) => DoKind::Best,
+            EvAction::Pick(_) => DoKind::Pick,
+            EvAction::Choose => DoKind::Choose,
+            EvAction::Or => DoKind::Or,
+            // Part 91.
+            EvAction::Finish { .. } => DoKind::Finish,
         }
     }
 
@@ -5407,6 +5443,12 @@ impl DoKind {
             DoKind::End => "End",
             DoKind::Repeat => "Repeat",
             DoKind::Meanwhile => "Meanwhile",
+            DoKind::Random => "Random",
+            DoKind::Best => "Best",
+            DoKind::Pick => "Pick",
+            DoKind::Choose => "Choose",
+            DoKind::Or => "Or",
+            DoKind::Finish => "Mode ends",
         }
     }
 
@@ -5516,7 +5558,7 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Haze => EvAction::Haze(neopets_sim::level_edit::Haze::Own { colour: [170, 180, 200], strength: 0.5, depth: 0.0, tint: [0; 3], tint_strength: 0.0 }),
         DoKind::Move => EvAction::Move { id: model, point, seconds: 1.0, wait: false },
         DoKind::Timer => EvAction::Timer { name: "clock".into(), seconds: Some(30.0), repeat: false },
-        DoKind::Counter => EvAction::Counter { name: "count".into(), label: Some("Count".into()), of: None },
+        DoKind::Counter => EvAction::Counter { name: "count".into(), label: Some("Count".into()), of: None, shown: neopets_sim::level_edit::Shown::List },
         DoKind::Anim => EvAction::Anim { who: character, anim: neopets_sim::level_edit::Clip::Number(0), looped: false, wait: false },
         DoKind::Ride => EvAction::Ride { path, seconds: 4.0, up: neopets_sim::level_edit::RIDE_UP, look: false, at: None },
         DoKind::Fight => EvAction::Fight(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Boss(_))).map_or(0, |(id, _)| *id)),
@@ -5571,6 +5613,14 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::End => EvAction::End,
         DoKind::Repeat => EvAction::Repeat(2),
         DoKind::Meanwhile => EvAction::Meanwhile,
+        // Part 88: a die's roll; the score's best kept; the level's first list picking; a choose's block and its or.
+        DoKind::Random => EvAction::Random { name: "roll".into(), lo: 1, hi: 6 },
+        DoKind::Best => EvAction::Best("score".into()),
+        DoKind::Pick => EvAction::Pick(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::List(_))).map_or(0, |(id, _)| *id)),
+        DoKind::Choose => EvAction::Choose,
+        DoKind::Or => EvAction::Or,
+        // Part 91: the level's first mode, won.
+        DoKind::Finish => EvAction::Finish { id: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mode(_))).map_or(0, |(id, _)| *id), won: true },
     }
 }
 
@@ -6275,15 +6325,21 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Say { who, .. }, true) => (who.clone(), Words),
         (EvAction::Show(id) | EvAction::Hide(id), false) => (id.to_string(), Count),
         (EvAction::Flag { flag, .. }, false) => (flag.to_string(), Count),
-        (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => (name.clone(), Name),
+        (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. } | EvAction::Random { name, .. } | EvAction::Best(name), false) => (name.clone(), Name),
+        // Part 88: a random value's least and most; a pick's list.
+        (EvAction::Random { lo, hi, .. }, true) => (format!("{lo} {hi}"), Words),
+        (EvAction::Pick(id), false) => (id.to_string(), Count),
         (EvAction::Timer { seconds, repeat, .. }, true) => (seconds.map_or("off".to_string(), |s| format!("{s}{}", if *repeat { " repeat" } else { "" })), Words),
-        (EvAction::Counter { label, of, .. }, true) => (label.as_ref().map_or("off".to_string(), |l| format!("{l}{}", of.map_or(String::new(), |n| format!(" of {n}")))), Words),
+        (EvAction::Counter { label, of, shown, .. }, true) => (
+            label.as_ref().map_or("off".to_string(), |l| format!("{l}{}{}", of.map_or(String::new(), |n| format!(" of {n}")), if *shown == neopets_sim::level_edit::Shown::List { String::new() } else { format!(" {}", shown.word()) })),
+            Words,
+        ),
         (EvAction::Anim { anim, looped, wait, .. }, true) => (format!("{}{}{}", anim.word(), if *looped { " loop" } else { "" }, if *wait { " wait" } else { "" }), Words),
         (EvAction::Camera { look, at, .. }, true) => (look_words(*look, *at), Words),
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. } | EvAction::Finish { id, .. }, false) => (id.to_string(), Count),
         // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
         (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
         // Part 53: a puzzle piece's id, then the rest of its words.
@@ -6387,7 +6443,16 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         }
         (EvAction::Show(id) | EvAction::Hide(id), false) => *id = n(),
         (EvAction::Flag { flag, .. }, false) => *flag = n(),
-        (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. }, false) => *name = v,
+        (EvAction::Set { name, .. } | EvAction::Add { name, .. } | EvAction::Timer { name, .. } | EvAction::Counter { name, .. } | EvAction::Random { name, .. } | EvAction::Best(name), false) => *name = v,
+        // Part 88: the least, then the most; the list's id.
+        (EvAction::Random { lo, hi, .. }, true) => {
+            let w: Vec<i32> = v.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+            match w[..] {
+                [a, b] if a <= b => (*lo, *hi) = (a, b),
+                _ => return Err("The least, then the most: 1 6"),
+            }
+        }
+        (EvAction::Pick(id), false) => *id = v.parse().unwrap_or(0),
         // The seconds and `repeat`, or off.
         (EvAction::Timer { seconds, repeat, .. }, true) => {
             let w: Vec<&str> = v.split_whitespace().collect();
@@ -6401,8 +6466,15 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             }
         }
         // The label, then `of N` if wanted, or off.
-        (EvAction::Counter { label, of, .. }, true) => {
-            let t = v.trim();
+        (EvAction::Counter { label, of, shown, .. }, true) => {
+            let mut t = v.trim();
+            // Part 88: score or lives last: the HUD's instead of the quest list's line.
+            *shown = neopets_sim::level_edit::Shown::List;
+            for (w, s) in [(" score", neopets_sim::level_edit::Shown::Score), (" lives", neopets_sim::level_edit::Shown::Lives)] {
+                if let Some(r) = t.strip_suffix(w) {
+                    (t, *shown) = (r.trim_end(), s);
+                }
+            }
             if t.is_empty() || t.eq_ignore_ascii_case("off") {
                 *label = None;
                 *of = None;
@@ -6498,7 +6570,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             (*look, *at) = read_look_words(&w)?;
         }
         // The new kinds (part 31): their words read as on a level's line.
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. }, false) => *id = n(),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. } | EvAction::Finish { id, .. }, false) => *id = n(),
         // Part 45: their words read as on a level's line.
         (EvAction::Mover { id, .. }, false) => *id = n(),
         // Part 53: their words read as on a level's line.
@@ -6637,7 +6709,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 23] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Step", "Switch", "Gate", "Facing", "Petpet", "Players"];
+pub(crate) const TEST_KINDS: [&str; 24] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Step", "Switch", "Gate", "Facing", "Petpet", "Players", "Best"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -6664,6 +6736,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Facing { .. } => 20,
         Test::Petpet(_) => 21,
         Test::Players { .. } => 22,
+        Test::Best { .. } => 23,
     }
 }
 
@@ -6707,6 +6780,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         21 => Test::Petpet(Some(neopets_sim::level_edit::PET_ANY)),
         // Part 57: two players or more.
         22 => Test::Players { op: Op::Ge, n: 2 },
+        // Part 88: the score beaten its best.
+        23 => Test::Best { name: "score".into(), than: None },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -6734,6 +6809,9 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         // Part 53.
         (Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. }, false) => (id.to_string(), Count),
         (Test::Facing { degrees, .. }, true) => (degrees.to_string(), Signed),
+        // Part 88: the value's name, then the number its best is held against (none for beaten).
+        (Test::Best { name, .. }, false) => (name.clone(), Name),
+        (Test::Best { than: Some((_, n)), .. }, true) => (n.to_string(), Signed),
         _ => return None,
     })
 }
@@ -6754,6 +6832,8 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         }
         (Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. }, false) => *id = v.parse().unwrap_or(0),
         (Test::Facing { degrees, .. }, true) => *degrees = v.parse::<i32>().unwrap_or(0).rem_euclid(360),
+        (Test::Best { name, .. }, false) => *name = v,
+        (Test::Best { than: Some((_, n)), .. }, true) => *n = v.parse().unwrap_or(0),
         _ => {}
     }
     Ok(())
@@ -6787,6 +6867,12 @@ pub(crate) fn test_switch(t: &mut Test, back: bool) {
         Test::Switch { on, .. } => *on = !*on,
         Test::Gate { open, .. } => *open = !*open,
         Test::Facing { degrees, .. } => *degrees = (*degrees + 45).rem_euclid(360),
+        // Part 88: beaten, then each comparison against a number.
+        Test::Best { than, .. } => {
+            let n = than.map_or(0, |(_, n)| n);
+            let ways: Vec<Option<(Op, i32)>> = std::iter::once(None).chain(Op::ALL.iter().map(|o| Some((*o, n)))).collect();
+            *than = ui::step_way(&ways, than, back);
+        }
     }
 }
 
@@ -10562,6 +10648,37 @@ pub fn editor_script(
         }
         // Part 87: the mode on, or none; a mode turned on or off as an event's mode action does.
         ["mode"] => println!("script: {}", play.mode_report()),
+        // Part 88: the HUD's score and lives, the bests this world keeps and the lists' picks.
+        ["score"] => println!("script: {}", play.score_report()),
+        // Part 91: the end screen up, and its buttons as the pad's (Circle retries, Triangle closes it).
+        ["end"] => println!("script: {}", play.end_report()),
+        // Part 91: the game saved into slot N of the test save file (NEOPETS_SAVE_FILE; never the player's own saves) as
+        // the save screen saves it: the slot, and beside it the quests, values and bests.
+        ["save", n] => match (n.parse::<usize>(), std::env::var("NEOPETS_SAVE_FILE")) {
+            (Ok(k @ 1..=4), Ok(path)) => {
+                let mut file = crate::read_save(&path).unwrap_or_default();
+                play.write_slot(file.slot_mut(k - 1), &crate::save_date());
+                play.progress.world = play.user_world_place();
+                match crate::play::quests::keep_progress(&path, &file.slots[k - 1], &play.progress).and_then(|_| crate::write_save(&path, &file)) {
+                    Ok(()) => println!("script: saved slot {k} of {path}"),
+                    Err(e) => println!("script: the save failed: {e}"),
+                }
+            }
+            (Ok(1..=4), Err(_)) => println!("script: save writes only a test save file: set NEOPETS_SAVE_FILE"),
+            _ => println!("script: save takes a slot, 1 to 4"),
+        },
+        // Part 91: slot N of the test save file loaded as the Load page loads it (its quests, values and bests with it,
+        // and back into the user's world it was saved in), on the next play frame.
+        ["load", n] => match (n.parse::<usize>(), std::env::var_os("NEOPETS_SAVE_FILE")) {
+            (Ok(k @ 1..=4), Some(_)) => {
+                if let Ok(mut l) = crate::SCRIPT_LOAD.lock() {
+                    *l = Some(k);
+                }
+                run.next = Some(now + 6.0);
+            }
+            (Ok(1..=4), None) => println!("script: load reads only a test save file: set NEOPETS_SAVE_FILE"),
+            _ => println!("script: load takes a slot, 1 to 4"),
+        },
         ["mode", id, w @ ("on" | "off")] => match id.parse::<u32>() {
             Ok(id) if *w == "on" && play.world.user_modes.contains_key(&id) => play.mode_start(id),
             Ok(id) if *w == "off" => {
@@ -11009,11 +11126,15 @@ mod tests {
         assert_eq!(e.trigger, Trigger::Cleared { id: 6, wave: None });
         set_trigger(&ed, &mut e, 26);
         assert_eq!(e.trigger, Trigger::Cleared { id: 6, wave: Some(1) });
-        // Stepping on from one wave goes to a button pressed (part 87: jump, any time), then round to the first trigger.
+        // Stepping on from one wave goes to a button pressed (part 87: jump, any time), then a value running out (part
+        // 88: the first mode's lives, or `lives` with no mode), then round to the first trigger.
         ed.edits.pieces.insert(5, Piece::Event(e.clone()));
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);
         assert_eq!(e.trigger, Trigger::Button { button: 0, hold_ms: None, mode: None });
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::Out("lives".into()));
         assert_eq!(trigger_index(&e), TRIGGERS.len() - 1);
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);
