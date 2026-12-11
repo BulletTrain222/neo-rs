@@ -486,6 +486,20 @@ def duel_runs_free(out):
     return None if fyora >= 3 and faerie >= 3 and orbs >= 3 else f'after the return: {fyora} Fyora states, {faerie} Faerie codes, {orbs} orbs'
 
 
+def switch_columns_add_faintly(out):
+    # Reports 413 and 414: the switch columns' effect models (1701 to 1703: the glow column, model 1,
+    # the bolt, model 2, and the sparkles, model 4, all ALPHA 0x48) take the display-space add with
+    # the clamped colour scale (pass1::effect_add), and the glow runs at scale alpha 0.17.
+    for model in (1, 2, 4):
+        if not re.search(r'effect model %d slot \d+: Some\(1\) parts\n  part 0: [^\n]*alpha Some\("0x48"\) [^\n]*display-space add true' % model, out):
+            return f'effect model {model} is not drawn with the display-space add'
+    fx = re.findall(r'fx models on tick \d+: [^\n]*', out)
+    if not fx:
+        return 'no fx models line'
+    glows = re.findall(r'1:\d+ \[[\d.]+, [\d.]+, [\d.]+, 0\.17\] at \[-49\.0, 16\.5, -3(?:20\.3|25\.4|30\.5)\]', fx[-1])
+    return None if len(glows) >= 3 else f'{len(glows)} switch glows at scale alpha 0.17 in the last fx models line'
+
+
 def fyora_rig_whole(out):
     # Report 412: Queen Fyora's record names sub-part skeleton 0 with table -1; the family is still
     # bound (SPEC-0005 Lookup miss: no table gives clip 0), so main, sub-part and face fill her
@@ -4802,6 +4816,7 @@ SCENARIOS = [
     ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1184: a Purple Juppie used from the quick panel plays one blue ribbon round the hero, not three colours (report 401)", "SPEC-0021 Use-request gate 1a (the use effect); key 2019 from the user's pictures of the original (reports 388 and 401) until R-0357", 120, 1184, ['--give', '149'], {'NEOPETS_TRACE_MP': '20', 'NEOPETS_TRACE_USE': '60:149', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2019 of item 149 at')),
+    ("bug reports 413 and 414: Fyora's Tower's switch columns add their glow, bolt and sparkles in display space, faint as in the original, not as bright solid columns", 'SPEC-0034 4.7 (the colour scale (2r, 2g, 2b, a), As = texel x vertex x scale alpha, the blend of each leaf: here Cs x As + Cd) and SPEC-0003 Effect model particles; the GS adds on display-space bytes and clamps the modulated colour (public GS documentation); the dark reference standing in for the destination is this build\'s', 0, 1428, ['--window', '--pack', '1428', '--flag', '322', '--flag', '328', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_414.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_FXMODELS': '1', 'NEOPETS_FREECAM': '-28.58,11.21,-326.62,-1.497,0.033'}, switch_columns_add_faintly),
     ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
