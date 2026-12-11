@@ -526,6 +526,8 @@ fn trigger_words(t: &Trigger) -> String {
         Trigger::Press(_) => "press".into(),
         Trigger::Switched { id, .. } => format!("switched {id}"),
         Trigger::Petpet(_) => "petpet".into(),
+        // Part 87's button events (the bot doesn't press buttons for them).
+        Trigger::Button { button, .. } => format!("button {}", crate::level_edit::button_word(*button)),
     }
 }
 

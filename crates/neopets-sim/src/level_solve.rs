@@ -994,7 +994,7 @@ impl<'a> Model<'a> {
                     Trigger::When => {
                         b.add(Key::Holding(w, ev.id), 0, 0, 1, Some(w));
                     }
-                    Trigger::Area | Trigger::Leave | Trigger::Hit | Trigger::Press(_) | Trigger::Enters(_) | Trigger::Died { .. } | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Petpet(_) => {
+                    Trigger::Area | Trigger::Leave | Trigger::Hit | Trigger::Press(_) | Trigger::Enters(_) | Trigger::Died { .. } | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Petpet(_) | Trigger::Button { .. } => {
                         if self.atlas.reaches(w, ev.id) {
                             moves.push(Move::Fire { world: w, id: ev.id });
                         }
@@ -1813,6 +1813,8 @@ impl<'a> Model<'a> {
                 None => "",
             }),
             Trigger::Petpet(_) => format!("a petpet joins the hero (event {id})"),
+            // Part 87: a button (a mode's taken as on: the solver doesn't follow modes).
+            Trigger::Button { button, hold_ms, .. } => format!("{} {} (event {id})", if hold_ms.is_some() { "hold" } else { "press" }, le::button_word(*button)),
             t => format!("set off event {id} ({})", le::trigger_text(t)),
         }
     }

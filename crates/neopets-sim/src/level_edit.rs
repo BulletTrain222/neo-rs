@@ -496,6 +496,61 @@ pub enum Trigger {
     /// A petpet joins the hero (part 54; SPEC-0047 Acquisition): a wild petpet he fed has eaten and becomes his live
     /// petpet; any kind, or that kind (`PET_KINDS`).
     Petpet(Option<u8>),
+    /// A button pressed (part 87; this build's own, for minigames): `BUTTONS[button]`, by the game's action on it, read
+    /// from the game's virtual pad (the keys and the controller as the player bound them); with `hold_ms`, held that
+    /// many thousandths of a second (once a hold: not again until it is let go); with `mode`, only while that mode piece
+    /// is on.
+    Button { button: u8, hold_ms: Option<u32>, mode: Option<u32> },
+}
+
+/// The buttons a `button` trigger names (part 87): the game's action on each, as the control bindings name them
+/// (bindings.rs: "Jump", "Attack", "Use, talk", "Item panel", "Guard", "Run", the other shoulder buttons, the sticks'
+/// presses and the D-pad's quick-item directions), and the PS2 button it stands for, which is read too. `attack` is
+/// Circle or R2, as the game attacks with either.
+pub const BUTTONS: [(&str, &str); 14] = [
+    ("jump", "cross"),
+    ("attack", "circle"),
+    ("talk", "square"),
+    ("items", "triangle"),
+    ("guard", "l1"),
+    ("run", "r1"),
+    ("l2", "l2"),
+    ("r2", "r2"),
+    ("l3", "l3"),
+    ("r3", "r3"),
+    ("up", "up"),
+    ("down", "down"),
+    ("left", "left"),
+    ("right", "right"),
+];
+/// `BUTTONS`' words, as the file writes them.
+pub const BUTTON_WORDS: [&str; 14] = {
+    let mut w = [""; 14];
+    let mut i = 0;
+    while i < 14 {
+        w[i] = BUTTONS[i].0;
+        i += 1;
+    }
+    w
+};
+/// The longest a `button ... hold` may ask for, in seconds.
+pub const BUTTON_HOLD_MOST: f32 = 600.0;
+
+/// A button by its word or its PS2 button's (`BUTTONS`; `use` is `talk`), any case.
+pub fn button_of(word: &str) -> Option<u8> {
+    let w = word.to_ascii_lowercase();
+    let w = if w == "use" { "talk".to_string() } else { w };
+    BUTTONS.iter().position(|(a, b)| *a == w || *b == w).map(|k| k as u8)
+}
+
+/// A button's word, as the file writes it.
+pub fn button_word(k: u8) -> &'static str {
+    BUTTONS.get(k as usize).map_or("jump", |b| b.0)
+}
+
+/// The ticks (60 a second) a hold of `ms` thousandths of a second takes, at least one.
+pub fn hold_ticks(ms: u32) -> u32 {
+    ((ms as u64 * 60).div_ceil(1000) as u32).max(1)
 }
 
 impl Trigger {
@@ -895,6 +950,9 @@ pub enum Action {
     /// `home ID [wait]` (part 62): added character ID walks back to its place, facing its way, and goes back to its own
     /// ways (a path it walks, its own wander, or standing); `wait`: the event waits till it is there.
     Home { who: u32, wait: bool },
+    /// `mode ID on|off` (part 87; this build's own): mode piece `id` takes over the camera and the controls (another
+    /// mode on is given back first), or (`on` false) gives them back.
+    Mode { id: u32, on: bool },
 }
 
 /// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
@@ -1549,6 +1607,7 @@ pub enum Piece {
     Sign(Sign),
     MapIcon(MapIcon),
     Puzzle(Puzzle),
+    Mode(Mode),
 }
 
 impl Piece {
@@ -1590,6 +1649,7 @@ impl Piece {
             Piece::Sign(x) => &x.place,
             Piece::MapIcon(x) => &x.place,
             Piece::Puzzle(x) => &x.place,
+            Piece::Mode(x) => &x.place,
         }
     }
 
@@ -1630,6 +1690,7 @@ impl Piece {
             Piece::Sign(x) => &mut x.place,
             Piece::MapIcon(x) => &mut x.place,
             Piece::Puzzle(x) => &mut x.place,
+            Piece::Mode(x) => &mut x.place,
         }
     }
 }
@@ -2362,6 +2423,251 @@ impl Camera {
     pub fn focal(&self) -> f32 {
         240.0 / (self.fov.clamp(CAMERA_FOVS.0, CAMERA_FOVS.1).to_radians() * 0.5).tan()
     }
+}
+
+/// A mode (part 87; this build's own, for minigames: the game's own minigames are fixed code and have none). While an
+/// event's `mode ID on` has it on, it takes over the camera (`camera`: left out, the hero's own camera stays), what the
+/// controls do (`controls`: left out, they do as ever) and, if asked, the hero (`hide`: not drawn; `hold`: held where
+/// he stands). When it ends (`mode ID off`, the hero dying, or his leaving the world) everything is as it was: the
+/// hero's own camera, which it kept from the stick meanwhile, his controls and his look. Only one mode is on at a
+/// time. Its place is the fixed camera's (looking along its turned +z, a positive pitch looking down, as a `camera`
+/// piece's); `above`, `side` and `follow` look at the hero from `distance` away (`camera_view`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mode {
+    pub place: Place,
+    pub camera: Option<ModeCamera>,
+    pub distance: f32,
+    pub fov: f32,
+    pub controls: Option<ModeControls>,
+    pub hide: bool,
+    pub hold: bool,
+}
+
+/// Where a mode's camera stands (`MODE_CAMERAS`): at the mode's own place (`Fixed`); straight above the hero looking
+/// down, the mode's turn up the screen (`Above`); level with the hero, looking at him the way the mode's turn faces
+/// (`Side`, its pitch tilting it); or behind the hero the way he faces, the mode's pitch above him (`Follow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeCamera {
+    Fixed,
+    Above,
+    Side,
+    Follow,
+}
+
+/// What the controls do while a mode is on (`MODE_CONTROLS`): the stick walks the hero and no button does the game's
+/// own thing (`Move`); the stick turns him where he stands and only the attack attacks (`Aim`); nothing moves him
+/// (`Still`). Every button still reaches the `button` triggers, a text box still takes its buttons, and Start and
+/// Select (the item screen and the pause) still open their pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModeControls {
+    Move,
+    Aim,
+    Still,
+}
+
+/// The mode cameras' and controls' words.
+pub const MODE_CAMERAS: [&str; 4] = ["fixed", "above", "side", "follow"];
+pub const MODE_CONTROLS: [&str; 3] = ["move", "aim", "none"];
+/// How far a mode's camera stands from the hero when its line gives no distance, and the distances allowed.
+pub const MODE_DISTANCE: f32 = 15.0;
+pub const MODE_DISTANCES: (f32, f32) = (1.0, 500.0);
+/// Where on the hero a following mode camera looks: his middle, this far over his feet.
+pub const MODE_LOOK_UP: f32 = 1.75;
+
+impl ModeCamera {
+    pub fn word(self) -> &'static str {
+        MODE_CAMERAS[self as usize]
+    }
+    pub fn of(w: &str) -> Option<Self> {
+        [ModeCamera::Fixed, ModeCamera::Above, ModeCamera::Side, ModeCamera::Follow].into_iter().find(|c| c.word() == w)
+    }
+}
+
+impl ModeControls {
+    pub fn word(self) -> &'static str {
+        MODE_CONTROLS[self as usize]
+    }
+    pub fn of(w: &str) -> Option<Self> {
+        [ModeControls::Move, ModeControls::Aim, ModeControls::Still].into_iter().find(|c| c.word() == w)
+    }
+}
+
+/// A mode camera's view: its eye, its right, up and forward (unit length) and its focal length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModeView {
+    pub eye: Vec3,
+    pub axes: [Vec3; 3],
+    pub focal: f32,
+}
+
+impl Mode {
+    /// A mode with nothing taken over yet, at a place.
+    pub fn new(place: Place) -> Self {
+        Mode { place, camera: None, distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: None, hide: false, hold: false }
+    }
+
+    /// Its settings as its line writes them between its id and its place.
+    pub fn settings(&self) -> String {
+        let mut s = String::new();
+        if let Some(k) = self.camera {
+            let _ = write!(s, " camera {}", k.word());
+            if k != ModeCamera::Fixed && self.distance != MODE_DISTANCE {
+                let _ = write!(s, " {}", self.distance);
+            }
+        }
+        if self.fov != CAMERA_FOV {
+            let _ = write!(s, " fov {}", self.fov);
+        }
+        if let Some(c) = self.controls {
+            let _ = write!(s, " controls {}", c.word());
+        }
+        if self.hide {
+            s.push_str(" hide");
+        }
+        if self.hold {
+            s.push_str(" hold");
+        }
+        s.trim_start().to_string()
+    }
+
+    /// Its camera's view with the hero's feet at `feet` and (for `follow`) the camera's way round, `yaw` degrees (as a
+    /// place's turn: 0 looks along +z); None when it leaves the hero's own camera.
+    pub fn camera_view(&self, feet: Vec3, yaw: f32) -> Option<ModeView> {
+        let kind = self.camera?;
+        let focal = Camera { place: self.place, fov: self.fov }.focal();
+        let look = [feet[0], feet[1] + MODE_LOOK_UP, feet[2]];
+        let turn = match kind {
+            ModeCamera::Fixed => self.place.turn,
+            ModeCamera::Above => [self.place.turn[0], 90.0, 0.0],
+            ModeCamera::Side => [self.place.turn[0], self.place.turn[1].clamp(-89.0, 89.0), 0.0],
+            ModeCamera::Follow => [yaw, self.place.turn[1].clamp(-89.0, 89.0), 0.0],
+        };
+        let axes = Place { turn, ..Place::default() }.axes();
+        let eye = match kind {
+            ModeCamera::Fixed => self.place.at,
+            _ => sub(look, mul(axes[2], self.distance)),
+        };
+        Some(ModeView { eye, axes, focal })
+    }
+}
+
+/// The way along the ground the stick's push up goes on the screen of a view whose up and forward are `up` and
+/// `forward`, and the way its push left goes (as the follow camera's rows: the hero walks by them): the forward's
+/// level part, or the up's for a view looking almost straight down.
+pub fn screen_rows(up: Vec3, forward: Vec3) -> (Vec3, Vec3) {
+    let flat = |v: Vec3| {
+        let l = (v[0] * v[0] + v[2] * v[2]).sqrt();
+        (l > 1e-4).then(|| [v[0] / l, 0.0, v[2] / l])
+    };
+    let f = if forward[1].abs() > 0.9 { flat(up).or_else(|| flat(forward)) } else { flat(forward).or_else(|| flat(up)) }.unwrap_or([0.0, 0.0, 1.0]);
+    (f, [f[2], 0.0, -f[0]])
+}
+
+/// What a mode leaves of the hero's input (part 87): `Move` the stick, `Aim` the attack (the stick turns him, which
+/// the caller does: `aim_way`), `Still` nothing; `hold` takes the stick and the jump too. The text box has had its
+/// buttons by then.
+pub fn mode_input(input: &crate::hero::HeroInput, controls: Option<ModeControls>, hold: bool) -> crate::hero::HeroInput {
+    use crate::hero::HeroInput;
+    let mut out = match controls {
+        None => *input,
+        Some(ModeControls::Move) => HeroInput { side: input.side, forward: input.forward, ..HeroInput::default() },
+        Some(ModeControls::Aim) => HeroInput { attack: input.attack, attack_held: input.attack_held, circle_held: input.circle_held, r2_held: input.r2_held, ..HeroInput::default() },
+        Some(ModeControls::Still) => HeroInput::default(),
+    };
+    if hold {
+        (out.side, out.forward, out.jump, out.run) = (0.0, 0.0, false, false);
+    }
+    out
+}
+
+/// The way an `aim` mode turns the hero for the stick's push (`side`, `forward`) on a view whose ground rows are `rows`
+/// (`screen_rows`); None for a push under a fifth of the way.
+pub fn aim_way(side: f32, forward: f32, rows: (Vec3, Vec3)) -> Option<Vec3> {
+    if side.hypot(forward) < 0.2 {
+        return None;
+    }
+    let (f, l) = rows;
+    let v = [f[0] * forward + l[0] * side, 0.0, f[2] * forward + l[2] * side];
+    let n = v[0].hypot(v[2]);
+    (n > 1e-4).then(|| [v[0] / n, 0.0, v[2] / n])
+}
+
+/// A `button` trigger's words after `button`: `BUTTON [hold SECONDS] [mode ID]` (part 87).
+fn read_button(c: &mut Cursor) -> Result<Trigger, String> {
+    let w = c.bare("a button (jump, attack, talk, items, guard, run, l2, r2, l3, r3, up, down, left or right)")?;
+    let button = button_of(&w).ok_or_else(|| format!("\"{w}\" isn't a button (jump, attack, talk, items, guard, run, l2, r2, l3, r3, up, down, left or right)"))?;
+    let (mut hold_ms, mut mode) = (None, None);
+    loop {
+        match c.peek_bare() {
+            Some("hold") => {
+                c.at += 1;
+                let s = c.float("how many seconds it is held")?;
+                if !(0.05..=BUTTON_HOLD_MOST).contains(&s) {
+                    return Err(format!("a button's hold is 0.05 to {BUTTON_HOLD_MOST} seconds"));
+                }
+                hold_ms = Some((s * 1000.0).round() as u32);
+            }
+            Some("mode") => {
+                c.at += 1;
+                mode = Some(c.number("the mode's id")?);
+            }
+            _ => break,
+        }
+    }
+    Ok(Trigger::Button { button, hold_ms, mode })
+}
+
+/// A `button` trigger from its words after `button` (the editor's typed target: `jump hold 2 mode 5`).
+pub fn button_trigger(text: &str) -> Result<Trigger, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let t = read_button(&mut c)?;
+    c.end()?;
+    Ok(t)
+}
+
+/// `[camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold]`, then the place.
+fn read_mode(c: &mut Cursor) -> Result<Mode, String> {
+    let mut m = Mode::new(Place::default());
+    loop {
+        match c.peek_bare() {
+            Some("camera") => {
+                c.at += 1;
+                let w = c.bare("fixed, above, side or follow")?;
+                m.camera = Some(ModeCamera::of(&w).ok_or_else(|| format!("a mode's camera is fixed, above, side or follow, not \"{w}\""))?);
+                if next_number(c) {
+                    m.distance = c.float("the camera's distance")?;
+                    if !(MODE_DISTANCES.0..=MODE_DISTANCES.1).contains(&m.distance) {
+                        return Err(format!("a mode camera's distance is {} to {}", MODE_DISTANCES.0, MODE_DISTANCES.1));
+                    }
+                }
+            }
+            Some("fov") => {
+                c.at += 1;
+                m.fov = c.float("the field of view")?;
+                if !(CAMERA_FOVS.0..=CAMERA_FOVS.1).contains(&m.fov) {
+                    return Err(format!("a mode camera's field of view is {} to {} degrees", CAMERA_FOVS.0, CAMERA_FOVS.1));
+                }
+            }
+            Some("controls") => {
+                c.at += 1;
+                let w = c.bare("move, aim or none")?;
+                m.controls = Some(ModeControls::of(&w).ok_or_else(|| format!("a mode's controls are move, aim or none, not \"{w}\""))?);
+            }
+            Some("hide") => {
+                c.at += 1;
+                m.hide = true;
+            }
+            Some("hold") => {
+                c.at += 1;
+                m.hold = true;
+            }
+            _ => break,
+        }
+    }
+    m.place = c.place()?;
+    m.place.size = [1.0; 3];
+    c.end()?;
+    Ok(m)
 }
 
 /// A lamp (this build's own piece): a point light at its place, as the game's type-3 point lights are (SPEC-0046
@@ -4976,6 +5282,11 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // Part 87: a mode's camera, controls and hero.
+        Piece::Mode(x) => {
+            s.push(' ');
+            s.push_str(&x.settings());
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -5016,6 +5327,7 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
             Piece::MapIcon(MapIcon { place: Place::default(), kind, label })
         }
         Piece::Puzzle(x) => Piece::Puzzle(read_puzzle(&mut c, x.kind.word())?),
+        Piece::Mode(_) => Piece::Mode(read_mode(&mut c)?),
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
             c.end()?;
@@ -5694,14 +6006,14 @@ impl Edits {
                     }
                     s.push_str(&place_text(&k.place, false));
                 }
-                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Book(_) | Piece::Sign(_) => {
+                Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Effect(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Book(_) | Piece::Sign(_) | Piece::Mode(_) => {
                     let _ = write!(s, "{} {id}", piece_word(piece));
                     if let Some(t) = look_settings(piece).filter(|t| !t.is_empty()) {
                         let _ = write!(s, " {t}");
                     }
                     let delivery = matches!(piece, Piece::Game(g) if matches!(g.kind, GameKind::Delivery { .. }));
                     let anchor = matches!(piece, Piece::Climb(x) if x.kind == ClimbKind::Anchor);
-                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_) | Piece::Sign(_)) && !delivery && !anchor));
+                    s.push_str(&place_text(&piece.place(), !matches!(piece, Piece::Lamp(_) | Piece::Effect(_) | Piece::Mover(_) | Piece::Sign(_) | Piece::Mode(_)) && !delivery && !anchor));
                 }
                 Piece::Paint(p) => {
                     let _ = write!(s, "paint {id} {}{}", p.settings(), place_text(&p.place, true));
@@ -5909,6 +6221,12 @@ pub fn trigger_text(t: &Trigger) -> String {
             Some(false) => " off",
         }),
         Trigger::Petpet(k) => format!("petpet{}", k.map_or(String::new(), |k| format!(" {k}"))),
+        Trigger::Button { button, hold_ms, mode } => format!(
+            "button {}{}{}",
+            button_word(*button),
+            hold_ms.map_or(String::new(), |ms| format!(" hold {}", ms as f32 / 1000.0)),
+            mode.map_or(String::new(), |m| format!(" mode {m}"))
+        ),
     }
 }
 
@@ -6120,6 +6438,7 @@ pub fn action_text(a: &Action) -> String {
         ),
         Action::Letterbox { on, seconds, wait } => format!("letterbox {} {seconds}{}", if *on { "on" } else { "off" }, if *wait { " wait" } else { "" }),
         Action::Shake { seconds, strength } => format!("shake {seconds}{}", if *strength != 1.0 { format!(" {strength}") } else { String::new() }),
+        Action::Mode { id, on } => format!("mode {id} {}", if *on { "on" } else { "off" }),
         Action::Track { keys, look, at } => {
             let mut s = String::from("track");
             for (k, (seconds, camera)) in keys.iter().enumerate() {
@@ -6600,7 +6919,7 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             q.steps.insert(n, step);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "lightzone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" | "dig" | "quest" | "book" | "sign" | "mapicon" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "lightzone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" | "dig" | "quest" | "book" | "sign" | "mapicon" | "mode" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -6971,6 +7290,7 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 }
                 "book" => Piece::Book(read_book(&mut c)?),
                 "sign" => Piece::Sign(read_sign(&mut c)?),
+                "mode" => Piece::Mode(read_mode(&mut c)?),
                 "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" => Piece::Puzzle(read_puzzle(&mut c, &keyword)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "lightzone" => Piece::LightZone(read_light_zone(&mut c)?),
@@ -7165,6 +7485,11 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             };
                             (Trigger::Petpet(kind), Shape::Box)
                         }
+                        // Part 87: a button pressed or held, by its action's word.
+                        Some("button") => {
+                            c.at += 1;
+                            (read_button(&mut c)?, Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -7196,7 +7521,7 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, button, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -7767,6 +8092,16 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 w => return Err(format!("a game action is game ID start or game ID stop, not \"{w}\"")),
             };
             Ok(Action::Game { id, on })
+        }
+        // Part 87: a mode piece on or off.
+        "mode" => {
+            let id = c.number("the mode's id")?;
+            let on = match c.bare("on or off")?.as_str() {
+                "on" => true,
+                "off" => false,
+                w => return Err(format!("a mode action is mode ID on or mode ID off, not \"{w}\"")),
+            };
+            Ok(Action::Mode { id, on })
         }
         // Part 50: the monster bar on a character, the user's words on the screen, words in a button-prompt slot.
         "bar" => {
@@ -8975,6 +9310,12 @@ pub enum Happening {
     Switched { id: u32, on: bool },
     /// A petpet of that kind joined the hero (part 54).
     Petpet(u8),
+    /// A button (`BUTTONS`) was pressed this tick (part 87).
+    Button(u8),
+    /// A button is held down this tick (part 87; `button ... hold` counts the ticks).
+    Held(u8),
+    /// A mode piece is on this tick (part 87; `button ... mode`).
+    ModeOn(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -8996,6 +9337,9 @@ pub struct EventRun {
     started: bool,
     /// The area and leave events each other player (2 to 4, in order) stands in, as `inside` is player 1's (part 57).
     others: Vec<std::collections::BTreeSet<u32>>,
+    /// The ticks each `button ... hold` event's button has been held (part 87); `u32::MAX` once it has run, until the
+    /// button is let go.
+    held: std::collections::BTreeMap<u32, u32>,
 }
 
 impl EventRun {
@@ -9074,6 +9418,31 @@ impl EventRun {
                 Trigger::Press(_) => happened.contains(&Happening::Press(id)) && !spent && ok(id, e),
                 Trigger::Switched { id: t, on } => happened.iter().any(|h| matches!(h, Happening::Switched { id: s, on: o } if *s == t && on.is_none_or(|w| w == *o))) && !spent && ok(id, e),
                 Trigger::Petpet(t) => happened.iter().any(|h| matches!(h, Happening::Petpet(k) if t.is_none_or(|t| t == *k))) && !spent && ok(id, e),
+                // Part 87: a press, or a hold that runs once when it has lasted its time (not again till it is let go);
+                // a mode's buttons only while it is on (a hold starts again when it comes back on).
+                Trigger::Button { button, hold_ms, mode } => {
+                    let on = mode.is_none_or(|m| happened.contains(&Happening::ModeOn(m)));
+                    match hold_ms {
+                        None => on && happened.contains(&Happening::Button(button)) && !spent && ok(id, e),
+                        Some(ms) => {
+                            if !on || !happened.contains(&Happening::Held(button)) {
+                                self.held.remove(&id);
+                                continue;
+                            }
+                            let n = self.held.entry(id).or_insert(0);
+                            if *n == u32::MAX {
+                                continue;
+                            }
+                            *n += 1;
+                            if *n >= hold_ticks(ms) && !spent && ok(id, e) {
+                                *n = u32::MAX;
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                }
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in); in co-op as any
@@ -9135,6 +9504,7 @@ impl EventRun {
             }
         }
         self.inside.retain(|id| seen.contains(id));
+        self.held.retain(|id, _| seen.contains(id));
         for set in &mut self.others {
             set.retain(|id| seen.contains(id));
         }
@@ -9927,6 +10297,7 @@ pub const LINE_FORMS: &[Form] = &[
     fm("gate", "piece", "gate ID [model MODEL] [slide X Y Z|swing DEGREES] [seconds SECONDS] [open] [by SWITCH ...] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("DEGREES", "number", "degrees it swings open (not 0)").range(-180.0, 180.0), fd("SECONDS", "number", "seconds it takes").range(MOVER_SECONDS.0 as f64, MOVER_SECONDS.1 as f64).or(GATE_SECONDS as f64), fd("SWITCH", "id", "a plate, hit switch or statue that opens it")], "plate 47 at 0 0 8\ngate 50 swing 90 by 47 at 0 0 12", "a gate that opens and shuts"),
     fm("reaction", "piece", "reaction ID idle MODEL react MODEL2 [speed SPEED] at X Y Z [size W H D]", &[fd("MODEL2", "id", "the added model played once when a blow sets it off"), fd("SPEED", "number", "the reaction's speed").range(0.0, 10.0).or(1.0)], "reaction 51 idle 1 react 2 at 0 0 4", "an idle look looped, a reaction played once when it is hit"),
     fm("book", "piece", "book ID BOOK at X Y Z [size W H D]", &[fd("BOOK", "whole", "the book it holds").range(1.0, BOOK_MOST as f64)], "book 52 12 at 0 0 6", "a book station"),
+    fm("mode", "piece", "mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] at X Y Z [turn YAW PITCH ROLL]", &[fd("DISTANCE", "number", "how far from the hero an above, side or follow camera stands").range(MODE_DISTANCES.0 as f64, MODE_DISTANCES.1 as f64).or(MODE_DISTANCE as f64), fd("FOV", "number", "the camera's field of view, degrees high").range(CAMERA_FOVS.0 as f64, CAMERA_FOVS.1 as f64).or(CAMERA_FOV as f64)], "mode 56 camera fixed controls none at 0 20 0 turn 0 90 0", "a minigame's camera and controls while an event's mode ID on has it on (this build's own)"),
     fm("sign", "piece", "sign ID \"WORDS\" [on MODEL] [reach REACH] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("WORDS", "text", "the sign's words (at most 200 letters)"), fd("REACH", "number", "how near the hero reads it").range(SIGN_REACHES.0 as f64, SIGN_REACHES.1 as f64).or(SIGN_REACH as f64)], "sign 53 \"To the mill\" at -4 0 2 turn 90 0 0", "a sign the hero examines"),
     fm("quest", "piece", "quest ID \"NAME\" [side] [about \"WORDS\"] [reward PRIZE]... [at X Y Z]", &[fd("NAME", "text", "the quest's name: what actions and tests call it, and the journal's title")], "quest 54 \"The Lost Key\" about \"Wymond lost his key.\" reward money 100", "a quest of steps in the game's journal (step lines under it)"),
     fm("event", "piece", "event ID TRIGGER [at X Y Z] [turn YAW PITCH ROLL] [size W H D] [once [ever]] [if TEST [and TEST ...]] do ACTION [; ACTION ...]", &[], "event 55 enter once do text \"Welcome!\"", "when TRIGGER happens and its tests hold, its actions run (once: the first time each visit; once ever: in the saved game)"),
@@ -9963,6 +10334,8 @@ pub const TRIGGER_FORMS: &[Form] = &[
     fm("switched", "thing", "switched ID [on|off]", &[], "event 1 switched 47 on do text \"Click\"", "puzzle piece ID goes on or off (either way if left out)"),
     fm("dug", "thing", "dug ID", &[], "event 1 dug 14 do text \"Found it\"", "dig site ID's dig is over"),
     fm("petpet", "hero", "petpet [KIND]", &[fd("KIND", "word", "only this kind of petpet").of(&PET_WORDS)], "event 1 petpet do text \"A friend\"", "a petpet joins the hero"),
+    fm("button", "hero", "button BUTTON [hold SECONDS] [mode MODE]", &[fd("BUTTON", "word", "the button, by the game's action on it (whatever key or pad button the player bound to it; cross, circle, square, triangle, l1 and r1 are read too)").of(&BUTTON_WORDS), fd("SECONDS", "number", "only once it has been held this long (once a hold)").range(0.05, BUTTON_HOLD_MOST as f64), fd("MODE", "id", "only while this mode piece is on")], "mode 2 camera above controls none at 0 0 0
+event 1 button jump mode 2 do add presses 1", "a button is pressed, or held SECONDS (this build's own, for minigames)"),
     fm("enter", "world", "enter", &[], "event 1 enter once ever do text \"Welcome\"", "the hero comes into the world"),
     fm("when", "world", "when", &[], "event 1 when if value gong >= 3 do text \"Done\"", "its tests come true"),
     fm("timer", "world", "timer NAME", &[], "event 1 timer bell do text \"Time\"", "timer NAME runs out (a timer action starts it)"),
@@ -10073,6 +10446,7 @@ pub const ACTION_FORMS: &[Form] = &[
     fm("clock", "world", "clock up [LIMIT]|down LIMIT|stop|go|off", &[fd("LIMIT", "whole", "seconds")], "clock up 600", "the game's HUD clock"),
     fm("clock colour", "world", "clock colour R G B", &[], "clock colour 200 40 40", "the HUD clock's colour (128 its own)"),
     fm("game", "world", "game ID start|stop", &[], "game 35 start", "a minigame starts, or stops"),
+    fm("mode", "world", "mode ID on|off", &[], "mode 56 on", "mode piece ID takes over the camera and controls (another mode on ends first), or gives them back"),
     fm("map", "world", "map [WORLD] ID", &[fd("WORLD", "world", "one of the user's worlds (left out: this one)"), fd("ID", "id", "the dig site whose map is given")], "map 14", "a dig site's map is given"),
     fm("block", "puzzle", "block ID home|off|on|to POINT", &[], "block 46 to 7", "a block goes back, out of play, into play, or to a point"),
     fm("gate", "puzzle", "gate ID open|shut|toggle [wait]", &[], "gate 50 open wait", "a gate opens, shuts or goes the other way"),
@@ -10189,7 +10563,7 @@ pub fn form_parts(form: &Form) -> Result<(Vec<UsedField>, Vec<&'static str>), St
 }
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "block", "plate", "hitswitch", "statue", "gate", "reaction", "dig", "quest", "book", "sign", "mapicon", "shrine"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "block", "plate", "hitswitch", "statue", "gate", "reaction", "dig", "quest", "book", "sign", "mapicon", "shrine", "mode"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -10263,6 +10637,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::Sign(_) => "sign",
         Piece::MapIcon(_) => "mapicon",
         Piece::Puzzle(x) => x.kind.word(),
+        Piece::Mode(_) => "mode",
     }
 }
 
@@ -10614,6 +10989,9 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Timer(ref n) if !timers.contains(n.as_str()) => {
                 warn(&mut out, id, format!("event {id} waits for timer {n}, which no event starts (an action timer {n} SECONDS starts it)"))
             }
+            Trigger::Button { mode: Some(t), .. } if !is(t, &["mode"]) => {
+                err(&mut out, id, format!("event {id} counts its button only while mode {t} is on, but {} (a button's mode names a mode line)", what(t)))
+            }
             Trigger::Town(ref n) if user_world => warn(&mut out, id, format!("event {id} waits for a talk with the townsfolk \"{n}\", but your own worlds have no townsfolk (talk town is for the disc's worlds)")),
             _ => {}
         }
@@ -10791,6 +11169,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Spawn { id: t, .. } if !is(*t, &["spawner"]) => err(&mut out, id, format!("event {id} starts or stops spawner {t}, but {} (spawn names a spawner)", what(*t))),
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
+                Action::Mode { id: t, .. } if !is(*t, &["mode"]) => err(&mut out, id, format!("event {id} turns mode {t} on or off, but {} (mode names a mode line)", what(*t))),
                 Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
                     err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets, delivery or shrine line)", what(*t)))
                 }
@@ -10919,6 +11298,13 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Piece::Boss(b) if b.back.is_some_and(|n| n != 0 && !is(n, &["point"])) => {
                 let n = b.back.unwrap_or(0);
                 err(&mut out, id, format!("boss {id} sends the hero back to point {n}, but {}", what(n)));
+            }
+            // Part 87: a mode no action turns on, and one that takes nothing over.
+            Piece::Mode(_) if !events.iter().any(|(_, e)| e.actions.contains(&Action::Mode { id, on: true })) => {
+                warn(&mut out, id, format!("mode {id} is never on: no event has mode {id} on"))
+            }
+            Piece::Mode(m) if m.camera.is_none() && m.controls.is_none() && !m.hide && !m.hold => {
+                warn(&mut out, id, format!("mode {id} takes nothing over (give it a camera, controls, hide or hold)"))
             }
             Piece::Boss(b) if b.near == 0.0 && !events.iter().any(|(_, e)| e.actions.contains(&Action::Fight(id))) => {
                 warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
@@ -11538,8 +11924,8 @@ cut 4 at 900 0 900 size 2 2 2
     /// Each kind of action, trigger and test, numbered: a new kind has to be numbered here (each match has them all,
     /// so it won't build until it is), then `the_schema_has_every_kind_the_parser_reads` asks for a form whose example
     /// makes it.
-    const ACTION_KINDS: usize = 79;
-    const TRIGGER_KINDS: usize = 23;
+    const ACTION_KINDS: usize = 80;
+    const TRIGGER_KINDS: usize = 24;
     const TEST_KINDS: usize = 23;
     fn action_kind(x: &Action) -> usize {
         match x {
@@ -11622,6 +12008,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Flip { .. } => 76,
             Action::Turn { .. } => 77,
             Action::React { .. } => 78,
+            Action::Mode { .. } => 79,
         }
     }
     fn trigger_kind(x: &Trigger) -> usize {
@@ -11649,6 +12036,7 @@ cut 4 at 900 0 900 size 2 2 2
             Trigger::Press(_) => 20,
             Trigger::Switched { .. } => 21,
             Trigger::Petpet(_) => 22,
+            Trigger::Button { .. } => 23,
         }
     }
     fn test_kind(x: &Test) -> usize {
@@ -14886,6 +15274,203 @@ mod coop_tests {
         let (e, errors) = Edits::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
         e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(ev) = p { Some((id, ev.clone())) } else { None }).collect()
+    }
+
+    /// Part 87: mode pieces, `mode ID on|off` and `button` triggers read, written back and checked.
+    #[test]
+    fn buttons_and_modes_read_write_and_check() {
+        let text = "neo-rs level 1
+mode 1 camera fixed controls none at 0 20 0 turn 0 90 0
+mode 2 camera follow 8 fov 60 controls aim hide hold turn 0 25 0
+mode 3 camera above at 0 0 0
+event 4 box at 0 0 5 size 4 4 4 do mode 1 on
+event 5 button jump mode 1 do add presses 1
+event 6 button CIRCLE hold 1.5 do mode 1 off
+event 7 button items do mode 2 on; mode 3 off
+event 8 button use hold 0.25 mode 2 do wait 1
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mode = |id| match edits.pieces.get(&id) {
+            Some(Piece::Mode(m)) => *m,
+            p => panic!("{p:?}"),
+        };
+        let ev = |id| match edits.pieces.get(&id) {
+            Some(Piece::Event(e)) => e.clone(),
+            p => panic!("{p:?}"),
+        };
+        assert_eq!(
+            mode(1),
+            Mode { place: Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] }, camera: Some(ModeCamera::Fixed), distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: Some(ModeControls::Still), hide: false, hold: false }
+        );
+        let m2 = mode(2);
+        assert_eq!((m2.camera, m2.distance, m2.fov, m2.controls, m2.hide, m2.hold, m2.place.turn), (Some(ModeCamera::Follow), 8.0, 60.0, Some(ModeControls::Aim), true, true, [0.0, 25.0, 0.0]));
+        assert_eq!((mode(3).camera, mode(3).controls), (Some(ModeCamera::Above), None));
+        assert_eq!(ev(5).trigger, Trigger::Button { button: 0, hold_ms: None, mode: Some(1) });
+        assert_eq!(ev(6).trigger, Trigger::Button { button: 1, hold_ms: Some(1500), mode: None });
+        assert_eq!(ev(8).trigger, Trigger::Button { button: 2, hold_ms: Some(250), mode: Some(2) });
+        assert_eq!(ev(7).actions, vec![Action::Mode { id: 2, on: true }, Action::Mode { id: 3, on: false }]);
+        assert!(!ev(5).trigger.has_area());
+        // Written back by the actions' words, and read again the same.
+        let w = edits.write();
+        for line in [
+            "mode 1 camera fixed controls none at 0 20 0 turn 0 90 0\n",
+            "mode 2 camera follow 8 fov 60 controls aim hide hold turn 0 25 0\n",
+            "mode 3 camera above\n",
+            "event 5 button jump mode 1 do add presses 1\n",
+            "event 6 button attack hold 1.5 do mode 1 off\n",
+            "event 7 button items do mode 2 on; mode 3 off\n",
+            "event 8 button talk hold 0.25 mode 2 do wait 1\n",
+        ] {
+            assert!(w.contains(line), "{line:?} not in\n{w}");
+        }
+        assert_eq!(Edits::parse(&w).0.pieces, edits.pieces);
+        // The Inspector's settings.
+        let p2 = Piece::Mode(m2);
+        assert_eq!(look_settings(&p2).as_deref(), Some("camera follow 8 fov 60 controls aim hide hold"));
+        assert_eq!(with_look_settings(&p2, "camera side 30 controls move").unwrap(), Piece::Mode(Mode { camera: Some(ModeCamera::Side), distance: 30.0, fov: CAMERA_FOV, controls: Some(ModeControls::Move), hide: false, hold: false, ..m2 }));
+        assert_eq!(piece_word(&p2), "mode");
+        // Checked: mode 3 is never turned on; the rest is right.
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        assert!(problems.iter().any(|p| p.message == "mode 3 is never on: no event has mode 3 on"), "{problems:?}");
+        assert!(!problems.iter().any(|p| p.message.starts_with("mode 1") || p.message.starts_with("mode 2")), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1\npoint 2 at 0 0 0\nevent 1 button jump mode 2 do mode 9 on\nmode 3 at 0 0 0\nevent 4 enter do mode 3 on\n", 91000, true);
+        let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
+        assert!(said("event 1 counts its button only while mode 2 is on, but piece 2 is a point"), "{problems:?}");
+        assert!(said("event 1 turns mode 9 on or off, but there is no piece 9"), "{problems:?}");
+        assert!(said("mode 3 takes nothing over"), "{problems:?}");
+        // Wrong words.
+        for bad in [
+            "event 1 button start do wait 1",
+            "event 1 button do wait 1",
+            "event 1 button jump hold 0 do wait 1",
+            "event 1 button jump hold 700 do wait 1",
+            "event 1 button jump mode do wait 1",
+            "mode 1 camera sky at 0 0 0",
+            "mode 1 camera above 0.5 at 0 0 0",
+            "mode 1 fov 200 at 0 0 0",
+            "mode 1 controls fly at 0 0 0",
+            "mode 1 at 0 0 0 hide",
+            "event 1 enter do mode 1 maybe",
+            "event 1 enter do mode on",
+        ] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        // The buttons by word, by PS2 button, any case.
+        assert_eq!([button_of("jump"), button_of("CROSS"), button_of("use"), button_of("l1"), button_of("guard"), button_of("r2"), button_of("left"), button_of("start")], [Some(0), Some(0), Some(2), Some(4), Some(4), Some(7), Some(12), None]);
+        assert_eq!(BUTTON_WORDS.iter().enumerate().map(|(k, _)| button_word(k as u8)).collect::<Vec<_>>(), BUTTON_WORDS.to_vec());
+        assert_eq!((hold_ticks(1500), hold_ticks(250), hold_ticks(1)), (90, 15, 1));
+    }
+
+    /// Part 87: a button trigger runs on each press, a hold once it has lasted (not again till it is let go), and a
+    /// mode's only while the mode is on.
+    #[test]
+    fn button_triggers_run_on_presses_and_holds() {
+        let events = events_of("neo-rs level 1\nevent 1 button jump do add a 1\nevent 2 button jump mode 9 do add b 1\nevent 3 button attack hold 0.5 do add c 1\nevent 4 button talk hold 0.1 mode 9 once do add d 1\n");
+        let all = || events.iter().map(|(id, e)| (*id, e));
+        let ok = |_: u32, _: &Event| true;
+        let mut run = EventRun::default();
+        let mut step = |h: &[Happening]| run.step(all(), [0.0; 3], h, ok);
+        assert!(step(&[]).is_empty());
+        assert_eq!(step(&[Happening::Button(0)]), vec![1]);
+        assert_eq!(step(&[Happening::Button(0)]), vec![1], "each press runs it");
+        assert_eq!(step(&[Happening::Button(0), Happening::ModeOn(9)]), vec![1, 2]);
+        assert!(step(&[Happening::Button(1), Happening::Held(0), Happening::ModeOn(9)]).is_empty(), "held isn't pressed");
+        // A hold of 0.5 s: 30 ticks.
+        for _ in 0..29 {
+            assert!(step(&[Happening::Held(1)]).is_empty());
+        }
+        assert_eq!(step(&[Happening::Held(1)]), vec![3]);
+        for _ in 0..40 {
+            assert!(step(&[Happening::Held(1)]).is_empty(), "once a hold");
+        }
+        assert!(step(&[]).is_empty());
+        for _ in 0..29 {
+            assert!(step(&[Happening::Held(1)]).is_empty());
+        }
+        assert_eq!(step(&[Happening::Held(1)]), vec![3], "again after it was let go");
+        // A mode's hold: counted only while the mode is on, from the start when it comes back on.
+        for _ in 0..5 {
+            assert!(step(&[Happening::Held(2), Happening::ModeOn(9)]).is_empty());
+        }
+        assert!(step(&[Happening::Held(2)]).is_empty());
+        for _ in 0..5 {
+            assert!(step(&[Happening::Held(2), Happening::ModeOn(9)]).is_empty());
+        }
+        assert_eq!(step(&[Happening::Held(2), Happening::ModeOn(9)]), vec![4]);
+        // `once`: not again this visit.
+        assert!(step(&[]).is_empty());
+        for _ in 0..12 {
+            assert!(step(&[Happening::Held(2), Happening::ModeOn(9)]).is_empty());
+        }
+        // Tests that fail hold a press off.
+        let mut run = EventRun::default();
+        assert!(run.step(all(), [0.0; 3], &[Happening::Button(0)], |_, _| false).is_empty());
+    }
+
+    /// Part 87: the AI guide's section on buttons and modes, before "The world", with every word they read, and its
+    /// example level reading with no problem.
+    #[test]
+    fn the_ai_guide_has_buttons_and_modes() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        let at = guide.find("### Buttons and modes").expect("the section");
+        assert!(at < guide.find("## The world").unwrap());
+        let section = &guide[at..guide.find("## The world").unwrap()];
+        let cameras = MODE_CAMERAS.map(|w| format!("camera {w}"));
+        let controls = MODE_CONTROLS.map(|w| format!("controls {w}"));
+        let others = ["hide", "hold", "fov", "mode ID on", "mode ID off", "event ID button BUTTON", "pad JUMP", "mode"].map(String::from);
+        for w in BUTTON_WORDS.iter().map(|w| w.to_string()).chain(cameras).chain(controls).chain(others) {
+            assert!(section.contains(&format!("`{w}")), "the section has no `{w}`");
+        }
+        let example = section.split("```").nth(1).expect("its example");
+        let (_, problems) = check(&format!("neo-rs level 1\nstart at 0 0 0\n{}", example.trim()), 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    /// Part 87: each mode camera's view, the stick's ways on its screen, and what each mode's controls leave.
+    #[test]
+    fn mode_cameras_and_controls() {
+        let near = |a: Vec3, b: Vec3| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        let feet = [5.0, 0.0, 5.0];
+        let base = Mode::new(Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] });
+        assert_eq!(base.camera_view(feet, 0.0), None, "no camera: the hero's own");
+        // Fixed: at its place, looking along its turn (pitch 90: straight down, +z up the screen).
+        let v = Mode { camera: Some(ModeCamera::Fixed), ..base }.camera_view(feet, 0.0).unwrap();
+        assert!(near(v.eye, [0.0, 20.0, 0.0]) && near(v.axes[2], [0.0, -1.0, 0.0]) && near(v.axes[1], [0.0, 0.0, 1.0]), "{v:?}");
+        assert!((v.focal - Camera { place: base.place, fov: CAMERA_FOV }.focal()).abs() < 1e-3);
+        let (f, l) = screen_rows(v.axes[1], v.axes[2]);
+        assert!(near(f, [0.0, 0.0, 1.0]) && near(l, [1.0, 0.0, 0.0]), "{f:?} {l:?}");
+        // Above: its distance over the hero's middle, its yaw up the screen.
+        let above = Mode { camera: Some(ModeCamera::Above), distance: 10.0, place: Place { turn: [90.0, 0.0, 0.0], ..base.place }, ..base };
+        let v = above.camera_view(feet, 0.0).unwrap();
+        assert!(near(v.eye, [5.0, MODE_LOOK_UP + 10.0, 5.0]) && near(v.axes[2], [0.0, -1.0, 0.0]) && near(v.axes[1], [1.0, 0.0, 0.0]), "{v:?}");
+        let (f, l) = screen_rows(v.axes[1], v.axes[2]);
+        assert!(near(f, [1.0, 0.0, 0.0]) && near(l, [0.0, 0.0, -1.0]), "{f:?} {l:?}");
+        // Side: level with the hero's middle, looking the way its yaw faces.
+        let side = Mode { camera: Some(ModeCamera::Side), distance: 10.0, place: Place { turn: [90.0, 0.0, 0.0], ..base.place }, ..base };
+        let v = side.camera_view([0.0; 3], 0.0).unwrap();
+        assert!(near(v.eye, [-10.0, MODE_LOOK_UP, 0.0]) && near(v.axes[2], [1.0, 0.0, 0.0]), "{v:?}");
+        // Follow: behind the way given (yaw 180: the hero faces -z), its pitch above him.
+        let follow = Mode { camera: Some(ModeCamera::Follow), distance: 10.0, place: Place { turn: [0.0, 30.0, 0.0], ..base.place }, ..base };
+        let v = follow.camera_view([0.0; 3], 180.0).unwrap();
+        assert!(near(v.eye, [0.0, MODE_LOOK_UP + 5.0, 8.660254]) && near(v.axes[2], [0.0, -0.5, -0.8660254]), "{v:?}");
+        let (f, _) = screen_rows(v.axes[1], v.axes[2]);
+        assert!(near(f, [0.0, 0.0, -1.0]), "{f:?}");
+        // The controls.
+        use crate::hero::HeroInput;
+        let all = HeroInput { side: 0.5, forward: -1.0, run: true, jump: true, attack_held: true, attack: true, square: true, square_held: true, guard: true, r2_held: true, circle_held: true, cross_held: true, l2: true };
+        assert_eq!(mode_input(&all, None, false), all);
+        assert_eq!(mode_input(&all, Some(ModeControls::Move), false), HeroInput { side: 0.5, forward: -1.0, ..HeroInput::default() });
+        assert_eq!(mode_input(&all, Some(ModeControls::Aim), false), HeroInput { attack: true, attack_held: true, circle_held: true, r2_held: true, ..HeroInput::default() });
+        assert_eq!(mode_input(&all, Some(ModeControls::Still), false), HeroInput::default());
+        let held = mode_input(&all, None, true);
+        assert_eq!((held.side, held.forward, held.jump, held.run, held.attack), (0.0, 0.0, false, false, true));
+        // Aim: the stick's way on the screen, none for a small push.
+        let rows = ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        assert_eq!(aim_way(0.0, 1.0, rows), Some([0.0, 0.0, 1.0]));
+        assert_eq!(aim_way(1.0, 0.0, rows), Some([1.0, 0.0, 0.0]));
+        assert_eq!(aim_way(0.1, 0.1, rows), None);
     }
 
     #[test]
