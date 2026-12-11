@@ -27,12 +27,29 @@ const PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
-/// pictures taken so far.
+/// pictures taken so far, and the world `world_query` last loaded.
 #[derive(Default)]
 pub(crate) struct Server {
     catalog: Option<Result<Catalog, String>>,
     lands: BTreeMap<u32, Result<Vec<neopets_sim::nav::NavMesh>, String>>,
     pictures: u32,
+    queried: Option<Queried>,
+}
+
+/// A world loaded for `world_query` (part 68, `play::query::Scene`), kept for the next call: its number, and its level
+/// and land files' modified times when it was loaded (either changed, it is loaded again).
+pub(crate) struct Queried {
+    world: u32,
+    files: Stamp,
+    scene: crate::play::query::Scene,
+}
+
+/// A world's level file's and land file's modified times (None: no such file).
+type Stamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>);
+
+fn stamp(world: u32) -> Stamp {
+    let modified = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    (modified(path(world)), modified(path(world).with_extension("land")))
 }
 
 impl Server {
@@ -399,6 +416,21 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: contact_sheet,
     },
+    // Part 68: where things are (play/query.rs), for an AI that can't see the world it builds in.
+    Tool {
+        name: "world_query",
+        description: "Ask where things are in a world, as you can't see it: before putting a piece somewhere, to see whether the hero can get from one place to another, or what a line of sight meets. Coordinates are the level file's (X and Z across, Y up; the hero's feet on the ground, his eyes 1.5 above). Each query is words (\"height 10 -20\"), a list of them ([\"height\", 10, -20]) or an object ({\"query\": \"line\", \"from\": [X, Y, Z], \"to\": [X, Y, Z]}):\n- height X Z: every floor at X Z from the top down, each a floor, water (wading or deep), deadly ground or nothing, with its slope and whether it is too steep to walk up. Example: height 10 -20\n- walk X Y Z X Y Z: whether the hero can walk from the first point to the second (the game's autopilot route search: walls, solids, steps up of at most 1.5, no deep water or deadly ground), with the distance, the straight distance and the route's points on the ground. Example: walk 0 0 0 40 0 25\n- free X Y Z SIZE [RADIUS]: the nearest spot within RADIUS (default 20) where a thing SIZE across stands on dry ground clear of walls, solids, the file's pieces and water. Example: free 12 0 8 3\n- near X Y Z R: everything within R, nearest first: the file's pieces (id, kind, name) and, in a world of the disc or one of yours on a disc world's land, the land's doors, chests, objects and characters. Example: near 0 0 0 30\n- line X Y Z X Y Z: whether the straight line is clear, else the first thing it meets (ground, wall, object, piece with its id, ...) and where. Example: line 0 1.5 0 30 1.5 0\nThe world is loaded once (some seconds) and kept for the next call until its level or land file changes, so ask many queries at once or call again freely. Returns one JSON object a line for each query, in order (one that can't be answered is {error, fix}), then {world, answered, errors, loaded} (loaded: whether this call loaded the world). The guide's \"Where things are\" section has every field.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number (one of yours, or a world of the disc)")),
+                    ("queries", json!({"type": "array", "minItems": 1, "items": {"type": ["string", "array", "object"]}, "description": "the queries, each one item: words, a list of words and numbers, or an object"})),
+                ],
+                &["world", "queries"],
+            )
+        },
+        run: world_query,
+    },
     // Part 76: words measured where the game shows them, with the disc's fonts and the app's own layout (text_fit.rs).
     Tool {
         name: "text_fit",
@@ -739,6 +771,32 @@ fn name_clear(_: &mut Server, args: &Value) -> Done {
     Ok(vec![lines([v])])
 }
 
+/// Part 68's queries, answered from the world kept since the last call when it is the same world and its files haven't
+/// changed, else from the world loaded again (`play::query::load`).
+fn world_query(server: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let queries = match args.get("queries") {
+        Some(Value::Array(a)) if !a.is_empty() => a.clone(),
+        // One string of queries, one a line.
+        Some(Value::String(s)) if !s.trim().is_empty() => s.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| Value::String(l.to_string())).collect(),
+        None | Some(Value::Null) => return Err(Fail::Params("queries is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("queries is a list of queries (each words, a list or an object), not {v}"))),
+    };
+    let files = stamp(world);
+    let loaded = !server.queried.as_ref().is_some_and(|q| q.world == world && q.files == files);
+    if loaded {
+        // The world kept before goes first: one loaded world at a time.
+        server.queried = None;
+        let scene = crate::play::query::load(world).map_err(Fail::Tool)?;
+        server.queried = Some(Queried { world, files, scene });
+    }
+    let Some(kept) = server.queried.as_mut() else { return Err(fail("the world wasn't kept", "call world_query again")) };
+    let answers: Vec<Value> = queries.iter().map(|q| kept.scene.answer(q)).collect();
+    let errors = answers.iter().filter(|a| a.get("error").is_some()).count();
+    let tail = json!({"world": world, "answered": answers.len() - errors, "errors": errors, "loaded": loaded});
+    Ok(vec![lines(answers.into_iter().chain([tail]))])
+}
+
 /// A JSON-RPC error answer.
 fn solve(server: &mut Server, args: &Value) -> Done {
     use neopets_sim::level_solve as ls;
@@ -942,7 +1000,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "text_fit", "fonts"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "text_fit", "fonts"] {
             assert!(names.contains(&n), "{n}");
         }
         for t in tools {
@@ -990,6 +1048,11 @@ mod tests {
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model","numbers":[909,3],"tags":[1]}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_clear","arguments":{"numbers":[1]}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"names_find","arguments":{"limit":"all"}}}"#)), Some(-32602));
+        // Part 68's world_query: its world and queries checked before the world is loaded.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"queries":["height 0 0"]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"world":91000}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"world":91000,"queries":[]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"world":91000,"queries":7}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"neopets://nothing"}}"#)), Some(-32002));
         // A tool that fails says why and what to do, as a result.
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"schema","arguments":{"table":"spells"}}}"#);

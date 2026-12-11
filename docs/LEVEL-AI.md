@@ -106,24 +106,26 @@ DIR` names the folder. It reads the levels folder as the game does (`NEOPETS_LEV
 the game's ISO setting, reads the catalogue once and keeps it, and opens no window of its own: a picture or a
 script runs the game hidden as a child. It ends when the client closes it.
 
-Its tools (each answer is JSON Lines as above; a failure is `{"error": ..., "fix": ...}` with `isError`):
-`world_new` (`name`), `catalog` (`kind`, `words`, `limit`), `schema` (`table`, `word`), `world_read` (`world`: the
-file's text), `world_write` (`world`, `text`: the whole file, checked first and refused with its problems while it
-has errors unless `force`; the file as it was kept as a version, as the editor's File > Save keeps them; only your
-worlds unless `allow_disc`), `world_change` (`world`, `ops`: one operation or a list, all or none, as "Changing a
-world by operations" below has them, and `allow_disc`; the way to change a world once it has its first lines: the
-file's other lines and comments stay, and an open editor takes the batch as one undo step), `check` (`world`, or
-`world` and `text` to check without writing), `picture` (`world`, `view`: the picture as an image, with its line),
-`run_script` (`script`: its steps and its pictures), `import` (`file` or `world`) and `export` (`world`, `file`);
-`solve` (`world`, or `campaign`, and `most`: can it be finished, below); and for the names of the disc's things (part 71, below):
-`names_find` (`kind`, `words`: the things named so, as catalogue entries with their names and tags),
-`names_unnamed` (`kind`, `words`: the things not named yet, with the contact sheet page and tile each is on),
-`name_set` (`kind`, `numbers`, `name`, `tags`) and `name_clear` (`kind`, `numbers`); and the pictures for AIs
-(part 69, below): `picture_grid` (`world`, `box`, `before`, `file`: the top view with the grid, and its mapping),
-`picture_piece` (`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair),
-and `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for the words a level
-shows (part 76, Text that fits below): `text_fit` (`text`, `where`, `button`, `speaker`: the answer
-`--level-text-fit` gives) and `fonts` (what each of the game's fonts draws). Its resources:
+Its tools (each answer is JSON Lines as above; a failure is `{"error": ..., "fix": ...}` with `isError`): `world_new`
+(`name`), `catalog` (`kind`, `words`, `limit`), `schema` (`table`, `word`), `world_read` (`world`: the file's text),
+`world_write` (`world`, `text`: the whole file, checked first and refused with its problems while it has errors unless
+`force`; the file as it was kept as a version, as the editor's File > Save keeps them; only your worlds unless
+`allow_disc`), `world_change` (`world`, `ops`: one operation or a list, all or none, as "Changing a world by
+operations" below has them, and `allow_disc`; the way to change a world once it has its first lines: the file's other
+lines and comments stay, and an open editor takes the batch as one undo step), `check` (`world`, or `world` and `text`
+to check without writing), `picture` (`world`, `view`: the picture as an image, with its line), `run_script`
+(`script`: its steps and its pictures), `import` (`file` or `world`) and `export` (`world`, `file`); `solve` (`world`,
+or `campaign`, and `most`: can it be finished, below); and for the names of the disc's things (part 71, below):
+`names_find` (`kind`, `words`: the things named so, as catalogue entries with their names and tags), `names_unnamed`
+(`kind`, `words`: the things not named yet, with the contact sheet page and tile each is on), `name_set` (`kind`,
+`numbers`, `name`, `tags`) and `name_clear` (`kind`, `numbers`); and the pictures for AIs (part 69, below):
+`picture_grid` (`world`, `box`, `before`, `file`: the top view with the grid, and its mapping), `picture_piece`
+(`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair), and
+`contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for where things are (part 68,
+below): `world_query` (`world`, `queries`: a list of queries, each answered as `--level-query --json` answers it, then
+`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file changes);
+and for the words a level shows (part 76, Text that fits below): `text_fit` (`text`, `where`, `button`, `speaker`:
+the answer `--level-text-fit` gives) and `fonts` (what each of the game's fonts draws). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play,
 fix.
 
@@ -339,6 +341,62 @@ line on standard output and nothing else (the game's own lines go to standard er
   `play`, `reset level`).
 - The MCP server's `picture_grid`, `picture_piece` and `contact_sheet`, and `before` on `picture`, are these (see
   the MCP server above): each answers with the picture and its JSON line.
+
+### Where things are
+
+You can't see a world, so ask it (part 68). `neopets-app --level-query WORLD QUERY ARGS... [--json]` loads the world
+as the game loads it (a disc world, one of yours on its flat floor, or one of yours built on a disc world's `base`
+land, with its pieces as the file has them) and answers one query. To ask many with one load (a load takes some
+seconds), put them in a file, one a line, and run `neopets-app --level-query WORLD --from FILE [--json]` (`--from -`
+reads them from standard input); each answer is a line, in order. A line is the words below, or a JSON array of them,
+or a JSON object (`{"query": "line", "from": [X, Y, Z], "to": [X, Y, Z]}`; `height` takes `at` [X, Z], `walk` and
+`line` `from` and `to`, `free` `at`, `size` and `radius`, `near` `at` and `radius`). Blank lines and `#` lines are
+skipped. With `--json` each answer is one JSON object on its own line and nothing else is printed to standard output;
+without it, a sentence. Coordinates are `[x, y, z]` in the file's units, to a hundredth. A query that can't be
+answered gives `{"error": "what went wrong", "fix": "how to fix it"}`; the exit code is 1 when one did, 2 when the
+world couldn't be loaded.
+
+- `height X Z`: the ground at X Z, every floor from the top down (a bridge, then the river bed under it). Answer:
+  `{"query": "height", "x", "z", "at": [X, Y, Z], "is": "floor"|"water"|"deadly"|"nothing", "water": "wading"|"deep",
+  "surface": Y, "floors": [{"y", "is", "water", "surface", "hurts", "slope", "steep"}, ...]}`. `at` and `is` are the
+  top floor's. `water` is the water over a floor: `wading` the hero walks in, `deep` drowns him (a deep `water` piece,
+  or the game's own water more than 2.3 deep); `deadly` is the game's deadly ground (a pit's bottom, lava); `hurts` a
+  hot surface; `slope` degrees, `steep` above 25.8 (too steep to walk up). It reads the game's own ground: a disc
+  land's floors, your hills, sculpted ground, rocks, solids, steps and added models' floors. A floor less than half a
+  unit under another (a road laid over the land) isn't listed.
+- `walk X Y Z X Y Z`: whether the hero can walk from the first point to the second, by the route search the game's
+  autopilot uses (4-unit steps on the ground, up no more than 1.5 a step, no wall crossed, room for his body round the
+  solids), kept off deadly ground and deep water. Answer: `{"query": "walk", "from", "to", "straight", "reachable":
+  true, "distance", "route": [[X, Y, Z], ...], "steps", "walkers"}`, or `"reachable": false` with `"why"`. Each Y is
+  taken from the ground under the X and Z you give. The route's points are on the ground, pulled straight where he
+  walks straight; `distance` is along them, `straight` the line between the ends. `"tight": true`: only a way without
+  room for his body was found (a narrow gap, or through a solid's corner). `walkers`: the walking mesh the
+  characters use at the start (`{"mesh", "joined", "length"}`: whether it reaches the end), or null.
+- `free X Y Z SIZE [RADIUS]`: the nearest spot to X Y Z (within RADIUS, 20 or four times SIZE if not given) where
+  something SIZE across stands on dry, level-enough ground: no water or deadly ground under it or its rim, clear of
+  walls, solids, rocks, placed objects and the level's pieces that take room (characters, items, chests, save points,
+  breakables, books, dig sites, signs, lamps, bosses, doors). Answer: `{"query": "free", "asked", "size", "at": [X,
+  Y, Z], "distance"}`, the Y the ground's there. Use it before putting a piece somewhere you haven't seen.
+- `near X Y Z R`: everything within R, the nearest first. Answer: `{"query": "near", "at", "radius", "count",
+  "pieces", "things": [{"id", "kind", "name", "of", "at", "distance"}, ...]}`. `"of": "level"` is a piece of the file
+  (`kind` what it is: `box`, `ramp`, `cylinder`, `steps` or `wall` for a solid, `character`, `model`, `item` or
+  `scenery` for an added thing, else its line's first word such as `door` or `chest`; `id` its id; `name` its name or
+  an added character's); `pieces` counts them. An event whose trigger isn't an area, a conversation and a quest aren't
+  listed: their places are only where the editor shows them. In a disc world, or one of yours on a disc world's land,
+  `"of": "land"` are the land's own: its doors (`id` N, as `door ID land N` takes it; one a door piece already stands
+  for isn't listed), chests (`id` the group, as `chest PACK GROUP`; `"sealed": true` for one with a seal), placed
+  objects (`id` the object, as `object N`) and characters (`id` the record and `region`, as `add ID character REGION
+  RECORD` takes them; in a world of yours on the land they are `"here": false` until you add them).
+- `line X Y Z X Y Z`: whether the straight line between the points is clear. Answer: `{"query": "line", "from", "to",
+  "length", "clear": true}`, or `"clear": false` with `"hit": {"what", "id", "kind", "at", "distance"}`, the first
+  thing it meets: `ground` (`"deadly": true` for deadly ground), `wall` (the land's walls: a house's, a cliff's),
+  `object` (a placed object, by its number), `piece` (a piece of the file, with its `kind` as `near` gives it), `box`,
+  `rock`, `tree`, `chest` or `breakable`. Water doesn't stop it. A point on the ground is under a line 1.5 above it:
+  ask from the eyes, not the feet.
+
+A play script asks the same with `query ...` (below), about the world as it is at that moment. The MCP server's
+`world_query` tool asks them too (`world`, and `queries`: a list of them, each words, a list or an object as above),
+keeping the world loaded between calls until its level or land file changes.
 
 ### Text that fits
 
@@ -1719,6 +1777,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   prints the way a walker takes from the first spot to the second (triangles and length), or that there is none;
   `nav walkers` prints each character of the world that walks by a mesh, as `walker "NAME" at X Y Z mesh M
   triangle T` (or `no mesh`), to follow a walk.
+- Where things are (part 68; any world): `query height X Z`, `query walk X Y Z X Y Z`, `query free X Y Z SIZE
+  [RADIUS]`, `query near X Y Z R`, `query line X Y Z X Y Z` print `script: query ` and the answer's JSON, as
+  `--level-query --json` gives it (Where things are, above), from the world the hero is in as it is now: its
+  characters where they stand, its chests and breakables solid.
 - The editor's plant brush (part 36; in any world): `plants on|off` (dragging in the view paints), `plants world PACK
   key KEY` (the plant it paints, as `--level-catalog foliage` lists them; its scales become the key's own), `plants
   size R` (how far it reaches from its middle), `plants density N` (plants on each 100 square units), `plants apart

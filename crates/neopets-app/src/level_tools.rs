@@ -34,6 +34,9 @@
 //!   own words) and lists the things not named yet (`--unnamed`).
 //! - `--level-solve WORLD|FILE|campaign [FILE] [--json] [--most N]`: can it be finished (docs/EDITOR-ROADMAP.md part
 //!   73; `neopets_sim::level_solve`): a way through its quests, or the first step that can't be reached and why.
+//! - `--level-query WORLD QUERY ARGS... [--json]`, `--level-query WORLD --from FILE|- [--json]`: where things are in a
+//!   world (part 68; play/query.rs): `height`, `walk`, `free`, `near` and `line`, one query or a file's (or standard
+//!   input's) lines answered from one load.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -90,6 +93,7 @@ pub fn run() -> Option<i32> {
         "--mcp" => crate::mcp::serve(rest),
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
+        "--level-query" => query(rest),
         "--level-text-fit" => crate::text_fit::cli(rest),
         _ => return None,
     })
@@ -497,6 +501,74 @@ pub(crate) fn land_meshes(pack: u32) -> Result<Vec<neopets_sim::nav::NavMesh>, S
         .into_iter()
         .map(|m| neopets_sim::nav::NavMesh { kind: m.kind, triangles: m.triangles, neighbours: m.neighbours, table: m.table })
         .collect())
+}
+
+/// `--level-query WORLD QUERY ARGS... [--json]` or `--level-query WORLD --from FILE|- [--json]` (part 68): where things are
+/// in a world (play/query.rs), the world loaded once and each query answered on its own line: one query from the words
+/// after the world's number, or every line of FILE (`-`: standard input; a line of words, or a JSON array or object;
+/// blank lines and `#` lines skipped). With `--json` each answer is a JSON line (a failure `{"error", "fix"}`) and nothing
+/// else goes to standard output; without, a sentence. 0 when every query was answered, 1 when one wasn't, 2 for no world.
+fn query(rest: &[String]) -> i32 {
+    use crate::play::query;
+    use serde_json::Value;
+    let json = rest.iter().any(|a| a == "--json");
+    let words: Vec<&String> = rest.iter().filter(|a| *a != "--json").collect();
+    let say = |v: &Value| {
+        if json {
+            out!("{v}");
+        } else {
+            out!("{}", query::said(v));
+        }
+    };
+    let Some(world) = words.first().and_then(|w| w.parse::<u32>().ok()) else {
+        say(&query::error("--level-query needs a world's number first", format!("--level-query WORLD QUERY ARGS... [--json] or --level-query WORLD --from FILE (queries: {})", query::USAGE)));
+        return 2;
+    };
+    let lines: Vec<Value> = match words.get(1).map(|w| w.as_str()) {
+        Some("--from") => {
+            let Some(file) = words.get(2) else {
+                say(&query::error("--from needs a file (or - for standard input)", "--level-query WORLD --from FILE"));
+                return 2;
+            };
+            let text = if file.as_str() == "-" {
+                let mut s = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map(|_| s)
+            } else {
+                std::fs::read_to_string(file.as_str())
+            };
+            let text = match text {
+                Ok(t) => t,
+                Err(e) => {
+                    say(&query::error(format!("{file}: {e}"), "name a file of queries, one a line"));
+                    return 2;
+                }
+            };
+            text.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(|l| if l.starts_with('{') || l.starts_with('[') { serde_json::from_str(l).unwrap_or_else(|_| Value::String(l.to_string())) } else { Value::String(l.to_string()) })
+                .collect()
+        }
+        Some(_) => vec![Value::Array(words[1..].iter().map(|w| Value::String(w.to_string())).collect())],
+        None => {
+            say(&query::error("--level-query needs a query after the world", format!("one of: {}", query::USAGE)));
+            return 2;
+        }
+    };
+    let mut scene = match query::load(world) {
+        Ok(s) => s,
+        Err(e) => {
+            say(&e);
+            return 2;
+        }
+    };
+    let mut failed = false;
+    for q in &lines {
+        let v = scene.answer(q);
+        failed |= v.get("error").is_some();
+        say(&v);
+    }
+    i32::from(failed)
 }
 
 /// `--campaign-check [FILE]`: the campaign's problems, by line (`neopets_sim::campaign::check`, with the user's worlds'
