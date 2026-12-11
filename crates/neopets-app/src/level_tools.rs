@@ -22,6 +22,9 @@
 //! - `--level-name KIND NUMBERS... NAME [tags A, B]` (part 71, thing_names.rs): the user's own name and tags for one of
 //!   the disc's things, kept in names.txt beside the levels; the catalogue searches them (`--find`, `find`, and its
 //!   own words) and lists the things not named yet (`--unnamed`).
+//! - `--level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--json]` (part 75, play/autopilot/playbot.rs): the
+//!   player bot plays the world headless at full speed toward its goals, and answers with what it did, the goals it
+//!   reached and when, and where it got stuck and why, with a picture from above each place it got stuck.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -59,6 +62,7 @@ pub fn run() -> Option<i32> {
         "--level-export" => export(rest),
         "--campaign-check" => campaign_check(rest),
         "--level-name" => crate::thing_names::command(rest),
+        "--level-playtest" => playtest_command(rest),
         _ => return None,
     })
 }
@@ -1247,6 +1251,175 @@ fn shot(rest: &[String]) -> i32 {
     let open = if crate::play::quests::is_user_world(world) { format!("world open {world}") } else { format!("world warp {world}\neditor") };
     let text = format!("{open}\nids on\nview {}\nwait 1.5\nshot {out}\nquit\n", if view.is_empty() { "top" } else { view.as_str() });
     run_script(&text, rest.iter().any(|a| a == "--show"))
+}
+
+/// A playtest's length when `--ticks` doesn't say (ten minutes of game time), and the most places it got stuck that
+/// get a picture.
+const PLAYTEST_TICKS: u64 = 36_000;
+const PLAYTEST_PICTURES: usize = 3;
+
+/// `--level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--json]` (part 75): the player bot's answer printed, as
+/// JSON lines (`playtest`) or in words.
+fn playtest_command(rest: &[String]) -> i32 {
+    let json = rest.iter().any(|a| a == "--json");
+    let (mut words, mut ticks, mut give, mut bad) = (Vec::new(), PLAYTEST_TICKS, Vec::new(), None);
+    let mut k = 0;
+    while k < rest.len() {
+        match rest[k].as_str() {
+            "--json" => {}
+            "--ticks" => {
+                k += 1;
+                match rest.get(k).and_then(|n| n.parse::<u64>().ok()).filter(|&n| n > 0) {
+                    Some(n) => ticks = n,
+                    None => bad = Some("`--ticks` wants a number of ticks (60 a second)"),
+                }
+            }
+            "--give" => {
+                k += 1;
+                match rest.get(k).and_then(|n| n.parse::<u16>().ok()) {
+                    Some(n) => give.push(n),
+                    None => bad = Some("`--give` wants an item's number (`--level-catalog item` lists them)"),
+                }
+            }
+            w => words.push(w.to_string()),
+        }
+        k += 1;
+    }
+    let lines = match (bad, words.first().and_then(|w| w.parse::<u32>().ok())) {
+        (Some(e), _) => vec![serde_json::json!({"error": e, "fix": "--level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--json]"})],
+        (None, Some(world)) => playtest(world, &words[1..], ticks, &give),
+        (None, None) => vec![serde_json::json!({"error": "no world given", "fix": "--level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--json]"})],
+    };
+    for l in &lines {
+        if json {
+            out!("{l}");
+        } else {
+            out!("{}", playtest_words(l));
+        }
+    }
+    i32::from(lines.iter().any(|l| l.get("error").is_some()))
+}
+
+/// The player bot (part 75) on one of the user's worlds, headless at full speed toward `goals` (their words, as
+/// `neopets_sim::playbot::parse_goals` reads them) for at most `ticks`, from a new game's kit and the items `give`: this
+/// program run again as `--play-trace` with the bot on (NEOPETS_PLAYTEST), its answer read back, and a picture from
+/// above each place it got stuck (`--level-shot`, up to three places) put in the levels folder's playtest folder. The
+/// answer, one JSON object a line: what it did (`did`), where it got stuck (`stuck`, with `picture`), each goal
+/// (`goal`), and a summary (`world`); or `{"error", "fix"}`.
+pub fn playtest(world: u32, goals: &[String], ticks: u64, give: &[u16]) -> Vec<serde_json::Value> {
+    use neopets_sim::playbot as pb;
+    use serde_json::json;
+    let fail = |e: String, fix: String| vec![json!({"error": e, "fix": fix})];
+    if !crate::play::quests::is_user_world(world) {
+        return fail(format!("world {world} isn't one of the user's worlds"), "give the number of one of your worlds (91000 and on; `--level-new` makes one)".into());
+    }
+    if !path(world).exists() {
+        return fail(format!("world {world} has no level file ({})", shown(&path(world))), "make it with --level-new, or point NEOPETS_LEVELS_DIR at the folder that has it".into());
+    }
+    let goals = match pb::parse_goals(goals) {
+        Ok(g) => g,
+        Err(e) => return fail(e, format!("give goals: {}", pb::GOAL_WORDS)),
+    };
+    let problems = pb::goal_problems(&crate::level_editor::stored(world), &goals);
+    if !problems.is_empty() {
+        return fail(problems.join("; "), "name the world's own quests and pieces (--level-check WORLD lists the file's pieces)".into());
+    }
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => return fail(format!("this program couldn't be found to run again: {e}"), "run it from its own folder".into()),
+    };
+    let goal_line: Vec<String> = goals.iter().map(pb::goal_words).collect();
+    let give_line: Vec<String> = give.iter().map(u16::to_string).collect();
+    let spec = format!("world {world}\ngive {}\ngoals {}", give_line.join(" "), goal_line.join(" "));
+    let run = std::process::Command::new(&exe)
+        .args(["--play-trace", &ticks.to_string(), "--pack", "909", "--seed", "1"])
+        .env("NEOPETS_PLAYTEST", &spec)
+        .env("NEOPETS_LEVELS_DIR", folder())
+        .env("NEOPETS_NO_MOVIES", "1")
+        .env_remove("NEOPETS_TRACE_AUTO")
+        .stdin(std::process::Stdio::null())
+        .output();
+    let run = match run {
+        Ok(r) => r,
+        Err(e) => return fail(format!("the playtest run didn't start: {e}"), "check that the ISO is where private/iso-path.txt says".into()),
+    };
+    let mut lines: Vec<serde_json::Value> = String::from_utf8_lossy(&run.stdout).lines().filter_map(|l| l.strip_prefix("PLAYTEST ")).filter_map(|l| serde_json::from_str(l).ok()).collect();
+    if lines.is_empty() {
+        let err = String::from_utf8_lossy(&run.stderr);
+        let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no message");
+        return fail(format!("the playtest run ended without an answer (exit {}): {last}", run.status.code().unwrap_or(-1)), "check that the ISO is where private/iso-path.txt says, and the world loads in the editor".into());
+    }
+    // A picture from above each place it got stuck (places within 6 of one pictured share its picture).
+    let dir = folder().join("playtest");
+    let mut pictured: Vec<([f32; 3], String)> = Vec::new();
+    for line in lines.iter_mut().filter(|l| l.get("stuck").is_some()) {
+        let Some(at) = line.get("at").and_then(|a| a.as_array()).map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect::<Vec<f32>>()).filter(|a| a.len() == 3) else { continue };
+        let at = [at[0], at[1], at[2]];
+        if let Some((_, pic)) = pictured.iter().find(|(p, _)| (p[0] - at[0]).hypot(p[2] - at[2]) < 6.0 && (p[1] - at[1]).abs() < 6.0) {
+            line["picture"] = json!(pic);
+            continue;
+        }
+        if pictured.len() >= PLAYTEST_PICTURES {
+            continue;
+        }
+        let _ = std::fs::create_dir_all(&dir);
+        let out = dir.join(format!("{world}-stuck-{}.png", pictured.len() + 1));
+        let _ = std::fs::remove_file(&out);
+        let n = |v: f32| format!("{v:.2}");
+        let shot = std::process::Command::new(&exe)
+            .args(["--level-shot", &world.to_string(), &n(at[0]), &n(at[1] + 40.0), &n(at[2] + 16.0), &n(at[0]), &n(at[1]), &n(at[2])])
+            .arg(&out)
+            .env("NEOPETS_LEVELS_DIR", folder())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        let full = std::path::absolute(&out).unwrap_or(out.clone());
+        if shot.is_ok() && out.exists() {
+            let pic = shown(&full);
+            line["picture"] = json!(pic);
+            pictured.push((at, pic));
+        } else {
+            line["picture_error"] = json!(format!("the picture of this place wasn't made ({})", shown(&full)));
+        }
+    }
+    lines
+}
+
+/// A line of the playtest's answer in words.
+fn playtest_words(l: &serde_json::Value) -> String {
+    let s = |k: &str| l.get(k).map_or(String::new(), |v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
+    let when = |l: &serde_json::Value| l.get("seconds").and_then(|v| v.as_f64()).map_or(String::new(), |v| format!("{v:>7.1} s  "));
+    if l.get("error").is_some() {
+        return format!("Error: {} ({})", s("error"), s("fix"));
+    }
+    if let Some(d) = l.get("did").and_then(|v| v.as_str()) {
+        let what = match d {
+            "target" => format!("goes for: {}", s("want")),
+            "fight" => format!("fights {}", s("enemy")),
+            "talk" => format!("talks with {}{}", s("with"), l.get("talk").filter(|v| !v.is_null()).map_or(String::new(), |t| format!(" (conversation {t})"))),
+            "pickup" => format!("picks up {} {} x{}", s("item"), s("name"), s("count")),
+            "door" => format!("goes from world {} to world {}", s("from"), s("to")),
+            "quest" => format!("quest \"{}\" {} step {}", s("quest"), if l.get("done").and_then(|v| v.as_bool()) == Some(true) { "done at" } else { "on" }, s("step")),
+            "chest" => format!("opens chest {}", s("chest")),
+            "died" => "falls".into(),
+            "goal" => format!("reaches the goal `{}`", s("goal")),
+            "more" => return format!("... and {} more", s("count")),
+            other => other.to_string(),
+        };
+        return format!("{}{what}  at {}", when(l), s("at"));
+    }
+    if let Some(why) = l.get("stuck").and_then(|v| v.as_str()) {
+        let pic = l.get("picture").and_then(|v| v.as_str()).map_or(String::new(), |p| format!("; picture {p}"));
+        return format!("{}STUCK ({why}) at {}: {}{pic}", when(l), s("at"), s("why"));
+    }
+    if l.get("goal").is_some() {
+        return match l.get("reached").and_then(|v| v.as_bool()) {
+            Some(true) => format!("Goal `{}`: reached after {} s", s("goal"), s("seconds")),
+            _ => format!("Goal `{}`: not reached", s("goal")),
+        };
+    }
+    format!("World {}: {} of {} goals reached; {} after {} s of game time ({} ticks); {} deaths, {} fights, {} talks, {} pickups", s("world"), s("reached"), s("goals"), s("ended"), s("seconds"), s("ticks"), s("deaths"), s("fights"), s("talks"), s("pickups"))
 }
 
 /// The game run again (this program) with a script: in play at the reed field, Dev mode on for the run (not saved),

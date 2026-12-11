@@ -2201,6 +2201,109 @@ def names_checked(out):
     return None
 
 
+# Part 75 (the player bot): `--level-playtest` on part 58's rebuild of Meridell Village (91000) finishes its quest
+# from a new game with a Squire's Sword and three Kauvara's Potions (with the Wooden Sword alone its playtest said the
+# hero fell to the six bandits: part 58's scenario fought them with `god` and `defeat`); a copy made impossible (91001: event 31, which moves step 1 on once the three
+# pieces are found, taken out) reports being stuck, with why and a picture from above; goals a world doesn't have are
+# refused. Then in the editor, the script's `playtest` turns the bot on in a small flat world (91002) and it reaches
+# a point in real time. The rebuild here has the sword's three pieces on the road beside where part 58 put them: there
+# they lie on top of a rack, a fence and a wooden frame 9 to 18 above the road, which the bot finds no way up to (its
+# first playtest said so: "no route", with pictures); part 58's own scenario put the hero up there with `hero to`.
+PLAYBOT_LEVEL = (REBUILD_LEVEL.replace('item 40 at -35.70717 36.657326 512.37756', 'item 40 at -30 27.6 522')
+                 .replace('item 41 at 1.2854494 45.57813 517.11914', 'item 41 at -8 27.6 525')
+                 .replace('item 43 at -8.454188 36.705 550.0041', 'item 43 at -13.2 27.6 550.2'))
+TEST_LEVELS['playbot'] = {
+    91000: PLAYBOT_LEVEL,
+    91001: '\n'.join(l for l in PLAYBOT_LEVEL.split('\n') if not l.startswith('event 31 ')),
+    91002: 'name "Walk"\nstart at 0 0 0\npoint 1 at 14 0 8\n',
+}
+TOOL_RUNS['playbot'] = [
+    ['--level-playtest', '91000', 'quest', 'The broken sword', '--give', '99', '--give', '58', '--give', '58', '--give', '58', '--json'],
+    ['--level-playtest', '91001', 'quest', 'The broken sword', '--give', '98', '--ticks', '20000', '--json'],
+    ['--level-playtest', '91000', 'quest', 'No such quest', 'fight', '10', '--json'],
+    ['--level-playtest', '91002', 'reach', '1'],
+]
+EDITOR_SCRIPTS['playbot'] = '''world open 91002
+wait 2
+play
+wait 3
+playtest reach 1
+wait 10
+playtest
+playtest off
+'''
+
+
+def playbot_checked(out):
+    """Part 75: the bot finishes the rebuild's quest (each step in order, the bandits fought) and every line of its
+    answer is JSON; the impossible copy ends stuck with nothing to do, why naming step 1, and a picture of the place
+    that is a PNG file; goals the world doesn't have are an error with a fix; in words the small world's goal is
+    reached; in the editor the script's `playtest` reaches point 1. The pictures are deleted after."""
+    import json
+    blocks = re.split(r'^tool: ', out, flags=re.M)
+    def answers(prefix):
+        block = next((b for b in blocks if b.startswith(prefix)), None)
+        if block is None:
+            return None, f'no run of {prefix}'
+        lines = [l for l in block.splitlines()[1:] if l.strip()]
+        objs = []
+        for l in lines:
+            if not l.startswith('{'):
+                continue
+            try:
+                objs.append(json.loads(l))
+            except ValueError:
+                return None, f'{prefix} printed a line that is not JSON: {l[:120]}'
+        return objs, None
+    done, problem = answers('--level-playtest 91000 quest The broken sword --give 99 --give 58 --give 58 --give 58 --json (exit 0)')
+    if problem:
+        return problem
+    # (A thing it gave up on for a while on the way has a picture too: none is kept.)
+    for p in {d['picture'] for d in done if d.get('picture')}:
+        os.remove(p)
+    summary = done[-1] if done else {}
+    if summary.get('ended') != 'all goals reached' or summary.get('reached') != 1:
+        stuck = [d for d in done if 'stuck' in d]
+        return f'the rebuild\'s quest ended {summary.get("ended")} ({stuck[:2]})'
+    steps = [(d['step'], d['done']) for d in done if d.get('did') == 'quest']
+    if steps != [(1, False), (2, False), (3, False), (4, True)]:
+        return f'the quest went {steps}'
+    if not any(d.get('did') == 'fight' for d in done) or not any(d.get('did') == 'talk' and d.get('character') == 6 for d in done):
+        return 'the bot neither fought nor talked to Sir Aldwin (character 6)'
+    goal = [d for d in done if 'goal' in d and 'reached' in d]
+    if len(goal) != 1 or not goal[0]['reached'] or not goal[0].get('seconds'):
+        return f'the goal line was {goal}'
+    stuck, problem = answers('--level-playtest 91001 quest The broken sword --give 98 --ticks 20000 --json (exit 0)')
+    if problem:
+        return problem
+    lines = [d for d in stuck if 'stuck' in d]
+    if not lines or stuck[-1].get('ended') != 'stuck' or lines[-1]['stuck'] != 'nothing to do':
+        return f'the impossible copy ended {stuck[-1:]} with {lines}'
+    if 'from step 1' not in lines[-1]['why'] or len(lines[-1].get('at', [])) != 3:
+        return f'the impossible copy\'s stuck line was {lines[-1]}'
+    pictures = sorted({d['picture'] for d in lines if d.get('picture')})
+    if not pictures:
+        return f'no picture of the stuck place: {lines}'
+    for p in pictures:
+        with open(p, 'rb') as f:
+            if f.read(8) != b'\x89PNG\r\n\x1a\n':
+                return f'{p} is not a PNG file'
+    for p in pictures:
+        os.remove(p)
+    bad, problem = answers('--level-playtest 91000 quest No such quest fight 10 --json (exit 1)')
+    if problem:
+        return problem
+    if len(bad) != 1 or 'nothing in the world is quest "No such quest"' not in bad[0].get('error', '') or "piece 10 isn't a spawner" not in bad[0]['error'] or not bad[0].get('fix'):
+        return f'goals the world does not have were answered {bad}'
+    if not re.search(r'tool: --level-playtest 91002 reach 1 \(exit 0\)\n(?:[^\n]*\n)*?Goal `reach 1`: reached after [\d.]+ s\nWorld 91002: 1 of 1 goals reached; all goals reached', out):
+        return 'the small world\'s goal was not reached in words'
+    if not re.search(r'script: playtest on in world 91002: reach 1', out):
+        return 'the script\'s playtest did not start'
+    if not re.search(r'script: playtest \{"goal":"reach 1","reached":true', out):
+        return 'the script\'s playtest did not reach point 1'
+    return None
+
+
 EDITOR_SCRIPTS['shop_import'] = '''world warp 1300
 wait 10
 editor
@@ -4232,6 +4335,7 @@ SCENARIOS = [
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("the File menu: a version kept of a world as it was found, Save keeping another, the changed mark, Revert to saved and an older version brought back, Save as a new world, and Open going to a game world with the editor open there; the Worlds folders listing them (roadmap part 64)", "this build's own level editor (docs/LEVEL-EDITOR.md part 64, as Unity's File menu; not the game's)", 0, 91000, ['--level-script', 'files'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'files'), 'NEOPETS_NO_MOVIES': '1'}, files_saved_and_opened),
     ("names for things (roadmap part 71): the disc's things named and tagged from the command line, found by name and tag in the catalogue (and as JSON), the models not named yet with their contact sheet pages, and in the editor the Project's tiles showing the names, its search finding them, one renamed from its search box and a name set while it is open shown", "this build's own level editor and tools (docs/EDITOR-ROADMAP.md part 71; the names are the user's own, kept in names.txt; nothing of it is the game's)", 0, 909, ['--level-script', 'names'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'names'), 'NEOPETS_NO_MOVIES': '1'}, names_checked),
+    ("player bot (roadmap part 75): --level-playtest finishes the quest of part 58's rebuild of Meridell Village headless (talks, the three pieces, the bandits' two waves), a copy whose step 1 nothing moves on reports being stuck with why and a picture from above, goals a world lacks refused, and the script's playtest reaching a point", "this build's own test tool (docs/EDITOR-ROADMAP.md part 75; the bot plays with the game's rules and buttons, its planning reads the level's file, nothing of it is the game's)", 0, 91002, ['--level-script', 'playbot'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playbot'), 'NEOPETS_NO_MOVIES': '1'}, playbot_checked),
     ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),

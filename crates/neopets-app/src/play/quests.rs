@@ -127,7 +127,7 @@ pub fn keep_progress(save_file: &str, slot: &neopets_sim::save::Slot, progress: 
 
 impl Play {
     /// Whether one of an event's tests holds now.
-    fn test_holds(&self, t: &Test) -> bool {
+    pub(super) fn test_holds(&self, t: &Test) -> bool {
         match t {
             Test::Flag { flag, on } => u16::try_from(*flag).is_ok_and(|f| self.state.flag(f)) == *on,
             Test::Value { name, op, n } => op.holds(self.progress.value(name), *n),
@@ -251,7 +251,7 @@ impl Play {
 
     /// Where a point or an added thing of the level is: an added character where it stands now, an added model or
     /// item at its place, a point at its own; None when there's no such thing here.
-    fn user_place(&self, id: u32) -> Option<[f32; 3]> {
+    pub(super) fn user_place(&self, id: u32) -> Option<[f32; 3]> {
         self.added_position(id)
             .map(|p| p.0)
             .or_else(|| self.world.added.get(&id).map(|a| a.place.at))
@@ -3397,7 +3397,7 @@ impl Play {
     }
 
     /// The handle of added piece `id` of the current world while it is here (a character the user added).
-    fn added_handle(&self, id: u32) -> Option<u64> {
+    pub(super) fn added_handle(&self, id: u32) -> Option<u64> {
         match self.added_here.get(&(self.world.pack, id))? {
             AddedState::Here(_, handle, _) => Some(*handle),
             _ => None,

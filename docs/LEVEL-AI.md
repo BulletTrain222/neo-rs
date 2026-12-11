@@ -104,6 +104,48 @@ that can't be read is kept as it is and reported with its number.
   `--level-name` does; `add name WORDS` starts naming the tile picked (as a right click and typing do) and `add
   enter` keeps it.
 
+### Playtests: the player bot (part 75)
+
+`neopets-app --level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--json]` plays one of your worlds with
+nobody at the pad: a bot (the autopilot, given goals) plays it headless at full speed and answers with what it did,
+which goals it reached and when, how long it took in game time, and where it got stuck and why, with a picture from
+above each place it got stuck. Use it after writing a quest, to see that a player can finish it.
+
+- **Goals** (one or more, worked in order, the next while one has nothing to go for or everything it wants is out
+  of reach for now; a name with spaces in quotes): `quest NAME` or `quest ID` (the quest
+  done: the bot works toward its step, reading the world's events and conversations for the ones that move it on
+  and what they need first: the step's talk, the area to walk into, the item a `value` or `item` test wants, the
+  spawner whose `cleared` event moves it on; with nothing else to go for, the step's `marker`), `reach ID` (a
+  point, a character or any piece's place) or `reach X Y Z` (within 2.5 across and 4 up or down), `fight ID` (a
+  spawner's waves all cleared, or an added character defeated), `chests` (every chest opened), `items` (every added
+  item not for sale picked up), `talks` (every added character that isn't an enemy talked to, and the townsfolk a
+  `talk town` names).
+- **How it plays**: from a new game's kit (the clothes and six Juppies) and the items `--give` adds (`--give 98`, a
+  Wooden Sword, to fight), in the world at its start (on its land for a `base` world). It walks the routes a player
+  can walk, talks with Square, answers a question with its first choice, presses Square in a `press` area and at a
+  chest, hits a `hit` area or a breakable, drinks a potion when low, and fights enemies that come within 12 when
+  armed. It doesn't buy or play minigames, and doesn't go looking for doors (a `door` line says when it went into
+  another world all the same). `--ticks N` is the most time it has (60 ticks a second;
+  36000, ten minutes, when not given).
+- **Stuck**: `no route` (no way to walk there), `blocked` (it couldn't get on along its route), `same spot` (30 s
+  within 3 of one place with nothing moving on), `nothing to do` (nothing in the world moves the quest on from its
+  step, with which step), `dead` (each fall; the game-over page or a third fall ends the run: give it a better
+  weapon or potions with `--give`), `no progress` (three minutes with nothing moving on) and `out of time`. The
+  picture of each place (up to three places) is `LEVELS/playtest/WORLD-stuck-K.png`, from 40 above it, with each piece's id written on it: open it and look.
+- **The answer** with `--json`, one JSON object a line, in this order: what it did, `{"did": "target", "want",
+  "to"}` (something it went for, with why), `{"did": "fight", "enemy"}`, `{"did": "talk", "talk", "with",
+  "character"}`, `{"did": "pickup", "item", "name", "count"}`, `{"did": "door", "from", "to"}`, `{"did": "quest",
+  "quest", "step", "done"}`, `{"did": "chest", "chest"}`, `{"did": "died"}`, `{"did": "goal", "goal"}` (each with
+  `tick`, `seconds` and `at`, the hero's `[x, y, z]`; after 400 of them `{"did": "more", "count"}`); where it got
+  stuck, `{"stuck", "why", "at", "to", "tick", "seconds", "goal", "picture"}` (`to`: where it was going, for `no
+  route` and `blocked`, which come once for each thing it gave up on; it tries that thing again later); each goal, `{"goal", "reached", "tick",
+  "seconds"}`; and last `{"world", "goals", "reached", "ended", "ticks", "seconds", "deaths", "fights", "talks",
+  "pickups"}` (`ended` is `all goals reached`, `stuck`, `dead` or `out of time`). A failure is `{"error", "fix"}`
+  and the exit code 1. Only JSON lines go to standard output. Without `--json` the same in words.
+- **In a script**: `playtest GOAL...` turns the bot on in the game as it is (in play, in the world the hero is in,
+  in real time: `wait` while it plays); `playtest` prints its answer so far as `script: playtest {...}` lines;
+  `playtest off` stops it. No pictures there.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
