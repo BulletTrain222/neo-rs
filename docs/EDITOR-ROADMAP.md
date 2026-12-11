@@ -579,6 +579,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     (from the campaign's order and the items on the way). The money there is to find against the prices to pay.
     Time trials against the bot's own time.
     Checked by: warnings on a world with a wave that is too strong and a shop nobody can afford.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 77: `--level-balance`, MCP `balance`; time trials against
+    the bot; R-0361 asks about enemy attack timing).
 78. **The level report, and tests kept with a world (AI).** One report per world: its pieces and quests, the flags
     it sets and tests, its warnings, the solver's and the bot's answers, and pictures. A world can keep its own tests
     (scripts and goals) beside it, run again after every AI change.
@@ -599,6 +601,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     what is said) is compiled into the editor's quest, talk and event lines, and read back from them. An AI can read
     an existing quest as an outline and change it.
     Checked by: a round trip of the part 58 quest; the solver finishes the compiled quest.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 81: `--level-quest`, MCP `quest_read` and `quest_write`).
 82. **Characters with a voice (AI, story).** A sheet for each of the user's characters: who they are, how they talk,
     what they know, where they live. Conversation outlines (the branches and what each choice does) are compiled into
     talk trees (part 27) within the text limits of part 76.
@@ -627,6 +630,7 @@ All of this phase is this build's own: the game's minigames are fixed code.
     (fixed, from above, from the side, following) and what the controls do (move only, aim, nothing) until the
     minigame ends, then gives them back.
     Checked by: a script that presses buttons in a mode and checks the camera and the hero.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 87: the `button` trigger, the `mode` piece and action).
 88. **Score and lives (gameplay).** Lives, a score (the shown counters of `counter NAME`, made big and kept apart
     from the quest list), best scores kept in the save, random numbers and choices, and lists of pieces to pick from.
     Checked by: unit tests of lives and best scores; pictures of the HUD.

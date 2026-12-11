@@ -534,6 +534,49 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 87 (2026-12-10): buttons and modes.** Roadmap 2, phase 4, the first part ("minigames anyone can make"). All of it is this build's own (docs/LEVEL-EDITOR.md part 87; docs/LEVEL-AI.md "Buttons and modes").
+  - **A trigger, `button BUTTON [hold SECONDS] [mode MODE]`.** Buttons are named by the game's actions: jump, attack, talk, items, guard, run, l2, r2, l3, r3 and the directions. The PS2 names are read too.
+    - Presses come from the virtual pad, so the player's key and controller bindings apply.
+    - Presses don't count while a text box, a script hold or a menu page is up.
+  - **A `mode` piece, switched by `mode ID on|off`.** While it is on it takes over:
+    - the camera: fixed, from above, from the side, or following at a distance;
+    - the controls: move only, aim, or nothing;
+    - optionally the hero: hidden or held.
+    - It gives them all back when it ends, when the hero dies, when he leaves the world, or when the piece is removed.
+  - **In the editor:** the + menu, the Inspector and the Hierarchy, with a camera gizmo.
+  - **Script commands:** `pad BUTTON [SECONDS]`, `mode`, `mode ID on|off` and `mode new`.
+  - **Checked:**
+    - unit tests;
+    - scenario "buttons and modes": a mode turned on by an area, the eye from above, presses and a hold counted while the hero stays put, the mode ended by a third press, then the camera and stick back;
+    - pictures of each camera kind;
+    - all 28 editor scenarios on the merged build.
+  - **Not checked:** rebinding with real keys or a controller; co-op (hide hides every hero); the follow camera has no collision.
+- **Editor part 81 (2026-12-10): quests as outlines.** Roadmap 2, phase 3 ("building in big steps"). This build's own (docs/LEVEL-EDITOR.md part 81; docs/LEVEL-AI.md "Quests as outlines").
+  - **What an outline is:** a quest written as JSON. It has the name, who gives it, the steps with what each needs and gives, and what is said, with choices.
+  - **Compiling** (neopets-sim quest_outline.rs) turns it into ordinary quest, step, talk and event lines through part 67's operations.
+    - It is all or none; a mistake is refused with the part and a fix.
+    - It reuses pieces by id or name.
+    - Over a quest of the same name, it replaces only that quest's own lines.
+    - Part 73's solver then says whether the quest can be finished.
+  - **Reading back:** a quest is turned into an outline. Lines an outline can't express are listed as kept, so a round trip loses nothing.
+  - **Where to use it:** `--level-quest WORLD read NAME [--json]` and `write FILE.json|-`, the script commands `quest read|write`, and the MCP tools `quest_read` and `quest_write`.
+  - **Checked:**
+    - unit tests;
+    - scenario "quests as outlines": the rebuild's "The broken sword" is read back and written back byte for byte. It is then compiled into a fresh world, finished by the solver, and has a step changed and written over;
+    - the "mcp server" rows.
+  - **Not done:** several pieces for one step, and talks whose choices finish differently (these stay as kept lines). The compiled quests were checked by the solver, not by playing.
+- **Editor part 77 (2026-12-10): fair fights and prices.** Roadmap 2, phase 2. This build's own judgement on the game's own numbers (docs/LEVEL-EDITOR.md part 77; docs/LEVEL-AI.md "Fair fights and prices").
+  - **Fights.** Spawner waves, enemy groups and bosses are judged against what the hero is likely to have by then: the start's kit, items, chests, drops, stat-ups, quest prizes and the shop's best buys, in the campaign's order (neopets-sim level_balance.rs).
+    - **The model:** the time his combo needs (SPEC-0036) against the damage the enemies' attack slots deal meanwhile (SPEC-0038), through his armour.
+    - **Verdicts:** fair, hard, too strong (a warning), weak, or not judged.
+  - **Money.** Each price gets "affordable by when", built on part 73's shop finding.
+  - **Time trials.** These are judged against the player bot's own time between the gate and the finish (part 75): a clock shorter than the bot's time warns.
+  - **Where it shows:** `--level-balance WORLD|campaign [--json] [--no-bot]`, warnings in `--level-check`, the script command `balance`, and the MCP tool `balance`.
+  - **Checked:** unit tests with synthetic numbers; scenario "fair fights": a too-strong wave, a shop nobody can afford, a balanced world and a time trial; the "mcp server" rows.
+  - **Not verified:**
+    - The enemy damage model is cautious: every strike lands and takes no time, and dodging, blocking and Motes aren't counted. Asked in R-0361.
+    - Roberta's fights and uncommon enemy classes are not judged.
+    - The bot can't reach a piece by its id ("no route"), so the trials use places; a part 75 bug to fix.
 - **Editor part 75 (2026-12-10): a player bot.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 75; docs/LEVEL-AI.md "Playtests").
   - **What it does.** The autopilot is given goals and plays a world headless at full speed, then answers with:
     - what it did: targets, fights, talks, pickups, doors, quest steps, deaths;
