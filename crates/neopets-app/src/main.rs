@@ -1331,6 +1331,10 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
+    // Bug report 407: the lists' scroll bars take the mouse before the panels do, and are drawn once the lists have said
+    // where they are (the Inspector's scrolled body too).
+    app.add_systems(Update, level_editor::ui::scroll_bar::bar_input.after(level_editor::ui::ui_pointer).before(level_editor::ui::ui_input));
+    app.add_systems(Update, (level_editor::ui::scroll_bar::inspector_scroll, level_editor::ui::scroll_bar::bar_show).chain().after(level_add::add_show).before(level_add::add_pictures));
     // The panels' borders dragged (report 379): the parts placed by their sizes, and the resize arrows.
     app.add_systems(Update, (level_editor::ui::dock_panels, level_editor::ui::border_cursor).after(level_editor::ui::ui_input));
     app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_climbs, level_editor::sync_puzzles, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_digs, added_view::sync_user_breakables, added_view::sync_line_sources, sign_view::sync_user_signs, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));

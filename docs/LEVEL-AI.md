@@ -2193,6 +2193,27 @@ Checked by the scenario "houses you can enter": an outside world with two kit ho
 by a script and landing in front of the door he took, a save inside and its load outside that door, and a walk
 across a joined edge and back.
 
+### Scroll bars and kept undo steps (bug reports 406 and 407)
+
+**Scroll bars**: the editor's Hierarchy, the Project panel's folders and tiles, and the Inspector each have a scroll
+bar at their right edge while their list is longer than its view: drag its thumb, or click the track above or below
+the thumb for a page; the mouse wheel scrolls each of them too. In a script, `bar print` prints where each list is
+and its bar, `bar Hierarchy: F to L of T in view; the bar shown, its thumb A to B of LEN` (rows for the Hierarchy,
+the folders and the tiles, pixels for the Inspector; `hidden (all of it fits)` when there is no bar), and `bar NAME
+at F` (NAME `hierarchy`, `folders`, `tiles` or `inspector`) puts the mouse on that bar's track at F of its length (0
+its top, 1 its bottom), for `down`, another `bar NAME at` (a drag) and `up`.
+
+**Undo steps kept**: the editor keeps a world's undo and redo steps (the newest 100 of each) when it closes on it,
+for the next time it opens on that world, and in the levels folder's `history/WORLD` (`steps.txt` and a file for
+each step) when it closes or the game quits, so they come back after the game starts again; the opening says how
+many. A change made to the world's file while the editor was shut (by a text editor, by these tools, by another copy
+of the game) is one more undo step at the next opening, as a change made while it is open is: its undo goes back to
+the world as the editor left it, and the redo steps go. A world with no steps has no folder; deleting it forgets
+them. A script keeps them for its run only, unless NEOPETS_EDITOR_HISTORY is set; its opening prints `kept steps of
+WORLD: undo N redo M` (with `(the file changed while the editor was shut: one of them)` when it was).
+
+Checked by the scenarios "bug report 406" and "bug report 407".
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from

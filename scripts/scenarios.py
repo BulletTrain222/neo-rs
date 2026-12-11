@@ -6044,6 +6044,96 @@ SCENARIOS.append(("bug report 406: the editor keeps its undo and redo steps when
                   "this build's own level editor (part 25's Undo and Redo, part 67's reload of a file changed outside; not the game's)",
                   0, 91000, ['--py', 'r406'], {'NEOPETS_LEVELS_DIR': R406, 'NEOPETS_NO_MOVIES': '1'}, None))
 
+# Bug report 407 (the user: "I want a scroll bar for the hierarchy and the assets tabs and for the models too and
+# inspector"): in Meridell Village (1023) with 120 points and a character of the user's (a long Hierarchy and a long
+# Inspector), the Project panel on All worlds' models, in a window of 1000 by 600: each list's bar shown, the
+# Hierarchy's thumb dragged from the bottom (where picking the character took it) half way up, a click on the track
+# above it paging back, the tiles', the Inspector's and the folders' tracks clicked below their thumbs; the panels
+# pictured before and after.
+TEST_LEVELS['r407'] = {1023: ''.join(f'point {i} at {-60 + i * 0.5} 30 600\n' for i in range(1, 121))
+                       + 'add 121 character 914 0 at -40 30 605 turn 180 0 0\nname 121 "Lucy"\n'}
+EDITOR_SCRIPTS['r407'] = '''world warp 1023
+wait 8
+editor
+wait 30
+add folder 8
+wait 3
+pick 121
+wait 2
+bar print
+shot private/shots/r407_bars.png
+bar hierarchy at 0.95
+down
+bar hierarchy at 0.5
+wait 0.5
+up
+wait 1
+bar print
+bar hierarchy at 0.01
+down
+up
+wait 1
+bar print
+bar tiles at 0.99
+down
+up
+wait 1
+bar inspector at 0.99
+down
+up
+wait 1
+bar print
+shot private/shots/r407_scrolled.png
+bar folders at 0.99
+down
+up
+wait 1
+bar print
+'''
+
+
+def bars_scroll(out):
+    """Report 407: the bars said where each list is (`bar print`, five times): the Hierarchy at its end after the pick,
+    its thumb dragged half way up, a page back up from a click above it; the tiles, the Inspector and then the folders'
+    tree paged on by clicks below their thumbs; the pictures written."""
+    said = re.findall(r'^script: bar (\w+): (-?\d+) to (\d+) of (\d+) in view; the bar (shown|hidden)', out, re.M)
+    if len(said) != 20:
+        return f'{len(said)} bar lines, not 20: {out[-2500:]}'
+    rounds = [{b: (int(f), int(l), int(t), s == 'shown') for b, f, l, t, s in said[k:k + 4]} for k in range(0, 20, 4)]
+    first, dragged, paged, clicked, folders = rounds
+    h = first['Hierarchy']
+    shown = h[1] - h[0]
+    last = h[2] - shown
+    if not h[3] or h[2] < 120 or h[0] < 0.8 * last:
+        return f'the Hierarchy\'s bar at first (at its end, the character picked): {h}'
+    d = dragged['Hierarchy']
+    if not (0.35 * last <= d[0] <= 0.65 * last):
+        return f'the Hierarchy\'s thumb dragged half way: {d} (the last first row {last})'
+    p = paged['Hierarchy']
+    if p[0] != max(d[0] - (shown - 1), 0):
+        return f'a click above the Hierarchy\'s thumb: {p} after {d}'
+    t0, t1 = first['Tiles'], clicked['Tiles']
+    if not t0[3] or t0[0] != 0 or t1[0] != min(t0[1] - 1, t0[2] - t0[1]):
+        return f'the tiles\' bar, then a click below its thumb: {t0} {t1}'
+    i0, i1 = first['Inspector'], clicked['Inspector']
+    if not i0[3] or i0[0] != 0 or abs(i1[0] - min(i0[1] - 1, i0[2] - i0[1])) > 1:
+        return f'the Inspector\'s bar, then a click below its thumb: {i0} {i1}'
+    f0, f1 = first['Folders'], folders['Folders']
+    if not f0[3] or f0[0] != 0 or f1[0] != min(f0[1] - 1, f0[2] - f0[1]):
+        return f'the folders\' bar, then a click below its thumb: {f0} {f1}'
+    for f in ('r407_bars.png', 'r407_scrolled.png'):
+        path = os.path.join('private', 'shots', f)
+        if not os.path.exists(path):
+            return f'no picture {path}'
+    return None
+
+
+SCENARIOS.append(("bug report 407: scroll bars on the editor's Hierarchy, the Project panel's folders and tiles (the models) and the Inspector: each shown "
+                  "where its list is longer than its view, the Hierarchy's thumb dragged half way and a page back from a click on its track, the tiles, "
+                  "the Inspector and the folders paged by clicks below their thumbs",
+                  "this build's own level editor (Unity's scroll bars; not the game's)", 0, 1023, ['--level-script', 'r407'],
+                  {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r407'), 'NEOPETS_WINDOW': '1000x600'}, bars_scroll))
+
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
 # characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line
