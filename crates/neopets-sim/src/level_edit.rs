@@ -501,6 +501,9 @@ pub enum Trigger {
     /// many thousandths of a second (once a hold: not again until it is let go); with `mode`, only while that mode piece
     /// is on.
     Button { button: u8, hold_ms: Option<u32>, mode: Option<u32> },
+    /// Value `name` runs out (part 88; this build's own, for minigames): an action (`set`, `add`, `random`) or a life
+    /// lost while a mode with `lives NAME` is on takes it from above 0 to 0 or below.
+    Out(String),
 }
 
 /// The buttons a `button` trigger names (part 87): the game's action on each, as the control bindings name them
@@ -704,6 +707,9 @@ pub enum Test {
     /// How many players are in the game (part 57; this build's own): 1 alone, 2 to 4 in co-op on one computer or
     /// online.
     Players { op: Op, n: i32 },
+    /// Part 88 (this build's own): the best this world keeps for value `name` (`best NAME`; 0 while none is kept)
+    /// against a number (`than` Some), or (`than` None, `best NAME beaten`) value `name` now above it.
+    Best { name: String, than: Option<(Op, i32)> },
 }
 
 /// The kinds of petpet a hero can have (SPEC-0047 G1: the kinds whose wild petpets join him; one of kind 8 reads as
@@ -808,7 +814,8 @@ pub enum Action {
     Timer { name: String, seconds: Option<f32>, repeat: bool },
     /// Value `name`, or the time left on timer `name`, shown on the screen as `label: value` (with ` / of` after it)
     /// at the top of the quest list for the rest of the visit (`label` None: taken off).
-    Counter { name: String, label: Option<String>, of: Option<i32> },
+    /// `shown` (part 88): the quest list's line, the HUD's big score apart from it, or its lives.
+    Counter { name: String, label: Option<String>, of: Option<i32>, shown: Shown },
     /// Added character `who` (`None`: the hero) plays its animation number `anim`, once or round (`looped`), held by
     /// the event meanwhile; `wait` holds the next actions until a once-through ends. `anim` None lets it go back to
     /// its own idle (and ends a loop).
@@ -953,6 +960,41 @@ pub enum Action {
     /// `mode ID on|off` (part 87; this build's own): mode piece `id` takes over the camera and the controls (another
     /// mode on is given back first), or (`on` false) gives them back.
     Mode { id: u32, on: bool },
+    /// `random NAME MIN MAX` (part 88; this build's own): value `name` is set to a whole number from `lo` to `hi`, each
+    /// as likely.
+    Random { name: String, lo: i32, hi: i32 },
+    /// `choose` (part 88): the actions up to its `end` are split at each `or`, and one of the parts, each as likely,
+    /// runs.
+    Choose,
+    /// `or`: in a `choose`, where one part ends and the next begins.
+    Or,
+    /// `pick LIST` (part 88): list piece `LIST` picks one of its pieces again, each as likely; until the next pick,
+    /// actions and tests that name the list mean that piece.
+    Pick(u32),
+    /// `best NAME` (part 88): value `name` is kept as this world's best for it, in the saved game, when it is above the
+    /// best kept (or none is kept yet).
+    Best(String),
+}
+
+/// Where a `counter` shows its value (part 88): a line at the top of the quest list (`List`, the default), the HUD's
+/// score, big at the top of the screen and apart from the quest list (`Score`), or the HUD's lives (`Lives`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shown {
+    #[default]
+    List,
+    Score,
+    Lives,
+}
+
+impl Shown {
+    /// Its word after the counter's label (none for the quest list's).
+    pub fn word(self) -> &'static str {
+        match self {
+            Shown::List => "",
+            Shown::Score => "score",
+            Shown::Lives => "lives",
+        }
+    }
 }
 
 /// What an `animate` action does to an object's clip (SPEC-0028 section 7.1 Script states; the words are this
@@ -1024,7 +1066,7 @@ pub enum ClockDo {
 impl Action {
     /// Whether the action opens a block that an `end` closes (`if`, `repeat` or `meanwhile`).
     pub fn opens(&self) -> bool {
-        matches!(self, Action::If(_) | Action::Repeat(_) | Action::Meanwhile)
+        matches!(self, Action::If(_) | Action::Repeat(_) | Action::Meanwhile | Action::Choose)
     }
 }
 
@@ -1206,6 +1248,7 @@ impl Uses {
         match t {
             Test::Flag { flag, on } => self.flag(*flag, format!("{who} tests it {}", if *on { "on" } else { "off" })),
             Test::Value { name, .. } => self.value(name, format!("{who} tests it")),
+            Test::Best { name, .. } => self.value(name, format!("{who} tests its best")),
             _ => {}
         }
     }
@@ -1216,6 +1259,8 @@ impl Uses {
             Action::Set { name, .. } => self.value(name, format!("{who} sets it")),
             Action::Add { name, .. } => self.value(name, format!("{who} adds to it")),
             Action::Counter { name, .. } => self.value(name, format!("{who} shows it as a counter")),
+            Action::Random { name, .. } => self.value(name, format!("{who} sets it at random")),
+            Action::Best(name) => self.value(name, format!("{who} keeps its best")),
             Action::If(tests) => tests.iter().for_each(|t| self.test(who, t)),
             Action::Text(t) | Action::Say { text: t, .. } | Action::Quest { text: t, .. } => self.shown(who, t),
             _ => {}
@@ -1608,7 +1653,20 @@ pub enum Piece {
     MapIcon(MapIcon),
     Puzzle(Puzzle),
     Mode(Mode),
+    List(PieceList),
 }
+
+/// A list of the level's pieces (part 88; this build's own, for minigames): it picks one of `members` at random when
+/// the hero comes into the world and at each `pick LIST`, and an action or test that names the list means the piece
+/// it has picked (a trigger names a piece itself). Its place is only where the editor shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PieceList {
+    pub place: Place,
+    pub members: Vec<u32>,
+}
+
+/// The most pieces a list holds.
+pub const LIST_MOST: usize = 64;
 
 impl Piece {
     /// Where it stands.
@@ -1650,6 +1708,7 @@ impl Piece {
             Piece::MapIcon(x) => &x.place,
             Piece::Puzzle(x) => &x.place,
             Piece::Mode(x) => &x.place,
+            Piece::List(x) => &x.place,
         }
     }
 
@@ -1691,6 +1750,7 @@ impl Piece {
             Piece::MapIcon(x) => &mut x.place,
             Piece::Puzzle(x) => &mut x.place,
             Piece::Mode(x) => &mut x.place,
+            Piece::List(x) => &mut x.place,
         }
     }
 }
@@ -2432,7 +2492,12 @@ impl Camera {
 /// hero's own camera, which it kept from the stick meanwhile, his controls and his look. Only one mode is on at a
 /// time. Its place is the fixed camera's (looking along its turned +z, a positive pitch looking down, as a `camera`
 /// piece's); `above`, `side` and `follow` look at the hero from `distance` away (`camera_view`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Part 88: `lives NAME` makes value NAME the hero's lives while it is on: a death (a hit, a hazard, deadly ground or
+/// deep water; not a `kill`) with NAME above 0 takes one and spares him, his health and magic filled, put back where
+/// he stood when the mode came on; `hit` (`lives_hit`) takes a life for each hit that hurts him, instead of health.
+/// With NAME at 0 or below the game's own death goes on.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mode {
     pub place: Place,
     pub camera: Option<ModeCamera>,
@@ -2441,6 +2506,8 @@ pub struct Mode {
     pub controls: Option<ModeControls>,
     pub hide: bool,
     pub hold: bool,
+    pub lives: Option<String>,
+    pub lives_hit: bool,
 }
 
 /// Where a mode's camera stands (`MODE_CAMERAS`): at the mode's own place (`Fixed`); straight above the hero looking
@@ -2503,7 +2570,7 @@ pub struct ModeView {
 impl Mode {
     /// A mode with nothing taken over yet, at a place.
     pub fn new(place: Place) -> Self {
-        Mode { place, camera: None, distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: None, hide: false, hold: false }
+        Mode { place, camera: None, distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: None, hide: false, hold: false, lives: None, lives_hit: false }
     }
 
     /// Its settings as its line writes them between its id and its place.
@@ -2526,6 +2593,10 @@ impl Mode {
         }
         if self.hold {
             s.push_str(" hold");
+        }
+        // Part 88: its lives.
+        if let Some(n) = &self.lives {
+            let _ = write!(s, " lives {n}{}", if self.lives_hit { " hit" } else { "" });
         }
         s.trim_start().to_string()
     }
@@ -2626,6 +2697,21 @@ pub fn button_trigger(text: &str) -> Result<Trigger, String> {
 }
 
 /// `[camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold]`, then the place.
+/// A list's pieces (part 88): one id or more, up to `LIST_MOST`.
+fn read_members(c: &mut Cursor) -> Result<Vec<u32>, String> {
+    let mut members = Vec::new();
+    while next_whole(c) {
+        members.push(c.number("a piece's id")?);
+    }
+    if members.is_empty() {
+        return Err("a list names one piece or more: list ID PIECE PIECE ...".into());
+    }
+    if members.len() > LIST_MOST {
+        return Err(format!("a list holds at most {LIST_MOST} pieces"));
+    }
+    Ok(members)
+}
+
 fn read_mode(c: &mut Cursor) -> Result<Mode, String> {
     let mut m = Mode::new(Place::default());
     loop {
@@ -2660,6 +2746,15 @@ fn read_mode(c: &mut Cursor) -> Result<Mode, String> {
             Some("hold") => {
                 c.at += 1;
                 m.hold = true;
+            }
+            // Part 88: the value that is the hero's lives while it is on, and whether a hit takes one.
+            Some("lives") => {
+                c.at += 1;
+                m.lives = Some(value_name(c)?);
+                m.lives_hit = c.peek_bare() == Some("hit");
+                if m.lives_hit {
+                    c.at += 1;
+                }
             }
             _ => break,
         }
@@ -5287,6 +5382,12 @@ pub fn look_settings(p: &Piece) -> Option<String> {
             s.push(' ');
             s.push_str(&x.settings());
         }
+        // Part 88: a list's pieces.
+        Piece::List(x) => {
+            for m in &x.members {
+                let _ = write!(s, " {m}");
+            }
+        }
         _ => return None,
     }
     Some(s.trim_start().to_string())
@@ -5328,6 +5429,11 @@ pub fn with_look_settings(p: &Piece, text: &str) -> Result<Piece, String> {
         }
         Piece::Puzzle(x) => Piece::Puzzle(read_puzzle(&mut c, x.kind.word())?),
         Piece::Mode(_) => Piece::Mode(read_mode(&mut c)?),
+        Piece::List(_) => {
+            let members = read_members(&mut c)?;
+            c.end()?;
+            Piece::List(PieceList { place: Place::default(), members })
+        }
         Piece::Paint(_) => {
             let p = read_paint(&mut c)?;
             c.end()?;
@@ -5881,6 +5987,14 @@ impl Edits {
                         let _ = write!(s, "\nnode {id} {n} {}", node_text(node));
                     }
                 }
+                // Part 88: a list's pieces and where the editor shows it.
+                Piece::List(l) => {
+                    let _ = write!(s, "list {id}");
+                    for m in &l.members {
+                        let _ = write!(s, " {m}");
+                    }
+                    s.push_str(&place_text(&Place { size: [1.0; 3], ..l.place }, false));
+                }
                 Piece::Quest(q) => {
                     let _ = write!(s, "quest {id} {}{}", quest_settings(q), place_text(&Place { size: [1.0; 3], ..q.place }, false));
                     for (n, step) in &q.steps {
@@ -6227,6 +6341,7 @@ pub fn trigger_text(t: &Trigger) -> String {
             hold_ms.map_or(String::new(), |ms| format!(" hold {}", ms as f32 / 1000.0)),
             mode.map_or(String::new(), |m| format!(" mode {m}"))
         ),
+        Trigger::Out(name) => format!("out {name}"),
     }
 }
 
@@ -6256,6 +6371,8 @@ pub fn test_text(t: &Test) -> String {
         Test::Facing { id, degrees } => format!("facing {id} {degrees}"),
         Test::Petpet(k) => format!("petpet {}", pet_word(*k)),
         Test::Players { op, n } => format!("players {} {n}", op.word()),
+        Test::Best { name, than: Some((op, n)) } => format!("best {name} {} {n}", op.word()),
+        Test::Best { name, than: None } => format!("best {name} beaten"),
     }
 }
 
@@ -6408,8 +6525,13 @@ pub fn action_text(a: &Action) -> String {
             Some(s) => format!("timer {name} {s}{}", if *repeat { " repeat" } else { "" }),
             None => format!("timer {name} off"),
         },
-        Action::Counter { name, label, of } => match label {
-            Some(l) => format!("counter {name} {}{}", quote(l), of.map_or(String::new(), |n| format!(" of {n}"))),
+        Action::Counter { name, label, of, shown } => match label {
+            Some(l) => format!(
+                "counter {name} {}{}{}",
+                quote(l),
+                of.map_or(String::new(), |n| format!(" of {n}")),
+                if *shown == Shown::List { String::new() } else { format!(" {}", shown.word()) }
+            ),
             None => format!("counter {name} off"),
         },
         Action::Anim { who, anim, looped, wait } => format!(
@@ -6439,6 +6561,11 @@ pub fn action_text(a: &Action) -> String {
         Action::Letterbox { on, seconds, wait } => format!("letterbox {} {seconds}{}", if *on { "on" } else { "off" }, if *wait { " wait" } else { "" }),
         Action::Shake { seconds, strength } => format!("shake {seconds}{}", if *strength != 1.0 { format!(" {strength}") } else { String::new() }),
         Action::Mode { id, on } => format!("mode {id} {}", if *on { "on" } else { "off" }),
+        Action::Random { name, lo, hi } => format!("random {name} {lo} {hi}"),
+        Action::Choose => "choose".into(),
+        Action::Or => "or".into(),
+        Action::Pick(id) => format!("pick {id}"),
+        Action::Best(name) => format!("best {name}"),
         Action::Track { keys, look, at } => {
             let mut s = String::from("track");
             for (k, (seconds, camera)) in keys.iter().enumerate() {
@@ -6919,7 +7046,7 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
             }
             q.steps.insert(n, step);
         }
-        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "lightzone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" | "dig" | "quest" | "book" | "sign" | "mapicon" | "mode" => {
+        "add" | "solid" | "event" | "point" | "path" | "savepoint" | "door" | "chest" | "breakable" | "hill" | "water" | "camera" | "cut" | "boss" | "lamp" | "hazezone" | "lightzone" | "fall" | "paint" | "talk" | "spawner" | "shop" | "hazard" | "plants" | "effect" | "musiczone" | "wheel" | "trial" | "find" | "targets" | "delivery" | "shrine" | "ladder" | "climbwall" | "ledge" | "grabline" | "anchor" | "mover" | "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" | "dig" | "quest" | "book" | "sign" | "mapicon" | "mode" | "list" => {
             let id: u32 = c.number("the id")?;
             if id == 0 {
                 return Err("ids start at 1".into());
@@ -7291,6 +7418,14 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                 "book" => Piece::Book(read_book(&mut c)?),
                 "sign" => Piece::Sign(read_sign(&mut c)?),
                 "mode" => Piece::Mode(read_mode(&mut c)?),
+                // Part 88: a list of pieces to pick from.
+                "list" => {
+                    let members = read_members(&mut c)?;
+                    let mut place = c.place()?;
+                    place.size = [1.0; 3];
+                    c.end()?;
+                    Piece::List(PieceList { place, members })
+                }
                 "block" | "plate" | "hitswitch" | "statue" | "gate" | "reaction" => Piece::Puzzle(read_puzzle(&mut c, &keyword)?),
                 "hazezone" => Piece::HazeZone(read_haze_zone(&mut c)?),
                 "lightzone" => Piece::LightZone(read_light_zone(&mut c)?),
@@ -7490,6 +7625,11 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (read_button(&mut c)?, Shape::Box)
                         }
+                        // Part 88: a value run out.
+                        Some("out") => {
+                            c.at += 1;
+                            (Trigger::Out(value_name(&mut c)?), Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -7521,7 +7661,7 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, button, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, button, out, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -7898,6 +8038,15 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             w => w.parse::<u8>().ok().filter(|k| *k <= 9).map(|k| Test::Petpet(Some(k))).ok_or_else(|| format!("a petpet is none, any or a kind (a hero's is 0, 1, 3, 6 or 7), not \"{w}\"")),
         },
         "players" => Ok(Test::Players { op: op(c)?, n: c.number("the number of players")? }),
+        // Part 88: a kept best, against a number or the value now.
+        "best" => {
+            let name = value_name(c)?;
+            if c.peek_bare() == Some("beaten") {
+                c.at += 1;
+                return Ok(Test::Best { name, than: None });
+            }
+            Ok(Test::Best { name, than: Some((op(c)?, c.number("the number")?)) })
+        }
         w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote, dig, switch, gate, facing, petpet or players)")),
     }
 }
@@ -8293,6 +8442,20 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             Ok(Action::Repeat(n))
         }
         "meanwhile" => Ok(Action::Meanwhile),
+        // Part 88: random numbers and choices, lists' picks and kept bests.
+        "random" => {
+            let name = value_name(c)?;
+            let lo: i32 = c.number("the least it may be")?;
+            let hi: i32 = c.number("the most it may be")?;
+            if lo > hi {
+                return Err(format!("random takes the least first, then the most ({lo} is above {hi})"));
+            }
+            Ok(Action::Random { name, lo, hi })
+        }
+        "choose" => Ok(Action::Choose),
+        "or" => Ok(Action::Or),
+        "pick" => Ok(Action::Pick(c.number("the list's id")?)),
+        "best" => Ok(Action::Best(value_name(c)?)),
         "save" => Ok(Action::Save),
         "quest" => Ok(Action::Quest { name: c.quoted("the quest's name")?, text: c.quoted("the step")? }),
         "done" => Ok(Action::Done(c.quoted("the quest's name")?)),
@@ -8395,7 +8558,7 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             let name = value_name(c)?;
             if c.peek_bare() == Some("off") {
                 c.at += 1;
-                return Ok(Action::Counter { name, label: None, of: None });
+                return Ok(Action::Counter { name, label: None, of: None, shown: Shown::List });
             }
             let label = c.quoted("the counter's label")?;
             let of = if c.peek_bare() == Some("of") {
@@ -8404,7 +8567,16 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
             } else {
                 None
             };
-            Ok(Action::Counter { name, label: Some(label), of })
+            // Part 88: the HUD's score or lives instead of the quest list's line.
+            let shown = match c.peek_bare() {
+                Some("score") => Shown::Score,
+                Some("lives") => Shown::Lives,
+                _ => Shown::List,
+            };
+            if shown != Shown::List {
+                c.at += 1;
+            }
+            Ok(Action::Counter { name, label: Some(label), of, shown })
         }
         "anim" => {
             let who = if c.peek_bare() == Some("hero") {
@@ -9185,17 +9357,23 @@ pub const QUEUE_MOST: usize = 10_000;
 /// queue ends in its own `end`.
 pub fn closed(actions: &[Action]) -> Vec<Action> {
     let mut out = Vec::with_capacity(actions.len());
-    // Each open block: whether it is an `if`, and whether its `else` has come.
-    let mut open: Vec<(bool, bool)> = Vec::new();
+    // Each open block: whether it is an `if` (1) or a `choose` (2), and whether an `if`'s `else` has come.
+    let mut open: Vec<(u8, bool)> = Vec::new();
     for a in actions {
         match a {
             Action::Else => match open.last_mut() {
-                Some((true, other @ false)) => {
+                Some((1, other @ false)) => {
                     *other = true;
                     out.push(Action::Else);
                 }
                 _ => continue,
             },
+            // Part 88: an `or` only in a `choose`.
+            Action::Or => {
+                if matches!(open.last(), Some((2, _))) {
+                    out.push(Action::Or);
+                }
+            }
             Action::End => {
                 if open.pop().is_some() {
                     out.push(Action::End);
@@ -9203,7 +9381,7 @@ pub fn closed(actions: &[Action]) -> Vec<Action> {
             }
             a => {
                 if a.opens() {
-                    open.push((matches!(a, Action::If(_)), false));
+                    open.push((if matches!(a, Action::If(_)) { 1 } else if *a == Action::Choose { 2 } else { 0 }, false));
                 }
                 out.push(a.clone());
             }
@@ -9263,6 +9441,34 @@ pub fn take_block(queue: &mut std::collections::VecDeque<Action>) -> std::collec
     }
 }
 
+/// A `choose` taken off the front of `queue` (part 88): its block taken out and split at its own `or`s (those of the
+/// blocks inside it passed over), and part `pick(parts)` of them (from 0) put at the front. The number of parts.
+pub fn choose(queue: &mut std::collections::VecDeque<Action>, pick: impl FnOnce(usize) -> usize) -> usize {
+    let body = take_block(queue);
+    let mut parts: Vec<Vec<Action>> = vec![Vec::new()];
+    let mut depth = 0usize;
+    for a in body {
+        match &a {
+            Action::Or if depth == 0 => {
+                parts.push(Vec::new());
+                continue;
+            }
+            Action::End => depth = depth.saturating_sub(1),
+            x if x.opens() => depth += 1,
+            _ => {}
+        }
+        if let Some(last) = parts.last_mut() {
+            last.push(a);
+        }
+    }
+    let n = parts.len();
+    let k = pick(n).min(n - 1);
+    for a in parts.swap_remove(k).into_iter().rev() {
+        queue.push_front(a);
+    }
+    n
+}
+
 /// A `repeat n` taken off the front of `queue`: its block put there `n` times over, then the rest (fewer times when
 /// the queue would hold more than `QUEUE_MOST` actions, but once at least).
 pub fn repeat(queue: &mut std::collections::VecDeque<Action>, n: u32) {
@@ -9316,6 +9522,8 @@ pub enum Happening {
     Held(u8),
     /// A mode piece is on this tick (part 87; `button ... mode`).
     ModeOn(u32),
+    /// A value ran out: it went from above 0 to 0 or below (part 88; `Trigger::Out`).
+    Out(String),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -9443,6 +9651,8 @@ impl EventRun {
                         }
                     }
                 }
+                // Part 88: a value run out.
+                Trigger::Out(ref n) => happened.iter().any(|h| matches!(h, Happening::Out(m) if m == n)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in); in co-op as any
@@ -9624,6 +9834,8 @@ pub struct Progress {
     pub stats: std::collections::BTreeSet<(u32, u32)>,
     /// A game the user's campaign began (part 51): its credits roll with the campaign's lines.
     pub campaign: bool,
+    /// Part 88: the best kept for each value a `best NAME` action names, by world and name (this build's own).
+    pub best: BTreeMap<(u32, String), i32>,
 }
 
 /// The first line of a progress file.
@@ -9631,7 +9843,24 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty() && !self.campaign
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty() && !self.campaign && self.best.is_empty()
+    }
+
+    /// The best kept for value `name` in world `world` (part 88), if one is.
+    pub fn best_of(&self, world: u32, name: &str) -> Option<i32> {
+        self.best.get(&(world, name.to_string())).copied()
+    }
+
+    /// Value `n` kept as world `world`'s best for `name` when it is above the best kept, or none is kept yet (part 88):
+    /// whether it was.
+    pub fn keep_best(&mut self, world: u32, name: &str, n: i32) -> bool {
+        match self.best_of(world, name) {
+            Some(b) if b >= n => false,
+            _ => {
+                self.best.insert((world, name.to_string()), n);
+                true
+            }
+        }
     }
 
     pub fn value(&self, name: &str) -> i32 {
@@ -9723,6 +9952,9 @@ impl Progress {
         for (pack, item) in &self.stats {
             let _ = writeln!(s, "stat {pack} {item}");
         }
+        for ((pack, name), n) in &self.best {
+            let _ = writeln!(s, "best {pack} {name} {n}");
+        }
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
@@ -9777,6 +10009,10 @@ impl Progress {
             }
             "stat" => {
                 self.stats.insert((c.number("the world")?, c.number("the item")?));
+            }
+            "best" => {
+                let key = (c.number("the world")?, value_name(c)?);
+                self.best.insert(key, c.number("the best")?);
             }
             "world" => {
                 let pack = c.number("the world")?;
@@ -10297,7 +10533,8 @@ pub const LINE_FORMS: &[Form] = &[
     fm("gate", "piece", "gate ID [model MODEL] [slide X Y Z|swing DEGREES] [seconds SECONDS] [open] [by SWITCH ...] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("DEGREES", "number", "degrees it swings open (not 0)").range(-180.0, 180.0), fd("SECONDS", "number", "seconds it takes").range(MOVER_SECONDS.0 as f64, MOVER_SECONDS.1 as f64).or(GATE_SECONDS as f64), fd("SWITCH", "id", "a plate, hit switch or statue that opens it")], "plate 47 at 0 0 8\ngate 50 swing 90 by 47 at 0 0 12", "a gate that opens and shuts"),
     fm("reaction", "piece", "reaction ID idle MODEL react MODEL2 [speed SPEED] at X Y Z [size W H D]", &[fd("MODEL2", "id", "the added model played once when a blow sets it off"), fd("SPEED", "number", "the reaction's speed").range(0.0, 10.0).or(1.0)], "reaction 51 idle 1 react 2 at 0 0 4", "an idle look looped, a reaction played once when it is hit"),
     fm("book", "piece", "book ID BOOK at X Y Z [size W H D]", &[fd("BOOK", "whole", "the book it holds").range(1.0, BOOK_MOST as f64)], "book 52 12 at 0 0 6", "a book station"),
-    fm("mode", "piece", "mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] at X Y Z [turn YAW PITCH ROLL]", &[fd("DISTANCE", "number", "how far from the hero an above, side or follow camera stands").range(MODE_DISTANCES.0 as f64, MODE_DISTANCES.1 as f64).or(MODE_DISTANCE as f64), fd("FOV", "number", "the camera's field of view, degrees high").range(CAMERA_FOVS.0 as f64, CAMERA_FOVS.1 as f64).or(CAMERA_FOV as f64)], "mode 56 camera fixed controls none at 0 20 0 turn 0 90 0", "a minigame's camera and controls while an event's mode ID on has it on (this build's own)"),
+    fm("mode", "piece", "mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] [lives NAME [hit]] at X Y Z [turn YAW PITCH ROLL]", &[fd("NAME", "word", "the value that is the hero's lives while it is on (a death, or with hit a hit, takes one)"), fd("DISTANCE", "number", "how far from the hero an above, side or follow camera stands").range(MODE_DISTANCES.0 as f64, MODE_DISTANCES.1 as f64).or(MODE_DISTANCE as f64), fd("FOV", "number", "the camera's field of view, degrees high").range(CAMERA_FOVS.0 as f64, CAMERA_FOVS.1 as f64).or(CAMERA_FOV as f64)], "mode 56 camera fixed controls none at 0 20 0 turn 0 90 0", "a minigame's camera and controls while an event's mode ID on has it on (this build's own)"),
+    fm("list", "piece", "list ID PIECE [PIECE ...] [at X Y Z]", &[fd("PIECE", "id", "one of the level's pieces it picks from (at most 64)")], "list 70 1 2 3", "pieces to pick one of at random: an action or test naming the list means its pick (this build's own)"),
     fm("sign", "piece", "sign ID \"WORDS\" [on MODEL] [reach REACH] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("WORDS", "text", "the sign's words (at most 200 letters)"), fd("REACH", "number", "how near the hero reads it").range(SIGN_REACHES.0 as f64, SIGN_REACHES.1 as f64).or(SIGN_REACH as f64)], "sign 53 \"To the mill\" at -4 0 2 turn 90 0 0", "a sign the hero examines"),
     fm("quest", "piece", "quest ID \"NAME\" [side] [about \"WORDS\"] [reward PRIZE]... [at X Y Z]", &[fd("NAME", "text", "the quest's name: what actions and tests call it, and the journal's title")], "quest 54 \"The Lost Key\" about \"Wymond lost his key.\" reward money 100", "a quest of steps in the game's journal (step lines under it)"),
     fm("event", "piece", "event ID TRIGGER [at X Y Z] [turn YAW PITCH ROLL] [size W H D] [once [ever]] [if TEST [and TEST ...]] do ACTION [; ACTION ...]", &[], "event 55 enter once do text \"Welcome!\"", "when TRIGGER happens and its tests hold, its actions run (once: the first time each visit; once ever: in the saved game)"),
@@ -10339,6 +10576,7 @@ event 1 button jump mode 2 do add presses 1", "a button is pressed, or held SECO
     fm("enter", "world", "enter", &[], "event 1 enter once ever do text \"Welcome\"", "the hero comes into the world"),
     fm("when", "world", "when", &[], "event 1 when if value gong >= 3 do text \"Done\"", "its tests come true"),
     fm("timer", "world", "timer NAME", &[], "event 1 timer bell do text \"Time\"", "timer NAME runs out (a timer action starts it)"),
+    fm("out", "world", "out NAME", &[], "event 1 out lives do text \"No lives left\"", "value NAME runs out: an action or a lost life takes it from above 0 to 0 or below (this build's own)"),
 ];
 
 /// Every test, the words after `if` or `and` (`read_test` reads no other first word).
@@ -10366,6 +10604,8 @@ pub const TEST_FORMS: &[Form] = &[
     fm("facing", "test", "facing ID DEGREES", &[fd("DEGREES", "whole", "degrees round from its line's facing").range(0.0, 359.0)], "facing 49 90", "statue ID has finished a turn facing DEGREES"),
     fm("petpet", "test", "petpet none|any|KIND", &[fd("KIND", "word", "a kind of petpet").of(&PET_WORDS)], "petpet any", "which petpet the hero has"),
     fm("players", "test", "players OP N", &[], "players >= 2", "how many play in the world (1 alone, 2 to 4 in co-op)"),
+    fm("best", "test", "best NAME OP N", &[fd("N", "whole", "a number (may be below 0)")], "best snaps > 10", "the best this world keeps for value NAME (0 while none is kept)"),
+    fm("best beaten", "test", "best NAME beaten", &[], "best snaps beaten", "value NAME is now above the best kept for it (above 0 while none is kept)"),
 ];
 
 const QUEST_NAME: Field = fd("NAME", "text", "a quest's name");
@@ -10384,6 +10624,8 @@ pub const ACTION_FORMS: &[Form] = &[
     fm("flag", "value", "flag N on|off", &[fd("N", "whole", "one of the game's story flags").range(0.0, 742.0)], "flag 300 on", "a story flag"),
     fm("set", "value", "set NAME N", &[fd("N", "whole", "a number (may be below 0)")], "set gong 1", "sets a value"),
     fm("add", "value", "add NAME N", &[fd("N", "whole", "a number (may be below 0)")], "add gong 1", "adds to a value"),
+    fm("random", "value", "random NAME MIN MAX", &[fd("MIN", "whole", "the least it may be (may be below 0)"), fd("MAX", "whole", "the most it may be")], "random gap 1 6", "sets a value to a whole number from MIN to MAX, at random"),
+    fm("best", "value", "best NAME", &[], "best snaps", "keeps value NAME as this world's best for it when above the best kept (saved with the game)"),
     fm("give", "hero", "give ITEM N", &[], "give 12 1", "gives the hero N of an item"),
     fm("take", "hero", "take ITEM N", &[], "take 12 1", "takes N of an item"),
     fm("money", "hero", "money N", &[fd("N", "whole", "NeoPoints (below 0 takes)")], "money 50", "gives or takes NeoPoints"),
@@ -10405,11 +10647,14 @@ pub const ACTION_FORMS: &[Form] = &[
     fm("wait", "flow", "wait SECONDS", &[fd("SECONDS", "number", "seconds").least(0.0)], "wait 1.5", "the next action waits"),
     fm("if", "flow", "if TEST [and TEST ...]", &[], "if money > 1 and chance 50", "the actions up to its end (or else) run only when all the tests hold"),
     fm("else", "flow", "else", &[], "else", "in an if: the actions after it run when the tests don't hold"),
-    fm("end", "flow", "end", &[], "end", "ends an if, repeat or meanwhile"),
+    fm("end", "flow", "end", &[], "end", "ends an if, repeat, meanwhile or choose"),
     fm("repeat", "flow", "repeat N", &[fd("N", "whole", "how many times").range(1.0, REPEAT_MOST as f64)], "repeat 3", "the actions up to its end run N times"),
     fm("meanwhile", "flow", "meanwhile", &[], "meanwhile", "the actions up to its end run on their own beside the rest"),
+    fm("choose", "flow", "choose", &[], "choose", "one of its parts (split by or, up to its end), picked at random, runs"),
+    fm("or", "flow", "or", &[], "or", "in a choose: where one part ends and the next begins"),
+    fm("pick", "flow", "pick LIST", &[fd("LIST", "id", "a list line's id")], "pick 70", "list LIST picks one of its pieces again, at random: actions and tests naming the list mean it"),
     fm("timer", "flow", "timer NAME SECONDS [repeat]|off", &[fd("SECONDS", "number", "seconds").least(0.0)], "timer bell 30 repeat", "starts timer NAME (its timer events run when it runs out), or stops it"),
-    fm("counter", "flow", "counter NAME \"LABEL\" [of N]|off", &[], "counter coins \"Coins\" of 10", "shows value NAME at the top of the quest list"),
+    fm("counter", "flow", "counter NAME \"LABEL\" [of N] [score|lives]|off", &[], "counter coins \"Coins\" of 10", "shows value NAME at the top of the quest list (score: big at the top of the screen; lives: as the hero's lives, at the top left)"),
     fm("warp", "travel", "warp PACK ENTRY", &[fd("ENTRY", "whole", "the disc world's entry (--level-catalog entry)")], "warp 909 0", "to a disc world's entry; ends the actions"),
     fm("go", "travel", "go PACK POINT", &[], "go 91001 2", "to a point of a world; to another world it ends the actions"),
     fm("exit", "travel", "exit PACK POINT", &[], "exit 91001 2", "the way a door goes, with its fades"),
@@ -10563,7 +10808,7 @@ pub fn form_parts(form: &Form) -> Result<(Vec<UsedField>, Vec<&'static str>), St
 }
 
 /// The words that start a piece's line (`KIND ID ...`).
-pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "block", "plate", "hitswitch", "statue", "gate", "reaction", "dig", "quest", "book", "sign", "mapicon", "shrine", "mode"];
+pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "block", "plate", "hitswitch", "statue", "gate", "reaction", "dig", "quest", "book", "sign", "mapicon", "shrine", "mode", "list"];
 
 /// A problem `check` finds in a level's file: an error (the line can't be read, or the level won't work as written)
 /// or a warning (it works, but likely not as meant).
@@ -10638,6 +10883,7 @@ pub fn piece_word(p: &Piece) -> &'static str {
         Piece::MapIcon(_) => "mapicon",
         Piece::Puzzle(x) => x.kind.word(),
         Piece::Mode(_) => "mode",
+        Piece::List(_) => "list",
     }
 }
 
@@ -10798,6 +11044,18 @@ fn puzzle_problems(edits: &Edits, events: &[(u32, &Event)], id: u32, x: &Puzzle)
     out
 }
 
+/// Whether event `e`'s tests or actions name piece `id` (part 88: a list's use).
+fn list_named(e: &Event, id: u32) -> bool {
+    let mut found = false;
+    for a in &e.actions {
+        crate::prefab::action_ids(&mut a.clone(), &mut |x| found |= *x == id);
+    }
+    for t in &e.tests {
+        crate::prefab::test_ids(&mut t.clone(), &mut |x| found |= *x == id);
+    }
+    found
+}
+
 fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     let based = user_world && Edits::parse(text).0.level.as_ref().is_some_and(|l| l.base.is_some());
     let (edits, errors) = Edits::parse(text);
@@ -10819,7 +11077,12 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     let err = |out: &mut Vec<Problem>, id: u32, message: String| out.push(Problem { line: line_of(id), error: true, message });
     let warn = |out: &mut Vec<Problem>, id: u32, message: String| out.push(Problem { line: line_of(id), error: false, message });
     let kind = |id: u32| edits.pieces.get(&id).map(piece_word);
-    let is = |id: u32, want: &[&str]| kind(id).is_some_and(|k| want.contains(&k));
+    // Part 88: a list stands for its pieces (an action or test naming it means its pick): it is of a kind when each of
+    // them is.
+    let is = |id: u32, want: &[&str]| match edits.pieces.get(&id) {
+        Some(Piece::List(l)) if !want.contains(&"list") => l.members.iter().all(|&m| kind(m).is_some_and(|k| want.contains(&k))),
+        _ => kind(id).is_some_and(|k| want.contains(&k)),
+    };
     let what = |id: u32| {
         kind(id).map_or_else(|| format!("there is no piece {id}"), |k| format!("piece {id} is {} {k}", if k.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }))
     };
@@ -10901,8 +11164,40 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             quests.entry(q.name.as_str()).or_insert((id, q));
         }
     }
-    let set: std::collections::BTreeSet<&str> =
-        events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } = a { Some(name.as_str()) } else { None }).collect();
+    let set: std::collections::BTreeSet<&str> = events
+        .iter()
+        .flat_map(|(_, e)| &e.actions)
+        .filter_map(|a| if let Action::Set { name, .. } | Action::Add { name, .. } | Action::Random { name, .. } = a { Some(name.as_str()) } else { None })
+        .collect();
+    // Part 88: the values whose bests are kept, and those that run out (an `out` event's).
+    let bests: std::collections::BTreeSet<&str> = events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Best(name) = a { Some(name.as_str()) } else { None }).collect();
+    let outs: std::collections::BTreeSet<&str> = events.iter().filter_map(|(_, e)| if let Trigger::Out(n) = &e.trigger { Some(n.as_str()) } else { None }).collect();
+    // Part 88: only actions and tests follow a list's pick; a trigger, or another piece, names a piece itself.
+    for (&id, p) in edits.pieces.iter().filter(|(_, p)| !matches!(p, Piece::List(_))) {
+        let mut p = p.clone();
+        match &mut p {
+            Piece::Event(e) => {
+                e.tests.clear();
+                e.actions.clear();
+            }
+            Piece::Talk(t) => {
+                t.tests.clear();
+                t.nodes.values_mut().for_each(|n| n.actions.clear());
+            }
+            _ => {}
+        }
+        let mut named = Vec::new();
+        crate::prefab::refs(&mut p, &mut |r| {
+            if let crate::prefab::Ref::Id(x) = r {
+                if kind(*x) == Some("list") && !named.contains(x) {
+                    named.push(*x);
+                }
+            }
+        });
+        for l in named {
+            err(&mut out, id, format!("{} {id} names list {l}, but only actions and tests follow a list's pick (name one of its pieces)", piece_word(&p)));
+        }
+    }
     let point_ok = |p: u32, n: u32| p != pack || n == 0 || is(n, &["point"]);
     let timers: std::collections::BTreeSet<&str> =
         events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Timer { name, seconds: Some(_), .. } = a { Some(name.as_str()) } else { None }).collect();
@@ -10992,6 +11287,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Button { mode: Some(t), .. } if !is(t, &["mode"]) => {
                 err(&mut out, id, format!("event {id} counts its button only while mode {t} is on, but {} (a button's mode names a mode line)", what(t)))
             }
+            // Part 88: a value that runs out has to be set first.
+            Trigger::Out(ref n) if !set.contains(n.as_str()) => {
+                warn(&mut out, id, format!("event {id} waits for value {n} to run out, but no event sets it (it stays 0, so it never runs out: set {n} 3 first)"))
+            }
             Trigger::Town(ref n) if user_world => warn(&mut out, id, format!("event {id} waits for a talk with the townsfolk \"{n}\", but your own worlds have no townsfolk (talk town is for the disc's worlds)")),
             _ => {}
         }
@@ -11004,23 +11303,29 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
         if e.trigger.has_area() && e.place.size.iter().any(|v| *v <= 0.01) {
             err(&mut out, id, format!("event {id}'s area has no size (give it \"size W H D\")"));
         }
-        // Its blocks (part 35): each `if`, `repeat` and `meanwhile` closed by its own `end`, an `else` only in an `if`.
+        // Its blocks (part 35): each `if`, `repeat`, `meanwhile` and `choose` closed by its own `end`, an `else` only in
+        // an `if`, an `or` only in a `choose` (part 88).
         let mut open: Vec<(&str, bool)> = Vec::new();
         for a in &e.actions {
             match a {
                 Action::If(_) => open.push(("if", false)),
                 Action::Repeat(_) => open.push(("repeat", false)),
                 Action::Meanwhile => open.push(("meanwhile", false)),
+                Action::Choose => open.push(("choose", false)),
+                Action::Or => match open.last_mut() {
+                    Some(("choose", parts)) => *parts = true,
+                    _ => err(&mut out, id, format!("event {id} has an or that isn't in a choose (choose; ...; or; ...; end)")),
+                },
                 Action::Else => match open.last_mut() {
                     Some(("if", other)) if !*other => *other = true,
                     Some(("if", _)) => err(&mut out, id, format!("event {id}'s if has two elses (one if has one else, before its end)")),
                     _ => err(&mut out, id, format!("event {id} has an else that isn't in an if (if TEST; ...; else; ...; end)")),
                 },
-                Action::End => {
-                    if open.pop().is_none() {
-                        err(&mut out, id, format!("event {id} has an end that closes nothing (an end closes an if, repeat or meanwhile)"));
-                    }
-                }
+                Action::End => match open.pop() {
+                    None => err(&mut out, id, format!("event {id} has an end that closes nothing (an end closes an if, repeat, meanwhile or choose)")),
+                    Some(("choose", false)) => warn(&mut out, id, format!("event {id}'s choose has one part, so it always runs it (split its parts with or)")),
+                    _ => {}
+                },
                 _ => {}
             }
         }
@@ -11085,6 +11390,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Test::Dig { id: t, .. } if !is(*t, &["dig"]) => err(&mut out, id, format!("event {id} tests dig site {t}, but {} (dig names a dig line)", what(*t))),
                 Test::Petpet(Some(k)) if *k != PET_ANY && !PET_KINDS.contains(k) => {
                     warn(&mut out, id, format!("event {id} tests for a kind {k} petpet, but the hero never has one (a hero's petpet is kind 0, 1, 3, 6 or 7), so it never holds"))
+                }
+                // Part 88: a best nothing keeps stays 0.
+                Test::Best { name, .. } if !bests.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} tests the best of value {name}, but no event keeps it (best {name}), so it stays 0"))
                 }
                 // Part 57: 1 to 4 play.
                 Test::Players { op, n } if !(1..=4).any(|k| op.holds(k, *n)) => {
@@ -11170,6 +11479,11 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
                 Action::Mode { id: t, .. } if !is(*t, &["mode"]) => err(&mut out, id, format!("event {id} turns mode {t} on or off, but {} (mode names a mode line)", what(*t))),
+                // Part 88: a pick names a list; a best is of a value something sets.
+                Action::Pick(t) if kind(*t) != Some("list") => err(&mut out, id, format!("event {id} picks from {t}, but {} (pick names a list line)", what(*t))),
+                Action::Best(name) if !set.contains(name.as_str()) => {
+                    warn(&mut out, id, format!("event {id} keeps the best of value {name}, which no event sets or adds to (it stays 0)"))
+                }
                 Action::Game { id: t, .. } if !is(*t, &GAME_WORDS) => {
                     err(&mut out, id, format!("event {id} starts or stops game {t}, but {} (game names a wheel, trial, find, targets, delivery or shrine line)", what(*t)))
                 }
@@ -11303,8 +11617,28 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Piece::Mode(_) if !events.iter().any(|(_, e)| e.actions.contains(&Action::Mode { id, on: true })) => {
                 warn(&mut out, id, format!("mode {id} is never on: no event has mode {id} on"))
             }
-            Piece::Mode(m) if m.camera.is_none() && m.controls.is_none() && !m.hide && !m.hold => {
+            Piece::Mode(m) if m.camera.is_none() && m.controls.is_none() && !m.hide && !m.hold && m.lives.is_none() => {
                 warn(&mut out, id, format!("mode {id} takes nothing over (give it a camera, controls, hide or hold)"))
+            }
+            // Part 88: lives that run out with nothing to say so, or that start at 0.
+            Piece::Mode(Mode { lives: Some(n), .. }) if !outs.contains(n.as_str()) => {
+                warn(&mut out, id, format!("mode {id}'s lives ({n}) run out with nothing to say so (add an event out {n}); then his next death is the game's own"))
+            }
+            Piece::Mode(Mode { lives: Some(n), .. }) if !set.contains(n.as_str()) => {
+                warn(&mut out, id, format!("mode {id}'s lives ({n}) are never set, so he has none (set {n} 3 before mode {id} on)"))
+            }
+            // Part 88: a list's pieces are pieces of the level, and not lists.
+            Piece::List(l) => {
+                for &m in &l.members {
+                    match kind(m) {
+                        None => err(&mut out, id, format!("list {id} names {m}, but there is no piece {m}")),
+                        Some("list") => err(&mut out, id, format!("list {id} names list {m} (a list's pieces aren't lists)")),
+                        _ => {}
+                    }
+                }
+                if !events.iter().any(|(_, e)| list_named(e, id)) {
+                    warn(&mut out, id, format!("list {id} is never named by an action or test (pick {id}, or an action naming {id})"));
+                }
             }
             Piece::Boss(b) if b.near == 0.0 && !events.iter().any(|(_, e)| e.actions.contains(&Action::Fight(id))) => {
                 warn(&mut out, id, format!("boss {id} starts only by a fight action (near 0), and no event has fight {id}"))
@@ -11924,9 +12258,9 @@ cut 4 at 900 0 900 size 2 2 2
     /// Each kind of action, trigger and test, numbered: a new kind has to be numbered here (each match has them all,
     /// so it won't build until it is), then `the_schema_has_every_kind_the_parser_reads` asks for a form whose example
     /// makes it.
-    const ACTION_KINDS: usize = 80;
-    const TRIGGER_KINDS: usize = 24;
-    const TEST_KINDS: usize = 23;
+    const ACTION_KINDS: usize = 85;
+    const TRIGGER_KINDS: usize = 25;
+    const TEST_KINDS: usize = 24;
     fn action_kind(x: &Action) -> usize {
         match x {
             Action::Warp { .. } => 0,
@@ -12009,6 +12343,11 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Turn { .. } => 77,
             Action::React { .. } => 78,
             Action::Mode { .. } => 79,
+            Action::Random { .. } => 80,
+            Action::Choose => 81,
+            Action::Or => 82,
+            Action::Pick(_) => 83,
+            Action::Best(_) => 84,
         }
     }
     fn trigger_kind(x: &Trigger) -> usize {
@@ -12037,6 +12376,7 @@ cut 4 at 900 0 900 size 2 2 2
             Trigger::Switched { .. } => 21,
             Trigger::Petpet(_) => 22,
             Trigger::Button { .. } => 23,
+            Trigger::Out(_) => 24,
         }
     }
     fn test_kind(x: &Test) -> usize {
@@ -12064,6 +12404,7 @@ cut 4 at 900 0 900 size 2 2 2
             Test::Facing { .. } => 20,
             Test::Petpet(_) => 21,
             Test::Players { .. } => 22,
+            Test::Best { .. } => 23,
         }
     }
 
@@ -12718,8 +13059,8 @@ event 4 timer never do anim 9 2
             e.actions,
             vec![
                 Action::Timer { name: "clock".into(), seconds: Some(30.0), repeat: true },
-                Action::Counter { name: "coins".into(), label: Some("Coins".into()), of: Some(10) },
-                Action::Counter { name: "clock".into(), label: Some("Time".into()), of: None },
+                Action::Counter { name: "coins".into(), label: Some("Coins".into()), of: Some(10), shown: Shown::List },
+                Action::Counter { name: "clock".into(), label: Some("Time".into()), of: None, shown: Shown::List },
                 Action::Anim { who: Some(1), anim: Clip::Number(5), looped: true, wait: false },
                 Action::Anim { who: None, anim: Clip::Number(162), looped: false, wait: true },
             ]
@@ -12731,7 +13072,7 @@ event 4 timer never do anim 9 2
             vec![
                 Action::Anim { who: Some(1), anim: Clip::Stop, looped: false, wait: false },
                 Action::Timer { name: "clock".into(), seconds: None, repeat: false },
-                Action::Counter { name: "coins".into(), label: None, of: None },
+                Action::Counter { name: "coins".into(), label: None, of: None, shown: Shown::List },
             ]
         );
         let (again, errors) = Edits::parse(&edits.write());
@@ -13413,7 +13754,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Petpet(_) | Test::Players { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Petpet(_) | Test::Players { .. } | Test::Best { .. } => true,
                         Test::Switch { .. } | Test::Gate { .. } | Test::Facing { .. } => true,
                     })
             }
@@ -15292,7 +15633,7 @@ event 8 button use hold 0.25 mode 2 do wait 1
         let (edits, errors) = Edits::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
         let mode = |id| match edits.pieces.get(&id) {
-            Some(Piece::Mode(m)) => *m,
+            Some(Piece::Mode(m)) => m.clone(),
             p => panic!("{p:?}"),
         };
         let ev = |id| match edits.pieces.get(&id) {
@@ -15301,7 +15642,7 @@ event 8 button use hold 0.25 mode 2 do wait 1
         };
         assert_eq!(
             mode(1),
-            Mode { place: Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] }, camera: Some(ModeCamera::Fixed), distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: Some(ModeControls::Still), hide: false, hold: false }
+            Mode { place: Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] }, camera: Some(ModeCamera::Fixed), distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: Some(ModeControls::Still), hide: false, hold: false, lives: None, lives_hit: false }
         );
         let m2 = mode(2);
         assert_eq!((m2.camera, m2.distance, m2.fov, m2.controls, m2.hide, m2.hold, m2.place.turn), (Some(ModeCamera::Follow), 8.0, 60.0, Some(ModeControls::Aim), true, true, [0.0, 25.0, 0.0]));
@@ -15326,7 +15667,7 @@ event 8 button use hold 0.25 mode 2 do wait 1
         }
         assert_eq!(Edits::parse(&w).0.pieces, edits.pieces);
         // The Inspector's settings.
-        let p2 = Piece::Mode(m2);
+        let p2 = Piece::Mode(m2.clone());
         assert_eq!(look_settings(&p2).as_deref(), Some("camera follow 8 fov 60 controls aim hide hold"));
         assert_eq!(with_look_settings(&p2, "camera side 30 controls move").unwrap(), Piece::Mode(Mode { camera: Some(ModeCamera::Side), distance: 30.0, fov: CAMERA_FOV, controls: Some(ModeControls::Move), hide: false, hold: false, ..m2 }));
         assert_eq!(piece_word(&p2), "mode");
@@ -15436,23 +15777,23 @@ event 8 button use hold 0.25 mode 2 do wait 1
         let base = Mode::new(Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] });
         assert_eq!(base.camera_view(feet, 0.0), None, "no camera: the hero's own");
         // Fixed: at its place, looking along its turn (pitch 90: straight down, +z up the screen).
-        let v = Mode { camera: Some(ModeCamera::Fixed), ..base }.camera_view(feet, 0.0).unwrap();
+        let v = Mode { camera: Some(ModeCamera::Fixed), ..base.clone() }.camera_view(feet, 0.0).unwrap();
         assert!(near(v.eye, [0.0, 20.0, 0.0]) && near(v.axes[2], [0.0, -1.0, 0.0]) && near(v.axes[1], [0.0, 0.0, 1.0]), "{v:?}");
         assert!((v.focal - Camera { place: base.place, fov: CAMERA_FOV }.focal()).abs() < 1e-3);
         let (f, l) = screen_rows(v.axes[1], v.axes[2]);
         assert!(near(f, [0.0, 0.0, 1.0]) && near(l, [1.0, 0.0, 0.0]), "{f:?} {l:?}");
         // Above: its distance over the hero's middle, its yaw up the screen.
-        let above = Mode { camera: Some(ModeCamera::Above), distance: 10.0, place: Place { turn: [90.0, 0.0, 0.0], ..base.place }, ..base };
+        let above = Mode { camera: Some(ModeCamera::Above), distance: 10.0, place: Place { turn: [90.0, 0.0, 0.0], ..base.place }, ..base.clone() };
         let v = above.camera_view(feet, 0.0).unwrap();
         assert!(near(v.eye, [5.0, MODE_LOOK_UP + 10.0, 5.0]) && near(v.axes[2], [0.0, -1.0, 0.0]) && near(v.axes[1], [1.0, 0.0, 0.0]), "{v:?}");
         let (f, l) = screen_rows(v.axes[1], v.axes[2]);
         assert!(near(f, [1.0, 0.0, 0.0]) && near(l, [0.0, 0.0, -1.0]), "{f:?} {l:?}");
         // Side: level with the hero's middle, looking the way its yaw faces.
-        let side = Mode { camera: Some(ModeCamera::Side), distance: 10.0, place: Place { turn: [90.0, 0.0, 0.0], ..base.place }, ..base };
+        let side = Mode { camera: Some(ModeCamera::Side), distance: 10.0, place: Place { turn: [90.0, 0.0, 0.0], ..base.place }, ..base.clone() };
         let v = side.camera_view([0.0; 3], 0.0).unwrap();
         assert!(near(v.eye, [-10.0, MODE_LOOK_UP, 0.0]) && near(v.axes[2], [1.0, 0.0, 0.0]), "{v:?}");
         // Follow: behind the way given (yaw 180: the hero faces -z), its pitch above him.
-        let follow = Mode { camera: Some(ModeCamera::Follow), distance: 10.0, place: Place { turn: [0.0, 30.0, 0.0], ..base.place }, ..base };
+        let follow = Mode { camera: Some(ModeCamera::Follow), distance: 10.0, place: Place { turn: [0.0, 30.0, 0.0], ..base.place }, ..base.clone() };
         let v = follow.camera_view([0.0; 3], 180.0).unwrap();
         assert!(near(v.eye, [0.0, MODE_LOOK_UP + 5.0, 8.660254]) && near(v.axes[2], [0.0, -0.5, -0.8660254]), "{v:?}");
         let (f, _) = screen_rows(v.axes[1], v.axes[2]);
@@ -15577,5 +15918,192 @@ event 8 button use hold 0.25 mode 2 do wait 1
         assert!(problems.iter().any(|p| !p.error && p.message.contains("event 3 tests players > 4, which never holds")), "{problems:?}");
         assert!(!problems.iter().any(|p| p.message.contains("event 1 tests players")), "{problems:?}");
         assert!(Edits::parse("neo-rs level 1\nevent 1 enter if players many do heal\n").1.len() == 1);
+    }
+}
+
+/// Part 88 (score and lives; this build's own, for minigames).
+#[cfg(test)]
+mod score_tests {
+    use super::*;
+
+    fn events_of(text: &str) -> Vec<(u32, Event)> {
+        let (e, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        e.pieces.iter().filter_map(|(&id, p)| if let Piece::Event(ev) = p { Some((id, ev.clone())) } else { None }).collect()
+    }
+
+    const LEVEL: &str = "neo-rs level 1
+start at 0 0 0
+add 1 item 12 at 0 0 5
+add 2 item 12 at 5 0 5
+add 3 item 12 at -5 0 5
+list 4 1 2 3 at 0 1 0
+mode 5 camera above 20 controls move lives lives hit at 0 0 0
+event 6 enter once do set snaps 0; set lives 3; counter snaps \"Snaps\" score; counter lives \"Lives\" lives; counter left \"Left\" of 5; random gap 1 6; pick 4; show 4; mode 5 on
+event 7 button jump mode 5 do add snaps 1; choose; add snaps 1; or; add snaps 2; or; hide 4; end
+event 8 out lives do mode 5 off; best snaps
+event 9 when if best snaps beaten and best snaps >= 3 and near 4 2 do text \"New best\"
+";
+
+    /// The new words read, written back as they were read, and checked with no problem.
+    #[test]
+    fn score_and_lives_read_write_and_check() {
+        let (edits, errors) = Edits::parse(LEVEL);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ev = |id| match edits.pieces.get(&id) {
+            Some(Piece::Event(e)) => e.clone(),
+            p => panic!("{p:?}"),
+        };
+        let Some(Piece::Mode(m)) = edits.pieces.get(&5) else { panic!() };
+        assert_eq!((m.lives.as_deref(), m.lives_hit), (Some("lives"), true));
+        let Some(Piece::List(l)) = edits.pieces.get(&4) else { panic!() };
+        assert_eq!((l.members.clone(), l.place.at), (vec![1, 2, 3], [0.0, 1.0, 0.0]));
+        let six = ev(6).actions;
+        assert_eq!(six[2], Action::Counter { name: "snaps".into(), label: Some("Snaps".into()), of: None, shown: Shown::Score });
+        assert_eq!(six[3], Action::Counter { name: "lives".into(), label: Some("Lives".into()), of: None, shown: Shown::Lives });
+        assert_eq!(six[4], Action::Counter { name: "left".into(), label: Some("Left".into()), of: Some(5), shown: Shown::List });
+        assert_eq!((six[5].clone(), six[6].clone()), (Action::Random { name: "gap".into(), lo: 1, hi: 6 }, Action::Pick(4)));
+        assert_eq!(ev(7).actions[1..].to_vec(), vec![Action::Choose, Action::Add { name: "snaps".into(), n: 1 }, Action::Or, Action::Add { name: "snaps".into(), n: 2 }, Action::Or, Action::Hide(4), Action::End]);
+        assert_eq!((ev(8).trigger, ev(8).actions[1].clone()), (Trigger::Out("lives".into()), Action::Best("snaps".into())));
+        let tests = ev(9).tests;
+        assert_eq!(tests[..2].to_vec(), vec![Test::Best { name: "snaps".into(), than: None }, Test::Best { name: "snaps".into(), than: Some((Op::Ge, 3)) }]);
+        let w = edits.write();
+        for line in [
+            "list 4 1 2 3 at 0 1 0\n",
+            "mode 5 camera above 20 controls move lives lives hit\n",
+            "counter snaps \"Snaps\" score; counter lives \"Lives\" lives; counter left \"Left\" of 5; random gap 1 6; pick 4",
+            "choose; add snaps 1; or; add snaps 2; or; hide 4; end\n",
+            "event 8 out lives do mode 5 off; best snaps\n",
+            "best snaps beaten and best snaps >= 3",
+        ] {
+            assert!(w.contains(line), "{line:?} not in\n{w}");
+        }
+        assert_eq!(Edits::parse(&w).0.pieces, edits.pieces);
+        // The Inspector's settings: a mode's lives, a list's pieces.
+        assert_eq!(look_settings(&Piece::Mode(m.clone())).as_deref(), Some("camera above 20 controls move lives lives hit"));
+        assert_eq!(look_settings(&Piece::List(l.clone())).as_deref(), Some("1 2 3"));
+        assert_eq!(with_look_settings(&Piece::List(l.clone()), "3 1").unwrap(), Piece::List(PieceList { place: l.place, members: vec![3, 1] }));
+        assert!(with_look_settings(&Piece::List(l.clone()), "").is_err());
+        assert_eq!(piece_word(&Piece::List(l.clone())), "list");
+        // A list stands for its items where an item is wanted (show, near): no problem.
+        let (_, problems) = check(LEVEL, 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+        // The values they use.
+        let uses = edits.uses();
+        assert!(uses.values["gap"].contains(&"event 6 sets it at random".to_string()) && uses.values["snaps"].contains(&"event 8 keeps its best".to_string()), "{uses:?}");
+    }
+
+    /// What check says of a list, a pick, a choose, lives and bests that won't work.
+    #[test]
+    fn score_and_lives_problems() {
+        let text = "neo-rs level 1
+point 1 at 0 0 0
+add 2 item 12 at 0 0 5
+list 3 2 99
+list 4 3
+list 5 2 1
+mode 6 lives hearts at 0 0 0
+event 7 enter do pick 1; show 5; choose; heal; end; best score
+event 8 pickup 4 do or
+event 9 when if best other > 1 do heal
+event 10 out coins do heal
+list 11 2
+event 12 enter do mode 6 on
+";
+        let (_, problems) = check(text, 91000, true);
+        let said = |p: &str, error: bool| problems.iter().any(|q| q.message.contains(p) && q.error == error);
+        assert!(said("list 3 names 99, but there is no piece 99", true), "{problems:?}");
+        assert!(said("list 4 names list 3 (a list's pieces aren't lists)", true), "{problems:?}");
+        assert!(said("event 7 picks from 1, but piece 1 is a point (pick names a list line)", true), "{problems:?}");
+        assert!(said("event 7 shows or hides 5, but piece 5 is a list", true), "a list of an item and a point isn't shown: {problems:?}");
+        assert!(said("event 7's choose has one part", false), "{problems:?}");
+        assert!(said("event 7 keeps the best of value score, which no event sets", false), "{problems:?}");
+        assert!(said("event 8 has an or that isn't in a choose", true), "{problems:?}");
+        assert!(said("event 8 names list 4, but only actions and tests follow a list's pick", true), "{problems:?}");
+        assert!(said("event 9 tests the best of value other, but no event keeps it", false), "{problems:?}");
+        assert!(said("event 10 waits for value coins to run out, but no event sets it", false), "{problems:?}");
+        assert!(said("mode 6's lives (hearts) run out with nothing to say so", false), "{problems:?}");
+        assert!(said("list 11 is never named by an action or test", false), "{problems:?}");
+        for bad in ["list 1 at 0 0 0", "list 1 a b", "event 1 enter do random x 5 1", "event 1 enter do random 5 1 2", "event 1 enter do pick", "event 1 enter if best x do heal", "event 1 out do heal", "mode 1 lives at 0 0 0", "event 1 enter do counter x \"X\" scored"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad}");
+        }
+        let many = format!("neo-rs level 1\nlist 1{}\n", " 2".repeat(LIST_MOST + 1));
+        assert!(!Edits::parse(&many).1.is_empty());
+    }
+
+    /// A choose's parts: split at its own ors (a block inside passed over), one put in its place; a stray or dropped.
+    #[test]
+    fn choose_runs_one_part() {
+        let actions = events_of("neo-rs level 1\nevent 1 enter do choose; add a 1; or; if value a > 0; add b 1; or; add c 1; end; or; add d 1; end; add e 1\n").remove(0).1.actions;
+        let a = |n: &str| Action::Add { name: n.into(), n: 1 };
+        for (k, want) in [(0, vec![a("a"), a("e")]), (1, vec![Action::If(vec![Test::Value { name: "a".into(), op: Op::Gt, n: 0 }]), a("b"), a("c"), Action::End, a("e")]), (2, vec![a("d"), a("e")])] {
+            let mut q: std::collections::VecDeque<Action> = closed(&actions).into();
+            assert_eq!(q.pop_front(), Some(Action::Choose));
+            let mut asked = 0;
+            assert_eq!(choose(&mut q, |n| {
+                asked = n;
+                k
+            }), 3);
+            assert_eq!((asked, q.into_iter().collect::<Vec<_>>()), (3, want), "part {k}");
+        }
+        // An or outside a choose (inside the if) is dropped; the if's stays.
+        let actions = events_of("neo-rs level 1\nevent 1 enter do or; if value a > 0; or; end; choose; or; end\n").remove(0).1.actions;
+        assert_eq!(closed(&actions), vec![Action::If(vec![Test::Value { name: "a".into(), op: Op::Gt, n: 0 }]), Action::End, Action::Choose, Action::Or, Action::End]);
+        // (The or inside the if above isn't the choose's: it is dropped, so the if holds both adds.)
+        // A choose with no end runs to the actions' end; a pick past the parts takes the last.
+        let mut q: std::collections::VecDeque<Action> = vec![Action::Heal, Action::Or, Action::Kill].into();
+        assert_eq!(choose(&mut q, |_| 7), 2);
+        assert_eq!(q, vec![Action::Kill]);
+    }
+
+    /// An out event runs when its value runs out, by name; lives as a mode keeps them.
+    #[test]
+    fn out_events_run_when_values_run_out() {
+        let events = events_of("neo-rs level 1\nevent 1 out lives do heal\nevent 2 out time once do heal\n");
+        let all = || events.iter().map(|(id, e)| (*id, e));
+        let mut run = EventRun::default();
+        let mut step = |h: &[Happening]| run.step(all(), [0.0; 3], h, |_, _| true);
+        assert!(step(&[]).is_empty());
+        assert_eq!(step(&[Happening::Out("lives".into())]), vec![1]);
+        assert_eq!(step(&[Happening::Out("time".into()), Happening::Out("lives".into())]), vec![1, 2]);
+        assert_eq!(step(&[Happening::Out("time".into())]), Vec::<u32>::new(), "once a visit");
+    }
+
+    /// The AI guide's section on score and lives, after "Buttons and modes" and before "The world", with every word
+    /// they read and the phase's note, and its example level reading with no problem.
+    #[test]
+    fn the_ai_guide_has_score_and_lives() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        let at = guide.find("### Score and lives").expect("the section");
+        assert!(guide.find("### Buttons and modes").unwrap() < at && at < guide.find("## The world").unwrap());
+        let section = &guide[at..guide.find("## The world").unwrap()];
+        for w in ["counter NAME \"LABEL\" score", "counter NAME \"LABEL\" lives", "lives NAME [hit]", "out NAME", "best NAME", "best NAME OP N", "best NAME beaten", "random NAME MIN MAX", "choose", "or", "end", "list ID PIECE", "pick ID", "score", "test watch"] {
+            assert!(section.contains(&format!("`{w}")), "the section has no `{w}");
+        }
+        assert!(section.contains("All of this phase is this build's own"));
+        let example = section.split("```").nth(1).expect("its example");
+        let (_, problems) = check(&format!("neo-rs level 1
+start at 0 0 0
+{}", example.trim()), 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    /// Bests: kept by world and name when above (or the first), saved with the slot and read back.
+    #[test]
+    fn bests_kept_and_saved() {
+        let mut p = Progress::default();
+        assert!(p.is_empty() && p.best_of(91000, "snaps").is_none());
+        assert!(p.keep_best(91000, "snaps", 0), "the first is kept, even 0");
+        assert!(p.keep_best(91000, "snaps", 5));
+        assert!(!p.keep_best(91000, "snaps", 5) && !p.keep_best(91000, "snaps", 2), "not above it");
+        assert!(p.keep_best(91001, "snaps", 1) && p.keep_best(91000, "laps", -3));
+        assert_eq!((p.best_of(91000, "snaps"), p.best_of(91001, "snaps"), p.best_of(91000, "laps")), (Some(5), Some(1), Some(-3)));
+        assert!(!p.is_empty());
+        let text = Progress::write_slots(&[(7, p.clone())]);
+        assert!(text.contains("best 91000 snaps 5\n") && text.contains("best 91000 laps -3\n") && text.contains("best 91001 snaps 1\n"), "{text}");
+        let (slots, errors) = Progress::parse_slots(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(slots, vec![(7, p)]);
+        assert!(!Progress::parse_slots("neo-rs progress 1\nslot 1\nbest 91000 9x 1\n").1.is_empty());
     }
 }

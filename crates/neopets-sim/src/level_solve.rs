@@ -318,7 +318,8 @@ fn walk<'a>(w: u32, src: Src, actions: &'a [Action], out: &mut Vec<Act<'a>>) {
                 out.push(Act { w, src, a, ifs });
                 open.push((t.as_slice(), false));
             }
-            Action::Repeat(_) | Action::Meanwhile => open.push((&[], false)),
+            Action::Repeat(_) | Action::Meanwhile | Action::Choose => open.push((&[], false)),
+            Action::Or => {}
             Action::Else => {
                 if let Some(top) = open.last_mut() {
                     top.1 = true;
@@ -409,7 +410,7 @@ impl Tracked {
             Action::Warp { .. } | Action::Go { .. } | Action::Exit { .. } | Action::LandDoor { .. } | Action::Quest { .. } | Action::Done(_) | Action::Step { .. } => true,
             Action::Fight(_) | Action::Credits | Action::Show(_) | Action::Hide(_) | Action::Spawn { .. } | Action::Shop { .. } | Action::Game { .. } | Action::Map { .. } | Action::Break(_) | Action::Timer { .. } => true,
             Action::Flag { flag, .. } => self.flags.contains(flag),
-            Action::Set { name, .. } | Action::Add { name, .. } => self.values.contains(name),
+            Action::Set { name, .. } | Action::Add { name, .. } | Action::Random { name, .. } => self.values.contains(name),
             Action::Give { item, .. } | Action::Take { item, .. } => self.items.contains(item),
             Action::Money(_) => self.money,
             _ => false,
@@ -709,6 +710,12 @@ impl<'a> Model<'a> {
                 Action::Set { name, n } => {
                     if let Some(v) = vnums.get_mut(name) {
                         v.push(*n as i64);
+                    }
+                }
+                // Part 88: a random value, by its least and most.
+                Action::Random { name, lo, hi } => {
+                    if let Some(v) = vnums.get_mut(name) {
+                        v.extend([*lo as i64, *hi as i64]);
                     }
                 }
                 Action::Add { name, n } => {
@@ -1593,6 +1600,8 @@ impl<'a> Model<'a> {
             Action::Hide(id) => self.put(&mut r.s, &Key::Shown(w, *id), 0),
             Action::Flag { flag, on } => self.put(&mut r.s, &Key::Flag(*flag), *on as i32),
             Action::Set { name, n } => self.put(&mut r.s, &Key::Value(name.clone()), *n),
+            // Part 88: the search takes a random value as its least.
+            Action::Random { name, lo, .. } => self.put(&mut r.s, &Key::Value(name.clone()), *lo),
             Action::Add { name, n } => self.add(&mut r.s, &Key::Value(name.clone()), *n as i64),
             Action::Give { item, n } => self.add(&mut r.s, &Key::Item(*item), *n as i64),
             Action::Take { item, n } => self.add(&mut r.s, &Key::Item(*item), -(*n as i64)),
@@ -1696,7 +1705,21 @@ impl<'a> Model<'a> {
                             }
                         }
                     }
-                    Action::Else | Action::End => {}
+                    Action::Else | Action::End | Action::Or => {}
+                    // Part 88: each part of a choose tried, as an if the search can't decide.
+                    Action::Choose => {
+                        let before = q.clone();
+                        let parts = le::choose(&mut q, |_| 0);
+                        for k in 1..parts {
+                            if *budget == 0 {
+                                break;
+                            }
+                            *budget -= 1;
+                            let mut other = before.clone();
+                            le::choose(&mut other, |_| k);
+                            stack.push((r.clone(), other));
+                        }
+                    }
                     Action::Repeat(n) => le::repeat(&mut q, n.min(REPEATS)),
                     Action::Meanwhile => {
                         let body = le::take_block(&mut q);

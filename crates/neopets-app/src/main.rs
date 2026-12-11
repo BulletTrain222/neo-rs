@@ -70,6 +70,7 @@ mod added_view;
 mod sign_view;
 mod quest_view;
 mod race_view;
+mod score_view;
 mod level_tools;
 mod level_balance;
 mod mcp;
@@ -1329,6 +1330,8 @@ fn main() {
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
     app.add_systems(Update, race_view::show_bet_screen.after(step_sim));
+    // Part 88: a minigame's score and lives on the HUD.
+    app.add_systems(Update, score_view::show_score_hud.after(step_sim));
     app.add_systems(Update, race_view::sync_race_edge.after(step_sim));
     app.init_resource::<book_view::BookView>();
     app.add_systems(Update, book_view::sync_book.after(play_frame));

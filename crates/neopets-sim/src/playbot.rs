@@ -405,7 +405,9 @@ fn scan<'a>(trigger: Option<&'a Trigger>, talk: Option<&'a TalkWho>, id: u32, ba
                     *top = None;
                 }
             }
-            Action::Repeat(_) | Action::Meanwhile => open.push(None),
+            Action::Repeat(_) | Action::Meanwhile | Action::Choose => open.push(None),
+            // Part 88: a choose's parts are each taken as gated by nothing more.
+            Action::Or => {}
             Action::End => {
                 open.pop();
             }
@@ -528,6 +530,8 @@ fn trigger_words(t: &Trigger) -> String {
         Trigger::Petpet(_) => "petpet".into(),
         // Part 87's button events (the bot doesn't press buttons for them).
         Trigger::Button { button, .. } => format!("button {}", crate::level_edit::button_word(*button)),
+        // Part 88: a value run out.
+        Trigger::Out(n) => format!("out {n}"),
     }
 }
 

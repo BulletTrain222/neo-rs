@@ -194,6 +194,19 @@ pub fn keep_progress(save_file: &str, slot: &neopets_sim::save::Slot, progress: 
 impl Play {
     /// Whether one of an event's tests holds now.
     pub(super) fn test_holds(&self, t: &Test) -> bool {
+        // Part 88: a list named means its pick.
+        if !self.world.user_lists.is_empty() {
+            let mut picked = t.clone();
+            let mut changed = false;
+            neopets_sim::prefab::test_ids(&mut picked, &mut |x| {
+                let k = self.picked(*x);
+                changed |= k != *x;
+                *x = k;
+            });
+            if changed {
+                return self.test_holds(&picked);
+            }
+        }
         match t {
             Test::Flag { flag, on } => u16::try_from(*flag).is_ok_and(|f| self.state.flag(f)) == *on,
             Test::Value { name, op, n } => op.holds(self.progress.value(name), *n),
@@ -235,6 +248,14 @@ impl Play {
             },
             // Part 57: player 1 and the others in this world (on this computer and online).
             Test::Players { op, n } => op.holds(self.players_here(), *n),
+            // Part 88: this world's best kept for the value (0 while none is), against a number or the value now.
+            Test::Best { name, than } => {
+                let best = self.progress.best_of(self.edit_pack(), name).unwrap_or(0);
+                match than {
+                    Some((op, n)) => op.holds(best, *n),
+                    None => self.progress.value(name) > best,
+                }
+            }
         }
     }
 
@@ -307,12 +328,92 @@ impl Play {
     /// A roll of `n` in 100 (the `chance` test): the world, the tick and the rolls made here before it pick it, so a
     /// replay rolls the same.
     fn chance(&self, n: u32) -> bool {
+        self.roll(100) < n as u64
+    }
+
+    /// A roll from 0 to `n` - 1 (`n` at least 1), each as likely, as the `chance` test rolls: the world, the tick and
+    /// the rolls made here before it pick it, so a replay rolls the same (part 88's `random`, `choose` and `pick` too).
+    pub(super) fn roll(&self, n: u64) -> u64 {
         let k = self.world.chance_rolls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut x = (self.world.pack as u64) ^ self.ticks.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ k.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
         x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         x ^= x >> 31;
-        x % 100 < n as u64
+        x % n.max(1)
+    }
+
+    /// Part 88: list `id` picks one of its pieces again (each as likely); none when it isn't a list here.
+    pub(crate) fn list_pick(&mut self, id: u32) -> Option<u32> {
+        let members = self.world.user_lists.get(&id)?;
+        let k = members[self.roll(members.len() as u64) as usize];
+        self.world.list_picks.insert(id, k);
+        Some(k)
+    }
+
+    /// Part 88: each list that has no pick yet picks one (the hero has come into the world, or the list is new).
+    fn lists_step(&mut self) {
+        let missing: Vec<u32> = self.world.user_lists.keys().filter(|id| !self.world.list_picks.contains_key(id)).copied().collect();
+        for id in missing {
+            if let Some(k) = self.list_pick(id) {
+                self.test_note(format!("list {id} picked {k}"));
+            }
+        }
+    }
+
+    /// Part 88: an id that names a list here, as the piece it has picked (else itself).
+    fn picked(&self, id: u32) -> u32 {
+        if self.world.user_lists.contains_key(&id) { self.world.list_picks.get(&id).copied().unwrap_or(id) } else { id }
+    }
+
+    /// Part 88: the action with each list it names put as the piece the list has picked (a `pick` keeps its list).
+    fn with_picks(&self, mut a: Do) -> Do {
+        if !self.world.user_lists.is_empty() && !matches!(a, Do::Pick(_)) {
+            neopets_sim::prefab::action_ids(&mut a, &mut |x| *x = self.picked(*x));
+        }
+        a
+    }
+
+    /// Part 88: value `name` set to `n`; one that goes from above 0 to 0 or below has run out (its `out` events run on
+    /// the next tick).
+    pub(crate) fn value_set(&mut self, name: String, n: i32) {
+        let was = self.progress.value(&name);
+        if was > 0 && n <= 0 {
+            self.test_note(format!("value {name} ran out"));
+            self.happened.push(le::Happening::Out(name.clone()));
+        }
+        self.progress.values.insert(name, n);
+    }
+
+    /// Part 88: a life of the mode on's taken, as `lives NAME` takes them: by a death (`death`) or, with `hit`, by a hit
+    /// that hurts him. Whether the hit or death is taken so (the mode on has lives above 0, or one was taken in the
+    /// last second): then a death spares him, his health and magic filled, put back where he stood when the mode came
+    /// on. A life that brings them to 0 runs the `out` events.
+    pub(super) fn mode_life_lost(&mut self, death: bool) -> bool {
+        let Some(m) = self.mode_now() else { return false };
+        let Some(name) = m.lives.clone() else { return false };
+        if !death && !m.lives_hit {
+            return false;
+        }
+        let left = self.progress.value(&name);
+        if self.world.lives_grace == 0 {
+            if left <= 0 {
+                return false;
+            }
+            self.value_set(name.clone(), left - 1);
+            self.world.lives_grace = LIVES_GRACE;
+            self.player.hero_flash = HIT_FLASH;
+            self.test_note(format!("a life lost ({name} {})", left - 1));
+        }
+        if death {
+            self.player.hero_hp = self.player.hero_max;
+            self.player.hero_mp = self.player.hero_mp_max;
+            let (at, facing) = self.world.mode_feet;
+            self.arrive((at, facing));
+            self.stand_up();
+            self.player.attack = None;
+            self.player.r_attack = None;
+        }
+        true
     }
 
     /// Where a point or an added thing of the level is: an added character where it stands now, an added model or
@@ -396,6 +497,9 @@ impl Play {
         // Part 87: the buttons pressed since the last tick and held now (bindings::TRIGGER_INPUTS), and the mode on.
         let (pressed, held_now) = (std::mem::take(&mut self.button_latch), self.buttons_held);
         self.mode_step();
+        // Part 88: the second after a life is lost, and the lists' first picks.
+        self.world.lives_grace = self.world.lives_grace.saturating_sub(1);
+        self.lists_step();
         // The quest note's time runs only while no text box covers it.
         if !self.dialogue_open {
             if let Some((_, left)) = &mut self.quest_banner {
@@ -632,6 +736,19 @@ impl Play {
                     le::repeat(&mut self.event_queue, *n);
                     continue;
                 }
+                // Part 88: one of a choose's parts, at random (an `or` left is a part's end).
+                Do::Choose => {
+                    let mut queue = std::mem::take(&mut self.event_queue);
+                    let mut picked = 0;
+                    let parts = le::choose(&mut queue, |n| {
+                        picked = self.roll(n as u64) as usize;
+                        picked
+                    });
+                    self.event_queue = queue;
+                    self.test_note(format!("  choose: part {} of {parts}", picked.min(parts - 1) + 1));
+                    continue;
+                }
+                Do::Or => continue,
                 Do::Meanwhile => {
                     let queue = le::take_block(&mut self.event_queue);
                     if trace {
@@ -705,7 +822,7 @@ impl Play {
     /// The mode on (part 87), while its piece is in the world.
     pub(crate) fn mode_now(&self) -> Option<le::Mode> {
         let (id, _) = self.world.mode_on?;
-        self.world.user_modes.get(&id).copied()
+        self.world.user_modes.get(&id).cloned()
     }
 
     /// The view a mode on shows (part 87; `le::Mode::camera_view`), when it takes the camera: from the hero's feet as
@@ -743,6 +860,9 @@ impl Play {
         }
         let f = self.player.loco.facing;
         self.world.mode_on = Some((id, f[0].atan2(f[2]).to_degrees()));
+        // Part 88: where a lost life puts him back.
+        self.world.mode_feet = (self.player.loco.position(), [f[0], 0.0, f[2]]);
+        self.world.lives_grace = 0;
         if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      MODE {id} on on tick {}: {:?}", self.ticks, self.world.user_modes.get(&id));
         }
@@ -792,6 +912,8 @@ impl Play {
 
     /// One event action.
     fn event_action(&mut self, a: Do) {
+        // Part 88: a list named means its pick.
+        let a = self.with_picks(a);
         // Hosting online (part 57): what the level's actions do to the world everyone sees goes to the joiners too, and
         // is kept for one joining later in this visit (the last of each piece's).
         if self.coop_remote && le::joiner_applies(&a) {
@@ -914,12 +1036,26 @@ impl Play {
                     self.break_from = from;
                 }
             }
-            Do::Set { name, n } => {
-                self.progress.values.insert(name, n);
-            }
+            // Part 88: through `value_set`, which sees a value run out.
+            Do::Set { name, n } => self.value_set(name, n),
             Do::Add { name, n } => {
-                let v = self.progress.values.entry(name).or_insert(0);
-                *v = v.saturating_add(n);
+                let v = self.progress.value(&name).saturating_add(n);
+                self.value_set(name, v);
+            }
+            Do::Random { name, lo, hi } => {
+                let n = (lo as i64 + self.roll((hi as i64 - lo as i64 + 1) as u64) as i64) as i32;
+                self.value_set(name, n);
+            }
+            Do::Pick(id) => {
+                if let Some(k) = self.list_pick(id) {
+                    self.test_note(format!("  list {id} picked {k}"));
+                }
+            }
+            Do::Best(name) => {
+                let n = self.progress.value(&name);
+                if self.progress.keep_best(self.edit_pack(), &name, n) {
+                    self.test_note(format!("  a new best {name}: {n}"));
+                }
             }
             Do::Give { item, n } => {
                 if let (Ok(id), Ok(n)) = (u16::try_from(item), i32::try_from(n)) {
@@ -1073,7 +1209,7 @@ impl Play {
                 self.drop_hero(p);
             }
             // Part 35's block words are taken by the runner (`lane_run`) before they get here.
-            Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile => {}
+            Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile | Do::Choose | Do::Or => {}
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
@@ -1226,10 +1362,10 @@ impl Play {
                     self.world.user_timers.push(UserTimer { name, left: ticks, every: repeat.then_some(ticks) });
                 }
             }
-            Do::Counter { name, label, of } => {
+            Do::Counter { name, label, of, shown } => {
                 self.world.user_counters.retain(|c| c.0 != name);
                 if let Some(l) = label {
-                    self.world.user_counters.push((name, l, of));
+                    self.world.user_counters.push((name, l, of, shown));
                 }
             }
             // The hero by the game's own script calls (PlayHeroAnim, LoopHeroAnim with control back after it); an
@@ -3097,18 +3233,59 @@ impl Play {
 
     /// The `counter` lines on the screen: a running timer's time left as m:ss, else the value, with ` / N`.
     pub(crate) fn counter_lines(&self) -> Vec<String> {
+        self.world.user_counters.iter().filter(|c| c.3 == le::Shown::List).map(|(name, label, of, _)| counter_line(label, &self.counter_shown(name), *of)).collect()
+    }
+
+    /// What counter `name` shows: the time left on timer `name` while one runs, else value `name`.
+    pub(crate) fn counter_shown(&self, name: &str) -> String {
+        match self.world.user_timers.iter().find(|t| t.name == name) {
+            Some(t) => {
+                let s = t.left.div_ceil(60);
+                format!("{}:{:02}", s / 60, s % 60)
+            }
+            None => self.progress.value(name).to_string(),
+        }
+    }
+
+    /// Part 88: the HUD's score (the last `counter ... score` shown): its label, what it shows (`/ N` after it when
+    /// it has an `of`), and the best this world keeps for its value, if one is kept.
+    pub fn hud_score(&self) -> Option<(String, String, Option<i32>)> {
+        let (name, label, of, _) = self.world.user_counters.iter().rev().find(|c| c.3 == le::Shown::Score)?;
+        let shown = format!("{}{}", self.counter_shown(name), of.map_or(String::new(), |n| format!(" / {n}")));
+        Some((label.clone(), shown, self.progress.best_of(self.edit_pack(), name)))
+    }
+
+    /// Part 88: the HUD's lives (the last `counter ... lives` shown): its label and the value (0 at least).
+    pub fn hud_lives(&self) -> Option<(String, i32)> {
+        let (name, label, _, _) = self.world.user_counters.iter().rev().find(|c| c.3 == le::Shown::Lives)?;
+        Some((label.clone(), self.progress.value(name).max(0)))
+    }
+
+    /// Part 88: a script's `score`: the HUD's score (its label, what it shows and its best) and lives, the bests this
+    /// world keeps, and each list's pick.
+    pub fn score_report(&self) -> String {
+        let score = match self.hud_score() {
+            Some((label, shown, best)) => format!("score {label} {shown} best {}", best.map_or("none".to_string(), |b| b.to_string())),
+            None => "score none".to_string(),
+        };
+        let lives = match self.hud_lives() {
+            Some((label, n)) => format!("lives {label} {n}"),
+            None => "lives none".to_string(),
+        };
+        let pack = self.edit_pack();
+        let bests: Vec<String> = self.progress.best.iter().filter(|((w, _), _)| *w == pack).map(|((_, name), n)| format!("{name} {n}")).collect();
+        let picks: Vec<String> = self.world.list_picks.iter().map(|(l, k)| format!("{l}={k}")).collect();
+        format!("{score} | {lives} | bests {} | picks {}", if bests.is_empty() { "none".to_string() } else { bests.join(", ") }, if picks.is_empty() { "none".to_string() } else { picks.join(" ") })
+    }
+
+    /// Part 88: every counter, a line each, the HUD's marked (the watch and a script's `score`).
+    pub(crate) fn all_counter_lines(&self) -> Vec<String> {
         self.world
             .user_counters
             .iter()
-            .map(|(name, label, of)| {
-                let shown = match self.world.user_timers.iter().find(|t| &t.name == name) {
-                    Some(t) => {
-                        let s = t.left.div_ceil(60);
-                        format!("{}:{:02}", s / 60, s % 60)
-                    }
-                    None => self.progress.value(name).to_string(),
-                };
-                counter_line(label, &shown, *of)
+            .map(|(name, label, of, shown)| {
+                let line = counter_line(label, &self.counter_shown(name), *of);
+                if *shown == le::Shown::List { line } else { format!("{line} ({})", shown.word()) }
             })
             .collect()
     }
@@ -3135,7 +3312,7 @@ impl Play {
             format!("Values: {}", list(self.progress.values.iter().map(|(k, v)| format!("{k} = {v}")).collect())),
             format!("Quests: {}", list(self.progress.quests.iter().map(|q| format!("{} ({}{})", q.name, if q.done { "done" } else { "started" }, if q.step > 0 { format!(", step {}", q.step) } else { String::new() })).collect())),
             format!("Timers: {}", list(timers)),
-            format!("Counters: {}", list(self.counter_lines())),
+            format!("Counters: {}", list(self.all_counter_lines())),
             format!("Spawners: {}", list(spawners)),
             format!("Games: {}", list(self.game_report())),
             format!("Running: {} actions waiting, {} side lanes", self.event_queue.len(), self.event_lanes.len()),

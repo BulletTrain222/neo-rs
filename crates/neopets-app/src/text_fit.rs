@@ -778,7 +778,7 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                     let k = *button as usize;
                     measured(line, &format!("{owner}'s prompt {}", le::PROMPT_BUTTONS.get(k).copied().unwrap_or("?")), Place::Prompt(k), t, "", warn);
                 }
-                Action::Counter { name, label: Some(l), of } => {
+                Action::Counter { name, label: Some(l), of, .. } => {
                     let what = format!("{owner}'s counter {name}");
                     if l.trim().is_empty() {
                         warn(line, format!("{what} has no label: it shows \": 3\""), &format!("give it one, as `counter {name} \"Coins\"`"));

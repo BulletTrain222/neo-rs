@@ -42,6 +42,25 @@ pub fn actions_mut(p: &mut Piece) -> Vec<&mut Action> {
     }
 }
 
+/// Each place in action `a` (and its `if` tests) that names a piece by its id (part 88: the ids a list's pick stands
+/// in for).
+pub fn action_ids(a: &mut Action, f: &mut dyn FnMut(&mut u32)) {
+    action_refs(a, &mut |r| {
+        if let Ref::Id(x) = r {
+            f(x);
+        }
+    });
+}
+
+/// Each place in test `t` that names a piece by its id (part 88).
+pub fn test_ids(t: &mut Test, f: &mut dyn FnMut(&mut u32)) {
+    test_refs(t, &mut |r| {
+        if let Ref::Id(x) = r {
+            f(x);
+        }
+    });
+}
+
 fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
     let opt = |o: &mut Option<u32>, f: &mut dyn FnMut(Ref)| {
         if let Some(v) = o {
@@ -64,6 +83,8 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
             }
         }
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
+        // Part 88: the list a pick picks from.
+        Action::Pick(t) => f(Ref::Id(t)),
         // A dig site's map (part 48): this world's dig, or another world's (as a go names its point).
         Action::Map { world: None, dig } => f(Ref::Id(dig)),
         Action::Map { world: Some(w), dig } => f(Ref::Go(w, dig)),
@@ -211,6 +232,12 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         Piece::Mover(m) => {
             for t in &mut m.things {
                 f(Ref::Id(t));
+            }
+        }
+        // Part 88: a list's pieces.
+        Piece::List(l) => {
+            for m in &mut l.members {
+                f(Ref::Id(m));
             }
         }
         // Part 50: the disc sign a sign's words go on.
