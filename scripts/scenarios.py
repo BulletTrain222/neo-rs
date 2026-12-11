@@ -450,6 +450,72 @@ def keeps_705_through_990s_door(out):
     return None if cur == '986' and other == '705' else f'last: current {cur}, other {other}'
 
 
+def fyora_waits_for_the_scene(out):
+    # Report 410: with flag 322 the 1428 filter never streams record 1, the Darkest Faerie, in
+    # (SPEC-0041 1428 Init), so Queen Fyora's controller waits and no orb flies until the
+    # boss-room return activates her after movie 55; then the duel starts.
+    m = re.search(r'movie 55 played \(trace\) on tick (\d+)', out)
+    if not m:
+        return 'movie 55 never played'
+    first = re.search(r'entities of region 1428 in slot 255: (\[[^\n]*\])', out)
+    if not first or 'Darkest Faerie' in first.group(1):
+        return f'the first 1428 stream: {first.group(1) if first else "none"}'
+    before = out[:m.start()]
+    if re.search(r'orb flight effect \d+|Queen Fyora state 0 -> 3|Darkest Faerie code', before):
+        return 'the duel ran before movie 55'
+    return None if re.search(r'orb flight effect \d+ \(duel slot \d\)', out[m.end():]) else 'no orb after the return'
+
+
+def duel_runs_free(out):
+    # Report 411: the boss-room return's two MoveEntity calls pass CTL 1 (SPEC-0041 1428; SPEC-0030
+    # row 112), so neither is held after it: both controllers run (Queen Fyora's states and the
+    # Darkest Faerie's codes change) and orbs fly.
+    m = re.search(r'movie 55 played \(trace\) on tick (\d+)', out)
+    if not m:
+        return 'movie 55 never played'
+    after = out[m.end():]
+    chars = [l for l in re.findall(r'CHARACTERS [^\n]*', after) if 'Darkest Faerie [' in l]
+    if not chars:
+        return 'no CHARACTERS line with the Darkest Faerie after the return'
+    held = [l for l in chars if 'held]' in l]
+    if held:
+        return f'{len(held)} of {len(chars)} lines show a held character'
+    fyora = len(re.findall(r'Queen Fyora state \d+ -> \d+', after))
+    faerie = len(re.findall(r'Darkest Faerie code \d+ -> \d+', after))
+    orbs = len(re.findall(r'orb flight effect \d+ \(duel slot \d\)', after))
+    return None if fyora >= 3 and faerie >= 3 and orbs >= 3 else f'after the return: {fyora} Fyora states, {faerie} Faerie codes, {orbs} orbs'
+
+
+def switch_columns_add_faintly(out):
+    # Reports 413 and 414: the switch columns' effect models (1701 to 1703: the glow column, model 1,
+    # the bolt, model 2, and the sparkles, model 4, all ALPHA 0x48) take the display-space add with
+    # the clamped colour scale (pass1::effect_add), and the glow runs at scale alpha 0.17.
+    for model in (1, 2, 4):
+        if not re.search(r'effect model %d slot \d+: Some\(1\) parts\n  part 0: [^\n]*alpha Some\("0x48"\) [^\n]*display-space add true' % model, out):
+            return f'effect model {model} is not drawn with the display-space add'
+    fx = re.findall(r'fx models on tick \d+: [^\n]*', out)
+    if not fx:
+        return 'no fx models line'
+    glows = re.findall(r'1:\d+ \[[\d.]+, [\d.]+, [\d.]+, 0\.17\] at \[-49\.0, 16\.5, -3(?:20\.3|25\.4|30\.5)\]', fx[-1])
+    return None if len(glows) >= 3 else f'{len(glows)} switch glows at scale alpha 0.17 in the last fx models line'
+
+
+def fyora_rig_whole(out):
+    # Report 412: Queen Fyora's record names sub-part skeleton 0 with table -1; the family is still
+    # bound (SPEC-0005 Lookup miss: no table gives clip 0), so main, sub-part and face fill her
+    # 56-bone mesh skeleton and her face joints are skin bones 42 to 55. Every rig of the chamber
+    # (Fyora, the Darkest Faerie, the Minion Warriors) adds up to its bone table.
+    rigs = re.findall(r'rig ([^:\n]*): scale set -?\d+, bones (\d+), families \(role, skeleton, joints\) (\[[^\n]*?\]), tree roles', out)
+    if not any(name == '' for name, _, _ in rigs) or not any(name == 'Darkest Faerie' for name, _, _ in rigs):
+        return f'rigs seen: {sorted({n for n, _, _ in rigs})}'
+    for name, bones, fams in rigs:
+        joints = [int(j) for j in re.findall(r'\(\d+, -?\d+, (\d+)\)', fams)]
+        if sum(joints) != int(bones):
+            return f'{name or "Queen Fyora"}: families {fams} for {bones} bones'
+    fyora = next(f for n, _, f in rigs if n == '')
+    return None if fyora.startswith('[(0, 0, 33), (1, 0, ') else f'Queen Fyora: families {fyora}'
+
+
 def spin_glow_ends(out):
     # Reports 275 and 310: Roberta's spin glow 242 is a continuous emitter; it is stopped when the
     # spin ends (SPEC-0034 3.17, like the leap glow of SPEC-0036 Timed glow), so no 242 spawner is
@@ -1902,9 +1968,9 @@ def land_doors_taken(out):
     return None
 
 # Part 63: an event on a three-wave spawner set to each wave, then to one wave (at first the last) by the Inspector's
-# trigger choices.
-TEST_LEVELS['waves'] = {91000: 'name "Waves"\nspawner 4 character 772 3 waves 3 at 0 0 6 size 10 4 10\nevent 5 enter do heal'}
-EDITOR_SCRIPTS['waves'] = '''world open 91000
+# trigger choices. Its folder is its own: part 28's arena has 'waves' (sharing it, this level took the arena's place).
+TEST_LEVELS['wave_events'] = {91000: 'name "Waves"\nspawner 4 character 772 3 waves 3 at 0 0 6 size 10 4 10\nevent 5 enter do heal'}
+EDITOR_SCRIPTS['wave_events'] = '''world open 91000
 wait 2
 pick 5
 event trigger 11
@@ -1925,7 +1991,7 @@ def waves_said(out):
     rows = re.findall(r'script: row \d+ \S+ 5 "([^"]*)"', out)
     if 'Event 5 (each wave cleared)' not in rows or 'Event 5 (one wave cleared)' not in rows:
         return f"the event's rows were {rows}, not each wave then one wave"
-    text = open(os.path.join(LEVELS, 'waves', '91000.txt'), encoding='utf-8').read()
+    text = open(os.path.join(LEVELS, 'wave_events', '91000.txt'), encoding='utf-8').read()
     if not re.search(r'^event 5 cleared 4 3\b', text, re.M):
         return 'the saved event is ' + repr([l for l in text.splitlines() if l.startswith('event 5')]) + ", not `cleared 4 3`"
     return None
@@ -4706,7 +4772,10 @@ SCENARIOS = [
     ('986: Roberta' + "'" + 's spin glow ends with the spin (reports 275 and 310)', 'SPEC-0034 3.17 (the spin glow 242 at T on every pass of sub-states 6 and 7); SPEC-0036 Timed glow (the same driver stops its leap glow when the sub-state ends)', 600, 986, [], {'NEOPETS_TRACE_GIVE': '10:111:1', 'NEOPETS_TRACE_USE': '20:111', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_SPAWNERS': '1', 'NEOPETS_TRACE_STICK': '200:0.7,-0.7;204:0.7,0.7;208:-0.7,0.7;212:-0.7,-0.7;216:0.7,-0.7;222:0,0', 'NEOPETS_TRACE_ATTACK': '219,232,248,264,280'}, spin_glow_ends),
     ('986: back from the Black Knight' + "'" + 's arena, 705 (the keep gate' + "'" + 's transition) is still resident (report 314)', 'SPEC-0006 Exterior replacement (the script calls release E only; T stays); SPEC-0012 Exit (705 streamed into T in the arena)', 1500, 989, [], {'NEOPETS_TRACE_BOSS': '4', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_back_in_986),
     ('1122: a landed thorn shot leaves a drawn thorn hazard (effect 467)', 'SPEC-0011 Thorn hits (G-021)', 600, 1122, [], {'NEOPETS_TRACE_BOSS': '10', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BOSSHP': '200:100'}, has(r'thorn hazard \d: effect 467 at .*definition found')),
-    ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193)', 200, 1428, [], {'NEOPETS_TRACE_GOD': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
+    ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193); SPEC-0041 1428 Init (flag 322; the duel starts at the boss-room return)', 200, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
+    ("bug report 410: in Queen Fyora's chamber nothing fights before movie 55; the Darkest Faerie comes in with the boss-room return", 'SPEC-0041 1428 Init (with flag 322 the activation filter admits every ordinal but 1; with it clear none) and the boss-room return (ActivateEntity 1 after movie 55)', 300, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, fyora_waits_for_the_scene),
+    ("bug report 412: Queen Fyora's sub-part family (skeleton 0, no table) is bound, so her face and dress joints skin the right bones", 'SPEC-0005 Lookup miss (no table: clip 0 of that family) and Families (skin bone order main, sub-part, face; the rig check: the three counts fill the mesh skeleton)', 120, 1428, ['--flag', '322'], {'NEOPETS_TRACE_RIG': '1', 'NEOPETS_TRACE_MOVIES': '1', 'NEOPETS_TRACE_GOD': '1'}, fyora_rig_whole),
+    ("bug report 411: after the boss-room return Queen Fyora and the Darkest Faerie are free and duel", 'SPEC-0041 1428 steps 7 and 8 (both MoveEntity calls pass CTL 1); SPEC-0030 row 112 (CTL 1: base state 1, free)', 700, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, duel_runs_free),
     ('990: its door 0 back to 986 after the Black Knight; 986' + "'" + 's cells stream 705 back in (reports 326 and 327)', 'SPEC-0006 Exterior replacement, Doors and Pending step (R-0315: the cell value is one byte, so 986' + "'" + 's cells name world 17, pack 705)', 250, 990, ['--flag', '298', '--trace-to', 'door'], {'NEOPETS_TRACE_OTHER': '705', 'NEOPETS_TRACE_DOOR': '0', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_through_990s_door),
     ('1171: a hit on the ladder drops the hero to the floor (reports 322 to 324)', 'SPEC-0036 Taking a hit and A knock in a hold state (the hero update clears the no-gravity word every tick)', 160, 1171, ['--start', '-374.98,3.12,-9.79'], {'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_HURT': '120:5'}, both(has(r'  120 pos \( -374\.\d+\s+-4\.\d+.* state 41'), has(r'  140 pos \( -374\.\d+\s+-9\.\d+.* state 17'))),
     ('880: the key-20 bushes by the bridge are cut by the sword (report 321)', 'SPEC-0060 Placement step 1 (the snapped centre gates the bush logic); Behavior 6 Weapon', 200, 880, ['--start', '1343.25,-654.51,84.57', '--look', '1344.5,-650'], {'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120'}, has(r'bush cut at 134\d\.\d,-64\d\.\d')),
@@ -4747,6 +4816,7 @@ SCENARIOS = [
     ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1184: a Purple Juppie used from the quick panel plays one blue ribbon round the hero, not three colours (report 401)", "SPEC-0021 Use-request gate 1a (the use effect); key 2019 from the user's pictures of the original (reports 388 and 401) until R-0357", 120, 1184, ['--give', '149'], {'NEOPETS_TRACE_MP': '20', 'NEOPETS_TRACE_USE': '60:149', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2019 of item 149 at')),
+    ("bug reports 413 and 414: Fyora's Tower's switch columns add their glow, bolt and sparkles in display space, faint as in the original, not as bright solid columns", 'SPEC-0034 4.7 (the colour scale (2r, 2g, 2b, a), As = texel x vertex x scale alpha, the blend of each leaf: here Cs x As + Cd) and SPEC-0003 Effect model particles; the GS adds on display-space bytes and clamps the modulated colour (public GS documentation); the dark reference standing in for the destination is this build\'s', 0, 1428, ['--window', '--pack', '1428', '--flag', '322', '--flag', '328', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_414.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_FXMODELS': '1', 'NEOPETS_FREECAM': '-28.58,11.21,-326.62,-1.497,0.033'}, switch_columns_add_faintly),
     ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
@@ -4802,7 +4872,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
-    ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
+    ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'wave_events'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'wave_events')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("the File menu: a version kept of a world as it was found, Save keeping another, the changed mark, Revert to saved and an older version brought back, Save as a new world, and Open going to a game world with the editor open there; the Worlds folders listing them (roadmap part 64)", "this build's own level editor (docs/LEVEL-EDITOR.md part 64, as Unity's File menu; not the game's)", 0, 91000, ['--level-script', 'files'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'files'), 'NEOPETS_NO_MOVIES': '1'}, files_saved_and_opened),
     ("names for things (roadmap part 71): the disc's things named and tagged from the command line, found by name and tag in the catalogue (and as JSON), the models not named yet with their contact sheet pages, and in the editor the Project's tiles showing the names, its search finding them, one renamed from its search box and a name set while it is open shown", "this build's own level editor and tools (docs/EDITOR-ROADMAP.md part 71; the names are the user's own, kept in names.txt; nothing of it is the game's)", 0, 909, ['--level-script', 'names'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'names'), 'NEOPETS_NO_MOVIES': '1'}, names_checked),
@@ -6018,6 +6088,300 @@ def live_link(env):
 
 
 PY_DRIVERS = {'mcp': mcp_server, 'json': level_tools_json, 'live': live_link}
+
+# Bug report 406 (the user: "If I close my editor it forgets the undo and redos, so I have to manually delete or undo
+# stuff"): in a world of its own, three points added (one batch each) and one undone, the editor closed to play and
+# opened again: the two undo steps and the redo step are still there. The game quits and starts again: they come back
+# from the levels folder (history/91000), and the redo step is done. The world's file is then changed outside the
+# editor (a line added, as a text editor or an AI's tools would): the next opening has that change as one more undo
+# step, whose undo takes the file back to how the editor left it. The steps' files are taken away after.
+R406 = os.path.join(LEVELS, 'r406')
+TEST_LEVELS['r406'] = {91000: 'name "Kept steps"\nstart at 0 0 0\nsolid 1 box at 0 0 10 size 2 2 2\n'}
+EDITOR_SCRIPTS['r406a'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+op [{"op": "add", "line": "point _ at 5 0 5"}]
+wait 1
+op [{"op": "add", "line": "point _ at 6 0 5"}]
+wait 1
+op [{"op": "add", "line": "point _ at 7 0 5"}]
+wait 1
+undo
+wait 1
+history
+play
+wait 3
+editor
+wait 3
+history
+'''
+EDITOR_SCRIPTS['r406b'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+redo
+wait 1
+history
+'''
+EDITOR_SCRIPTS['r406c'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+undo
+wait 1
+history
+'''
+
+
+def undo_steps_kept(env):
+    """Report 406: the editor's undo and redo steps kept when it closes (`EDITOR_SCRIPTS['r406a']`), across quitting
+    the game (`r406b`, from the levels folder's history/91000), and a change made to the file while the editor was shut
+    as one more undo step (`r406c`)."""
+    env = dict(env, NEOPETS_EDITOR_HISTORY='1')
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    steps = os.path.join(folder, 'history', '91000')
+    made = []
+
+    def run(name):
+        path = os.path.join(folder, name + '-script.txt')
+        made.append(path)
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(EDITOR_SCRIPTS[name])
+        r = subprocess.run([exe, '--level-script', path], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        out = r.stdout + r.stderr
+        if 'panicked' in out:
+            raise RuntimeError('the game panicked: ' + out[out.index('panicked'):][:300])
+        return out
+
+    def history(out):
+        return [(int(u), int(r), p.split()) for u, r, p in re.findall(r'^script: history undo (\d+) redo (\d+) \| pieces ([\d ]*)$', out, re.M)]
+
+    def kept(out):
+        return re.findall(r'^script: kept steps of 91000: undo (\d+) redo (\d+)( \(the file changed while the editor was shut: one of them\))?$', out, re.M)
+
+    def clear():
+        # The kept steps, and the versions the editor kept as it opened (part 67).
+        for kind in ('history', 'versions'):
+            d = os.path.join(folder, kind, '91000')
+            if os.path.isdir(d):
+                for f in os.listdir(d):
+                    os.remove(os.path.join(d, f))
+                os.rmdir(d)
+            if os.path.isdir(os.path.join(folder, kind)) and not os.listdir(os.path.join(folder, kind)):
+                os.rmdir(os.path.join(folder, kind))
+
+    try:
+        clear()
+        out = run('r406a')
+        h = history(out)
+        if len(h) != 3 or h[0][:2] != (0, 0) or h[1][:2] != (2, 1) or len(h[1][2]) != 3 or h[2] != h[1]:
+            return f'the steps before and after the editor closed and opened again: {h} {out[-1500:]}'
+        if kept(out) != [('2', '1', '')]:
+            return f'the opening\'s kept steps: {kept(out)}'
+        listing = os.path.join(steps, 'steps.txt')
+        if not os.path.exists(listing):
+            return f'no {listing} after the game quit'
+        with open(listing, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        if lines[:1] != ['neo-rs editor history 1'] or len(lines) != 4 or len(lines[2].split()) != 3 or len(lines[3].split()) != 2:
+            return f'{listing}: {lines}'
+        out = run('r406b')
+        h = history(out)
+        if len(h) != 2 or h[0][:2] != (2, 1) or h[1][:2] != (3, 0) or len(h[1][2]) != 4:
+            return f'the steps after the game started again, and the redo: {h} {out[-1500:]}'
+        if kept(out) != [('2', '1', '')]:
+            return f'the second run\'s kept steps: {kept(out)}'
+        with open(level, encoding='utf-8') as f:
+            before = f.read()
+        with open(level, 'a', encoding='utf-8', newline='\n') as f:
+            f.write('point 50 at 9 0 9\n')
+        out = run('r406c')
+        h = history(out)
+        if len(h) != 2 or h[0][:2] != (4, 0) or '50' not in h[0][2] or h[1][:2] != (3, 1) or '50' in h[1][2] or len(h[1][2]) != 4:
+            return f'the steps with the file changed while the editor was shut, and its undo: {h} {out[-1500:]}'
+        if kept(out) != [('4', '0', ' (the file changed while the editor was shut: one of them)')]:
+            return f'the third run\'s kept steps: {kept(out)}'
+        with open(level, encoding='utf-8') as f:
+            after = f.read()
+        if 'point 50' in after or after.count('point ') != before.count('point '):
+            return f'the file after undoing the outside change: {after}'
+        return None
+    finally:
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        clear()
+
+
+PY_DRIVERS['r406'] = undo_steps_kept
+SCENARIOS.append(("bug report 406: the editor keeps its undo and redo steps when it closes and when the game quits (two undo steps and a redo step "
+                  "back after closing to play and opening again, and after the game started again; the redo done), and a change made to the world's file "
+                  "while the editor was shut is one more undo step, whose undo takes the file back",
+                  "this build's own level editor (part 25's Undo and Redo, part 67's reload of a file changed outside; not the game's)",
+                  0, 91000, ['--py', 'r406'], {'NEOPETS_LEVELS_DIR': R406, 'NEOPETS_NO_MOVIES': '1'}, None))
+
+# Bug report 407 (the user: "I want a scroll bar for the hierarchy and the assets tabs and for the models too and
+# inspector"): in Meridell Village (1023) with 120 points and a character of the user's (a long Hierarchy and a long
+# Inspector), the Project panel on All worlds' models, in a window of 1000 by 600: each list's bar shown, the
+# Hierarchy's thumb dragged from the bottom (where picking the character took it) half way up, a click on the track
+# above it paging back, the tiles', the Inspector's and the folders' tracks clicked below their thumbs; the panels
+# pictured before and after.
+TEST_LEVELS['r407'] = {1023: ''.join(f'point {i} at {-60 + i * 0.5} 30 600\n' for i in range(1, 121))
+                       + 'add 121 character 914 0 at -40 30 605 turn 180 0 0\nname 121 "Lucy"\n'}
+EDITOR_SCRIPTS['r407'] = '''world warp 1023
+wait 8
+editor
+wait 30
+add folder 8
+wait 3
+pick 121
+wait 2
+bar print
+shot private/shots/r407_bars.png
+bar hierarchy at 0.95
+down
+bar hierarchy at 0.5
+wait 0.5
+up
+wait 1
+bar print
+bar hierarchy at 0.01
+down
+up
+wait 1
+bar print
+bar tiles at 0.99
+down
+up
+wait 1
+bar inspector at 0.99
+down
+up
+wait 1
+bar print
+shot private/shots/r407_scrolled.png
+bar folders at 0.99
+down
+up
+wait 1
+bar print
+'''
+
+
+def bars_scroll(out):
+    """Report 407: the bars said where each list is (`bar print`, five times): the Hierarchy at its end after the pick,
+    its thumb dragged half way up, a page back up from a click above it; the tiles, the Inspector and then the folders'
+    tree paged on by clicks below their thumbs; the pictures written."""
+    said = re.findall(r'^script: bar (\w+): (-?\d+) to (\d+) of (\d+) in view; the bar (shown|hidden)', out, re.M)
+    if len(said) != 20:
+        return f'{len(said)} bar lines, not 20: {out[-2500:]}'
+    rounds = [{b: (int(f), int(l), int(t), s == 'shown') for b, f, l, t, s in said[k:k + 4]} for k in range(0, 20, 4)]
+    first, dragged, paged, clicked, folders = rounds
+    h = first['Hierarchy']
+    shown = h[1] - h[0]
+    last = h[2] - shown
+    if not h[3] or h[2] < 120 or h[0] < 0.8 * last:
+        return f'the Hierarchy\'s bar at first (at its end, the character picked): {h}'
+    d = dragged['Hierarchy']
+    if not (0.35 * last <= d[0] <= 0.65 * last):
+        return f'the Hierarchy\'s thumb dragged half way: {d} (the last first row {last})'
+    p = paged['Hierarchy']
+    if p[0] != max(d[0] - (shown - 1), 0):
+        return f'a click above the Hierarchy\'s thumb: {p} after {d}'
+    t0, t1 = first['Tiles'], clicked['Tiles']
+    if not t0[3] or t0[0] != 0 or t1[0] != min(t0[1] - 1, t0[2] - t0[1]):
+        return f'the tiles\' bar, then a click below its thumb: {t0} {t1}'
+    i0, i1 = first['Inspector'], clicked['Inspector']
+    if not i0[3] or i0[0] != 0 or abs(i1[0] - min(i0[1] - 1, i0[2] - i0[1])) > 1:
+        return f'the Inspector\'s bar, then a click below its thumb: {i0} {i1}'
+    f0, f1 = first['Folders'], folders['Folders']
+    if not f0[3] or f0[0] != 0 or f1[0] != min(f0[1] - 1, f0[2] - f0[1]):
+        return f'the folders\' bar, then a click below its thumb: {f0} {f1}'
+    for f in ('r407_bars.png', 'r407_scrolled.png'):
+        path = os.path.join('private', 'shots', f)
+        if not os.path.exists(path):
+            return f'no picture {path}'
+    return None
+
+
+SCENARIOS.append(("bug report 407: scroll bars on the editor's Hierarchy, the Project panel's folders and tiles (the models) and the Inspector: each shown "
+                  "where its list is longer than its view, the Hierarchy's thumb dragged half way and a page back from a click on its track, the tiles, "
+                  "the Inspector and the folders paged by clicks below their thumbs",
+                  "this build's own level editor (Unity's scroll bars; not the game's)", 0, 1023, ['--level-script', 'r407'],
+                  {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r407'), 'NEOPETS_WINDOW': '1000x600'}, bars_scroll))
+
+
+# Bug reports 408 and 409 (the user, in Fyora's Library, world 1299: "The background is missing."): the five placed
+# objects of pack 1299 are the starry void around the endless staircase (a dark starfield shell, a misty purple cloud
+# shell and three grey wisp shells). They stayed in state 3, so nothing drew them and sky dome 1's blue sky and sea
+# showed behind the stairs. The puzzle's build turns them on (SPEC-0028 Pack 1299 looping-door puzzle, Resets), and
+# their cloud and wisp layers, which no pixel of passes the alpha test, draw blended (SPEC-0003 TEST) as the GS blends
+# display bytes (`pass1::layer`, over the far sprites' dark floor). Pictured in the Original grade (NEOPETS_GFX) from
+# the report's eye at the door; the top right of the picture, sky before, is to be the void: no dome blue there, and
+# the void's purple mist (blue and red above green on the whole).
+def void_behind_stairs(out):
+    if 'stair puzzle of 1299: 5 placed objects on' not in out:
+        return f'the puzzle did not turn the placed objects on: {out[-1500:]}'
+    path = os.path.join('private', 'shots', 'r408_void.png')
+    if not os.path.exists(path):
+        return f'no picture {path}'
+    w, h, bpp, rows = png_rows(path)
+    px = [rows[y][x * bpp:x * bpp + 3] for y in range(int(h * 0.12), int(h * 0.45), 4) for x in range(int(w * 0.62), w, 4)]
+    blue = sum(1 for r, g, b in px if b > r + 40 and b > g + 15 and b > 120)
+    mean = [sum(p[k] for p in px) / len(px) for k in range(3)]
+    if blue > 0.02 * len(px):
+        return f'{blue} of {len(px)} pixels of the sky corner are the dome\'s blue (mean {mean})'
+    if not (mean[2] > mean[1] and mean[0] > mean[1] - 4 and 25 < sum(mean) / 3 < 200):
+        return f'the sky corner\'s mean colour {mean} is not the void\'s purple mist'
+    return None
+
+
+SCENARIOS.append(("bug reports 408 and 409: in Fyora's Library (1299) the starry void is behind the endless staircase, its five placed objects turned on "
+                  "by the puzzle's build with their misty layers blended, not sky dome 1's blue sky and sea",
+                  "SPEC-0028 Pack 1299 looping-door puzzle (Resets: the build re-activates every placed object; the spin and the offset); SPEC-0003 TEST "
+                  "(a pixel failing the alpha test is still blended); SPEC-0046 Sky domes (dome 1 for 1299, drawn first, covered by everything)",
+                  0, 1299, ['--window', '--pack', '1299', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r408_void.png')],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_FREECAM': '-113.66,64.68,-79.33,0.3586,-0.0118,90'}, void_behind_stairs))
+
+
+# Bug report 415 (the user, in the Altador tower, world 1411: "The window shows only purple"): outside the tower's
+# windows stands a card of the level (scene part 288, environment-mapped, the ordinary blend, vertex colour
+# (38, 0, 51) at alpha 96 of 128). No pixel of it passes the alpha test, so the original lays it over sky dome 3's
+# yellow cloudy sky as a see-through purple wash (SPEC-0003 TEST; blended as the GS blends display bytes, `pass1::layer`,
+# over a sky's brightness, `pass1::ENV_LAYER_FLOOR`); drawn solid with the 0.5 mask, it hid the sky behind a flat
+# purple (77, 0, 76). Pictured in the Original grade (NEOPETS_GFX) from the report's eye at the window: inside the
+# window the purple is gone (green well above 0), the sky is warm (red above green) and the dome's clouds show through
+# (not one flat colour).
+def window_sky(out):
+    if 'ENVLAYER 1411 part 288 ' not in out:
+        return 'the sky card (1411 part 288) was not drawn as a blended layer'
+    path = os.path.join('private', 'shots', 'r415_window.png')
+    if not os.path.exists(path):
+        return f'no picture {path}'
+    w, h, bpp, rows = png_rows(path)
+    px = [rows[y][x * bpp:x * bpp + 3] for y in range(int(h * 0.05), int(h * 0.45), 3) for x in range(int(w * 0.47), int(w * 0.58), 3)]
+    mean = [sum(p[k] for p in px) / len(px) for k in range(3)]
+    flat = sum(1 for r, g, b in px if g < 8)
+    spread = max(sum(p) for p in px) - min(sum(p) for p in px)
+    if flat > 0.05 * len(px):
+        return f'{flat} of {len(px)} pixels in the window are the flat purple (no green; mean {mean})'
+    if not (mean[1] > 30 and mean[0] > mean[1] + 10):
+        return f"the window's mean colour {mean} is not the evening sky"
+    if spread < 30:
+        return f'the window is one flat colour (spread {spread}, mean {mean})'
+    return None
+
+
+SCENARIOS.append(("bug report 415: in the Altador tower (1411) the evening sky shows through the window, the card outside it blended over sky dome 3, "
+                  "not a flat purple",
+                  "SPEC-0003 TEST (a pixel failing the alpha test is still blended and writes no depth); SPEC-0046 Sky domes (dome 3 for 1411, drawn first)",
+                  0, 1411, ['--window', '--pack', '1411', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r415_window.png')],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_TRACE_LAYER': '1', 'NEOPETS_FREECAM': '-68.954,153.004,142.686,0.4385,0.3931,90'}, window_sky))
 
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's

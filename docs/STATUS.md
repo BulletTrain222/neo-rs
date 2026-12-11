@@ -534,6 +534,60 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Bug reports 406 to 409 and 415 (2026-12-11): the editor's undo kept, scroll bars, and two missing skies.**
+  - **406, "If I close my editor it forgets the undo and redos."**
+    - Each world's undo and redo steps are now kept in the levels folder under `history/<pack>`, up to 100 each way. They survive closing the editor and quitting the game.
+    - A change made to the world's file while the editor was shut comes back as one more undo step, and the redo steps are dropped.
+    - Nothing is kept in a host's game. In scripted runs it is off unless NEOPETS_EDITOR_HISTORY is set.
+    - This is this build's own (level_editor.rs, main.rs `keep_history_on_exit`).
+  - **407, "I want a scroll bar for the hierarchy and the assets tabs and for the models too and inspector."**
+    - One shared scroll bar (scroll_bar.rs) serves the Hierarchy, the Project panel's folders and tiles, and the Inspector. The Inspector now scrolls with the wheel too.
+    - The thumb drags, and a click on the track moves a page. The bar hides when everything fits.
+  - **408 and 409, world 1299: "The background is missing."** The user's reference picture showed a starry, misty purple void.
+    - **First cause:** the stair puzzle's five placed objects (the shells of starfield, purple cloud and grey wisps) were never turned on (SPEC-0028 Resets), so the default blue sky and sea showed. play.rs now turns them on and seeds the puzzle's total from them.
+    - **Second cause:** a part none of whose pixels can pass the alpha test (SPEC-0003 TEST) was drawn with the 0.5 mask, which either threw it away or drew it solid. Such a part now only blends and writes no depth (main.rs `only_blended`, `fails_alpha_test`).
+  - **415, world 1411: "The window shows only purple."**
+    - The evening-sky card outside the tower windows (scene part 288, environment-mapped) drew as a flat purple sheet.
+    - It now blends as a layer. Per SPEC-0046's colour pipeline, the texture is modulated by the vertex colour. A new `pass1::layer` blends the way the GS blends display bytes, over a floor (`ENV_LAYER_FLOOR` 0.6, this build's own), not linear light. The placed-object layers of 1299 use the same rule.
+    - In the Original colour grade, the window is a pink-mauve evening sky with cloud bands, close to the user's reference but a little darker.
+  - **A scenario fix on the way:** part 63's wave-events scenario shared the arena scenario's test folder, so "an arena of the user's" failed. Each now has its own folder.
+  - **Checked:**
+    - unit tests;
+    - scenarios "bug report 406", "bug report 407", "bug reports 408 and 409" and "bug report 415" (the colour checks set the Original grade themselves), the arena one, and the 410 to 414 ones after the merge;
+    - 44 editor scenarios;
+    - pictures beside the user's references, in the Original grade.
+  - **Not verified:**
+    - **1299:** the grey wisps have less contrast than the reference.
+    - **1411:** the card may be meant to be less opaque. A draw colour scale, a distance fade or the haze may lighten it (asked in R-0377).
+    - **Layers elsewhere:** placed-object layers in 1247, 1249, 1358 and 1382 change too and weren't pictured. The wedges of a wheel in 758 are now translucent.
+    - **406:** a crash, as opposed to a clean exit, isn't tested.
+- **Bug reports 410 to 414 (2026-12-11): Queen Fyora's chamber (pack 1428).**
+  - **410, "They shouldn't be fighting until after the cutscene."**
+    - **The bug:** pack 1428 had no activation filter, so the Darkest Faerie streamed in at once and the duel began before movie 55.
+    - **The fix:** SPEC-0041's 1428 Init filter is in (neopets-sim level.rs `admits`). With flag 322 set, every ordinal but 1 is admitted; with it clear, none is. Only Fyora stands there until the scene.
+  - **411, "They aren't moving and animated."**
+    - **The bug:** the boss-room return moved both characters held (CTL 0).
+    - **The fix:** following SPEC-0041 1428 steps 7 and 8 and SPEC-0030 row 112, they are now moved free (CTL 1). They walk, cast and fight.
+  - **412, "Her model is completely messed up."**
+    - **The bug:** a region character's sub-part family with a skeleton but no action table was dropped. That put Fyora's face joints 9 bones too low.
+    - **The fix:** following SPEC-0005 "Lookup miss", such a family is now bound with an empty table (archive_view.rs). Her families add up to all 56 bones.
+  - **413 and 414, "The light switches work, but they are too big", with the user's reference picture.**
+    - **The bug:** effect model parts with ALPHA 0x48 (the columns' glow, bolt and sparkles) were added in linear light with an unclamped colour, which made solid bright columns.
+    - **The fix:** following SPEC-0034 4.7, they are now added in display space with a clamped colour (pass1.rs mode 6, `EFFECT_ADD_REF`). The columns are see-through tinted glass with a thin bolt.
+    - **The dark reference** stands in for the frame. 0.30 was picked by eye against the user's picture in the Original colour grade; nothing measured from the picture is in the source (asked in R-0376).
+  - **Checked:**
+    - unit tests;
+    - scenarios "bug report 410", "411", "412" and "bug reports 413 and 414", plus the 1428 duel-orb row;
+    - both boss-fight scenarios;
+    - 42 editor scenarios;
+    - pictures before and after, and beside the reference.
+  - **Not verified:**
+    - **Other 0x48 effects change too:**
+      - The Heroes Rest columns (1381, the same definitions) become soft tinted glows. Its yellow gazebo column, at low alpha, turns from saturated yellow to a faint pale haze, which isn't checked against the game.
+      - The 985 light arc looks the same.
+      - The 986 window sunrays are unchanged (they aren't effect models).
+      - The save-point glow in 986 couldn't be caught in a picture.
+    - **The empty-table rule** applies to every region character with a skeleton and no table; only 1428's were checked.
 - **Editor part 102 (2026-12-11): an editable copy of a game world.** The plan from 2026-12-11. This build's own editor feature; it runs this build's level-script code for the specs' level scripts (SPEC-0045, SPEC-0022, SPEC-0006) in a user's world (docs/LEVEL-EDITOR.md part 102; docs/LEVEL-AI.md "An editable copy of a game world").
   - **The copy.** `base PACK script` keeps the disc world's own script running in a user's world: its triggers, characters, scenes and doors.
     - `script trigger N off` and `script character REGION RECORD off` switch parts of it off.

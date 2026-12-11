@@ -17,6 +17,9 @@ pub(crate) mod timeline;
 /// The flag browser, a third tab along the bottom (part 49).
 #[path = "flags_panel.rs"]
 pub(crate) mod flags_panel;
+/// The scroll bars of the Hierarchy, the Project's folders and tiles and the Inspector (bug report 407).
+#[path = "scroll_bar.rs"]
+pub(crate) mod scroll_bar;
 
 pub(crate) const TOOLBAR_H: f32 = 34.0;
 pub(crate) const TAB_H: f32 = 22.0;
@@ -376,6 +379,8 @@ fn in_create_menu(h: Hit) -> bool {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Hit {
     Pane(Pane),
+    /// Bug report 407: a list's scroll bar (its track; the thumb is found on it by where the mouse is).
+    Bar(scroll_bar::Bar),
     /// Part 64: the toolbar's File menu and its own entries (`FILE_MENU`).
     File,
     FileOpen,
@@ -1124,6 +1129,8 @@ pub struct EditorUi {
     layers_menu: bool,
     row_drag: Option<RowDrag>,
     last_group: Option<(f32, u32)>,
+    /// Bug report 407: the lists' scroll bars (where each list is, and the thumb held).
+    pub(crate) bars: scroll_bar::Bars,
 }
 
 /// The Inspector's number i (0 to 8): Position, Rotation and Scale, each X, Y and Z. Unity's Rotation X is the turn
@@ -1287,7 +1294,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
                 button(r, "+", Hit::Create, None);
                 field(r, None, Hit::HierSearch, Txt::Search);
             });
-            p.spawn((Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, HierList)).with_children(|list| {
+            // Report 407: the rows end at the scroll bar's edge.
+            p.spawn((Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Column, overflow: Overflow::clip(), padding: UiRect::right(px(scroll_bar::WIDTH)), ..default() }, HierList)).with_children(|list| {
+                scroll_bar::spawn(list, scroll_bar::Bar::Hierarchy, 0.0);
                 for k in 0..ROWS {
                     list.spawn((
                         Node { height: px(ROW_H), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::horizontal(px(4)), ..default() },
@@ -1395,7 +1404,14 @@ pub(crate) fn spawn(commands: &mut Commands) {
         ))
         .with_children(|p| {
             tab_strip(p, "Inspector");
-            p.spawn(Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(8)), row_gap: px(4), ..default() }).with_children(|body| {
+            // Report 407: its body scrolls (the wheel, and the bar at the panel's right edge under the tab).
+            scroll_bar::spawn(p, scroll_bar::Bar::Inspector, TAB_H);
+            p.spawn((
+                Node { flex_grow: 1.0, min_height: px(0), overflow: Overflow::scroll_y(), flex_direction: FlexDirection::Column, padding: UiRect { left: px(8), right: px(8.0 + scroll_bar::WIDTH), top: px(8), bottom: px(8) }, row_gap: px(4), ..default() },
+                ScrollPosition::default(),
+                scroll_bar::InspectorBody,
+            ))
+            .with_children(|body| {
                 body.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6), ..default() }).with_children(|r| {
                     r.spawn((
                         Node { width: px(14), height: px(14), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(2)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
@@ -2383,7 +2399,7 @@ pub(crate) fn scene_gizmo(camera: &Camera, cam: &GlobalTransform, corner: Vec2) 
 pub fn ui_pointer(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+    hits: Query<(&Hit, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, Option<&bevy::ui::CalculatedClip>)>,
     ed: Res<Editor>,
     mut ui: ResMut<EditorUi>,
     mut dev: ResMut<DevMenu>,
@@ -2408,8 +2424,9 @@ pub fn ui_pointer(
     let (mut pane, mut part): (Option<(f32, Pane)>, Option<(f32, Hit)>) = (None, None);
     if let Some(c) = ui.cursor {
         let p = c * w.scale_factor();
-        for (hit, node, t, shown) in &hits {
-            if !shown.get() || !node.contains_point(*t, p) {
+        for (hit, node, t, shown, clip) in &hits {
+            // A part scrolled out of its list's view (the Inspector's, report 407) is not under the mouse.
+            if !shown.get() || !node.contains_point(*t, p) || clip.is_some_and(|c| !c.clip.contains(p)) {
                 continue;
             }
             // The smallest box under the mouse is the part clicked (a row of a panel, a button on a row).
@@ -4144,10 +4161,16 @@ pub fn ui_input(
         MouseScrollUnit::Line => scroll.delta.y,
         MouseScrollUnit::Pixel => scroll.delta.y / crate::PIXELS_PER_LINE,
     };
-    if lines != 0.0 && ui.over == Some(Pane::Hierarchy) {
+    if lines != 0.0 && ui.over == Some(Pane::Hierarchy) && ui.bars.held().is_none() {
         ui.top = (ui.top as i64 - lines.round() as i64 * 3).max(0) as usize;
     }
+    // Report 407: its scroll bar dragged or clicked.
+    if let Some(first) = ui.bars.take(scroll_bar::Bar::Hierarchy) {
+        ui.top = first.round().max(0.0) as usize;
+    }
     ui.top = ui.top.min(ui.rows.len().saturating_sub(fit));
+    let span = scroll_bar::Span { first: ui.top as f32, shown: fit as f32, total: ui.rows.len() as f32 };
+    ui.bars.set(scroll_bar::Bar::Hierarchy, span);
     if ed.typing.is_some() {
         typing_keys(&mut ed, play, &keys);
     }
@@ -5079,7 +5102,7 @@ pub fn ui_input(
         Hit::Sculpt(s) => sculpt_click(&mut ed, play, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Plant(s) => plant_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
         Hit::Texture(s) => texture_click(&mut ed, s, rev || keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])),
-        Hit::Pane(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) | Hit::Fl(_) => {}
+        Hit::Pane(_) | Hit::Bar(_) | Hit::Folder(_) | Hit::Tile(_) | Hit::Star(_) | Hit::Tl(_) | Hit::Fl(_) => {}
     }
 }
 

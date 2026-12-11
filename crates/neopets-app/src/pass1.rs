@@ -32,12 +32,17 @@ impl Plugin for Pass1Plugin {
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
 pub struct Pass1Params {
     /// x: 1 for an environment map; y: 0 add by source alpha, 1 add by FIX, 2 alpha blend, 3
-    /// opaque (mask), 4 program 6's highlight, 5 add in display space (`gamma_add`); z: FIX /
-    /// 128; w: 1 for the destination-alpha add (0x58, `dst_alpha`).
+    /// opaque (mask), 4 program 6's highlight, 5 add in display space (`gamma_add`), 6 an effect
+    /// model particle's add in display space (`effect_add`); z: FIX / 128 (mode y 2: the opacity, which scales the
+    /// alpha); w: 1 for the destination-alpha add (0x58, `dst_alpha`), and in mode y 2, 1 + the floor of a layer
+    /// blended as the GS blends display bytes (`layer`), 0 for a blend in linear light.
     pub mode: Vec4,
     /// xy: a fixed UV offset; zw: the scroll speeds (u, v) of a scroll pass (UV mode 2), whose
     /// offset the shader works out from the frame clock (`scroll_pass1`).
     pub offset: Vec4,
+    /// Mode y 6 only: the particle's draw colour scale (`colour_scale`), rgb in display space and
+    /// the scale alpha in w.
+    pub tint: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -113,8 +118,28 @@ impl Material for Pass1Material {
 /// own texture with view-generated UVs, drawn opaque with the alpha mask at 0.5 like the other
 /// pass-0 materials.
 pub fn env_base(texture: Handle<Image>) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 3.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true, dst_alpha: false }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 3.0, 1.0, 0.0), offset: Vec4::ZERO, tint: Vec4::ONE }, texture, blend: false, mask: true, dst_alpha: false }
 }
+
+/// The material of a part with the ordinary blend none of whose pixels passes the alpha test (`crate::fails_alpha_test`;
+/// SPEC-0003 TEST): a layer, blended and writing no depth, unlit (its colour the texel times the vertex colour, the
+/// modulate of SPEC-0046 Colour pipeline), with view-generated UVs when `env`. The GS blends display bytes (Colour
+/// pipeline, step 7) and Bevy blends linear light, so with a `floor` (a display value, 0 to 1) the shader gives each
+/// pixel the alpha 1 - (1 - a)^2.2, which makes a channel the layer does not add to exact over anything, and the
+/// colour that makes the GS's result exact over that floor (mode w is 1 + the floor); without one it blends in linear
+/// light. Mode z scales the alpha (the object's draw opacity, `LayerFade`). Bug reports 408 and 409: 1299's misty
+/// clouds and wisps, cut by the 0.5 mask; 415: 1411's evening-sky card outside the tower windows (its colour a dark
+/// purple, vertex alpha 96 of 128), drawn solid with the mask of `env_base`, then a pale tan in linear light.
+pub fn layer(texture: Handle<Image>, env: bool, floor: Option<f32>) -> Pass1Material {
+    let mode = Vec4::new(if env { 1.0 } else { 0.0 }, 2.0, 1.0, floor.map_or(0.0, |f| 1.0 + f.clamp(0.0, 1.0)));
+    Pass1Material { params: Pass1Params { mode, offset: Vec4::ZERO, tint: Vec4::ONE }, texture, blend: true, mask: false, dst_alpha: false }
+}
+
+/// The floor an environment-mapped layer is matched over (`layer`; a display value). This build's choice: such a
+/// layer is a card laid over the sky dome (1411's evening-sky card, bug report 415), so the floor is about a sky's
+/// brightness; over 1411's dome every channel then lands within about a dozen levels of the GS's blend of display
+/// bytes. Placed objects' layers use the far sprites' dark floor (`crate::foliage_view::sprite_floor`).
+pub const ENV_LAYER_FLOOR: f32 = 0.6;
 
 /// The material of an environment-mapped pass 0 by its ALPHA register: an additive one (0x48,
 /// 0x58, 0x68 with FIX; SPEC-0003 ALPHA) adds over what is below, as a pass 1 does, instead of
@@ -142,7 +167,7 @@ pub fn additive(texture: Handle<Image>, env: bool, alpha: Option<u64>) -> Pass1M
         (true, false) => 1.0,
         _ => 0.0,
     };
-    Pass1Material { params: Pass1Params { mode: Vec4::new(if env { 1.0 } else { 0.0 }, kind as f32, fix, w), offset: Vec4::ZERO }, texture, blend: false, mask: false, dst_alpha }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(if env { 1.0 } else { 0.0 }, kind as f32, fix, w), offset: Vec4::ZERO, tint: Vec4::ONE }, texture, blend: false, mask: false, dst_alpha }
 }
 
 /// The material of a highlighted program-6 part (SPEC-0046 Specular alpha term of program 6;
@@ -151,7 +176,7 @@ pub fn additive(texture: Handle<Image>, env: bool, alpha: Option<u64>) -> Pass1M
 /// full), the alpha is the texel's alone, and the surface is solid where the texel alpha
 /// passes the mask (128 in every hero texel).
 pub fn highlight(texture: Handle<Image>) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 4.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true, dst_alpha: false }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 4.0, 1.0, 0.0), offset: Vec4::ZERO, tint: Vec4::ONE }, texture, blend: false, mask: true, dst_alpha: false }
 }
 
 /// The material of a scrolling world part with an additive ALPHA (Cs x As + Cd, 0x48; 986's
@@ -163,7 +188,53 @@ pub fn highlight(texture: Handle<Image>) -> Pass1Material {
 /// the destination, which a fixed blend cannot read): exact on black, a little under the GS on
 /// brighter pixels.
 pub fn gamma_add(texture: Handle<Image>) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 5.0, 0.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: false, dst_alpha: false }
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 5.0, 0.0, 0.0), offset: Vec4::ZERO, tint: Vec4::ONE }, texture, blend: false, mask: false, dst_alpha: false }
+}
+
+/// The material of an effect model particle's additive part (Cs x As + Cd, 0x48; SPEC-0034 4.7,
+/// SPEC-0003 Effect model particles), its UVs scrolled at `scroll` per pass: the texel times the
+/// vertex colour times the particle's colour scale (`tint`, set each frame from
+/// `colour_scale`), clamped at full as the GS clamps the modulated colour, then added in display
+/// space as `gamma_add` adds, with As = texel alpha x vertex alpha x the scale alpha, against the
+/// dark reference `effect_add_ref` (mode z). Added in linear light with the scale unclamped,
+/// Fyora's Tower's switch columns (1701 to 1703: a glow column and sparkles at a low scale alpha,
+/// the glow's colour above neutral) drew as solid bright columns with big white sparkles (user
+/// reports 413 and 414; the original's are faint tints).
+pub fn effect_add(texture: Handle<Image>, scroll: Option<[f32; 2]>) -> Pass1Material {
+    Pass1Material { params: Pass1Params { mode: Vec4::new(0.0, 6.0, effect_add_ref(), 0.0), offset: scroll_speeds(scroll), tint: Vec4::ONE }, texture, blend: false, mask: false, dst_alpha: false }
+}
+
+/// The dark reference r of `effect_add`: this build's stand-in for the destination, which a fixed
+/// blend cannot read (the add is (r + g)^2.2 - r^2.2, exact over a destination of r). Effects
+/// mostly draw over the mid-dark rooms and fields of the game rather than black, so this is
+/// higher than `gamma_add`'s 0.05; chosen by eye on the switch columns of report 414, in the
+/// Original colour grade.
+const EFFECT_ADD_REF: f32 = 0.30;
+
+/// `EFFECT_ADD_REF`, or NEOPETS_FX_ADD_REF (diagnostic, to compare by eye).
+pub fn effect_add_ref() -> f32 {
+    std::env::var("NEOPETS_FX_ADD_REF").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| (0.0..=1.0).contains(v)).unwrap_or(EFFECT_ADD_REF)
+}
+
+/// Whether an effect model part draws with `effect_add`: textured, with the add by source alpha
+/// (A source, B zero, C source alpha, D destination: 0x48). The add by FIX or by the destination
+/// alpha keeps its own material.
+pub fn effect_part_adds(textured: bool, alpha: Option<u64>) -> bool {
+    textured && alpha.is_some_and(|a| (a & 3, (a >> 2) & 3, (a >> 4) & 3, (a >> 6) & 3) == (0, 2, 0, 1))
+}
+
+/// A model particle's draw colour scale (SPEC-0034 4.7; SPEC-0046 draw colour scale) from its
+/// channel-1 colour (r, g, b, a, each 0 to 2): with r, g and b all within 0.49 to 0.51 no
+/// colour command is sent and the scale is (1, 1, 1, a'), a' = 0.008 + 0.992 x round(256 x
+/// clamp(a, 0.008, 1)) / 256; otherwise (2r, 2g, 2b, a), so 0.5 is neutral. The rgb are in the
+/// GS's display space.
+pub fn colour_scale(c: [f32; 4]) -> [f32; 4] {
+    if c[..3].iter().all(|v| (0.49..=0.51).contains(v)) {
+        [1.0, 1.0, 1.0, 0.008 + 0.992 * (256.0 * c[3].clamp(0.008, 1.0)).round() / 256.0]
+    } else {
+        let s = |v: f32| 2.0 * v.clamp(0.0, 2.0);
+        [s(c[0]), s(c[1]), s(c[2]), c[3]]
+    }
 }
 
 /// The blend kind and FIX scale of an ALPHA register value (fields A, B, C, D in bits 0 to 7,
@@ -255,6 +326,7 @@ fn sun_factor(in: VertexOutput) -> f32 {
 struct Pass1 {
     mode: vec4<f32>,
     offset: vec4<f32>,
+    tint: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> pass1: Pass1;
@@ -278,6 +350,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         uv = vec2<f32>(0.5 * (1.0 - r.z), 0.5 * (1.0 + r.y));
     }
     let t = textureSample(pass1_texture, pass1_sampler, uv);
+    // Mode y 6 (`effect_add`): an effect model particle's additive part: texel x colour x the
+    // colour scale (tint rgb, display space) clamped at full, added in display space against the
+    // dark reference r with As = texel alpha x vertex alpha x the scale alpha (tint w).
+    if pass1.mode.y > 5.5 {
+        var lin = t.rgb;
+        var a = t.a * pass1.tint.w;
+#ifdef VERTEX_COLORS
+        lin = lin * in.color.rgb;
+        a = a * in.color.a;
+#endif
+        let c = min(pow(max(lin, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * pass1.tint.rgb, vec3<f32>(1.0));
+        let r = vec3<f32>(pass1.mode.z);
+        return vec4<f32>(pow(r + c * a, vec3<f32>(2.2)) - pow(r, vec3<f32>(2.2)), 0.0);
+    }
     // Mode y 5 (`gamma_add`): an additive world part added in the GS's display space against a
     // dark reference r: (r + g)^2.2 - r^2.2, g = gamma(texel x colour) x As.
     if pass1.mode.y > 4.5 {
@@ -331,7 +417,23 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(c, 1.0);
     }
-    return vec4<f32>(c, a);
+    // Mode w above 0.5 (`layer`): blended as the GS blends display bytes, matched over the floor mode w - 1; unlit.
+    if pass1.mode.w > 0.5 {
+        var lc = t.rgb;
+        var la = t.a;
+#ifdef VERTEX_COLORS
+        lc = lc * in.color.rgb;
+        la = la * in.color.a;
+#endif
+        let la1 = clamp(la * pass1.mode.z, 0.0, 1.0);
+        let a2 = 1.0 - pow(max(1.0 - la1, 0.000001), 2.2);
+        let f = clamp(pass1.mode.w - 1.0, 0.000001, 1.0);
+        let g = pow(max(lc, vec3<f32>(0.000001)), vec3<f32>(1.0 / 2.2));
+        let want = pow(max(la1 * g + vec3<f32>((1.0 - la1) * f), vec3<f32>(0.000001)), vec3<f32>(2.2));
+        let lc2 = clamp((want - vec3<f32>((1.0 - a2) * pow(f, 2.2))) / max(a2, 0.0001), vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(lc2, a2);
+    }
+    return vec4<f32>(c, a * pass1.mode.z);
 }
 "#;
 
@@ -350,6 +452,19 @@ mod tests {
         assert_eq!(blend_of(None), (2, 1.0));
         assert!(dest_alpha(Some(0x58)));
         assert!(!dest_alpha(Some(0x48)) && !dest_alpha(Some(0x68)) && !dest_alpha(Some(0x44)) && !dest_alpha(None));
+    }
+
+    #[test]
+    fn an_environment_mapped_layer_blends_and_writes_no_depth() {
+        // Reports 408, 409 and 415: a part no pixel of which passes the alpha test is blended (the ordinary blend's mode
+        // y 2, at full opacity, mode z 1), with view-generated UVs when environment-mapped (mode x 1), matched over its
+        // floor (mode w 1 + the floor) or in linear light (mode w 0); `env_base` is solid with the 0.5 mask.
+        let l = layer(Handle::default(), true, Some(0.6));
+        assert!(matches!(l.alpha_mode(), AlphaMode::Blend) && l.params.mode.x == 1.0 && l.params.mode.y == 2.0 && l.params.mode.z == 1.0 && !l.dst_alpha);
+        assert!((l.params.mode.w - 1.6).abs() < 1e-6);
+        let o = layer(Handle::default(), false, None);
+        assert!(matches!(o.alpha_mode(), AlphaMode::Blend) && o.params.mode.x == 0.0 && o.params.mode.w == 0.0);
+        assert!(matches!(env_base(Handle::default()).alpha_mode(), AlphaMode::Mask(_)));
     }
 
     #[test]
@@ -382,5 +497,22 @@ mod tests {
         let m = gamma_add(Handle::default());
         assert_eq!(m.params.mode.y, 5.0);
         assert!(!m.blend && !m.mask);
+    }
+
+    #[test]
+    fn an_effect_model_part_adds_in_display_space_by_its_colour_scale() {
+        // Reports 413 and 414: a textured 0x48 effect part takes the display-space add with its
+        // scroll; FIX, destination-alpha, blended and untextured parts do not.
+        assert!(effect_part_adds(true, Some(0x48)));
+        assert!(!effect_part_adds(true, Some(0x68 | (64 << 32))) && !effect_part_adds(true, Some(0x58)));
+        assert!(!effect_part_adds(true, Some(0x44)) && !effect_part_adds(true, None) && !effect_part_adds(false, Some(0x48)));
+        let m = effect_add(Handle::default(), Some([0.0, 0.05]));
+        assert!(m.params.mode.y == 6.0 && !m.blend && !m.mask && !m.dst_alpha && m.params.offset.w == 0.05 && m.params.mode.z == effect_add_ref());
+        // The scale (synthetic colours): 0.75 doubles to 1.5 with the alpha kept; near 0.5 is
+        // neutral with the alpha quantised; channels clamp at 2.
+        let s = colour_scale([0.75, 0.25, 0.125, 0.3]);
+        assert!((s[0] - 1.5).abs() < 1e-6 && (s[1] - 0.5).abs() < 1e-6 && (s[2] - 0.25).abs() < 1e-6 && s[3] == 0.3);
+        assert_eq!(colour_scale([0.5, 0.495, 0.505, 0.5]), [1.0, 1.0, 1.0, 0.008 + 0.992 * 0.5]);
+        assert_eq!(colour_scale([3.0, -1.0, 0.0, 1.0]), [4.0, 0.0, 0.0, 1.0]);
     }
 }
