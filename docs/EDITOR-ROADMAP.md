@@ -674,6 +674,44 @@ All of this phase is this build's own: the game's minigames are fixed code.
     Status: dropped 2026-12-11 by the user (minigames aren't the goal: good-looking levels and quests across worlds
     are).
 
+### Next, from 2026-12-11: levels that look like the game's, and quests across worlds
+
+The user's goal for the AI tools, from 2026-12-11: levels that look good, and quests that span several worlds, as
+the original game's quests do. No more minigame work: parts 93 and 94 are dropped. The parts below were approved on
+2026-12-11 and are built in this order. Three are new (124 to 126). Four take parts of later phases forward (104,
+102, 110). Two approved parts change their scope (86, 72).
+
+124. **Quests across worlds (AI, story).** One quest outline (part 81) whose steps are in different worlds of a
+     campaign: the giver in one world, steps in others, the talk lines in each. It is compiled into every world it
+     touches, all or none across the files, and read back as one outline. The journal and map markers follow it
+     from world to world. Part 73's solver and part 78's report treat it as one quest across the campaign.
+     Checked by: a quest over three worlds (a village, a farm, a wood, then back) compiled, solved, and played
+     through by script across the worlds, with a save and a load halfway; a round trip of the outline.
+125. **How the game's own quests are shaped (AI, story).** A survey of the original's quests, made from the specs
+     and from the quest rows this build reads off the disc: the kinds of step they use, how they move between
+     areas, how one character hands on to the next, and what they give. It becomes a guide section the AI follows,
+     and templates (part 80) for those shapes across worlds, such as an errand between two villages, gathering from
+     three places, a chain of favours, and opening a new area.
+     Checked by: each template made over a test campaign and finished by the solver.
+126. **Dressed like the game (AI, world).** The tool measures how a disc world is dressed, at run time from the
+     disc. It looks at how much scenery there is and how it is spaced, what stands along paths, by houses and by
+     water, and the lights and trees. Then it dresses a user's world in that style (part 83's scatter rules, part
+     67's operations, part 85's proposals). A looks check finds bare patches, floating or sunken pieces, pieces
+     inside each other, spacing too even, and dark spots, each with a fix; it is in the report.
+     Checked by: a village laid out by part 83, dressed like Meridell Village, with the looks check before and after
+     and pictures beside the game's own village.
+104. (From phase 6.) **Houses you can enter.** Insides entered from an outside, as the game swaps them, and big
+     worlds loaded in regions.
+102. (From phase 6.) **An editable copy of a game world.** A user's world on a disc world's land keeps that world's
+     own behaviour, and the user's quests are added on top.
+86.  (Scope changed.) **A quest map across a campaign.** The events graph, showing which world each step is in and
+     which flags join them.
+72.  (Scope changed.) **The guide, second edition.** Its worked examples become a quest across worlds and a dressed
+     village.
+110. (From phase 6.) **Rebuild a region.** The test of all of it: an AI, given only the tools and the guide,
+     rebuilds part of the Meridell region with quests spanning its worlds, checked against the game. What is missing
+     becomes the next parts.
+
 ### Phase 5: the AI inside the editor (parts 95 to 100)
 
 95. **The assistant panel (AI, workflow).** A panel in the editor with a box to ask in. Its first way of working
