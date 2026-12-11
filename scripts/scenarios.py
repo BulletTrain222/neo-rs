@@ -3151,8 +3151,8 @@ def quests_traced(out):
     a three-step quest goes from its start to its reward, in order, each step's rewards given as it is passed and the
     quest's at the end (NeoPoints counted, the item tested by an event, the flag turned on), the journal's rows say
     where it stands and where its marker is, and the side quest stays under way."""
-    for p in [r'script: flag 600 off: game "[^"]*", level "quest 4 step 3 gives it", note "Lucy has her negg back"',
-              r'script: value found = 0: level "quest 4 shows it; event 7 adds to it", note "Neggs found for Lucy"',
+    for p in [r'script: flag 600 off: game "[^"]*", level "quest 4 step 3 gives it", meaning "", note "Lucy has her negg back"',
+              r'script: value found = 0: level "quest 4 shows it; event 7 adds to it", meaning "", note "Neggs found for Lucy"',
               r'script: row \d+ quest 11 "Quest 11 \\?"Cat hunt\\?" \(2 steps\)"',
               r'Quest 9 is called "Side job" already']:
         if not re.search(p, out):
