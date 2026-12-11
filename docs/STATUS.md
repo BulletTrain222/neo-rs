@@ -534,6 +534,34 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 74 (2026-12-10): where the hero can go.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 74; docs/LEVEL-AI.md "Where the hero can go").
+  - **The map.** It covers what the hero can reach from the world's start and from every point other worlds send him to (play/reach.rs, on part 68's headless world). It counts:
+    - walking, with steps up to 1.5;
+    - drops;
+    - the spec's running jump (3.2 up, about 14 across), tried with a run-up;
+    - ladders, climbing walls, grab lines and ledges;
+    - Rope Gun anchors when the level gives the Rope Gun;
+    - sliding movers;
+    - doors and warps inside the world.
+  - **Reports:**
+    - the pieces he must reach but can't (quest pickups, talk targets, event areas, chests, exits), each with a fix such as "lower piece N to the ground at ..." or a way up;
+    - places that trap him;
+    - a grid picture tinted green, red and orange.
+  - **The solver uses it.** Part 73's solver now asks this map through `Atlas::unreached`, so a quest step that waits on a piece out of reach is named with its fix. `--level-check` and `--level-solve` use the map when the world is named by number.
+  - **Where to find it:** `--level-reach WORLD [--json] [--picture OUT.png]`, `--level-shot WORLD reach`, script commands `reach` and `reachshot`, and MCP `world_reach`.
+  - **What it found in the part 58 rebuild of the village:**
+    - sword pieces 10–12 out of reach, 9 to 18 above the ground under them;
+    - stall items 15–18 inside a house's walls in Meridell's land;
+    - a fenced yard near -126 692 that traps him.
+    It maps the village in about 4 seconds.
+  - **Checked:**
+    - unit tests on synthetic ground: an island, gaps, boxes and a ladder, a well that traps;
+    - scenario "where the hero can go": an island chest out of reach with a bridge as the fix; reachable with a bridge and with a sliding platform; the rebuild's pieces 10–12 reported and named by the solver and the check; the picture's pixels;
+    - the "mcp server" rows;
+    - all 29 editor scenarios on the merged build.
+  - **Not verified:**
+    - Nothing has been checked against real play. The jump, reach, pickup and step distances are this build's own, asked in R-0362.
+    - Turning or swinging movers aren't followed, locked doors count as open, and enemies are ignored.
 - **Editor part 87 (2026-12-10): buttons and modes.** Roadmap 2, phase 4, the first part ("minigames anyone can make"). All of it is this build's own (docs/LEVEL-EDITOR.md part 87; docs/LEVEL-AI.md "Buttons and modes").
   - **A trigger, `button BUTTON [hold SECONDS] [mode MODE]`.** Buttons are named by the game's actions: jump, attack, talk, items, guard, run, l2, r2, l3, r3 and the directions. The PS2 names are read too.
     - Presses come from the virtual pad, so the player's key and controller bindings apply.

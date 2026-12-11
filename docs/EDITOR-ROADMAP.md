@@ -563,6 +563,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
 74. **Where the hero can go (AI, world).** A map of what the hero can reach by walking, jumping, climbing and doors.
     It names pieces the hero has to reach but can't, and places that trap him. A picture tints what can be reached.
     Checked by: a world with an island across deep water, then the same world with a platform to the island.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 74: `--level-reach`, MCP `world_reach`; the solver uses it;
+    R-0362 asks for the jump and reach distances).
 75. **A player bot (AI).** The autopilot (play/autopilot.rs) given goals: finish quest Q, reach point P, win the
     fight at F, open every chest. `--level-playtest WORLD GOAL` plays headless at full speed. It answers with what it
     did, how long it took, where it got stuck, and pictures of that place.
