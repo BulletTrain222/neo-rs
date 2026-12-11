@@ -623,13 +623,6 @@ fn quoted(t: &str) -> String {
     if t.chars().count() > 32 { format!("\"{}...\"", t.chars().take(30).collect::<String>().trim_end()) } else { format!("\"{t}\"") }
 }
 
-/// A warning's message with its fix at its end in brackets, where the level checker's `--json` and the MCP server's
-/// `check` find it (`level_tools::problem_fix`: the last bracket, with a verb such as write, put, give or use); the
-/// fix's own brackets become square ones, so that the last one is the fix's.
-fn with_fix(message: String, fix: &str) -> String {
-    format!("{message} ({})", fix.replace('(', "[").replace(')', "]"))
-}
-
 /// A character as a warning names it.
 fn char_word(ch: char) -> String {
     match ch {
@@ -639,9 +632,9 @@ fn char_word(ch: char) -> String {
     }
 }
 
-/// A warning for each way a fit is wrong, each with its fix: too long (put it in `pieces` places, as `split` gives
-/// it, or write it shorter), and characters the font doesn't draw as written (what to write instead).
-fn fit_problems(what: &str, f: &Fit, pieces: &str) -> Vec<String> {
+/// A warning for each way a fit is wrong, each as (message, fix): too long (put it in `pieces` places, as `split`
+/// gives it, or write it shorter), and characters the font doesn't draw as written (what to write instead).
+fn fit_problems(what: &str, f: &Fit, pieces: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if !f.fits {
         let over = f.over.clone().unwrap_or_default();
@@ -652,7 +645,7 @@ fn fit_problems(what: &str, f: &Fit, pieces: &str) -> Vec<String> {
         } else {
             "write it shorter".to_string()
         };
-        out.push(with_fix(format!("{what} doesn't fit in the {}: {over}", place_name(f.place)), &fix));
+        out.push((format!("{what} doesn't fit in the {}: {over}", place_name(f.place)), fix));
     }
     if !f.missing.is_empty() {
         let list: Vec<String> = f.missing.iter().map(|x| format!("{} shows as {}", char_word(x.ch), x.shows)).collect();
@@ -665,7 +658,7 @@ fn fit_problems(what: &str, f: &Fit, pieces: &str) -> Vec<String> {
                 None => format!("take out {}", char_word(x.ch)),
             })
             .collect();
-        out.push(with_fix(format!("{what} has characters the game's font doesn't draw as written: {}", list.join("; ")), &fix.join("; ")));
+        out.push((format!("{what} has characters the game's font doesn't draw as written: {}", list.join("; ")), fix.join("; ")));
     }
     out
 }
@@ -735,26 +728,27 @@ fn sub_line(text: &str, keyword: &str, id: u32, n: u32, piece: usize) -> usize {
 
 /// The text problems of a level (warnings, each with its fix): lines too long for their place, characters its fonts
 /// don't draw (both with the disc's `m`), empty lines, speakers that aren't the world's characters (a user's world, with
-/// the catalogue's lines), and choices that lead nowhere.
-pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m: Option<&Measures>) -> Vec<Problem> {
+/// the catalogue's lines), and choices that lead nowhere. Each comes with its fix apart from its message (for
+/// `level_tools::Checked::fixes`: the text form's `fix:` line, `--json`'s and the MCP server's `fix`).
+pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m: Option<&Measures>) -> Vec<(Problem, String)> {
     let lines = le::piece_lines(text);
     let mut out = Vec::new();
-    let mut warn = |line: usize, message: String| out.push(Problem { line, error: false, message });
+    let mut warn = |line: usize, message: String, fix: &str| out.push((Problem { line, error: false, message }, fix.to_string()));
     let names = catalog.filter(|_| crate::play::quests::is_user_world(pack)).map(|c| speakers(edits, c));
     let speaker_ok = |who: &str| names.as_ref().is_none_or(|n| names_one(who, n));
     let speaker_list = || names.as_ref().map_or(String::new(), |n| n.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(", "));
     let item = |id: u32| m.and_then(|m| m.design).map_or_else(|| format!("item {id}"), |d| quests::item_name(d, id));
     let fill = |t: &str| filled(t);
     // A text in a place: its fit's problems.
-    let measured = |line: usize, what: &str, place: Place, t: &str, pieces: &str, warn: &mut dyn FnMut(usize, String)| {
+    let measured = |line: usize, what: &str, place: Place, t: &str, pieces: &str, warn: &mut dyn FnMut(usize, String, &str)| {
         if let Some(m) = m {
-            for p in fit_problems(what, &fit(m, place, t), pieces) {
-                warn(line, p);
+            for (p, fix) in fit_problems(what, &fit(m, place, t), pieces) {
+                warn(line, p, &fix);
             }
         }
     };
     // An event's or a node's actions.
-    let actions = |line: usize, owner: &str, acts: &[Action], warn: &mut dyn FnMut(usize, String)| {
+    let actions = |line: usize, owner: &str, acts: &[Action], warn: &mut dyn FnMut(usize, String, &str)| {
         for a in acts {
             match a {
                 Action::Text(t) | Action::Say { text: t, .. } => {
@@ -763,18 +757,18 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                         _ => format!("{owner}'s text"),
                     };
                     if t.trim().is_empty() {
-                        warn(line, with_fix(format!("{what} is empty: the box opens with nothing in it"), "give it words, or take the action away"));
+                        warn(line, format!("{what} is empty: the box opens with nothing in it"), "give it words, or take the action away");
                     } else {
                         let pieces = if matches!(a, Action::Say { .. }) { "`say` actions" } else { "`text` actions" };
                         measured(line, &what, Place::Dialogue, t, pieces, warn);
                     }
                     if let Action::Say { who, .. } = a {
                         if !speaker_ok(who) {
-                            warn(line, with_fix(format!("{what}: \"{who}\" isn't a character of this world"), &format!("use one of its characters' names: {}; or use `text` for no name", speaker_list())));
+                            warn(line, format!("{what}: \"{who}\" isn't a character of this world"), &format!("use one of its characters' names: {}; or use `text` for no name", speaker_list()));
                         }
                         if let Some(m) = m {
-                            for p in fit_problems(&format!("{owner}'s speaker \"{who}\""), &fit(m, Place::Name, who), "") {
-                                warn(line, p);
+                            for (p, fix) in fit_problems(&format!("{owner}'s speaker \"{who}\""), &fit(m, Place::Name, who), "") {
+                                warn(line, p, &fix);
                             }
                         }
                     }
@@ -787,22 +781,22 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                 Action::Counter { name, label: Some(l), of } => {
                     let what = format!("{owner}'s counter {name}");
                     if l.trim().is_empty() {
-                        warn(line, with_fix(format!("{what} has no label: it shows \": 3\""), &format!("give it one, as `counter {name} \"Coins\"`")));
+                        warn(line, format!("{what} has no label: it shows \": 3\""), &format!("give it one, as `counter {name} \"Coins\"`"));
                     } else if let Some(m) = m {
                         let shown = of.map_or(STAND_IN.to_string(), |n| n.to_string());
                         let f = fit(m, Place::Counter, &quests::counter_line(l, &shown, *of));
                         if !f.fits {
                             let fix = format!("write a shorter label, as `counter {name} \"{}\"`", counter_label(l, &f));
-                            warn(line, with_fix(format!("{what} doesn't fit on one line of the quest list: {}", f.over.clone().unwrap_or_default()), &fix));
+                            warn(line, format!("{what} doesn't fit on one line of the quest list: {}", f.over.clone().unwrap_or_default()), &fix);
                         }
-                        for p in fit_problems(&what, &Fit { fits: true, ..f }, "") {
-                            warn(line, p);
+                        for (p, fix) in fit_problems(&what, &Fit { fits: true, ..f }, "") {
+                            warn(line, p, &fix);
                         }
                     }
                 }
                 Action::Quest { name, text: t } => {
                     if t.trim().is_empty() {
-                        warn(line, with_fix(format!("{owner}'s quest \"{name}\" has no words: the journal shows its name over nothing"), "give it words"));
+                        warn(line, format!("{owner}'s quest \"{name}\" has no words: the journal shows its name over nothing"), "give it words");
                     } else {
                         measured(line, &format!("{owner}'s quest \"{name}\""), Place::Journal, t, "steps of a `quest` piece", warn);
                     }
@@ -827,17 +821,17 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                     };
                     let does_nothing = |nd: &le::Node| nd.text.trim().is_empty() && nd.actions.is_empty() && matches!(nd.next, NodeNext::End | NodeNext::Then(0));
                     if node.text.trim().is_empty() && asks.is_empty() && node.actions.is_empty() {
-                        warn(at, with_fix(format!("{what} has no words and no actions: it does nothing"), "give it words, or send the node before it on past it with `then`"));
+                        warn(at, format!("{what} has no words and no actions: it does nothing"), "give it words, or send the node before it on past it with `then`");
                     } else if node.text.trim().is_empty() && asks.len() == 2 {
-                        warn(at, with_fix(format!("{what} asks with no words: the question's box is empty"), "give it words: the question itself"));
+                        warn(at, format!("{what} asks with no words: the question's box is empty"), "give it words: the question itself");
                     } else if !node.text.trim().is_empty() {
                         if let Speaker::Named(who) = &node.speaker {
                             if !speaker_ok(who) {
-                                warn(at, with_fix(format!("{what}'s speaker \"{who}\" isn't a character of this world"), &format!("use one of its characters' names: {}; or write `hero` or `none`", speaker_list())));
+                                warn(at, format!("{what}'s speaker \"{who}\" isn't a character of this world"), &format!("use one of its characters' names: {}; or write `hero` or `none`", speaker_list()));
                             }
                             if let Some(m) = m {
-                                for p in fit_problems(&format!("{what}'s speaker \"{who}\""), &fit(m, Place::Name, who), "") {
-                                    warn(at, p);
+                                for (p, fix) in fit_problems(&format!("{what}'s speaker \"{who}\""), &fit(m, Place::Name, who), "") {
+                                    warn(at, p, &fix);
                                 }
                             }
                         }
@@ -848,10 +842,10 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                                 let f = measure(m, Place::Dialogue, &bytes);
                                 if !f.fits {
                                     let over = f.over.clone().unwrap_or_default();
-                                    warn(at, with_fix(format!("{what} doesn't fit in the dialogue box with its {} choices under it: {over}", asks.len()), "put some of its words on a node before it, going on to this one with `then`"));
+                                    warn(at, format!("{what} doesn't fit in the dialogue box with its {} choices under it: {over}", asks.len()), "put some of its words on a node before it, going on to this one with `then`");
                                 }
-                                for p in fit_problems(&what, &Fit { fits: true, ..fit(m, Place::Dialogue, &node.text) }, "") {
-                                    warn(at, p);
+                                for (p, fix) in fit_problems(&what, &Fit { fits: true, ..fit(m, Place::Dialogue, &node.text) }, "") {
+                                    warn(at, p, &fix);
                                 }
                             }
                         } else {
@@ -861,16 +855,16 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                     for (k, (label, to)) in asks.iter().enumerate() {
                         let c = format!("{what}'s choice {}", k + 1);
                         if label.trim().is_empty() {
-                            warn(at, with_fix(format!("{c} has no words: it shows only its button"), "give it words"));
+                            warn(at, format!("{c} has no words: it shows only its button"), "give it words");
                         } else if asks.len() == 2 {
                             measured(at, &format!("{c} {}", quoted(label)), Place::Choice(k), label, "", &mut warn);
                         } else if let Some(m) = m {
-                            for p in fit_problems(&format!("{c} {}", quoted(label)), &Fit { fits: true, ..fit(m, Place::Dialogue, label) }, "") {
-                                warn(at, p);
+                            for (p, fix) in fit_problems(&format!("{c} {}", quoted(label)), &Fit { fits: true, ..fit(m, Place::Dialogue, label) }, "") {
+                                warn(at, p, &fix);
                             }
                         }
                         if t.nodes.get(to).is_some_and(does_nothing) {
-                            warn(at, with_fix(format!("{c} {} leads nowhere: node {to} says nothing, does nothing and ends the talk", quoted(label)), &format!("give node {to} words or actions, or send the choice to 0 to end the talk")));
+                            warn(at, format!("{c} {} leads nowhere: node {to} says nothing, does nothing and ends the talk", quoted(label)), &format!("give node {to} words or actions, or send the choice to 0 to end the talk"));
                         }
                     }
                     actions(at, &what, &node.actions, &mut warn);
@@ -881,7 +875,7 @@ pub fn check(edits: &Edits, text: &str, pack: u32, catalog: Option<&[String]>, m
                 for (&n, s) in &q.steps {
                     let at = sub_line(text, "step", id, n, line);
                     if s.text.trim().is_empty() {
-                        warn(at, with_fix(format!("quest {id}'s step {n} has no words: the journal shows \"Step {n} of {}: \"", q.steps.len()), "give it words"));
+                        warn(at, format!("quest {id}'s step {n} has no words: the journal shows \"Step {n} of {}: \"", q.steps.len()), "give it words");
                         continue;
                     }
                     let journal = quests::journal_lines(Some(q), false, n, fill(&s.text), &fill, &item).join("\n");
@@ -1182,7 +1176,8 @@ mod tests {
         assert!(parse.is_empty(), "{parse:?}");
         let catalog = vec!["character 700 2 Lucy (townsfolk)".to_string()];
         with(vec![font(10, 21, b""), font(5, 17, b""), font(7, 14, b"")], |m| {
-            let problems = check(&edits, level, 91000, Some(&catalog), Some(m));
+            let found = check(&edits, level, 91000, Some(&catalog), Some(m));
+            let problems: Vec<&Problem> = found.iter().map(|(p, _)| p).collect();
             let said = |line: usize, words: &str| problems.iter().any(|p| p.line == line && !p.error && p.message.contains(words));
             assert!(said(7, "is empty"), "{problems:?}");
             assert!(said(8, "\"Nobody\" isn't a character of this world"), "{problems:?}");
@@ -1190,13 +1185,16 @@ mod tests {
             assert!(said(11, "leads nowhere"), "{problems:?}");
             assert!(said(12, "no words and no actions"), "{problems:?}");
             assert!(!problems.iter().any(|p| p.line == 6), "the short line fits: {problems:?}");
-            // Each warning has its fix where the checker's --json and the MCP server's check find it.
-            for p in &problems {
-                assert!(crate::level_tools::problem_fix(level, p).is_some(), "no fix: {}", p.message);
+            // Each warning has its fix, apart from its message (the checker's fix line, --json's and MCP's fix).
+            for (p, fix) in &found {
+                assert!(!fix.is_empty() && !p.message.contains(fix.as_str()), "no fix of its own: {} / {fix}", p.message);
             }
+            let fix = |line: usize| found.iter().find(|(p, _)| p.line == line).map(|(_, f)| f.as_str()).unwrap_or("");
+            assert!(fix(9).starts_with("put it in "), "{found:?}");
+            assert!(fix(8).starts_with("use one of its characters' names: \"Tor\""), "{found:?}");
             // Without the disc, the empty, speaker and choice checks still run.
             let plain = check(&edits, level, 91000, Some(&catalog), None);
-            assert!(plain.iter().any(|p| p.line == 7) && !plain.iter().any(|p| p.line == 9), "{plain:?}");
+            assert!(plain.iter().any(|(p, _)| p.line == 7) && !plain.iter().any(|(p, _)| p.line == 9), "{plain:?}");
         });
     }
 
