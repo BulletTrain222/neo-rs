@@ -534,6 +534,29 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 125 (2026-12-11): how the game's own quests are shaped.** Part of the plan from 2026-12-11 (docs/LEVEL-EDITOR.md part 125; docs/LEVEL-AI.md "How the game's quests are shaped" and "Quest templates across worlds"). The survey reads the game's quest rows from the disc at run time; the templates and their words are this build's own.
+  - **The survey.**
+    - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` reads every quest of the game off the disc as the game runs: 117 quests (77 story, 40 side) with 238 steps. For each it gives the kinds of step, how the steps move between areas, who hands the hero on to whom, and what they give.
+    - The same is in MCP `game_quests` and script `gamequests`.
+    - The guide's new section turns this into patterns for the AI to follow.
+  - **Quest templates across worlds.**
+    - A template can hold an `outline` line followed by a part 124 quest outline with blanks. It is filled in and written over the worlds all or none (`quest_outline::write_quest_span`), then solved.
+    - Five new templates, with this build's own names and words:
+      - `errand`: between two villages;
+      - `gather`: from three places, a count in each;
+      - `favours`: a chain, each step naming someone new;
+      - `opening`: a way into a new world that opens at step 3, with a door back;
+      - `reply`: there and back with an answer.
+    - `--level-template NAME campaign|W1,W2,…` makes them; MCP `template_make` takes `campaign` or `worlds`. There are now 21 templates.
+  - **Checked:**
+    - unit tests, including all five made over four synthetic worlds and solved;
+    - scenarios "the game's quests" and "quest templates across worlds", each template made over a test campaign and finished by the solver;
+    - "quests across worlds", "mcp server", both part 80 scenarios, and 44 editor scenarios.
+  - **Not verified:**
+    - **Rewards and flags:** the survey doesn't know the game's rewards or which code sets its flags (asked in R-0374).
+    - **Play:** no template was played through, by the bot or by hand; only solved.
+    - **The solver's bound:** one search over many quests at once can stop at its 100000 states, so `all_finished` can be false while each quest can still be finished.
+    - **Quote marks:** a quest name with a double quote breaks `opening`'s way.
 - **Bug reports 406 to 409 and 415 (2026-12-11): the editor's undo kept, scroll bars, and two missing skies.**
   - **406, "If I close my editor it forgets the undo and redos."**
     - Each world's undo and redo steps are now kept in the levels folder under `history/<pack>`, up to 100 each way. They survive closing the editor and quitting the game.

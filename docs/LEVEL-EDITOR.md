@@ -1355,6 +1355,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
     Verified: unit tests; scenario "quests across worlds" (three worlds, played through the doors with a save and a load); map pictures.
 102. **An editable copy of a game world** (roadmap part 102, built 2026-12-11; this build's own, running the specs' level scripts; neopets-sim land_script.rs, app script_info.rs). `base PACK script` keeps a disc world's own script in a user's world, with `script trigger N off` and `script character REGION RECORD off`; `--level-copy PACK [--import]`, "Editable copy of this world" in the editor, `--level-script-info`, MCP `world_copy` and `script_info`; check warnings where the user's changes clash with the script.
     Verified: unit tests; scenarios "an editable copy of a game world" and "the doors of an editable copy"; pictures.
+125. **How the game's own quests are shaped** (roadmap part 125, built 2026-12-11; the survey is read from the disc at run time, the templates are this build's own; neopets-sim game_quests.rs and template.rs, app game_quests.rs and templates.rs). `--level-game-quests` surveys the game's 117 quests (kinds of step, moves between areas, hand-ons, rewards); MCP `game_quests`; five quest templates across worlds (`errand`, `gather`, `favours`, `opening`, `reply`) made with `--level-template NAME campaign|W1,W2` and written all or none, then solved.
+    Verified: unit tests; scenarios "the game's quests" and "quest templates across worlds" (each template finished by the solver).
 
 ## Toward the whole game
 
