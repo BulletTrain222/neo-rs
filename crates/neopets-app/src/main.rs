@@ -1284,6 +1284,8 @@ fn main() {
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
     app.add_systems(PreUpdate, level_editor::hush_keys.after(bevy::input::InputSystems).before(level_editor::editor_script));
     app.add_systems(PreUpdate, level_editor::editor_script.after(bevy::input::InputSystems));
+    // The live link (part 70): the MCP server's requests, only while File > AI live link is on.
+    app.add_systems(PreUpdate, level_editor::live_link::live_link.run_if(level_editor::live_link::running).after(level_editor::editor_script));
     app.add_systems(
         Update,
         (

@@ -531,6 +531,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     - read flags and values during play.
     Without the link every tool still works on the files.
     Checked by: a scenario with the game open and the server connected to it.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 70: File > AI live link, six `live_*` MCP tools; not yet
+    tried with a real AI client).
 71. **Names for the disc's things (AI).** The disc names few of its models, scenery pieces and characters. A names
     file beside the levels, like sounds.txt (part 41), holds the user's names and tags, for example `model 909 3
     "stone well" tags well, stone, village`. The catalogue searches them, and the Project panel shows and edits them.

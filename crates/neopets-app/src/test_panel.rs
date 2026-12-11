@@ -40,14 +40,18 @@ impl TestPanel {
     /// The panel's watch: `Play::test_watch`, and the story flags turned on and off since the test began.
     pub(crate) fn watch(&self, play: &crate::play::Play) -> Vec<String> {
         let mut out = play.test_watch();
-        if let Some((start, _)) = &self.start {
-            let now = &play.state.flags;
-            let list = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(" ") };
-            let on = list(now.difference(start).map(u16::to_string).collect());
-            let off = list(start.difference(now).map(u16::to_string).collect());
-            out.push(format!("Flags since the test began: on {on}; off {off}"));
+        if let Some((on, off)) = self.flags_since(play) {
+            let list = |v: Vec<u16>| if v.is_empty() { "none".to_string() } else { v.iter().map(u16::to_string).collect::<Vec<_>>().join(" ") };
+            out.push(format!("Flags since the test began: on {}; off {}", list(on), list(off)));
         }
         out
+    }
+
+    /// The story flags turned on and off since the test began (none while no test runs; the live link's read too).
+    pub(crate) fn flags_since(&self, play: &crate::play::Play) -> Option<(Vec<u16>, Vec<u16>)> {
+        let (start, _) = self.start.as_ref()?;
+        let now = &play.state.flags;
+        Some((now.difference(start).copied().collect(), start.difference(now).copied().collect()))
     }
 
     /// The log's last lines, each with its time since the test began.

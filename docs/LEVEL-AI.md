@@ -124,8 +124,10 @@ or `campaign`, and `most`: can it be finished, below); and for the names of the 
 `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for where things are (part 68,
 below): `world_query` (`world`, `queries`: a list of queries, each answered as `--level-query --json` answers it, then
 `{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file changes);
-and `balance` (`world`, or `campaign`: fair fights and prices, part 77, below). Its resources: `neopets://guide` (this
-guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
+and for the game the user has open, through its live link (below): `live_state`, `live_picture`, `live_select`,
+`live_play`, `live_stop` and `live_read`; and `balance` (`world`, or `campaign`: fair fights and prices, part 77,
+below). Its resources: `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make,
+look, check, play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -395,6 +397,63 @@ world couldn't be loaded.
 A play script asks the same with `query ...` (below), about the world as it is at that moment. The MCP server's
 `world_query` tool asks them too (`world`, and `queries`: a list of them, each words, a list or an object as above),
 keeping the world loaded between calls until its level or land file changes.
+
+### The live link
+
+The tools above work on the files, with a hidden game of their own for pictures and scripts. The live link (part
+70) lets the MCP server work in the game the user has open, while they watch: see what is selected, where the
+editor's view is and which world is open, take a picture of the window as it is, select a piece and frame it, start
+and stop a play-test, and read the story flags, values and quest steps during play. Without it every other tool
+still works on the files.
+
+- **Turning it on** (the user): in the level editor, File > AI live link. Its words say `on (port N)` or `off`. It
+  is kept in the editor's settings file (private/level-editor.txt, the line `live_link on`), so it comes on again
+  each time the game starts, until it is turned off the same way. It is off until then. In a script, `link on` and
+  `link off` turn it on and off for that run only (not kept), `link` prints how it stands, and `filemenu link` is
+  the File menu's entry clicked (kept: in a script's run, in the levels folder's level-editor.txt).
+- **This computer only, with a key**: the game listens on 127.0.0.1 alone, at a port the system picks. Each time
+  the link comes on the game makes a new random key and writes the port and the key to `live-link.txt` in the levels
+  folder (private/levels): `neo-rs live link 1`, `port N`, `key HEX`. The MCP server reads that file for each call
+  and sends the key first; a connection without the right key is refused and closed. The file goes when the link is
+  turned off or the game ends.
+- **The MCP tools** (each says so when the game isn't open or its link is off, and how the user turns it on):
+  - `live_state`: `{world, user_world, name, editor, playtest, selected, camera, hero}`: `selected` is the editor's
+    selection, the main one first, each `{piece, kind, name, at, turn, size}` (a path's point `{piece, point}`, a
+    disc world's own placed object `{object}` or scenery piece `{scenery: [TREE, LEAF, PIECE]}`); `camera` is the
+    view, `{eye, looking, at}` (`looking` a unit direction, `at` the point the view turns about). With the editor
+    open also `pieces` (how many) and `unsaved`.
+  - `live_picture`: the window as the user sees it, panels and all, as an image, with `{world, editor, playtest,
+    width, height}`.
+  - `live_select`: `piece` (an id), `also` (more ids) and `frame` (true: the view framed on it, as F does); `frame`
+    alone frames what is selected. Answers with the state.
+  - `live_play`: a play-test as the editor's Play buttons start one: from where the hero stood (no arguments),
+    `from: "camera"` (Play here: the ground where the view looks), `point` (an entry point's id), or `at: [x, y, z]`
+    with `turn` (degrees: 0 faces +z, 90 faces +x). Answers with the state once it runs.
+  - `live_stop`: back to the editor, as the play-test panel's Editor button (the selection isn't kept).
+  - `live_read`: `{world, editor, playtest, flags_on, values, quests, hero, watch, log}`, with `flags` (the story
+    flags asked for, each `"N": true|false`) and `flags_changed: {on, off}` (since the play-test began): `quests` are
+    `{name, step, done, objective}` (`objective` as the journal shows it, such as `Step 1 of 2: Ring the bell`),
+    `hero` is `{at, hp, max, np}`, `watch` and `log` are the play-test panel's
+    lines.
+  The editor must be open for `live_select` and `live_play` (not a play-test: `live_stop` first). A world written
+  with `world_write` is read again by the open editor within a second, so the user sees it, and `live_play` plays it.
+- **The protocol** (between the server and the game; for another client of your own): a TCP connection to
+  127.0.0.1 at the file's port, one JSON object a line each way. The first line is `{"key": "HEX"}`, answered
+  `{"ok": true, "game": "neopets-app", "version": "..."}` (or `{"error", "fix"}` and the connection closed). Then
+  each request is `{"id": ID, "do": WHAT, ...}` and is answered `{"id": ID, ...}` or `{"id": ID, "error": "...",
+  "fix": "..."}`, one at a time in order. WHAT and its fields: `state`; `picture` (answered with `png`, the PNG in
+  base64, and `width` and `height`); `select` (`piece`, `also`, `frame`); `play` (`from: "hero"|"camera"`, `point`,
+  or `at` and `turn`); `stop`; `read` (`flags`). A connection must give its key within 5 seconds; the game takes 4
+  connections at once and lines up to 64 KB.
+- **On the command line**: `neopets-app --level-live state` sends one request to the open game and prints its
+  answer as a JSON line (exit 0), or `{"error", "fix"}` (exit 1; 2 when the command itself is wrong). The request
+  is one of the words `state`, `picture`, `stop`, `read` and `play`, or a request of the protocol below without its
+  id: `--level-live '{"do": "select", "piece": 1, "frame": true}'`, `--level-live '{"do": "read", "flags": [300]}'`.
+  `--level-live picture --out private/shots/live.png` writes the picture there, its line giving `file` instead of
+  `png`.
+- **The same commands as a script's**: what the link does in the editor goes through the script commands (`pick
+  ID`, `pick also ID`, `focus`, `play`, `play here`, `play point ID`, `play at X Y Z [YAW]`, `editor`, `shot`), so
+  it does just what they and the editor's own buttons do.
 
 ### Fair fights and prices (--level-balance)
 
@@ -1710,7 +1769,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
   its start, and its `enter` events run); `editor` goes back to the editor. `play here` (in the editor) plays from
   where the editor's camera looks: the hero stands on the ground there, facing the camera's way. `play point ID`
-  plays from entry point ID (on the ground under it, facing its way).
+  plays from entry point ID (on the ground under it, facing its way). `play at X Y Z [YAW]` plays from that spot
+  (on the ground under it), facing YAW degrees (0 faces +z, 90 faces +x).
+- `link on|off` turns the live link (above) on or off for the run; `link` prints how it stands.
 - While a play from the editor runs (the play-test, part 37): `fly [on|off]` (the stick moves the hero through the
   air and through walls the way the camera looks, `CROSS` held rises, `SQUARE` held sinks, `R1` held is faster; with
   it off he falls), `god [on|off]` (the hero takes no harm), `fire ID` (event ID's actions run now, whatever its

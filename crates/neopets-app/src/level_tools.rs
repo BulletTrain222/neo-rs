@@ -37,6 +37,8 @@
 //! - `--level-query WORLD QUERY ARGS... [--json]`, `--level-query WORLD --from FILE|- [--json]`: where things are in a
 //!   world (part 68; play/query.rs): `height`, `walk`, `free`, `near` and `line`, one query or a file's (or standard
 //!   input's) lines answered from one load.
+//! - `--level-live REQUEST [--out FILE.png]` (part 70, `level_editor::live_link`): one request to the game the user
+//!   has open, through its live link (File > AI live link), its answer a JSON line.
 //! - `--level-balance WORLD|FILE|campaign [FILE] [--json]`: fair fights and prices (docs/EDITOR-ROADMAP.md part 77;
 //!   `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the prices
 //!   against the NeoPoints there are by then, the time trials.
@@ -97,6 +99,7 @@ pub fn run() -> Option<i32> {
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
         "--level-query" => query(rest),
+        "--level-live" => crate::level_editor::live_link::command(rest),
         "--level-balance" => crate::level_balance::command(rest),
         _ => return None,
     })
