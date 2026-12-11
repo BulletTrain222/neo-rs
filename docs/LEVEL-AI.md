@@ -209,6 +209,79 @@ fix on the next line (`    fix: ...`; in `--level-check --json` and the MCP serv
 `fix`). The MCP server's `solve` tool takes `world` (or `campaign: true`) and `most`, and answers with the JSON lines
 above. In a script (below), `solve` prints the open world's answers as the editor has it now, a `script:` line each.
 
+### Fair fights and prices (--level-balance)
+
+`neopets-app --level-balance 91003` judges the world's fights against what the hero is likely to have by then, and its
+prices against the NeoPoints there are to find by then, by the game's own numbers read from the disc (the enemies'
+monster rows, the items' stats and carry limits, the hero's growth and healing words). A world the levels folder's
+campaign holds is judged in the campaign's order, the worlds before it counted; any other world from a new game (the
+Farmer's Clothes, three Red and three Purple Juppies, no weapon, no NeoPoints).
+
+The model (this build's own; it doesn't play the fight):
+
+- **What the hero has by a fight**: the start's things (a new game's kit, or the campaign's start: its kit, start
+  point, act, `item` and `money` lines), then each world in the campaign's order (its start world first). In a world
+  he first takes everything not behind a fight (the items lying about, the chests, breakables and digs, what events
+  and talks give that no fight sets off) and buys what a shop there sells that makes him better and that he can pay
+  for then (a better weapon or armour, a health stat-up, healing items up to their carry limit); then he takes its
+  fights one at a time (`off` spawners and hidden enemies last, else by id), each giving its sure drops (`drop ITEM`
+  at 100), its NeoPoints and what its `defeat` or `cleared` events give. A quest's prizes come at its world's end. His
+  health is his start and a step for each health stat-up (once per world and item, as the game's); his weapon and
+  armour are the best he holds.
+- **A fight**: a spawner's waves (no more standing at once than its `alive`), or placed enemies fought together when
+  they share an `alarm` group or stand within 20 of each other (across the ground). He fights one enemy at a time with
+  Tor's combo as the game's own example plays it (three swings, step factors 1, 1 and 2, in 100 ticks; the damage is
+  the game's: his weapon's attack less the enemy's defence, no Mote). Meanwhile the enemies strike: each attack slot's
+  damage through his armour, at most once per its cooldown or the recovery after an attack, whichever is longer, plus
+  the wait for its chance roll; only as many strike at once as the game's attack manager lets (its weight budget from
+  his weapon and armour; enemies that keep their distance are never held back). The damage he would take while he
+  defeats them all, against his health and the healing items he holds, gives the verdict, and each fight's healing
+  used is gone for the next. Dodging, blocking, Mote powers, the first blow's double damage and the time enemies spend
+  winding up aren't counted, so it errs on the enemies' side.
+- **Verdicts**: `fair`; `hard` (more damage than his health and heals, unless he dodges and blocks well; not a
+  warning); `too strong` (more than three times his health and heals, or he can't hurt an enemy at all: no weapon,
+  or a defence above his blows); `weak` (every enemy falls to his first swing and he loses at most a twentieth of
+  his health); `not judged` (with why: an enemy that isn't one of the game's common enemies, a character the disc
+  doesn't have, the hero being Roberta, whose shots it doesn't count yet).
+- **Bosses**: a `boss` with `kit` is fought with the game's own things for it, as fair as the game's fight. Without
+  `kit` his weapon is set against the one the game gives him for that fight: too strong with none or with less than
+  half its attack, hard with a weaker one.
+- **Prices**: each thing for sale with the point of his way by which there are that many NeoPoints to find
+  (`on reaching world W`, `in world W before its fights`, `after spawner 20 ... in world W`, `by the end of world W`),
+  or never.
+- **Time trials**: not judged until part 75's player bot gives its own time through each; then a clock shorter
+  than the bot's time warns, and one more than three times it is called weak.
+
+The warnings, each with its fix on the next line (`    fix: ...`):
+
+- `fight`: a fight far too strong for what he has then, with his things in brackets and why (the seconds he needs,
+  the damage he would take against his health with heals; or that he has no weapon).
+- `weak`: a trivially weak fight whose `defeat`, `cleared` or `won` event ends a quest (`done`) or rolls the credits.
+- `price`: something for sale in the world that would make a fight there winnable, but costs more than he has by then.
+- `shop`: part 73's: a price above all the NeoPoints there are to find (said once, with `--level-solve`'s words).
+- `trial`: a time trial's clock shorter than the bot's time (once part 75 gives it).
+
+`--level-balance campaign [FILE]` judges the campaign's worlds in order (the levels folder's campaign.txt when no file
+is named); `--level-balance FILE` takes a level file. The text answer is a head line (the worlds, how many fights and
+warnings, what the hero starts with), then `fight: WHAT (world W): VERDICT: WHY` with `    with HIS THINGS` under it,
+`price: ...`, `trial: ...`, the warnings and `note: ...` lines. `--json` prints JSON lines instead: first `{"balance":
+[WORLDS], "start": "...", "fights": N, "warnings": N}`, then `{"fight": "spawner|enemy|group|boss", "world": W, "id":
+ID, "ids": [...], "what": "...", "kit": "...", "health": N, "heals": N, "seconds": S, "damage": N, "verdict":
+"fair|hard|too strong|weak|not judged", "why": "...", "enemies": [...]}` for each fight (`enemies`: the numbers it
+went by, each kind once: `{"name", "class", "health", "defence", "weight", "approach", "recovery": [MIN, MAX],
+"strikes": [{"damage", "chance", "cooldown": [MIN, MAX], "range": [MIN, MAX], "missile", "anger"}]}`, times in ticks,
+60 a second), `{"price": NP, "world": W, "id": ID, "item": ITEM, "name": "...", "when": "..."|null, "money": NP}` for
+each thing for sale (`money`: the NeoPoints there are by `when`, or all there are), `{"trial": ID, "world": W,
+"limit": S, "bot": S|null, "verdict": "...", "why": "..."}` for each time trial, `{"finding":
+"fight|weak|price|shop|trial", "world": W, "id": ID, "message": "...", "fix": "..."}` and `{"note": "...", "world":
+W|null, "id": ID|null}`; a failure is `{"error": "...", "fix": "..."}`. The exit code is 1 when there are warnings, 2
+when the world or campaign couldn't be read.
+
+`--level-check` gives the same warnings, each on its piece's line with its fix (in `--level-check --json` and the MCP
+server's `check`, the problem's `fix`). The MCP server's `balance` tool takes `world` (or `campaign: true`) and answers
+with the JSON lines above. In a script (below), `balance` prints the open world's answers as the editor has it now, a
+`script:` line each.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from

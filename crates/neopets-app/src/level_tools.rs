@@ -29,6 +29,9 @@
 //!   own words) and lists the things not named yet (`--unnamed`).
 //! - `--level-solve WORLD|FILE|campaign [FILE] [--json] [--most N]`: can it be finished (docs/EDITOR-ROADMAP.md part
 //!   73; `neopets_sim::level_solve`): a way through its quests, or the first step that can't be reached and why.
+//! - `--level-balance WORLD|FILE|campaign [FILE] [--json]`: fair fights and prices (docs/EDITOR-ROADMAP.md part 77;
+//!   `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the prices
+//!   against the NeoPoints there are by then, the time trials.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -83,6 +86,7 @@ pub fn run() -> Option<i32> {
         "--mcp" => crate::mcp::serve(rest),
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
+        "--level-balance" => crate::level_balance::command(rest),
         _ => return None,
     })
 }
@@ -250,6 +254,20 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
             fixes.insert((line, f.message.clone()), f.fix.clone());
             problems.push(le::Problem { line, error: false, message: f.message.clone() });
         }
+    }
+    // Part 77: fights far too strong for what the hero has by then (or trivially weak where they end a quest), and
+    // prices out of reach when a fight needs what they buy, each on its piece's line with its fix (a price above all
+    // the NeoPoints there are is part 73's, said once).
+    if crate::level_balance::judges(&edits) {
+        let b = crate::level_balance::world(pack, &edits, &SolveAtlas::of(cat.ok()));
+        let lines = le::piece_lines(text);
+        for f in b.findings.iter().filter(|f| f.world == pack) {
+            let line = f.id.and_then(|i| lines.get(&i).copied()).unwrap_or(0);
+            if fixes.insert((line, f.message.clone()), f.fix.clone()).is_none() {
+                problems.push(le::Problem { line, error: false, message: f.message.clone() });
+            }
+        }
+        notes.extend(b.notes.iter().filter(|n| n.message.contains("weren't judged")).map(|n| n.message.clone()));
     }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {

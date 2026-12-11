@@ -330,6 +330,21 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: solve,
     },
+    // Part 77: fair fights and prices (`neopets_sim::level_balance`, `--level-balance`).
+    Tool {
+        name: "balance",
+        description: "Are a world's fights fair and its prices payable, for what the hero is likely to have by then: each fight (a spawner's waves, placed enemies together by alarm group or nearness, a boss) judged by the game's own numbers (the enemies' health, defence and strikes against the hero's weapon, armour, health and healing items from the start, the worlds before it in the campaign and what lies about before the fight), each price against the NeoPoints there are to find by then, and each time trial (not judged until the player bot gives its time). Run it after adding or changing enemies, spawners, bosses, shops or prizes, and fix its warnings before playing; the model leaves out dodging, blocking and Mote powers, so only fights far beyond what the hero has warn. Give world (one of the user's worlds, its file as it is; judged in the campaign's order when the user's campaign holds it, else from a new game), or campaign: true for the campaign's worlds in order. Returns one JSON object a line: first {balance (the worlds), start (what the hero starts with), fights, warnings}; each fight {fight (spawner, enemy, group or boss), world, id, ids, what, kit (what he has then), health, heals, seconds (to defeat them), damage (he would take meanwhile), verdict (fair, hard, too strong, weak or not judged), why}; each price {price, world, id, item, when (the point by which there are that many NeoPoints to find; null: never), money}; each trial {trial, world, limit, bot, verdict, why}; each warning {finding (fight, weak, price, shop or trial), world, id (the piece to change), message, fix (what to write)}; and each note {note, world, id}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("campaign", json!({"type": "boolean", "description": "judge the user's campaign (the levels folder's campaign.txt), its worlds in order, instead of one world"})),
+                ],
+                &[],
+            )
+        },
+        run: balance,
+    },
 ];
 
 /// The kind of thing names are kept for, as a tool's argument.
@@ -574,6 +589,24 @@ fn solve(server: &mut Server, args: &Value) -> Done {
     Ok(vec![lines(lt::solve_json(&answers))])
 }
 
+fn balance(server: &mut Server, args: &Value) -> Done {
+    let campaign = arg_bool(args, "campaign")?;
+    let world = arg_u32(args, "world")?;
+    if !campaign && world.is_none() {
+        return Err(Fail::Params("world is needed (or campaign: true)".into()));
+    }
+    let atlas = lt::SolveAtlas::of(server.catalog().ok().map(|c| &*c));
+    let b = match world.filter(|_| !campaign) {
+        Some(pack) => crate::level_balance::world(pack, &neopets_sim::level_edit::Edits::parse(&read_world(pack)?).0, &atlas),
+        None => {
+            let file = crate::play::campaign::path();
+            let text = std::fs::read_to_string(&file).map_err(|e| fail(format!("{}: {e}", lt::shown(&file)), "write the campaign first (the guide's A campaign), or judge one world"))?;
+            crate::level_balance::campaign(&neopets_sim::campaign::Campaign::parse(&text).0, &atlas).map_err(|e| fail(e, "check the campaign (--campaign-check)"))?
+        }
+    };
+    Ok(vec![lines(crate::level_balance::json_lines(&b))])
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -756,7 +789,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "balance"] {
             assert!(names.contains(&n), "{n}");
         }
         for t in tools {

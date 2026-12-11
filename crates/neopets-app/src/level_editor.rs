@@ -10103,6 +10103,13 @@ pub fn editor_script(
                 println!("script: {l}");
             }
         }
+        // Part 77: fair fights and prices for the open world, as the editor has it now (`--level-balance`).
+        ["balance"] => {
+            let b = crate::level_balance::world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::of(None));
+            for l in b.lines() {
+                println!("script: {l}");
+            }
+        }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a
         // place, the sculpted ground taken away; and the land's height and slope at a place.
         ["sculpt", "on" | "off"] => {

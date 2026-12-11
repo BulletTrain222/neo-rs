@@ -71,6 +71,7 @@ mod sign_view;
 mod quest_view;
 mod race_view;
 mod level_tools;
+mod level_balance;
 mod mcp;
 mod thing_names;
 mod map_shot;

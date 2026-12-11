@@ -1710,6 +1710,23 @@ editor
 wait 3
 solve
 '''
+# Part 77, fair fights and prices: a wave far too strong for a hero with the start's things (a new game's kit and the
+# Wooden Sword lying by the start), a shop nobody can afford (all its world's NeoPoints are 50), and a balanced world (a
+# Squire's Sword, two waves of one Dumb Skeleton, a Red Juppie he can pay for once they fall).
+BALANCE_HARD = ('name "Too strong"\nstart at 0 0 0\nadd 1 item 98 at 0 0 4\n'
+                'spawner 2 character 754 0 count 8 alive 8 waves 5 at 0 0 40 size 20 4 20')
+BALANCE_DEAR = ('name "Dear"\nstart at 0 0 0\nchest 1 757 1 money 50 at 0 0 10 turn 180 0 0\n'
+                'shop 2 at 8 0 0 size 8 4 8\nadd 3 item 105 at 8 0 0 price 5000')
+BALANCE_FAIR = ('name "Fair"\nstart at 0 0 0\nadd 1 item 99 at 0 0 4\nchest 2 757 1 money 10 at 0 0 10 turn 180 0 0\n'
+                'shop 3 at 8 0 0 size 8 4 8\nadd 4 item 150 at 8 0 0 price 25\n'
+                'spawner 5 character 754 0 count 1 waves 2 money 10 at 0 0 40 size 20 4 20')
+TEST_LEVELS['balance'] = {91000: BALANCE_HARD, 91001: BALANCE_DEAR, 91002: BALANCE_FAIR}
+EDITOR_SCRIPTS['balance'] = '''world open 91000
+wait 6
+editor
+wait 3
+balance
+'''
 EDITOR_SCRIPTS['rebuild'] = '''world open 91000
 wait 2
 hierarchy
@@ -3371,6 +3388,84 @@ def solve_checked_json(out):
     return None
 
 
+def balance_json(out):
+    """The JSON lines of `--level-balance --json` (part 77): (the head, the fights, the findings, every line), or a
+    problem."""
+    import json
+    lines = []
+    for l in out.splitlines():
+        if l.startswith('{'):
+            try:
+                lines.append(json.loads(l))
+            except ValueError as e:
+                return None, f'a line that is not JSON ({e}): {l[:120]}'
+    head = next((l for l in lines if 'balance' in l), None)
+    if head is None:
+        return None, 'no {"balance": ...} line: ' + out[-300:]
+    return (head, [l for l in lines if 'fight' in l], [l for l in lines if 'finding' in l], lines), None
+
+
+def balance_too_strong(out):
+    got, problem = balance_json(out)
+    if problem:
+        return problem
+    head, fights, findings, _ = got
+    wave = next((f for f in fights if f['id'] == 2), None)
+    if wave is None or wave['fight'] != 'spawner' or wave['verdict'] != 'too strong':
+        return f'spawner 2 is not judged too strong: {fights}'
+    if 'Wooden Sword (98)' not in wave['kit'] or 'Red Juppie (150)' not in wave['kit'] or not wave['health'] or not wave['damage']:
+        return f"the kit it was judged with is not the start's and the sword: {wave}"
+    warn = [f for f in findings if f['finding'] == 'fight' and f['id'] == 2]
+    if not warn or 'is far too strong for the hero then' not in warn[0]['message'] or '`count`' not in warn[0]['fix']:
+        return f'no fight warning on spawner 2 with its fix: {findings}'
+    if head['warnings'] != len(findings) or head['fights'] != len(fights):
+        return f'the head does not count them: {head}'
+    return None
+
+
+def balance_dear(out):
+    got, problem = balance_json(out)
+    if problem:
+        return problem
+    head, fights, findings, lines = got
+    shop = [f for f in findings if f['finding'] == 'shop' and f['id'] == 3]
+    if not shop or 'costs 5000 NP' not in shop[0]['message'] or 'only 50 NP' not in shop[0]['message'] or 'price 50' not in shop[0]['fix']:
+        return f'no shop warning on item piece 3: {findings}'
+    price = next((l for l in lines if l.get('price') == 5000), None)
+    if price is None or price['when'] is not None or price['money'] != 50:
+        return f'the price line does not say it is never paid: {price}'
+    return None
+
+
+def balance_fair(out):
+    got, problem = balance_json(out)
+    if problem:
+        return problem
+    head, fights, findings, lines = got
+    if findings:
+        return 'warnings on the balanced world: ' + '; '.join(f['message'] for f in findings)[:500]
+    if len(fights) != 1 or fights[0]['verdict'] != 'fair' or "Squire" not in fights[0]['kit']:
+        return f'spawner 5 is not judged with the sword: {fights}'
+    price = next((l for l in lines if l.get('price') == 25), None)
+    if price is None or not price['when'] or 'after spawner 5' not in price['when']:
+        return f'the Juppie is not paid for after the fight: {price}'
+    return None
+
+
+def balance_spawner_line():
+    """The line of the hard world's file (after its header) that spawner 2 is on."""
+    return 2 + BALANCE_HARD.split('\n').index(next(l for l in BALANCE_HARD.split('\n') if l.startswith('spawner 2 ')))
+
+
+def balance_checked(out):
+    m = re.search(r'91000\.txt:(\d+): warning: spawner 2 \([^\n]*is far too strong for the hero then[^\n]*\n    fix: ([^\n]*)', out)
+    if not m:
+        return 'no warning for spawner 2 with its fix on the next line: ' + '; '.join(re.findall(r'warning: [^\n]*', out))[:500]
+    if m.group(1) != str(balance_spawner_line()) or '`count`' not in m.group(2):
+        return f"the warning is not on spawner 2's line with its fix: {m.group(0)}"
+    return None
+
+
 def files_saved_and_opened(out):
     """Part 64: each `file versions` line says the world open, how many versions it has and whether it has changed
     since the last save, in the order the script makes them; the level file ends as the version found (no boxes);
@@ -4045,7 +4140,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 77's balance", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
     ('rope gun from the farm plane', 'SPEC-0058 goal 354', 1500, 1217, ['--flag', '6', '--flag', '278', '--start', '5.5,45,-3'], {'NEOPETS_TRACE_PUSH': '5.5,52', 'NEOPETS_TRACE_GOD': '1'}, has(r'Held items at the end: .*\(36, 1\)')),
@@ -4345,6 +4440,11 @@ SCENARIOS = [
     ("can it be finished (roadmap part 73): a copy of the rebuilt village with the blade's add taken out reports step 2 as never reached, with event 28 to fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-solve', '91001', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_reports_step),
     ("can it be finished (roadmap part 73): --level-check gives the copy's step 2 as a warning on event 31's line with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-check', '91001'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_checked),
     ("can it be finished (roadmap part 73): --level-check --json gives the copy's step 2 as a warning on event 31's line, its fix its own field", "this build's own level editor (docs/EDITOR-ROADMAP.md parts 65 and 73; not in the original game)", 0, 91001, ['--level-check', '91001', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_checked_json),
+    ("fair fights and prices (roadmap part 77): a wave far too strong for the hero with the start's things and the sword by the start warns, with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91000, ['--level-balance', '91000', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_too_strong),
+    ("fair fights and prices (roadmap part 77): a shop nobody can afford warns (part 73's finding, said once), its price never paid", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91001, ['--level-balance', '91001', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_dear),
+    ("fair fights and prices (roadmap part 77): a balanced world has no warnings, its one fight fair, its Juppie paid for after it", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91002, ['--level-balance', '91002', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_fair),
+    ("fair fights and prices (roadmap part 77): --level-check gives the wave as a warning on the spawner's line with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91000, ['--level-check', '91000'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_checked),
+    ("fair fights and prices (roadmap part 77): the editor's script command balance judges the open world's wave too strong", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91000, ['--level-script', 'balance'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, both(has(r'script: world 91000: \d+ fights? judged, [1-9]\d* warnings?'), has(r'script: fight: spawner 2 \([^\n]*\(world 91000\): too strong: '))),
     ("can it be finished (roadmap part 73): the editor's script command solve gives the open copy's step 2 with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-script', 'solve'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, both(has(r"script: world 91001: can't be finished"), has(r'script: step: quest "The broken sword" can\'t reach step 2 [^\n]*event 31 \(when\)[^\n]*\nscript:     fix: change it in event 28'))),
 ]
 
@@ -4436,7 +4536,8 @@ def remove_world_files(folder, pack):
 def mcp_server(env):
     """Part 66: neopets-app --mcp, started from another folder, over its pipes: initialize, the tool list, a new
     world, its check, a good and a bad world_write, a picture, and part 71's names (a model not named yet named, found
-    and its name taken away), each answer checked; it ends when its input ends. The files it made are taken away."""
+    and its name taken away), part 73's solve and part 77's balance, each answer checked; it ends when its input ends.
+    The files it made are taken away."""
     import base64
     import json
     import queue
@@ -4477,7 +4578,7 @@ def mcp_server(env):
             return f'initialize: {r}'
         send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
-        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve'):
+        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve', 'balance'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -4558,6 +4659,22 @@ def mcp_server(env):
         a = ask(16, 'tools/call', {'name': 'solve', 'arguments': {}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'solve with no world: {a}'
+        # Part 77: a wave far too strong for a hero with the start's things and a Wooden Sword. balance warns on the
+        # spawner with its fix, and with no world it is refused.
+        hard = ('neo-rs level 1\nname "MCP scenario"\nstart at 0 0 0\nadd 1 item 98 at 0 0 4\n'
+                'spawner 2 character 754 0 count 8 alive 8 waves 5 at 0 0 40 size 20 4 20\n')
+        bad, lines, _ = tool(17, 'world_write', {'world': world, 'text': hard}, 600)
+        if bad or lines[-1].get('errors') != 0:
+            return f'world_write of the wave: {lines}'
+        bad, lines, _ = tool(18, 'balance', {'world': world}, 600)
+        head = lines[0] if lines else {}
+        warn = [l for l in lines if l.get('finding') == 'fight' and l.get('id') == 2]
+        fights = [l for l in lines if l.get('fight') == 'spawner' and l.get('id') == 2]
+        if bad or head.get('balance') != [world] or not warn or not warn[0].get('fix') or not fights or fights[0].get('verdict') != 'too strong':
+            return f'balance: {lines}'
+        a = ask(19, 'tools/call', {'name': 'balance', 'arguments': {}})
+        if 'error' not in a and not a.get('result', {}).get('isError'):
+            return f'balance with no world: {a}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -4693,8 +4810,8 @@ def main():
             # 2 s after its --screenshot-at.
             cmd = [exe, '--play'] + [a for a in args if a != '--window']
             env = dict(env, NEOPETS_HIDDEN_WINDOW='1')
-        elif args[:1] in (['--level-solve'], ['--level-check']):
-            # A level tool on the command line (part 73), with no game.
+        elif args[:1] in (['--level-solve'], ['--level-check'], ['--level-balance']):
+            # A level tool on the command line (parts 73 and 77), with no game.
             cmd = [exe] + args
         elif args[:1] == ['--level-script']:
             # The editor in a hidden window, driven by one of EDITOR_SCRIPTS.

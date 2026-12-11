@@ -64,6 +64,7 @@ pub mod memcard;
 pub mod miamouse;
 pub mod level;
 pub mod level_edit;
+pub mod level_balance;
 pub mod level_solve;
 pub mod mappage;
 pub mod mortog;

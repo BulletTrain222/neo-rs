@@ -269,6 +269,16 @@ pub fn solve(worlds: &BTreeMap<u32, Edits>, start: &Start, atlas: &dyn Atlas, mo
     model.answers(&se, most.max(1))
 }
 
+/// The things for sale in these worlds that cost more than all the NeoPoints there are to find (with the start's): the
+/// search's `shop` findings (and, on a disc world's land, its notes), without the search. Part 77's money check
+/// (`level_balance`) builds on them.
+pub fn dear(worlds: &BTreeMap<u32, Edits>, start: &Start, atlas: &dyn Atlas) -> (Vec<Finding>, Vec<Note>) {
+    let model = Model::new(worlds, start, atlas);
+    let (mut findings, mut notes) = (Vec::new(), Vec::new());
+    model.dear(&mut findings, &mut notes);
+    (findings, notes)
+}
+
 fn quoted(t: &str) -> String {
     format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -2870,39 +2880,7 @@ impl<'a> Model<'a> {
             }
         }
         // Things for sale the hero can't pay for with the NeoPoints there are.
-        let (total, again) = self.money_found();
-        let have = total + self.start_money.max(0) as i64;
-        let lands: Vec<u32> = self.worlds.values().filter_map(|x| x.e.level.as_ref().and_then(|l| l.base)).collect();
-        if !again {
-            for (&w, world) in &self.worlds {
-                for (&id, p) in &world.e.pieces {
-                    let Piece::Added(a) = p else { continue };
-                    let (Thing::Item { id: item }, Some(sale)) = (&a.thing, a.sale) else { continue };
-                    if sale.price == le::SALE_NEVER {
-                        continue;
-                    }
-                    let shop = shop_of(world.e, a.place.at);
-                    let price = shop.map_or(sale.price, |s| s.1.price(sale.price)) as i64;
-                    if price > have {
-                        let place = if self.worlds.len() > 1 { "in the campaign's worlds" } else { "in the world" };
-                        let start = if self.start_money > 0 { format!(", with the {} NP the hero starts with", self.start_money) } else { String::new() };
-                        let shop_words = shop.map_or(String::new(), |s| format!(" in shop {}", s.0));
-                        let message = format!("item piece {id} (item {item}) costs {price} NP{shop_words}, but there are only {have} NP to find {place}{start}");
-                        // A disc world's land brings its own chests and breakables, whose NeoPoints aren't known here.
-                        match lands.first() {
-                            Some(b) => notes.push(Note { world: Some(w), id: Some(id), message: format!("{message} from the level's pieces (world {b}'s land's own chests and breakables may give more)") }),
-                            None => findings.push(Finding {
-                                kind: "shop",
-                                world: w,
-                                id: Some(id),
-                                message,
-                                fix: format!("lower its price (`price {have}` or less), or give more NeoPoints (a chest's `money N`, an enemy's `money N`, a quest's `reward money N`)"),
-                            }),
-                        }
-                    }
-                }
-            }
-        }
+        self.dear(&mut findings, &mut notes);
         // Ways to worlds, points and entries that aren't there.
         let mut parsed: BTreeMap<u32, Option<Edits>> = BTreeMap::new();
         for x in &self.acts {
@@ -3000,6 +2978,44 @@ impl<'a> Model<'a> {
         }
         self.findings = findings;
         self.notes = notes;
+    }
+
+    /// Things for sale the hero can't pay for with all the NeoPoints there are to find (with the start's): `shop`
+    /// findings, or notes on a world built on a disc world's land (part 77's money check builds on them, `dear`).
+    fn dear(&self, findings: &mut Vec<Finding>, notes: &mut Vec<Note>) {
+        let (total, again) = self.money_found();
+        let have = total + self.start_money.max(0) as i64;
+        let lands: Vec<u32> = self.worlds.values().filter_map(|x| x.e.level.as_ref().and_then(|l| l.base)).collect();
+        if !again {
+            for (&w, world) in &self.worlds {
+                for (&id, p) in &world.e.pieces {
+                    let Piece::Added(a) = p else { continue };
+                    let (Thing::Item { id: item }, Some(sale)) = (&a.thing, a.sale) else { continue };
+                    if sale.price == le::SALE_NEVER {
+                        continue;
+                    }
+                    let shop = shop_of(world.e, a.place.at);
+                    let price = shop.map_or(sale.price, |s| s.1.price(sale.price)) as i64;
+                    if price > have {
+                        let place = if self.worlds.len() > 1 { "in the campaign's worlds" } else { "in the world" };
+                        let start = if self.start_money > 0 { format!(", with the {} NP the hero starts with", self.start_money) } else { String::new() };
+                        let shop_words = shop.map_or(String::new(), |s| format!(" in shop {}", s.0));
+                        let message = format!("item piece {id} (item {item}) costs {price} NP{shop_words}, but there are only {have} NP to find {place}{start}");
+                        // A disc world's land brings its own chests and breakables, whose NeoPoints aren't known here.
+                        match lands.first() {
+                            Some(b) => notes.push(Note { world: Some(w), id: Some(id), message: format!("{message} from the level's pieces (world {b}'s land's own chests and breakables may give more)") }),
+                            None => findings.push(Finding {
+                                kind: "shop",
+                                world: w,
+                                id: Some(id),
+                                message,
+                                fix: format!("lower its price (`price {have}` or less), or give more NeoPoints (a chest's `money N`, an enemy's `money N`, a quest's `reward money N`)"),
+                            }),
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
