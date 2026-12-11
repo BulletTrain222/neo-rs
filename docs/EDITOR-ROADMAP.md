@@ -667,9 +667,12 @@ All of this phase is this build's own: the game's minigames are fixed code.
 93. **A minigame bot (AI).** The player bot (part 75) plays a minigame by its rules, both badly and well, to show it
     can be won and lost, and how long it takes.
     Checked by: a win and a loss for each template of part 92.
+    Status: dropped 2026-12-11 by the user (a bot can't judge most games well, and minigames aren't the goal).
 94. **An arcade (gameplay).** A minigame in a small world of its own, started from an arcade machine piece or a sign.
     The hero comes back where he was.
     Checked by: a trace from the machine to the minigame and back.
+    Status: dropped 2026-12-11 by the user (minigames aren't the goal: good-looking levels and quests across worlds
+    are).
 
 ### Phase 5: the AI inside the editor (parts 95 to 100)
 
