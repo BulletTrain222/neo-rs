@@ -37,6 +37,8 @@
 //! - `--level-query WORLD QUERY ARGS... [--json]`, `--level-query WORLD --from FILE|- [--json]`: where things are in a
 //!   world (part 68; play/query.rs): `height`, `walk`, `free`, `near` and `line`, one query or a file's (or standard
 //!   input's) lines answered from one load.
+//! - `--level-live REQUEST [--out FILE.png]` (part 70, `level_editor::live_link`): one request to the game the user
+//!   has open, through its live link (File > AI live link), its answer a JSON line.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -94,6 +96,7 @@ pub fn run() -> Option<i32> {
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
         "--level-query" => query(rest),
+        "--level-live" => crate::level_editor::live_link::command(rest),
         "--level-text-fit" => crate::text_fit::cli(rest),
         _ => return None,
     })

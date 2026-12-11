@@ -26,6 +26,10 @@ pub(crate) mod ui;
 #[path = "test_panel.rs"]
 pub(crate) mod test_panel;
 
+/// The live link (docs/EDITOR-ROADMAP.md part 70): the MCP server talks to the open editor (a child module too).
+#[path = "live_link.rs"]
+pub(crate) mod live_link;
+
 /// Where the next Play puts the hero (part 37): a spot and heading (Play here), or an entry point of the level (Play
 /// from this point).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8002,6 +8006,15 @@ pub fn editor_mouse(
             }
             None => ed.say(format!("{id} isn't an entry point of this level")),
         },
+        // Part 70: Play from a spot and heading (degrees about +y from +z), as Play here plays from where the camera
+        // looks (the live link's play at).
+        ["play", "at", x, y, z, rest @ ..] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>(), rest.first().map_or(Ok(0.0), |t| t.parse::<f32>())) {
+            (Ok(x), Ok(y), Ok(z), Ok(yaw)) if rest.len() <= 1 => {
+                ed.play_from = Some(PlayFrom::At([x, y, z], yaw));
+                ed.go_play = true;
+            }
+            _ => println!("script: play at X Y Z [YAW]"),
+        },
         ["world", "open", n] => {
             if let Ok(n) = n.parse::<u32>() {
                 play.enter_user_world(n, None);
@@ -10174,6 +10187,9 @@ pub fn editor_script(
                 println!("script: journal \"{}\"{}{}: {} marker {:?}", r.name, if r.side { " (side)" } else { "" }, if r.done { " (done)" } else { "" }, r.objective.replace('\n', " / "), r.marker);
             }
         }
+        // Part 70: the live link turned on or off for this run (File > AI live link keeps it for the next), or how it
+        // stands.
+        ["link", rest @ ..] => println!("script: {}", live_link::script(rest)),
         // Part 73: can the open world be finished, as the editor has it now (`--level-solve`).
         ["solve"] => {
             let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::new(), neopets_sim::level_solve::MOST);
