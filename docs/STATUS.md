@@ -534,6 +534,21 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 85 (2026-12-11): changes to look at first.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 85; docs/LEVEL-AI.md "Changes to look at first").
+  - **What a proposal is:** a batch of part 67's operations, `place` included, can be proposed instead of written. It is dry-run, checked, and kept as `WORLD.proposal.json`, with each change stored exactly as the dry run made it (neopets-sim proposal.rs, app proposal.rs). Changes that depend on each other are grouped, for example a talk on a new character.
+  - **How to make one:** `--level-op WORLD FILE --propose [--about "WORDS"]`; `--level-proposal WORLD read|accept|reject|clear`; MCP `world_propose`, `world_change` with `propose`, `proposal_read`, `proposal_clear`; script `propose`/`proposal`.
+    - There is no MCP accept: the user decides in the editor.
+    - With part 70's live link on, a proposal shows at once.
+  - **In the editor** (proposal_view.rs):
+    - **Over the world:** new pieces see-through green; changed pieces outlined orange, a moved piece's old place faint; removed pieces in a red box with an X.
+    - **The Proposal panel:** Accept or Reject for each change or for all. A change that can't go in shows why. What is accepted is one undo step, and the file goes when nothing is left.
+  - **Checked:**
+    - unit tests;
+    - scenario "changes to look at first": six changes proposed, nothing written, a bad accept refused; in the editor one rejected and two accepted (the needed character came along); the file holds exactly those; one Undo takes them back; a script's proposal shown at once;
+    - pictures looked at;
+    - the "mcp server" rows;
+    - 38 editor scenarios on the merged build.
+  - **Not done:** templates and quest outlines can't be proposed yet, only op batches. Accept and Reject were clicked by script through the real hit test, not with a mouse.
 - **Editor part 83 (2026-12-11): laying out a place.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 83; docs/LEVEL-AI.md "Laying out a place").
   - **What it does:** `--level-layout WORLD FILE.json|- [--dry]` runs a list of steps, all or none, through part 67's operations (neopets-sim level_layout.rs, play/layout.rs). The steps are:
     - **ground** from a short description in a fixed, documented vocabulary (valley, hill, ridge, plateau, river, lake, flat, with directions, sizes and heights), made into part 32's heightmap with water;

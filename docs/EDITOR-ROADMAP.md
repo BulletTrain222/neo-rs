@@ -628,6 +628,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     changed ones outlined, removed ones crossed out, listed in a panel with Accept and Reject for each or for all.
     What is accepted is one undo step.
     Checked by: pictures of a proposal; a scenario that accepts some changes and rejects others.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 85: `--propose`, `--level-proposal`, MCP `world_propose`).
 86. **Events as a graph (workflow).** A node view of a world's events and quests: triggers, tests, actions and quest
     steps as boxes joined by arrows, and editable. A person can read and fix what an AI wrote.
     Checked by: pictures of the part 58 world's events; an edit in the graph round-trips to the file.
