@@ -1472,9 +1472,9 @@ own minigames are fixed code with nothing like it); nothing in it is the origina
   SPEED (4), keeping its height over the ground, facing him, and stops 1.5 from him (a character where its body meets
   his, so as not to shove him along); `flee` runs straight away from him at SPEED (5) while he is within 12, and
   stands once he is further; `follow WAY` goes through a path's points (`follow 9` with 9 a `path`: round again if
-  the path loops) or through points (`follow 7 8 10`, stopping at the last) at SPEED (3), facing the way it goes. A chaser or runner doesn't go where there is no ground. A character
-  copy is put on the ground where its mover takes it (it doesn't fall or bounce) and slides there with no walk of its
-  own; a copy with a mover has no walls.
+  the path loops) or through points (`follow 7 8 10`, stopping at the last) at SPEED (3), facing the way it goes. A
+  chaser or runner doesn't go where there is no ground. A character copy is put on the ground where its mover takes
+  it (it doesn't fall or bounce) and slides there with no walk of its own; a copy with a mover has no walls.
 - **Lists**: `as LIST` puts the copy in list LIST while it stands and makes it the list's pick, so the actions and
   tests that name the list mean the newest copy (`hide 20`, `near 20 2`, `despawn 20`). When it goes the list picks
   the newest copy left in it, else picks again at random.
@@ -1482,9 +1482,13 @@ own minigames are fixed code with nothing like it); nothing in it is the origina
   its actions ID means the copy that went), when `despawn ID|all` takes it (`despawn ID` of a copy takes it; of a
   piece, all of its copies; `despawn all` every thing spawned; no `gone` runs), when it is picked up or defeated
   (ID's `pickup` and `defeat` events run, ID meaning the copy), when more than 64 stand (the oldest goes first; and
-  more than 16 characters), when the mode on is retried from its end screen (part 91), and when the hero leaves the world. None is
-  kept in the saved game, nor a pickup or defeat of one. The test `spawned ID OP N` counts the copies of ID standing
-  (`spawned all OP N` every thing spawned).
+  more than 16 characters), when the mode on is retried from its end screen (part 91), and when the hero leaves the
+  world. None is kept in the saved game, nor a pickup or defeat of one. The test `spawned ID OP N` counts the copies
+  of ID standing (`spawned all OP N` every thing spawned).
+- **Where the hero can go** (part 74): `--level-reach` and the level report leave out a hidden added thing the level
+  only copies somewhere else (`spawn ID at ...`, with no `show ID` and no `spawn ID` without `at`): it is kept out of
+  the way and never got to; its copies are, and they come where the spawns put them as he plays (not worked out
+  beforehand).
 - **Checks** (`--level-check`): an error for a spawn of a piece that isn't an added model, character, item, scenery
   or effect, an `at` naming something else, an `as` naming no list, a `follow` that isn't one path or points, a
   `spawn ID off` of a non-spawner, a `despawn`, `gone` or `spawned` naming no added thing or effect, a `gone` of a
