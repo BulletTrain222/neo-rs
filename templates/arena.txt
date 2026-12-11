@@ -1,0 +1,31 @@
+neo-rs template 1
+# An arena of waves (docs/LEVEL-AI.md, Templates): walls round a paved floor with a gate in the -z wall; walking in
+# shuts the gate and starts the waves, and the last wave down opens it. Its numbers are examples from the catalogue; its
+# defaults make a fight --level-balance calls hard, not too strong, for a new game with the weapon by the gate.
+about "An arena of waves: walled, its gate shutting behind the hero as the enemies come and opening when the last wave falls."
+blank enemy character default 754 0 "who comes (an enemy: --level-catalog character enemy)"
+blank count whole default 1 min 1 max 20 "how many to a wave (--level-balance says whether the hero can win)"
+blank waves whole default 3 min 1 max 10 "how many waves"
+blank size number default 16 min 8 max 60 "the arena's half width: its walls this far from its middle"
+blank quest text default "The arena" "the quest's name"
+blank reward whole default 100 min 0 max 10000 "the NeoPoints when the last wave falls"
+blank prize item default 52 "an item given then too"
+blank armed whole default 1 min 0 max 1 "1: a weapon lies outside the gate, for a hero who has none yet (the game puts none out for a hero with a better one)"
+blank weapon item default 98 "that weapon (98, the Wooden Sword)"
+paint 1 stone square at 0 0 0 size {size * 2} 2 {size * 2}
+solid 2 box at 0 0 {size} size {size * 2 + 1} 4 1
+solid 3 box at {size} 0 0 turn 90 0 0 size {size * 2} 4 1
+solid 4 box at {-size} 0 0 turn 90 0 0 size {size * 2} 4 1
+solid 5 box at {(size + 3) / 2} 0 {-size} size {size - 3} 4 1
+solid 6 box at {-(size + 3) / 2} 0 {-size} size {size - 3} 4 1
+gate 7 open at 0 0 {-size} size 6 4 0.5
+spawner 8 character {enemy} count {count} waves {waves} off at 0 0 {size / 3} size {size} 4 {size}
+quest 9 {quest} side about "Win the arena's {waves} waves." reward money {reward} reward item {prize}
+step 9 1 "Beat {waves} waves of {enemy.name}" marker 8
+event 10 box at 0 0 0 size {size} 4 {size} once if step "{quest}" <= 1 do step "{quest}" 1; set waves{uid} 0; gate 7 shut; text "The gate slams shut!"; spawn 8
+event 11 cleared 8 do add waves{uid} 1; counter waves{uid} "Waves" of {waves}
+event 12 cleared 8 {waves} do counter waves{uid} off; gate 7 open; step "{quest}" next; text "The arena is clear!"
+sign 13 "{quest}: {waves} waves of {enemy.name}" at 5 0 {-size - 3}
+if armed
+add 14 item {weapon} at -4 0 {-size - 4}
+end

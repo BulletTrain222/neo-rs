@@ -1,0 +1,24 @@
+neo-rs template 1
+# A fetch quest (docs/LEVEL-AI.md, Templates): someone asks the hero to find a few things lying round them and bring
+# them back. Its numbers are examples from the catalogue (--level-catalog), checked when it is made.
+about "A fetch quest: someone asks the hero to find a few things lying round them and bring them back."
+blank giver character default 914 0 piece 1 "who asks (a character, or one already in the world)"
+blank item item default 153 "what is to be found"
+blank count whole default 3 min 1 max 12 "how many are to be found"
+blank spread number default 12 min 3 max 200 "how far round the giver they lie"
+blank quest text default "Lost and found" "the quest's name"
+blank reward whole default 50 min 0 max 10000 "the NeoPoints when they are brought back"
+add 1 character {giver} at 0 0 0
+quest 2 {quest} side about "{giver.name} has lost {count} of something." reward money {reward}
+step 2 1 "Find {item.name}: {{found{uid}}} of {count}" marker 11
+step 2 2 "Take them back to {giver.name}" marker 1
+talk 3 1 at 0 2 0 if quest "{quest}" new
+node 3 1 "{giver.name}" "I've lost my {item.name}, {count} of them! Could you find them?" ask "Yes" 2 "Not now" 0
+node 3 2 "{giver.name}" "Thank you! They are somewhere round here." do step "{quest}" 1
+repeat count
+add {10 + n} item {item} at {spread * sin(n * 360 / count + 30)} 0 {spread * cos(n * 360 / count + 30)}
+event {30 + n} pickup {10 + n} do add found{uid} 1
+end
+event 4 when if step "{quest}" = 1 and value found{uid} >= {count} do step "{quest}" next
+talk 5 1 at 0 2 0 if step "{quest}" = 2
+node 5 1 "{giver.name}" "You found them all! Thank you." do take {item} {count}; step "{quest}" next

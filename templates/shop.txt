@@ -1,0 +1,22 @@
+neo-rs template 1
+# A shop with its keeper (docs/LEVEL-AI.md, Templates): a counter facing the template's -z with three things for sale
+# on it, the keeper behind it, and a sign with the shop's name. Its numbers are examples from the catalogue.
+about "A shop with its keeper: a counter with three things for sale, the keeper behind it, and a sign with the shop's name."
+blank keeper character default 745 0 piece 1 "who keeps the shop (a character, or one already in the world)"
+blank name text default "The Potion Shop" "the shop's name, on its sign"
+blank first item default 58 "the first thing for sale"
+blank first_price whole default 40 min 0 max 10000 "its price"
+blank second item default 50 "the second thing for sale"
+blank second_price whole default 80 min 0 max 10000 "its price"
+blank third item default 52 "the third thing for sale"
+blank third_price whole default 30 min 0 max 10000 "its price"
+blank times number default 1 min 0.1 max 10 "the prices multiplied by this"
+add 1 character {keeper} at 0 0 2 turn 180 0 0
+solid 2 box at 0 0 0 size 6 1 1.2
+add 3 item {first} at -2 1 0 price {first_price}
+add 4 item {second} at 0 1 0 price {second_price}
+add 5 item {third} at 2 1 0 price {third_price}
+shop 6 times {times} keeper 1 at 0 0 0 size 8 4 6
+sign 7 "{name}" at 4.5 0 -1 turn 180 0 0
+talk 8 1 at 0 2 2
+node 8 1 "{keeper.name}" "Welcome to {name}! Face what you'd like and press Square to buy it."

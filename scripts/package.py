@@ -5,7 +5,8 @@
 Builds the game (release, --locked), then writes
 private/release/neo-rs-<version>-windows-x64.zip holding:
   neopets-app.exe, Setup.cmd, README.txt, LICENSE, THIRD-PARTY-LICENSES.txt,
-  assets/ (this build's own models), private/README.txt, mods/README.txt (how to add mods).
+  assets/ (this build's own models), templates/ (the level editor's templates), private/README.txt,
+  mods/README.txt (how to add mods).
 With --linux, the Linux build (scripts/build_linux.py; docs/LINUX.md) as
 neo-rs-<version>-linux-x64.tar.gz instead: neopets-app and setup.sh in place of the exe and
 Setup.cmd, the licences of the libraries in the Linux build, Linux text in README.txt.
@@ -252,6 +253,9 @@ def main_linux():
     for f in sorted((ROOT / 'assets').rglob('*')):
         if f.is_file():
             files['assets/' + f.relative_to(ROOT / 'assets').as_posix()] = f.read_bytes()
+    # The level editor's templates (docs/LEVEL-AI.md, Templates: --level-make and the Project panel's Templates).
+    for f in sorted((ROOT / 'templates').glob('*.txt')):
+        files['templates/' + f.name] = f.read_bytes()
     tar_gz(tar_path, name, files, {'neopets-app', 'setup.sh'})
     size = tar_path.stat().st_size / 1e6
     print(f'{tar_path} ({size:.1f} MB): {len(files)} files, build {commit}, {count} libraries in the licence list')
@@ -289,6 +293,9 @@ def main():
     for f in sorted((ROOT / 'assets').rglob('*')):
         if f.is_file():
             files['assets/' + f.relative_to(ROOT / 'assets').as_posix()] = f.read_bytes()
+    # The level editor's templates (docs/LEVEL-AI.md, Templates: --level-make and the Project panel's Templates).
+    for f in sorted((ROOT / 'templates').glob('*.txt')):
+        files['templates/' + f.name] = f.read_bytes()
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for rel, data in files.items():
             z.writestr(f'{name}/{rel}', data)

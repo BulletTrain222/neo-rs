@@ -4507,7 +4507,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 80's template_list, template_make (the fetch quest made and finished) and two refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4999,8 +4999,10 @@ def mcp_server(env):
     that can't be finished, part 69's pictures on that world (the grid, a piece from four sides, a pair, a contact
     sheet page), and part 68's world_query (the five queries and a bad one on the box level written again, the world
     kept for the next call, and loaded again once world_write moves the box), part 70's live tools (each refused with
-    no game open), part 76's text_fit, fonts and check's text-fit warning, part 75's playtest, and part 77's balance
-    (a wave far too strong warned of, and refused with no world), each answer checked; it ends when its input ends.
+    no game open), part 76's text_fit, fonts and check's text-fit warning, part 75's playtest, part 77's balance
+    (a wave far too strong warned of, and refused with no world), and part 80's template_list and template_make (the
+    fetch quest made and finished, a wrong value and a template there isn't refused), each answer checked; it ends
+    when its input ends.
     The files it made are taken away."""
     import base64
     import json
@@ -5044,7 +5046,8 @@ def mcp_server(env):
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
-                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write'):
+                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write',
+                  'template_list', 'template_make'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5294,6 +5297,29 @@ def mcp_server(env):
         a = ask(72, 'tools/call', {'name': 'balance', 'arguments': {}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'balance with no world: {a}'
+        # Part 80: the templates listed (the eight that come with the game), the fetch quest made into the world with
+        # two to find (the solver finishing it), then refused: a value of the wrong type (its blank named, the file as
+        # it was) and a template there isn't.
+        bad, lines, _ = tool(110, 'template_list', {})
+        if bad or sorted(l.get('template') for l in lines) != ['arena', 'door', 'escort', 'fetch', 'hunt', 'shop', 'square', 'trial'] or not all(l.get('blanks') for l in lines):
+            return f'template_list: {lines}'
+        bad, lines, _ = tool(111, 'template_make', {'world': world, 'template': 'fetch', 'at': [0, 0, -30], 'turn': 180, 'values': {'count': 2, 'reward': 20, 'quest': 'MCP errand'}}, 600)
+        head = lines[0] if lines else {}
+        if bad or not head.get('ok') or not head.get('written') or head.get('errors') != 0 or head.get('finished') is not True or head.get('blanks', {}).get('count') != '2' or not head.get('made'):
+            return f'template_make: {lines[:3]}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            templated = f.read()
+        if 'quest ' not in templated or '"MCP errand"' not in templated:
+            return f'the file after template_make: {templated}'
+        bad, lines, _ = tool(112, 'template_make', {'world': world, 'template': 'fetch', 'at': [0, 0, 30], 'values': {'count': 'lots'}})
+        if not bad or not any(l.get('blank') == 'count' and l.get('fix') for l in lines) or lines[-1].get('ok') is not False or lines[-1].get('written') is not False:
+            return f'template_make with a wrong value: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != templated:
+                return 'the refused template_make changed the file'
+        bad, lines, _ = tool(113, 'template_make', {'world': world, 'template': 'no such template', 'at': [0, 0, 0]})
+        if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix'):
+            return f'template_make of a template there isn\'t: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -6219,6 +6245,205 @@ SCENARIOS.append(("buttons and modes: a mode turned on by an area takes the came
                   "fixed code, nothing here is the game's); the buttons are read from the virtual pad (bindings.rs)",
                   0, 91000, ['--level-script', 'buttons'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'buttons'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
                   buttons_and_modes))
+
+
+# Part 80 (templates): the eight templates that come with the game (its folder's templates) listed with their blanks;
+# each made with its defaults in a fresh world, checked, and its quest (all but the shop's and the square's) finished
+# by the solver; the fetch quest made into a world whose character Hector stands in for its giver and played through
+# by the player bot, as the treasure hunt is; the locked door made turned a quarter; a value of the wrong type, a blank
+# the template hasn't, a piece the world hasn't and a needed blank left out refused with their blank and fix, the file
+# left as it was; a user's template (the levels folder's templates folder) listed first, one with a mistake listed with
+# its line. Then in the editor: the Project panel's Templates folder, the treasure hunt put in by the script, and the
+# world solved.
+TEMPLATE_LEVELS = os.path.abspath(os.path.join(LEVELS, 'templates'))
+TEMPLATE_NAMES = ['arena', 'door', 'escort', 'fetch', 'hunt', 'shop', 'square', 'trial']
+TEMPLATE_QUESTS = {'arena': 'The arena', 'door': 'The locked door', 'escort': 'Safe passage', 'fetch': 'Lost and found', 'hunt': 'Treasure hunt', 'trial': 'Beat the clock'}
+TEST_LEVELS['templates'] = {
+    91000: 'name "Hector\'s field"\nground grass\nstart at 0 0 0\nadd 1 character 914 0 at 6 0 4 turn 180 0 0\nname 1 "Hector"',
+    91001: 'name "Template editor"\nground grass\nstart at 0 0 0',
+}
+EDITOR_SCRIPTS['templates'] = '''world open 91001
+wait 3
+project Templates
+add print
+wait 2
+shot private/shots/p80_templates.png
+template place hunt 0 0 20
+wait 3
+shot private/shots/p80_hunt.png
+solve
+template place nothing 0 0 0
+template list
+template make fetch at 30 0 0 with count=zero
+'''
+# A user's template: one needed blank (no default), a thing named by its catalogue name.
+TEMPLATE_NEED = '''neo-rs template 1
+about "A sign that needs its words."
+blank words text "what the sign says"
+blank height number default 0 min 0 max 20 "how high it stands"
+sign 1 "{words}" at 0 {height} 0
+'''
+TEMPLATE_BROKEN = '''neo-rs template 1
+about "A template with a mistake on its fourth line: a blank of a type there isn't."
+blank count whole default 2 "how many"
+blank size huge default 2 "how big"
+repeat count
+point {10 + n} at {n * size} 0 0
+end
+'''
+
+
+def templates_made(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    mine = os.path.join(folder, 'templates')
+    made, files = [], [os.path.join(mine, 'need.txt'), os.path.join(mine, 'broken.txt')]
+
+    def run(*args, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def text_of(pack):
+        with open(os.path.join(folder, f'{pack}.txt'), encoding='utf-8') as f:
+            return f.read()
+
+    def fresh(name):
+        code, out, err = run('--level-new', name)
+        try:
+            w = int(out.split()[0])
+        except (IndexError, ValueError):
+            raise ValueError(f'--level-new: {code} {out} {err[-200:]}')
+        made.append(w)
+        return w
+
+    def playtest(world, quest):
+        code, out, err = run('--level-playtest', str(world), 'quest', quest, '--json', wait=900)
+        lines = jl(out)
+        end = lines[-1] if lines else {}
+        if code != 0 or end.get('ended') != 'all goals reached' or end.get('reached') != 1:
+            return f'the bot on world {world}\'s quest "{quest}": {code} {[l for l in lines if l.get("did") != "target"][-6:]} {err[-300:]}'
+        return None
+
+    try:
+        # The list: the eight that come with the game, each with its blanks.
+        code, out, err = run('--level-templates', '--json')
+        lines = jl(out)
+        if code != 0 or [l.get('template') for l in lines] != TEMPLATE_NAMES or any(not l.get('blanks') or not l.get('about') or 'error' in l for l in lines):
+            return f'--level-templates --json: {code} {out[:600]} {err[-300:]}'
+        giver = next((b for b in next(l for l in lines if l['template'] == 'fetch')['blanks'] if b['name'] == 'giver'), {})
+        if giver.get('type') != 'character' or giver.get('default') != '914 0' or giver.get('piece') != 1 or giver.get('needed') is not False or not giver.get('about'):
+            return f'the fetch quest\'s giver blank: {giver}'
+        code, text, _ = run('--level-templates')
+        if code != 0 or 'fetch' not in text or 'giver' not in text or text.lstrip().startswith('{'):
+            return f'--level-templates as text: {code} {text[:400]}'
+        # Each made with its defaults in a fresh world, checked, its quest finished by the solver.
+        worlds = {}
+        for name in TEMPLATE_NAMES:
+            w = fresh(f'Template {name}')
+            worlds[name] = w
+            code, out, err = run('--level-make', name, str(w), 'at', '0', '0', '20', '--json')
+            lines = jl(out)
+            head = lines[0] if lines else {}
+            if code != 0 or not head.get('ok') or not head.get('written') or head.get('errors') != 0 or head.get('template') != name or head.get('world') != w or not head.get('made') or head.get('ids') != [m['id'] for m in head['made']]:
+                return f'--level-make {name} {w}: {code} {lines[:2]} {err[-300:]}'
+            solved = lines[1] if len(lines) > 1 else {}
+            if name in TEMPLATE_QUESTS and (head.get('finished') is not True or solved.get('finished') is not True or f'"{TEMPLATE_QUESTS[name]}"' not in text_of(w)):
+                return f'the solver on {name} in world {w}: {lines[:3]}'
+            code, out, _ = run('--level-check', str(w), '--json')
+            if code != 0 or (jl(out) or [{}])[-1].get('errors') != 0:
+                return f'--level-check of {name} in world {w}: {code} {out[-400:]}'
+        # The fetch quest made into Hector's field, Hector its giver (a piece of the world stands in for the
+        # template's piece 1), two to find; then played through by the bot, as the treasure hunt is.
+        before = text_of(91000)
+        code, out, err = run('--level-make', 'fetch', '91000', 'at', '0', '0', '12', 'with', 'giver=Hector', 'count=2', 'item=Speckled', 'Negg', '--json')
+        lines = jl(out)
+        head = lines[0] if lines else {}
+        if code != 0 or not head.get('ok') or head.get('stand_ins') != [{'piece': 1, 'id': 1, 'blank': 'giver'}] or head.get('blanks', {}).get('count') != '2' or head.get('finished') is not True:
+            return f'fetch into Hector\'s field: {code} {lines[:2]} {err[-300:]}'
+        after = text_of(91000)
+        if not after.startswith(before.rstrip('\n')) or after.count('character 914 0') != 1 or not re.search(r'^talk \d+ 1 ', after, re.M):
+            return f'Hector\'s field after the fetch quest: {after}'
+        problem = playtest(91000, 'Lost and found') or playtest(worlds['hunt'], 'Treasure hunt')
+        if problem:
+            return problem
+        # The locked door turned a quarter about its point: its gate turned, its key (template 15 ahead and 8 aside)
+        # where the turn puts it.
+        w = fresh('Template turned')
+        code, out, err = run('--level-make', 'door', str(w), 'at', '0', '0', '20', 'turn', '90', '--json')
+        head = (jl(out) or [{}])[0]
+        turned = text_of(w)
+        if code != 0 or not head.get('ok') or head.get('turn') != 90 or 'turn 90 0 0' not in turned.split('gate ', 1)[1].split('\n', 1)[0] or 'item 16 at -15 0 28' not in turned:
+            return f'the door turned: {code} {head} {turned}'
+        # Mistakes: each refused with its blank and fix, the world's file as it was.
+        before = text_of(w)
+        for words, blank, said in ((['count=zero'], 'count', 'whole'), (['colour=red'], 'colour', 'no blank'), (['giver=Nobody'], 'giver', 'Nobody'), (['item=99999'], 'item', '99999')):
+            code, out, err = run('--level-make', 'fetch', str(w), 'at', '30', '0', '0', 'with', *words, '--json')
+            lines = jl(out)
+            bad = [l for l in lines if l.get('blank') == blank]
+            if code != 1 or not bad or said not in bad[0].get('error', '') or not bad[0].get('fix') or lines[-1].get('ok') is not False or lines[-1].get('written') is not False:
+                return f'--level-make with {words}: {code} {lines} {err[-200:]}'
+            if text_of(w) != before:
+                return f'the refused make with {words} changed the file'
+        # A user's templates: listed first; the broken one with its line; the needed blank refused when left out,
+        # and made when given.
+        os.makedirs(mine, exist_ok=True)
+        for f, text in zip(files, (TEMPLATE_NEED, TEMPLATE_BROKEN)):
+            with open(f, 'w', encoding='utf-8', newline='\n') as out_file:
+                out_file.write(text)
+        code, out, _ = run('--level-templates', '--json')
+        lines = jl(out)
+        names = [l.get('template') for l in lines]
+        if names[:2] != ['broken', 'need'] or names[2:] != TEMPLATE_NAMES or 'error' not in lines[0] or lines[0].get('line') != 4 or 'error' in lines[1]:
+            return f'the list with the user\'s templates: {lines[:3]}'
+        need = next((b for b in lines[1]['blanks'] if b['name'] == 'words'), {})
+        if need.get('needed') is not True or 'default' in need:
+            return f'the needed blank: {lines[1]}'
+        code, out, _ = run('--level-make', 'need', str(w), 'at', '30', '0', '0', '--json')
+        lines = jl(out)
+        if code != 1 or not any(l.get('blank') == 'words' and l.get('fix') for l in lines) or text_of(w) != before:
+            return f'the needed blank left out: {code} {lines}'
+        code, out, _ = run('--level-make', 'need', str(w), 'at', '30', '0', '0', 'with', 'words=Welcome to the', 'field', 'height=2', '--json')
+        head = (jl(out) or [{}])[0]
+        if code != 0 or not head.get('ok') or 'sign ' not in text_of(w) or '"Welcome to the field" at 30 2 0' not in text_of(w):
+            return f'the user\'s template made: {code} {head} {text_of(w)[-300:]}'
+        return None
+    finally:
+        for w in made:
+            remove_world_files(folder, w)
+        for f in files:
+            if os.path.exists(f):
+                os.remove(f)
+        if os.path.isdir(mine) and not os.listdir(mine):
+            os.rmdir(mine)
+        for pack in (91000, 91001):
+            versions = os.path.join(folder, 'versions', str(pack))
+            if os.path.isdir(versions):
+                for f in os.listdir(versions):
+                    os.remove(os.path.join(versions, f))
+                os.rmdir(versions)
+        for f in os.listdir(os.path.join(folder, 'playtest')) if os.path.isdir(os.path.join(folder, 'playtest')) else []:
+            os.remove(os.path.join(folder, 'playtest', f))
+
+
+PY_DRIVERS['templates'] = templates_made
+SCENARIOS.append(("templates (roadmap part 80): the eight that come with the game listed with their blanks, each made with its defaults in a fresh world, checked "
+                  "and its quest finished by the solver; the fetch quest made with a piece of the world (Hector) standing in for its giver and played through "
+                  "by the player bot, as the treasure hunt is; the locked door turned a quarter; values of the wrong type, a blank it hasn't, a piece and a "
+                  "thing that aren't, and a needed blank left out refused with their blank and fix and the file left as it was; a user's templates listed "
+                  "first (one with a mistake, with its line)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91000, ['--py', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS}, None))
+SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the eight, the script's template place puts the "
+                  "treasure hunt in with its defaults and the world can be finished; a template it hasn't, the script's template list, and a refused template make",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91001, ['--level-script', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS},
+                  lambda out: (has(r'add window: hunt \| template: A treasure hunt')(out) or has(r'add window: fetch \| template: ')(out)
+                               or has(r'script: template hunt put \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\] into world 91001')(out)
+                               or has(r'script: world 91001: can be finished')(out) or has(r'script: quest "Treasure hunt" \(quest 2 in world 91001\): can be finished')(out)
+                               or has(r"script: template nothing: there's no template of that name")(out)
+                               or count(r'script: template \{"about"', 8)(out)
+                               or has(r'script: template \{"blank":"count","error":[^\n]*"fix"')(out) or has(r'script: template \{"ok":false,"template":"fetch","world":91001,"written":false\}')(out))))
 
 
 def main():

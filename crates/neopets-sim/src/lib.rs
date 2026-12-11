@@ -102,6 +102,7 @@ pub mod shadow;
 pub mod shake;
 pub mod shop;
 pub mod synth;
+pub mod template;
 pub mod thorn;
 pub mod status;
 pub mod swap;

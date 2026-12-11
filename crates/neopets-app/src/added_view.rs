@@ -411,7 +411,13 @@ pub struct ChestPart(pub u32, pub u32, pub usize);
 
 /// Chest `group` (a script group) of world `pack` as the user's chests use it (`play::quests::ChestSource`).
 fn read_chest(archive: &mut crate::Archive, pack: u32, group: u32) -> Option<crate::play::quests::ChestSource> {
-    let bytes = archive.index.read(&mut archive.disc, pack).ok()?;
+    read_chest_from(&mut archive.disc, &archive.index, pack, group)
+}
+
+/// `read_chest` from the disc and its index (part 80: the headless player bot's run reads its world's chests so that
+/// it can open them, as the window's drawing reads them for play).
+pub(crate) fn read_chest_from(disc: &mut neopets_data::Disc, index: &neopets_data::archive::ArchiveIndex, pack: u32, group: u32) -> Option<crate::play::quests::ChestSource> {
+    let bytes = index.read(disc, pack).ok()?;
     let chain = neopets_data::resource::walk_chunks(&bytes, None).ok()?;
     let groups = neopets_data::trigger::script_groups(&bytes, &chain.chunks);
     let g = groups.get(group as usize)?;

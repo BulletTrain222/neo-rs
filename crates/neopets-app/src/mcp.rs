@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change); a whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, and the world `world_query` last loaded.
@@ -567,6 +567,31 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: quest_write,
     },
+    // Part 80: templates (templates.rs, `--level-templates`, `--level-make`).
+    Tool {
+        name: "template_list",
+        description: "List the templates: ready-made sets of pieces with blanks to fill in (a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a treasure hunt, a locked door with its key, and any the user or an AI wrote). Use it before template_make to see each template's blanks. Returns one JSON object a line: {template (its name), file, about (what it makes), blanks: [{name, type (whole, number, text, piece, or a catalogue kind: character, item, model, chest, effect, music, world, ...), needed (true: no default, it must be given), default, min, max, piece (the template's own piece id that a piece already in the world may stand in for), about}]}; a template that can't be read is {template, file, error, fix, line}.",
+        schema: || object(&[], &[]),
+        run: template_list,
+    },
+    Tool {
+        name: "template_make",
+        description: "Fill in a template (template_list lists them) and put it into a world: the quickest way to add a whole working quest, fight, shop or place. Its pieces go about the point at (the template's 0 0 0), turned by turn degrees, with new ids (the world's next free ones); values gives the blanks (by name; a blank left out takes its default): a number, words, a catalogue thing's numbers (\"914 0\" or [914, 0]) or its name (the catalogue's or the user's own, part 71), or a piece already in the world by its id or Hierarchy name (\"piece 12\", or a name) for a blank that may stand in for one of the template's pieces (that piece isn't made, the template's lines name the world's). All or none: a missing blank, a value of the wrong type, a name that names nothing or two things, or a line the level checker refuses is answered with each {error, fix, blank, line} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Templates. Returns one JSON object a line: {template, ok, world, written, at, turn, ids (the new pieces), made [{id, piece (its id in the template), kind, name}], stand_ins [{piece, id, blank}], blanks {name: value as filled in}, warnings, errors (the world's error count after it), finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("template", json!({"type": "string", "description": "the template's name, as template_list gives it"})),
+                    ("at", json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z]: where the template's 0 0 0 goes (world_query's height gives the ground's y)"})),
+                    ("turn", json!({"type": "number", "description": "degrees the template is turned about the up axis (0 when left out)"})),
+                    ("values", json!({"type": "object", "description": "the blanks' values by name: {\"giver\": \"Lucy\", \"count\": 4, \"item\": [153]}", "additionalProperties": {"type": ["string", "number", "array"]}})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                ],
+                &["world", "template", "at"],
+            )
+        },
+        run: template_make,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -1081,6 +1106,54 @@ fn quest_write(server: &mut Server, args: &Value) -> Done {
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
+/// Part 80: the templates with their blanks (`templates::list`).
+fn template_list(_: &mut Server, _: &Value) -> Done {
+    let out = crate::templates::list();
+    match out.as_slice() {
+        [v] if v.get("error").is_some() && v.get("template").is_none() => Err(Fail::Tool(v.clone())),
+        _ => Ok(vec![lines(out)]),
+    }
+}
+
+/// A blank's value as `template_make` takes it: words, a number, or a list of numbers (a catalogue thing's).
+fn value_words(name: &str, v: &Value) -> Result<String, Fail> {
+    match v {
+        Value::String(s) => Ok(s.clone()),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::Array(a) => a.iter().map(|x| x.as_u64().map(|n| n.to_string())).collect::<Option<Vec<_>>>().map(|w| w.join(" ")).ok_or_else(|| Fail::Params(format!("values.{name} is a list of whole numbers, not {v}"))),
+        _ => Err(Fail::Params(format!("values.{name} is words, a number or a list of numbers, not {v}"))),
+    }
+}
+
+/// Part 80: a template filled in and put into a world (`templates::make`), the solver's answer after it; a make
+/// refused is the tool's failure, with every answer.
+fn template_make(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let template = need(arg_str(args, "template")?, "template")?.to_string();
+    let at = match args.get("at") {
+        Some(Value::Array(a)) if a.len() == 3 && a.iter().all(Value::is_number) => [0, 1, 2].map(|k| a[k].as_f64().unwrap_or(0.0) as f32),
+        None | Some(Value::Null) => return Err(Fail::Params("at is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("at is [x, y, z], not {v}"))),
+    };
+    let turn = match args.get("turn") {
+        None | Some(Value::Null) => 0.0,
+        Some(v) => v.as_f64().ok_or_else(|| Fail::Params(format!("turn is a number, not {v}")))? as f32,
+    };
+    let values = match args.get("values") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Object(m)) => m.iter().map(|(k, v)| value_words(k, v).map(|w| (k.clone(), w))).collect::<Result<Vec<_>, Fail>>()?,
+        Some(v) => return Err(Fail::Params(format!("values is an object of the blanks' values, not {v}"))),
+    };
+    let allow_disc = arg_bool(args, "allow_disc")?;
+    let cat = server.catalog().map_err(|e| fail(format!("the catalogue can't be read: {e}"), "check that private/iso-path.txt names the game's ISO"))?;
+    let lookup = crate::templates::CatLookup::with(cat);
+    let atlas = lt::SolveAtlas::of(Some(&*cat));
+    let a = crate::templates::MakeArgs { template, world: Some(pack), at, turn, values, allow_disc };
+    let answers = crate::templates::make(pack, &a, &lookup, &atlas);
+    let ok = answers.iter().any(|a| a.get("template").is_some() && a.get("ok") == Some(&Value::Bool(true)));
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -1263,7 +1336,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "template_list", "template_make"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

@@ -79,6 +79,7 @@ mod text_fit;
 mod map_shot;
 mod ai_pics;
 mod quest_outline;
+mod templates;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -7562,6 +7563,15 @@ fn play_trace(
                 }
             }
             play.autopilot = pilot;
+        }
+        // The world's chests' disc sources (their press sphere, body and shots), which a window's drawing reads in
+        // (`added_view::sync_chests`): read here too, so that the bot can open them headless (part 80).
+        let chests: Vec<(u32, u32)> = play.world.user_chests.values().map(|c| (c.pack, c.group)).collect();
+        for (pack, group) in chests {
+            if !play.chest_sources.contains_key(&(pack, group)) {
+                let src = added_view::read_chest_from(disc, index, pack, group).map(std::sync::Arc::new);
+                play.chest_sources.insert((pack, group), src);
+            }
         }
     }
     let mut streamer = match disc.reopen() {

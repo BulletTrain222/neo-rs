@@ -3068,6 +3068,22 @@ pub(crate) fn prefab_save(ed: &mut Editor, play: &crate::play::Play, name: Optio
 /// Prefab file `file` put into this world with its middle at `at` (one undo step), its pieces picked.
 pub(crate) fn prefab_place(ed: &mut Editor, play: &mut crate::play::Play, file: &std::path::Path, at: [f32; 3]) -> Vec<u32> {
     let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // Part 80: a template (the Project panel's Templates folder) is filled in with its blanks' defaults first.
+    if crate::templates::is_template_file(file) {
+        return match crate::templates::editor_copied(&ed.edits, ed.pack, file) {
+            Ok((c, values)) => {
+                let new = put_copied(ed, play, &c, at, &format!("Template \"{name}\""));
+                if !new.is_empty() && !values.is_empty() {
+                    ed.say(format!("Template \"{name}\": {} put in ({values})", pieces_word(new.len())));
+                }
+                new
+            }
+            Err(e) => {
+                ed.say(format!("Template \"{name}\" can't be put in: {e}"));
+                Vec::new()
+            }
+        };
+    }
     match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| Copied::read(&t)) {
         Ok(c) => {
             let by = (Vec3::from(at) - Vec3::from(c.middle)).to_array();
@@ -8189,6 +8205,21 @@ pub fn editor_mouse(
                     println!("script: prefab {} put {new:?} into world {}", name.join(" "), ed.pack);
                 }
             }
+            // Part 80: `template place NAME X Y Z`, one of the templates (`templates::files`) put in with its blanks'
+            // defaults, as a double-click in the Project panel's Templates folder puts one in.
+            ["template", "place", rest @ ..] if rest.len() >= 4 => {
+                let (name, at) = rest.split_at(rest.len() - 3);
+                let v: Vec<f32> = at.iter().filter_map(|w| w.parse().ok()).collect();
+                let name = name.join(" ");
+                match crate::templates::files().into_iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                    Some((_, file)) if v.len() == 3 => {
+                        let new = prefab_place(&mut ed, play, &file, [v[0], v[1], v[2]]);
+                        println!("script: template {name} put {new:?} into world {}", ed.pack);
+                    }
+                    Some(_) => println!("script: template place NAME X Y Z"),
+                    None => println!("script: template {name}: there's no template of that name (--level-templates lists them)"),
+                }
+            }
             ["world", "export"] => {
                 if let Some(f) = world_export(&mut ed) {
                     println!("script: world {} exported to {}", ed.pack, f.display());
@@ -10057,6 +10088,13 @@ pub fn editor_script(
         ["quest", "read" | "write", ..] => {
             for a in crate::quest_outline::script_quest(line["quest".len()..].trim(), play.edit_pack()) {
                 println!("script: quest {a}");
+            }
+            ed.file_check = 0.0;
+        }
+        // Part 80: the templates listed, or one filled in and put into the world being edited (or the one it names).
+        ["template", "list" | "make", ..] => {
+            for a in crate::templates::script_template(line["template".len()..].trim(), play.edit_pack()) {
+                println!("script: template {a}");
             }
             ed.file_check = 0.0;
         }

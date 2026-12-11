@@ -131,7 +131,9 @@ draws); and the player bot (part 75, below): `playtest` (`world`, `goals`, `tick
 the goals it reached, and where it got stuck and why, with a picture of each place it got stuck as an image); and
 `balance` (`world`, or `campaign`, and `bot`: fair fights and prices, part 77, below); and quests as outlines (part
 81, below): `quest_read` (`world`, `name`: the quest as an outline) and `quest_write` (`world`, `outline`,
-`allow_disc`: the outline compiled into the world's lines, all or none, then the solver's answer). Its resources:
+`allow_disc`: the outline compiled into the world's lines, all or none, then the solver's answer); and templates
+(part 80, below): `template_list` (the templates and their blanks) and `template_make` (`world`, `template`, `at`,
+`turn`, `values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -908,6 +910,100 @@ event 5 when once if value presses >= 3 do mode 2 off; counter presses off; text
   or `jump mode 5` as its target; its action "Mode" names the mode, then on or off.
 - **MCP**: no tool of its own: `world_change` (an `add` of a `mode` line, an `event` line with a `button` trigger
   or a `mode` action) and `world_write` make them, `check` checks them, `schema` has their forms.
+
+### Templates
+
+A template (part 80) is a prefab with blanks: the lines of a few pieces about 0 0 0, with named blanks in them
+(`{giver}`, `{item}`, `{count}`), each with its type, a default and a line about it. Filling one in gives each blank
+its value, works out its sums and repeated lines, and puts the pieces into a world about a point, turned, with new
+ids (the world's next free ones, as a prefab's paste gives them): a whole working quest, fight, shop or place in one
+call, which you then change as any other lines.
+
+Eight come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few things
+lying round them), `escort` (someone walks to a safe place while the hero stays near), `arena` (an arena of waves:
+walls, a gate that shuts behind the hero and opens when the last wave falls, a weapon outside it), `shop` (a shop
+with its keeper: a counter with three things for sale), `square` (a village square: paving, a fountain, lamps,
+townsfolk who talk, a sign), `trial` (a time trial: a gate, a finish, a prize), `hunt` (a treasure hunt: chests round
+a sign, each with a piece of the treasure) and `door` (a locked door and its key: a walled room with a chest inside).
+Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is used instead of the
+game's).
+
+- `neopets-app --level-templates [--json]` lists them: with `--json` one line each, `{"template", "file", "about",
+  "blanks": [{"name", "type", "needed", "default", "min", "max", "piece", "about"}]}` (`needed`: it has no default, so
+  it must be given; `piece`: the template's own piece a piece of the world may stand in for); one that can't be read
+  is `{"template", "file", "error", "fix", "line"}`.
+- `neopets-app --level-make TEMPLATE WORLD at X Y Z [turn T] [with] NAME=VALUE ... [--allow-disc] [--json]` fills
+  one in and puts it into a world: its 0 0 0 at X Y Z (`--level-query WORLD height X Z` gives the ground's height),
+  turned T degrees about the up axis (each piece's place and facing turned with it). A value of more than one word is
+  quoted (`giver="Guardsman Hector"`), or its words follow it (`giver=1026 3`). A blank left out takes its default.
+  It is all or none, as part 67's operations are: the pieces are added by them, the world is checked as `check`
+  checks it, and nothing is written when a blank is missing or of the wrong type, a name names nothing or two
+  things, or the pieces bring an error. Then part 73's solver answers on the world as written. Only your worlds
+  (91000 to 91999) unless `--allow-disc`.
+- The answer, with `--json`: `{"template", "ok": true, "world", "written", "at", "turn", "ids", "made": [{"id",
+  "piece", "kind", "name"}], "stand_ins": [{"piece", "id", "blank"}], "blanks": {NAME: VALUE}, "warnings", "errors",
+  "finished", "file", "version"}` (`ids` the new pieces; `made` each with its id in the template (`piece`); `blanks`
+  each blank's value as it was filled in, a thing with its name; `errors` the world's errors after it; `finished`
+  whether the solver finishes the world's quests; `version` the world as it was, kept as a version), then the solve
+  lines (`--level-solve --json`'s). Refused: each mistake `{"error", "fix", "blank", "line"}` (`blank` the blank it
+  is about, `line` the template's line), then `{"template", "ok": false, "world", "written": false}`, and exit code 1.
+- In a script: `template list`, and `template make TEMPLATE [WORLD] at X Y Z [turn T] [with] NAME=VALUE ...` (the
+  world being edited when no world is named; an open editor reads the file again at once), each answer printed as
+  `template {...}`. The MCP server's tools: `template_list` and `template_make` (`world`, `template`, `at` as `[x, y,
+  z]`, `turn`, `values` as an object of the blanks' values, `allow_disc`).
+- In the editor: the Project panel's Templates folder lists them (a "T" tile, what each makes and its blanks);
+  double-click or drag one into the scene to put it in with its blanks' defaults, as a prefab is put in (one undo
+  step, its pieces picked). One with a blank that has no default says so: make it with `--level-make`. A script's
+  `template place NAME X Y Z` puts one in the same way.
+
+A blank's value, by its type:
+
+- `whole`, `number`: a number (`count=4`), within the blank's `min` and `max`.
+- `text`: words (`quest="Lucy's errand"`), written quoted where the line has the blank outside a quote.
+- `word`: one word, written as it is (a line's keyword: `ground=sand`).
+- `character`, `item`, `model`, `chest`, `effect`, `breakable`, `dig`, `foliage`, `texture`, `music`, `world`,
+  `book`, `movie`: one of the disc's things, by its numbers as the catalogue lists them (`giver=914 0`, `item=153`)
+  or by its name: the catalogue's own (`giver=Lucy`) or the one you gave it (part 71's names; any case). A name two
+  things have is refused with their numbers, to give one of them.
+- `piece`: a piece already in the world, by its id (`goal=12`) or its name in the Hierarchy (`goal=Well`).
+- A blank with `piece ID` (the `fetch` giver, the `escort` walker, the `shop` keeper) may name a piece already in
+  the world instead (`giver=piece 12`, `giver=Lucy` when a piece is named Lucy, or a lone number for a character):
+  that piece is used, the template's own piece ID isn't made, and its lines name the world's piece. The answer's
+  `stand_ins` says which.
+
+Writing a template: a text file, `neo-rs template 1` first, `#` lines are notes.
+
+```text
+neo-rs template 1
+about "Coins in a ring round a post, and a cheer when they are all picked up."
+blank coin item default 135 "the coin"
+blank count whole default 6 min 1 max 20 "how many"
+blank radius number default 8 min 2 max 100 "how far out"
+solid 1 cylinder at 0 0 0 size 0.5 2 0.5
+repeat count
+add {10 + n} item {coin} at {radius * sin(n * 360 / count)} 0 {radius * cos(n * 360 / count)}
+event {40 + n} pickup {10 + n} do add ring{uid} 1
+end
+event 2 when if value ring{uid} >= {count} do text "All {count} of them! You have {{money}} NP."
+```
+
+- `about "WORDS"`: what it makes.
+- `blank NAME TYPE [default WORDS] [min N] [max N] [piece ID] "WORDS"`: a blank (a name is letters, digits and `_`;
+  not `world`, `uid` or `n`). The words last say what it is for. No `default`: it must be given (a `piece` blank
+  with `piece ID` is that piece of the template's own when none is given).
+- The other lines are pieces' lines (and their `name`, `node`, `step` and `animname` lines) as a level file has
+  them, about 0 0 0, each piece with an id of the template's own (under 1000000; they become the world's next free
+  ids). `{SUM}` puts in a blank's value or a number worked out: the blanks, `+ - * / %`, `( )`, comparisons (`=`,
+  `!=`, `<`, `<=`, `>`, `>=`), and `sin`, `cos` (in degrees), `min`, `max`, `round`, `floor`, `ceil`, `abs` and
+  `sqrt`. `{NAME.name}` is a thing's name (or a piece's). Inside a quoted text a value goes in as its words. `{{`
+  and `}}` are a `{` and a `}` of the line's own: a value shown in a text (`"{{found}} of 3"`).
+- `world` is the world's number and `uid` the first new piece's id: a number of the make's own, to keep its values'
+  names apart from another make of the same template (`ring{uid}`).
+- `let NAME = SUM`; `repeat SUM [as NAME]` ... `end` writes the lines between SUM times (at most 100), NAME (`n` when
+  left out) counting from 1, so their ids are sums too (`{10 + n}`); `if SUM` ... [`else` ...] `end` (a sum other
+  than 0 holds).
+- A template holds pieces only: no world lines (`name "..."`, `ground`, `sky`, `start`). A quest's name the world
+  already has is refused (give the template's quest blank another name).
 
 ## The world
 

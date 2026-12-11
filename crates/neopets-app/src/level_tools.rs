@@ -48,6 +48,9 @@
 //!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
 //! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
 //!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
+//! - `--level-templates [--json]` and `--level-make TEMPLATE WORLD at X Y Z [turn T] [with] NAME=VALUE ...
+//!   [--allow-disc] [--json]` (part 80, templates.rs): the templates with their blanks, and one filled in and put into
+//!   a world.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -110,6 +113,8 @@ pub fn run() -> Option<i32> {
         "--level-playtest" => playtest_command(rest),
         "--level-balance" => crate::level_balance::command(rest),
         "--level-quest" => crate::quest_outline::run(rest),
+        "--level-templates" => crate::templates::run_list(rest),
+        "--level-make" => crate::templates::run_make(rest),
         _ => return None,
     })
 }
@@ -673,6 +678,15 @@ pub(crate) fn kept_catalog_check() -> Option<impl Fn(&str, &Edits, u32) -> Vec<l
         cat.problems(edits, &le::piece_lines(text), pack, &mut out);
         out
     })
+}
+
+/// Part 80: the catalogue's lines as the levels folder keeps them (with the user's worlds as they are now), without
+/// reading the disc; None when there is none yet or it is of an older form.
+pub(crate) fn catalog_kept_lines() -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(folder().join("catalog.txt")).ok().filter(|t| t.lines().next() == Some(CATALOG_HEADER))?;
+    let mut cat = Catalog { lines: text.lines().skip(1).map(str::to_string).collect() };
+    cat.user_worlds();
+    Some(cat.lines)
 }
 
 /// What the disc has to put in a level, one entry a line (`KIND NUMBERS... NAME`), as `--level-catalog` lists it.

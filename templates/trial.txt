@@ -1,0 +1,21 @@
+neo-rs template 1
+# A time trial (docs/LEVEL-AI.md, Templates): a gate at the template's 0 0 0, a finish along its +z, posts along the
+# track, a prize for reaching the finish in time.
+about "A time trial: run through the gate and reach the finish before the clock runs out, for a prize."
+blank length number default 60 min 10 max 500 "how far the finish is, along the template's +z"
+blank limit whole default 40 min 5 max 600 "the seconds to reach it in"
+blank prize whole default 100 min 0 max 10000 "the NeoPoints for winning"
+blank quest text default "Beat the clock" "the quest's name"
+point 1 at 0 0 {length}
+trial 2 limit {limit} finish 1 at 0 0 0 size 6 4 2
+paint 3 dirt square at 0 0 {length / 2} size 5 2 {length + 6}
+quest 4 {quest} side about "Run from the gate to the finish in {limit} seconds." reward money {prize}
+step 4 1 "Reach the finish in {limit} seconds" marker 1
+sign 5 "{quest}: through the gate, then to the finish in {limit} seconds!" at 4.5 0 -2
+event 6 box at 0 0 -3 size 8 4 3 if step "{quest}" = 0 do step "{quest}" 1
+event 7 won 2 if step "{quest}" = 1 do step "{quest}" next; text "Made it in {{clock}} seconds!"
+event 8 lost 2 do text "Out of time! Go back through the gate to try again."
+repeat floor(length / 15)
+solid {100 + n} cylinder at -3.5 0 {n * 15} size 0.4 1.5 0.4
+solid {200 + n} cylinder at 3.5 0 {n * 15} size 0.4 1.5 0.4
+end

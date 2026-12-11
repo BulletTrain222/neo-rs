@@ -32,7 +32,7 @@ use crate::PlayState;
 
 /// The folders, as the tree shows them (name and depth): Favourites over the rest, as in Unity; "Assets" only heads
 /// them.
-const FOLDERS: [(&str, usize); 28] = [
+const FOLDERS: [(&str, usize); 29] = [
     ("Favourites", 0),
     ("Assets", 0),
     ("Characters", 1),
@@ -61,6 +61,7 @@ const FOLDERS: [(&str, usize); 28] = [
     ("Your worlds", 2),
     ("Game worlds", 2),
     ("Saved versions", 2),
+    ("Templates", 1),
 ];
 const FAVOURITES: usize = 0;
 const ASSETS: usize = 1;
@@ -81,10 +82,13 @@ const WORLDS: usize = 24;
 const YOUR_WORLDS: usize = 25;
 const GAME_WORLDS: usize = 26;
 const VERSIONS: usize = 27;
-const LISTS: usize = 15;
+/// Part 80: the templates (prefabs with blanks, templates.rs), put in with their blanks' defaults; their list.
+const TEMPLATES: usize = 28;
+const TEMPLATE_LIST: usize = 15;
+const LISTS: usize = 16;
 /// The folders a search across every folder looks in (part 44), in the tree's order: each thing once (not the
 /// Favourites, Recent or This world, whose things are in the others too).
-const SEARCHED: [usize; 10] = [2, 8, 9, PLANTS, EFFECTS, GROUND_TEXTURES, SOUNDS, PREFABS, WORLD_FILES, KITS];
+const SEARCHED: [usize; 11] = [2, 8, 9, PLANTS, EFFECTS, GROUND_TEXTURES, SOUNDS, PREFABS, WORLD_FILES, KITS, TEMPLATES];
 /// The game's effects (part 38): a tile places one.
 const EFFECTS: usize = 11;
 /// The disc worlds' ground textures (part 40): a tile picks the texture brush's look (or the picked paint's).
@@ -290,6 +294,7 @@ fn folder_list(f: usize) -> usize {
         WORLDS | YOUR_WORLDS => 12,
         GAME_WORLDS => 13,
         VERSIONS => 14,
+        TEMPLATES => TEMPLATE_LIST,
         _ => 2,
     }
 }
@@ -319,6 +324,25 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
         }
     };
     Some(Entry { name, detail, thing, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, ground: None, sound: None, world: None })
+}
+
+/// A template listed (part 80): its name, what it makes and its blanks (their defaults are what the Templates folder
+/// puts in), and a letter's picture.
+fn template_entry(name: &str, file: &std::path::Path) -> Entry {
+    let none = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 };
+    let detail = match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| neopets_sim::template::Template::read(name, &t).map_err(|m| m.error)) {
+        Ok(t) => {
+            let needed: Vec<&str> = t.blanks.iter().filter(|b| b.needed()).map(|b| b.name.as_str()).collect();
+            let blanks = if needed.is_empty() { format!("{} blanks, their defaults", t.blanks.len()) } else { format!("needs {} (--level-make)", needed.join(", ")) };
+            format!("template: {}; {blanks}", t.about)
+        }
+        Err(e) => format!("template, can't be read: {e}"),
+    };
+    Entry { name: name.to_string(), detail, thing: none, group: None, file: Some(file.to_path_buf()), plant: None, effect: None, ground: None, sound: None, world: None }
+}
+
+fn is_template_entry(e: &Entry) -> bool {
+    e.file.is_some() && e.detail.starts_with("template")
 }
 
 fn is_world_file(f: &std::path::Path) -> bool {
@@ -1275,6 +1299,7 @@ impl AddWindow {
     fn read_files(&mut self) {
         self.lists[4] = files_in(&crate::level_editor::prefab_folder(), "txt").iter().filter_map(|f| file_entry(f)).collect();
         self.lists[5] = files_in(&crate::level_editor::world_folder(), "world").iter().filter_map(|f| file_entry(f)).collect();
+        self.lists[TEMPLATE_LIST] = crate::templates::files().iter().map(|(n, f)| template_entry(n, f)).collect();
     }
 
     /// The Project panel's folder named `name` (any case) shown, as a click on it (the level scripts' `project NAME`).
@@ -1286,7 +1311,7 @@ impl AddWindow {
     }
 
     fn set_folder(&mut self, f: usize) {
-        if matches!(f, PREFABS | WORLD_FILES) {
+        if matches!(f, PREFABS | WORLD_FILES | TEMPLATES) {
             self.read_files();
         }
         if (WORLDS..=VERSIONS).contains(&f) {
@@ -1384,7 +1409,12 @@ impl AddWindow {
                 &Used::Sound(b, c) => Some(self.lists[9].iter().find(|e| e.sound == Some((b, c))).cloned().unwrap_or_else(|| Entry { sound: Some((b, c)), ..blank(format!("Sound {c}"), format!("bank {b} sound {c}")) })),
                 &Used::Plant(w, k) => Some(self.lists[6].iter().find(|e| e.plant == Some((w, k))).cloned().unwrap_or_else(|| Entry { plant: Some((w, k)), ..blank(format!("World {w}: {}", neopets_sim::foliage::key_name(k)), format!("world {w}, key {k}")) })),
                 &Used::Texture(w, g, r) => Some(self.lists[8].iter().find(|e| e.ground.is_some_and(|(a, b, _)| (a, b) == (w, g))).cloned().unwrap_or_else(|| Entry { ground: Some((w, g, r)), ..blank(format!("World {w}: texture {g}"), format!("world {w}")) })),
-                Used::Prefab(name) => self.lists[4].iter().find(|e| e.file.is_some() && e.name == *name).cloned().or_else(|| file_entry(&crate::level_editor::prefab_folder().join(format!("{name}.txt")))),
+                Used::Prefab(name) => self.lists[4]
+                    .iter()
+                    .chain(&self.lists[TEMPLATE_LIST])
+                    .find(|e| e.file.is_some() && e.name == *name)
+                    .cloned()
+                    .or_else(|| file_entry(&crate::level_editor::prefab_folder().join(format!("{name}.txt")))),
             })
             .collect()
     }
@@ -1560,7 +1590,7 @@ impl AddWindow {
                     }
                 });
                 self.worlds = Some(Mutex::new(found));
-                self.reading = [true, true, false, false, false, false, true, false, true, true, false, true, false, false, false];
+                self.reading = [true, true, false, false, false, false, true, false, true, true, false, true, false, false, false, false];
                 if let Ok(mut c) = archive.disc.reopen() {
                     let (send, found) = std::sync::mpsc::channel();
                     std::thread::spawn(move || {
@@ -1878,7 +1908,7 @@ fn look(t: &Thing) -> (Color, &'static str) {
 }
 
 /// An entry's icon colour and letter: a prefab green "P", a world file purple "W", the rest as `look`; a world to
-/// open a teal "W", a saved version grey "V" (part 64).
+/// open a teal "W", a saved version grey "V" (part 64); a template orange "T" (part 80).
 fn entry_look(e: &Entry) -> (Color, &'static str) {
     if e.sound.is_some() {
         return (Color::srgb(0.30, 0.72, 0.72), "S");
@@ -1890,6 +1920,7 @@ fn entry_look(e: &Entry) -> (Color, &'static str) {
     }
     match &e.file {
         Some(f) if is_world_file(f) => (Color::srgb(0.62, 0.45, 0.85), "W"),
+        Some(_) if is_template_entry(e) => (Color::srgb(0.85, 0.62, 0.30), "T"),
         Some(_) => (Color::srgb(0.40, 0.75, 0.45), "P"),
         None => look(&e.thing),
     }
@@ -2729,6 +2760,8 @@ pub fn add_show(
             }
         } else if win.view.is_empty() && win.filter.is_empty() && win.folder == PREFABS {
             "No prefabs yet: pick some things (your pieces, or the level's own models and scenery) and press Save as prefab in the Inspector".to_string()
+        } else if win.view.is_empty() && win.filter.is_empty() && win.folder == TEMPLATES {
+            format!("No templates: they come in the game folder's templates folder; your own go in {}", crate::templates::user_folder().display())
         } else if win.view.is_empty() && win.filter.is_empty() && win.folder == WORLD_FILES {
             format!("No world files yet: Export world in the Inspector's World section writes one ({})", crate::level_editor::world_folder().display())
         } else {
