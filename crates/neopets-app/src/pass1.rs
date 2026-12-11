@@ -186,8 +186,9 @@ pub fn effect_add(texture: Handle<Image>, scroll: Option<[f32; 2]>) -> Pass1Mate
 /// The dark reference r of `effect_add`: this build's stand-in for the destination, which a fixed
 /// blend cannot read (the add is (r + g)^2.2 - r^2.2, exact over a destination of r). Effects
 /// mostly draw over the mid-dark rooms and fields of the game rather than black, so this is
-/// higher than `gamma_add`'s 0.05; chosen by eye on the switch columns of report 414.
-const EFFECT_ADD_REF: f32 = 0.25;
+/// higher than `gamma_add`'s 0.05; chosen by eye on the switch columns of report 414, in the
+/// Original colour grade.
+const EFFECT_ADD_REF: f32 = 0.30;
 
 /// `EFFECT_ADD_REF`, or NEOPETS_FX_ADD_REF (diagnostic, to compare by eye).
 pub fn effect_add_ref() -> f32 {
