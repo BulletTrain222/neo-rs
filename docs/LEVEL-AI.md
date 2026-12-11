@@ -338,6 +338,74 @@ line on standard output and nothing else (the game's own lines go to standard er
 - The MCP server's `picture_grid`, `picture_piece` and `contact_sheet`, and `before` on `picture`, are these (see
   the MCP server above): each answers with the picture and its JSON line.
 
+### Buttons and modes (part 87)
+
+Minigames anyone can make: events that wait for a button, and a mode piece that takes over the camera and the
+controls while a minigame runs. All of this is this build's own (the game's own minigames are fixed code and have
+nothing like it); nothing in it is the original's.
+
+- **The button trigger**: `event ID button BUTTON [hold SECONDS] [mode MODE] [once [ever]] [if TEST ...] do ...`.
+  BUTTON is named by the game's action on it, as the Controls pages name them: `jump` (Cross), `attack` (Circle or
+  R2, as the game attacks with either), `talk` (Square; `use` is read too), `items` (Triangle), `guard` (L1), `run`
+  (R1), `l2`, `r2`, `l3`, `r3` (the sticks' presses) and the D-pad's `up`, `down`, `left` and `right`. The PS2
+  names `cross`, `circle`, `square`, `triangle`, `l1` and `r1` are read too and written back as the action's word.
+  It reads the game's own pad, so whatever key, mouse button or controller button the player has bound to that
+  action counts (keyboard and controller alike). Start, Select and the hero switch are not buttons for it.
+  - Without `hold` it runs at each press (`once` for the first only). With `hold SECONDS` (0.05 to 600) it runs once
+    when the button has been held that long, and not again until it has been let go and held again.
+  - With `mode MODE` it counts only while that mode piece is on (a hold starts again from nothing when the mode
+    comes back on).
+  - It counts no press while a text box is up or a script or a camera shot holds the hero (the box takes its own
+    buttons), nor on a menu page.
+- **The mode piece**: `mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none]
+  [hide] [hold] at X Y Z [turn YAW PITCH ROLL]`. Nothing happens until an event's `mode ID on` turns it on; while it
+  is on:
+  - `camera fixed`: the view stands at its `at`, looking along its turn as a `camera` piece does (yaw 0 looks
+    along +z; pitch 90 looks straight down, +z then up the screen). `camera above D`: D (15 if left out, 1 to 500)
+    straight above the hero's middle, looking down, its yaw up the screen. `camera side D`: level with the hero's
+    middle, D away, looking at him the way its turn's yaw faces (its pitch tilts it). `camera follow D`: D behind
+    the way the hero faces (easing round after him), its pitch above him. `fov F`: the view's height in degrees (10
+    to 120, 50 if left out). No `camera`: the hero's own camera stays.
+  - `controls move`: the stick walks the hero (by the ways on the screen, the mode's camera's), and no button does
+    the game's own thing (no jump, attack, talk, guard, item, quick item, HUD, hero switch or right-stick aim).
+    `controls aim`: the stick turns him where he stands (to the way it points on the screen) and only the attack
+    attacks. `controls none`: nothing moves him. No `controls`: they do as ever. Every button still reaches the
+    `button` triggers, a text box still takes its buttons, and Start (the item screen) and Select (the pause) still
+    open their pages.
+  - `hide`: the hero is not drawn (nor his sword and shield, nor his shadow). `hold`: he can't walk, run or jump
+    (he may still attack, unless the controls say otherwise).
+- **The mode action**: `mode ID on` turns it on (a mode already on is ended first: one mode at a time); `mode ID off`
+  ends it. It ends too when the hero dies, when he leaves the world (any way: a door, `go`, `warp`, a load), and if
+  its piece is taken away. Ending gives everything back as it was: the hero's own camera (the stick, the mouse and
+  R3 didn't reach it meanwhile; it kept following him), his controls and his look. A camera shot (`camera`,
+  `glide`, `track`, a cutscene) shows over a mode's camera while it runs.
+- **Checks** (`--level-check`): an error for `mode ID on|off` or a button's `mode MODE` that names no mode piece;
+  a warning for a mode no event turns on, and for one that takes nothing over (no camera, controls, hide or hold).
+- **A counting game** (the scenario "buttons and modes" plays this one): walking into event 3's box turns mode 2
+  on (a fixed camera looking straight down, nothing moving the hero) and shows the count; each Jump adds one; three
+  end it.
+
+```
+mode 2 camera fixed controls none at 0 20 4 turn 0 90 0
+event 3 box at 0 0 6 size 4 4 4 once do mode 2 on; counter presses "Presses"
+event 4 button jump mode 2 do add presses 1
+event 5 when once if value presses >= 3 do mode 2 off; counter presses off; text "Three!"
+```
+
+- **In a script**: `pad JUMP` (or `pad ATTACK 2`, held two seconds) presses a button by the trigger's words as
+  well as by the pad's (`pad CROSS`); `mode` prints the mode on (`mode 2 on | camera fixed controls none | follow
+  way 0.0 | own eye X Y Z`, the last the hero's own camera kept behind it, or `mode none`); `mode ID on|off` turns
+  one on or off as the action does; `eye` prints the camera, `hero` the hero's place and `test watch` the values.
+  `--level-schema` has the forms: the line `mode`, the trigger `button` and the action `mode`.
+- **In the editor**: the + menu's "Mode (minigame camera and controls)" puts one where the view is (a fixed camera
+  looking the view's way, controls none; `mode new` in a script); its Settings line in the Inspector takes the
+  words after its id; the Hierarchy shows it as "Mode ID (its settings)"; its gizmo is a camera's (where a fixed
+  camera stands) or a diamond with an arrow its turn's way; Align with view (Ctrl+Shift+F, or `camera align` in a
+  script) puts a fixed camera where the view is. An event's trigger "Button pressed" takes `jump`, `attack hold 2`
+  or `jump mode 5` as its target; its action "Mode" names the mode, then on or off.
+- **MCP**: no tool of its own: `world_change` (an `add` of a `mode` line, an `event` line with a `button` trigger
+  or a `mode` action) and `world_write` make them, `check` checks them, `schema` has their forms.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
@@ -754,6 +822,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   the sign the model's place. Within `reach` R across (3 when left out; 0.5 to 20) of X Y Z, and 3 up or down,
   facing it, the game's "Examine" prompt shows; Square shows the words in the game's text box (`{name}` puts a
   value in, as `text` does).
+- `mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] at X Y Z
+  [turn YAW PITCH ROLL]` (part 87; this build's own): a minigame's camera and controls, taken over while an event's
+  `mode ID on` has it on. See "Buttons and modes" above.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -927,6 +998,9 @@ Triggers (what sets it off):
   (`on`) or is idle again (`off`). Without `on` or `off`: either way.
 - `petpet [KIND]` (part 54): a petpet joins the hero: a wild petpet he fed has eaten (any kind, or only KIND: 0, 1,
   3, 6 or 7, the kinds a hero can have). In any world, the disc's wild petpets too.
+- `button BUTTON [hold SECONDS] [mode MODE]` (part 87; this build's own): the player presses a button (`jump`,
+  `attack`, `talk`, `items`, `guard`, `run`, `l2`, `r2`, `l3`, `r3`, `up`, `down`, `left`, `right`), or has held it
+  SECONDS; with `mode`, only while that mode is on. See "Buttons and modes" above.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -1101,6 +1175,8 @@ Actions (in order):
 - `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
+- `mode ID on`, `mode ID off` (part 87; this build's own): mode piece ID takes over the camera and the controls
+  (another mode on is ended first), or gives them back as they were. See "Buttons and modes" above.
 - `clock colour R G B`: the HUD clock's text colour (the game's SetTimerColor): red, green and blue, 128 the text's
   own brightness and up to 255 brighter (the clock starts as 128 128 128). `clock up` and `clock down` set it back,
   as the game's do, so give it after them; it stops a count-down's red blink.
@@ -1612,7 +1688,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
   `DOWN`, `LEFT` and `RIGHT` (the item ring and its picks), the left stick's `WALK_UP`, `WALK_DOWN`, `WALK_LEFT` and
   `WALK_RIGHT` (the way the camera looks: `pad WALK_UP 2` walks ahead for two seconds) and the right stick's
-  `LOOK_UP`, `LOOK_DOWN`, `LOOK_LEFT` and `LOOK_RIGHT` (the camera).
+  `LOOK_UP`, `LOOK_DOWN`, `LOOK_LEFT` and `LOOK_RIGHT` (the camera); and the `button` triggers' words (part 87):
+  `JUMP`, `ATTACK`, `TALK` (or `USE`), `ITEMS`, `GUARD` and `RUN`.
+- `mode`: prints the mode on (part 87), as `mode ID on | SETTINGS | follow way DEGREES | own eye X Y Z` (the
+  hero's own camera, kept behind it), or `mode none`. `mode ID on` and `mode ID off`: a mode turned on or off as the
+  event action does. `mode new` (in the editor): a mode where the view is, as the + menu's Mode puts one.
 - `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.

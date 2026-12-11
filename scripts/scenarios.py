@@ -5125,6 +5125,183 @@ SCENARIOS.append(("pictures for AIs: a world from straight above with a grid, a 
                   {'NEOPETS_LEVELS_DIR': AIPICS, 'NEOPETS_NO_MOVIES': '1'}, ai_pictures_checked))
 
 
+# Part 87 (buttons and modes): a counting game. Walking into event 3's box turns mode 2 on (a fixed camera 20 over the
+# box looking straight down, the controls taking nothing) and shows the count; each Jump adds one, the attack held half
+# a second adds one to held, three Jumps end the mode. Modes 7, 8 and 9 (above, side, and follow with the hero hidden)
+# are turned on by the script for their pictures; boxes stand round to see them by.
+TEST_LEVELS['buttons'] = {91000: 'name "Buttons"\nground grass\nstart at 0 0 0\n'
+                                 'mode 2 camera fixed controls none at 0 20 4 turn 0 90 0\n'
+                                 'event 3 box at 0 0 6 size 4 4 4 once do mode 2 on; counter presses "Presses"\n'
+                                 'event 4 button jump mode 2 do add presses 1\n'
+                                 'event 5 when once if value presses >= 3 do mode 2 off; counter presses off\n'
+                                 'event 6 button attack hold 0.5 mode 2 do add held 1\n'
+                                 'mode 7 camera above 25\n'
+                                 'mode 8 camera side 14 turn 90 10 0\n'
+                                 'mode 9 camera follow 10 controls aim hide turn 0 25 0\n'
+                                 'solid 10 box at 6 0 6 size 2 2 2\nsolid 11 box at -6 0 10 size 2 4 2\nsolid 12 box at 0 0 16 size 6 3 1'}
+# The hero put in the box (the area runs: he walked in, as far as the events know), two Jumps, the stick and the attack
+# held (none of them moving him), the third Jump ending the mode, the stick walking him again; then each kind of mode
+# camera's picture, and the hero's own camera back.
+EDITOR_SCRIPTS['buttons'] = '''world open 91000
+wait 4
+play
+wait 3
+test panel off
+log STEP start
+mode
+eye
+hero
+hero to 0 0 6
+wait 2
+log STEP on
+mode
+eye
+hero
+shot private/shots/p87_counting.png
+pad JUMP
+wait 0.6
+pad JUMP
+wait 0.6
+pad WALK_UP 1
+wait 0.5
+pad ATTACK 1
+wait 0.5
+log STEP two
+test watch
+hero
+mode
+eye
+pad CROSS
+wait 1.5
+log STEP off
+mode
+eye
+hero
+test watch
+pad WALK_UP 1
+wait 0.5
+log STEP walked
+hero
+mode 7 on
+wait 1.5
+log STEP above
+mode
+eye
+hero
+shot private/shots/p87_above.png
+mode 8 on
+wait 1.5
+log STEP side
+mode
+eye
+hero
+shot private/shots/p87_side.png
+mode 9 on
+wait 2.5
+log STEP follow
+mode
+eye
+hero
+shot private/shots/p87_follow.png
+mode 2 on
+wait 1
+log STEP fixed
+mode
+eye
+shot private/shots/p87_fixed.png
+mode 2 off
+wait 1
+log STEP own
+mode
+eye
+shot private/shots/p87_own.png
+'''
+
+
+def buttons_and_modes(out):
+    """Part 87: the mode comes on as the hero walks into the box, its fixed camera over the box looking down; two Jumps
+    count two, the attack held counts once, and neither they nor the stick move the hero; the third Jump ends the mode,
+    the view the hero's own camera kept behind it, and the stick walks him again; each kind of mode camera stands where
+    its line says."""
+    steps = {}
+    for block in out.split('script: STEP ')[1:]:
+        name, _, rest = block.partition('\n')
+        steps[name.strip()] = rest
+    if set(steps) != {'start', 'on', 'two', 'off', 'walked', 'above', 'side', 'follow', 'fixed', 'own'}:
+        return f'the steps printed: {sorted(steps)}'
+    num = r'(-?\d+\.\d+)'
+
+    def eye(s):
+        m = re.search(rf'script: eye at {num} {num} {num} looking {num} {num} {num}', steps[s])
+        return [float(v) for v in m.groups()] if m else None
+
+    def hero(s):
+        m = re.search(rf'script: hero at {num} {num} {num}', steps[s])
+        return [float(v) for v in m.groups()] if m else None
+
+    def mode(s):
+        m = re.search(r'script: (mode none|mode (\d+) on \| ([^|]*) \| follow way [-\d.]+ \| own eye ' + rf'{num} {num} {num})', steps[s])
+        if not m:
+            return None
+        return ('none', None, None) if m.group(1) == 'mode none' else (int(m.group(2)), m.group(3).strip(), [float(m.group(k)) for k in (4, 5, 6)])
+
+    def values(s):
+        m = re.search(r'script: watch Values: (.*)', steps[s])
+        return dict((k.strip(), int(v)) for k, v in (p.split('=') for p in m.group(1).split(',') if '=' in p)) if m else {}
+
+    def near(a, b, d=0.05):
+        return a is not None and b is not None and all(abs(x - y) <= d for x, y in zip(a, b))
+
+    if mode('start') != ('none', None, None):
+        return f'a mode was on at the start: {steps["start"][:200]}'
+    on = mode('on')
+    if not on or on[:2] != (2, 'camera fixed controls none'):
+        return f'mode 2 didn\'t come on as the hero walked into the box: {steps["on"][:300]}'
+    if not near(eye('on'), [0, 20, 4, 0, -1, 0], 0.02):
+        return f'the view while mode 2 is on: {eye("on")}, not its fixed camera at 0 20 4 looking down'
+    if values('two').get('presses') != 2 or values('two').get('held') != 1:
+        return f'after two Jumps and the attack held: {values("two")}'
+    if not near(hero('on'), hero('two')) or not near(hero('on'), hero('off')):
+        return f'the hero moved while the mode was on: {hero("on")}, {hero("two")}, {hero("off")}'
+    two = mode('two')
+    if not two or two[0] != 2:
+        return f'mode 2 wasn\'t still on after two Jumps: {steps["two"][:300]}'
+    if mode('off') != ('none', None, None) or values('off').get('presses') != 3:
+        return f'the third Jump didn\'t end the mode: {mode("off")}, {values("off")}'
+    if not near(eye('off')[:3], two[2], 0.02):
+        return f'the view after the mode, {eye("off")}, isn\'t the hero\'s own camera it kept behind it, {two[2]}'
+    walked = hero('walked')
+    if not walked or math.dist(walked, hero('off')) < 1.0:
+        return f'the stick didn\'t walk the hero after the mode: {hero("off")} to {walked}'
+    # Each camera: above 25 over his middle (1.75 up), side 14 from his middle looking along yaw 90 and down 10 degrees,
+    # follow 10 from his middle, fixed at its place.
+    h = hero('above')
+    if mode('above')[0] != 7 or not near(eye('above'), [h[0], h[1] + 1.75 + 25, h[2], 0, -1, 0], 0.05):
+        return f'the above camera: {eye("above")} for the hero at {h}'
+    h = hero('side')
+    c, s = math.cos(math.radians(10)), math.sin(math.radians(10))
+    if mode('side')[0] != 8 or not near(eye('side'), [h[0] - 14 * c, h[1] + 1.75 + 14 * s, h[2], c, -s, 0], 0.05):
+        return f'the side camera: {eye("side")} for the hero at {h}'
+    h, e = hero('follow'), eye('follow')
+    if mode('follow')[0] != 9 or abs(math.dist(e[:3], [h[0], h[1] + 1.75, h[2]]) - 10) > 0.05 or abs(e[4] + math.sin(math.radians(25))) > 0.01:
+        return f'the follow camera: {e} for the hero at {h}'
+    if mode('fixed')[0] != 2 or not near(eye('fixed'), [0, 20, 4, 0, -1, 0], 0.02):
+        return f'mode 2 again: {eye("fixed")}'
+    if mode('own') != ('none', None, None) or near(eye('own')[:3], [0, 20, 4], 1.0):
+        return f'the hero\'s own camera didn\'t come back: {mode("own")} {eye("own")}'
+    return None
+
+
+SCENARIOS.append(("buttons and modes: a mode turned on by an area takes the camera (fixed, looking down) and the controls (none); "
+                  "a button trigger counts three Jumps into a counter and a held attack once while the hero stays where he is; "
+                  "the mode ends with the view and the controls as they were; each kind of mode camera (above, side, follow, fixed) "
+                  "where its line puts it (the level editor's roadmap part 87)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 87: minigames anyone can make; the game's minigames are "
+                  "fixed code, nothing here is the game's); the buttons are read from the virtual pad (bindings.rs)",
+                  0, 91000, ['--level-script', 'buttons'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'buttons'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
+                  buttons_and_modes))
+
+
 def main():
     words = sys.argv[1:]
     failed = 0

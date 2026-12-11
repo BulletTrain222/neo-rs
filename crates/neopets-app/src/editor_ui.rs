@@ -331,6 +331,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Rope Gun anchor", Hit::CreateClimb(5)),
     ("Book station", Hit::CreateBook),
     ("Sign", Hit::CreateSign),
+    ("Mode (minigame camera and controls)", Hit::CreateMode),
     ("Push block", Hit::CreatePuzzle(0)),
     ("Pressure plate", Hit::CreatePuzzle(1)),
     ("Hit switch", Hit::CreatePuzzle(2)),
@@ -556,6 +557,8 @@ pub(crate) enum Hit {
     /// The + menu's book station and sign (part 50).
     CreateBook,
     CreateSign,
+    /// The + menu's mode (part 87).
+    CreateMode,
     /// The + menu's minigames (part 39), by `GAME_WORDS`' order.
     CreateGame(u8),
     /// The + menu's climbing pieces (part 46), by `level_editor::CLIMB_KINDS`' order.
@@ -2504,6 +2507,8 @@ fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::A
             Some(Piece::Effect(x)) => (format!("Effect {id} ({}){}", x.fx, if x.off { " (off)" } else if x.once { " (once)" } else { "" }), Kind::Land, false),
             Some(Piece::Book(b)) => (format!("Book station {id} (book {})", b.book), Kind::Game, false),
             Some(Piece::Sign(s)) => (format!("Sign {id} ({})", s.text.lines().next().unwrap_or("").chars().take(24).collect::<String>()), Kind::Game, false),
+            // Part 87: a mode, by its camera and controls.
+            Some(Piece::Mode(m)) => (format!("Mode {id} ({})", crate::level_editor::mode_label(m)), Kind::Game, false),
             Some(Piece::Mover(m)) => (
                 format!(
                     "Mover {id} ({}){}",
@@ -2949,6 +2954,7 @@ fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
         Piece::Book(_) => "BOOK: the game's book it holds, 1 to 88 (--level-catalog book lists their titles). Scale sizes its cylinder: x across, y high.".into(),
+        Piece::Mode(_) => "camera fixed (where it stands, looking its way: Align with view, Ctrl+Shift+F), camera above D, side D or follow D (looking at the hero from D away, 15 left out: above straight down with its turn up the screen, side the way its turn faces, follow behind him with its pitch), fov F (10 to 120 degrees, 50 left out); controls move (the stick walks him, no button does the game's own thing), aim (the stick turns him where he stands, only the attack attacks) or none (nothing moves him); hide (he isn't drawn); hold (he can't walk or jump). Left out: the hero's own camera and controls. An event's mode ID on turns it on.".into(),
         Piece::Sign(_) => "\"WORDS\" (in quotes, \\n a new line), on ID (an added model or scenery copy: a signpost of the disc whose board takes the words; left out, this build's plain board), reach R (how near the hero must be to examine it, 3 left out). Scale sizes the plain board.".into(),
         Piece::MapIcon(_) => "main, side or treasure (the art of the game's main-quest, side-quest or treasure icon), then its label in double quotes (shown over it when the map page's cursor is on it). The world needs a map picture (the Create menu's Map picture).".into(),
         Piece::Puzzle(x) => crate::level_editor::puzzle_help(&x.kind),
@@ -3068,6 +3074,8 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
                 Some(false) => " off",
             }), Typed::Words)),
             Trigger::Petpet(k) => Some((k.map_or(String::new(), |t| t.to_string()), Typed::Count)),
+            // Part 87: the button's words after `button`.
+            t @ Trigger::Button { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("button ").to_string(), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -3295,6 +3303,14 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                         _ => Some("The puzzle piece's id, then on or off if only that way: 4 on"),
                     }
                 }
+                // Part 87: a button by its action's word, then hold SECONDS and mode ID if wanted.
+                (t @ Trigger::Button { .. }, _) => match neopets_sim::level_edit::button_trigger(&text) {
+                    Ok(b) => {
+                        *t = b;
+                        None
+                    }
+                    Err(_) => Some("A button (jump, attack, talk, items, guard, run, l2, r2, l3, r3, up, down, left, right), then hold SECONDS and mode ID if wanted: jump hold 2 mode 5"),
+                },
                 // Part 54: a petpet's kind, or nothing for any petpet.
                 (Trigger::Petpet(k), v) => {
                     *k = v.ok().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 9);
@@ -3410,9 +3426,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. } | EvAction::Loop { .. } | EvAction::Game { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. } | EvAction::Loop { .. } | EvAction::Game { .. } | EvAction::Mode { .. }))) {
             event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. } | EvAction::Loop { on, .. } | EvAction::Game { on, .. }) = e.actions.get_mut(k) {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. } | EvAction::Loop { on, .. } | EvAction::Game { on, .. } | EvAction::Mode { on, .. }) = e.actions.get_mut(k) {
                     *on = !*on;
                 }
             });
@@ -3428,7 +3444,7 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
 /// The name of an added thing by id, for the Inspector ("not found" when there's none).
 fn thing_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) -> String {
     match ed.edits.pieces.get(&id) {
-        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_) | Piece::Spawner(_) | Piece::Mover(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
+        Some(Piece::Added(_) | Piece::Breakable(_) | Piece::Camera(_) | Piece::Spawner(_) | Piece::Mover(_) | Piece::Mode(_)) => name_of(ed, play, win, Sel::Piece(id)).0,
         _ => "not found".to_string(),
     }
 }
@@ -3571,6 +3587,9 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         (EvAction::Effect { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
         (EvAction::Game { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Game { on, .. }, true) => ((if *on { "start" } else { "stop" }).to_string(), false),
+        // Part 87: a mode on or off.
+        (EvAction::Mode { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Mode { on, .. }, true) => ((if *on { "on" } else { "off" }).to_string(), false),
         // Part 45: a mover worked; a model's (or the level's object's) own clip.
         (EvAction::Mover { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Mover { go, wait, .. }, true) => (
@@ -4384,6 +4403,10 @@ pub fn ui_input(
         }
         Hit::CreateSign => {
             crate::level_editor::new_sign(&mut ed, play, &camera);
+            ui.menu = false;
+        }
+        Hit::CreateMode => {
+            crate::level_editor::new_mode(&mut ed, play, &camera);
             ui.menu = false;
         }
         Hit::CreateGame(k) => {
@@ -5651,6 +5674,7 @@ pub fn ui_show(
                             Some(Piece::Mover(_)) => "Mover (moves things along a slide, a turn or a swing, carrying the hero; this build's own)".to_string(),
                             Some(Piece::Book(_)) => "Book station (the game's own: Read Book and its reader)".to_string(),
                             Some(Piece::Sign(_)) => "Sign (your own words on a board, examined as the game's signs; this build's own)".to_string(),
+                            Some(Piece::Mode(_)) => "Mode (a minigame's camera and controls while an event has it on; this build's own)".to_string(),
                             Some(Piece::MapIcon(_)) => "Map icon (on this world's map page, in the game's icon art; this build's own)".to_string(),
                             Some(Piece::Game(g)) => match g.kind {
                                 neopets_sim::level_edit::GameKind::Wheel { .. } => "Prize wheel (the game's own wheel game)".to_string(),
@@ -5940,6 +5964,7 @@ pub fn ui_show(
                     Some(Piece::Climb(_)) => "Climbing",
                     Some(Piece::Book(_)) => "Book",
                     Some(Piece::Sign(_)) => "Sign",
+                    Some(Piece::Mode(_)) => "Mode",
                     Some(Piece::Puzzle(_)) => "Puzzle",
                     Some(Piece::Paint(_)) => "Ground paint",
                     Some(Piece::Added(a)) if matches!(a.thing, Thing::Item { .. }) => "For sale",
@@ -6196,6 +6221,8 @@ pub fn ui_show(
                 ),
                 (_, Some(Trigger::Petpet(None))) => ("any petpet (type a kind: 0, 1, 3, 6 or 7)".to_string(), DIM),
                 (_, Some(Trigger::Petpet(Some(k)))) => (format!("kind {k}"), TEXT),
+                // Part 87: the button, its hold and its mode, as typed (jump hold 2 mode 5).
+                (_, Some(t @ Trigger::Button { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("button ").to_string(), TEXT),
                 // Part 63: which wave, said plainly against the spawner's own waves.
                 (_, Some(Trigger::Cleared { id, wave })) => {
                     let waves = match ed.edits.pieces.get(&id) {
@@ -6461,7 +6488,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_) | Trigger::Button { .. })),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),
@@ -6487,7 +6514,7 @@ pub fn ui_show(
             Bit::Camera => matches!(picked_piece(ed), Some(Piece::Camera(_))),
             Bit::Point => matches!(picked_piece(ed), Some(Piece::Point(_))),
             Bit::Looks => {
-                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Dig(_) | Piece::Quest(_) | Piece::Book(_) | Piece::Sign(_) | Piece::MapIcon(_)))
+                matches!(picked_piece(ed), Some(Piece::Lamp(_) | Piece::HazeZone(_) | Piece::LightZone(_) | Piece::Fall(_) | Piece::Spawner(_) | Piece::Shop(_) | Piece::Hazard(_) | Piece::Plants(_) | Piece::Effect(_) | Piece::Paint(_) | Piece::MusicZone(_) | Piece::Game(_) | Piece::Climb(_) | Piece::Mover(_) | Piece::Puzzle(_) | Piece::Dig(_) | Piece::Quest(_) | Piece::Book(_) | Piece::Sign(_) | Piece::MapIcon(_) | Piece::Mode(_)))
                     || matches!(picked_piece(ed), Some(Piece::Added(a)) if matches!(a.thing, Thing::Character { .. } | Thing::Item { .. }))
             }
             Bit::FallLook => matches!(picked_piece(ed), Some(Piece::Fall(_))),

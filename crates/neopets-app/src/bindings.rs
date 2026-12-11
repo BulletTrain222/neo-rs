@@ -515,13 +515,33 @@ fn pad_button(name: &str) -> Option<usize> {
     })
 }
 
+/// The virtual-pad inputs of each button a level's `button` trigger names (part 87; `neopets_sim::level_edit::BUTTONS`,
+/// in order): read from the virtual pad, so whatever key, mouse or controller button the player bound to the game's
+/// action counts. `attack` is Circle or R2, as the game attacks with either.
+pub const TRIGGER_INPUTS: [&[usize]; 14] = [&[CROSS], &[CIRCLE, R2], &[SQUARE], &[TRIANGLE], &[L1], &[R1], &[L2], &[R2], &[L3], &[R3], &[UP], &[DOWN], &[LEFT], &[RIGHT]];
+
+/// This frame's presses and holds of the `button` triggers' buttons, a bit each (`TRIGGER_INPUTS`).
+pub fn trigger_buttons(pad: &Pad) -> (u16, u16) {
+    let mut out = (0u16, 0u16);
+    for (k, inputs) in TRIGGER_INPUTS.iter().enumerate() {
+        if inputs.iter().any(|&a| pad.pressed(a)) {
+            out.0 |= 1 << k;
+        }
+        if inputs.iter().any(|&a| pad.held(a)) {
+            out.1 |= 1 << k;
+        }
+    }
+    out
+}
+
 /// The level tools' script presses (`pad BUTTON [SECONDS]`, docs/LEVEL-AI.md): each button, when its hold ends, and
 /// whether its first frame has passed.
 static SCRIPT_PAD: std::sync::Mutex<Vec<(usize, std::time::Instant, bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// A script's press of a pad button by name, held for `seconds` (one frame at 0): the buttons' names, L3 and R3, the
-/// left stick's WALK_UP, WALK_DOWN, WALK_LEFT and WALK_RIGHT and the right stick's LOOK_UP, LOOK_DOWN, LOOK_LEFT and
-/// LOOK_RIGHT; false when there is no such button.
+/// `button` triggers' words (JUMP, ATTACK, TALK, USE, ITEMS, GUARD, RUN; part 87), the left stick's WALK_UP,
+/// WALK_DOWN, WALK_LEFT and WALK_RIGHT and the right stick's LOOK_UP, LOOK_DOWN, LOOK_LEFT and LOOK_RIGHT; false when
+/// there is no such button.
 pub(crate) fn script_pad(name: &str, seconds: f32) -> bool {
     let a = match name.to_uppercase().as_str() {
         "WALK_UP" => MOVE_UP,
@@ -536,7 +556,11 @@ pub(crate) fn script_pad(name: &str, seconds: f32) -> bool {
         "R3" => R3,
         n => match pad_button(n) {
             Some(a) => a,
-            None => return false,
+            // Part 87: the `button` triggers' words (jump, attack, talk, items, guard, run).
+            None => match neopets_sim::level_edit::button_of(n) {
+                Some(k) => TRIGGER_INPUTS[k as usize][0],
+                None => return false,
+            },
         },
     };
     if let Ok(mut q) = SCRIPT_PAD.lock() {
@@ -548,6 +572,28 @@ pub(crate) fn script_pad(name: &str, seconds: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Part 87: each `button` trigger's word is read from its PS2 button's input, and a script presses it by its word.
+    #[test]
+    fn trigger_buttons_follow_the_level_words() {
+        use neopets_sim::level_edit::BUTTONS;
+        for (k, (word, ps2)) in BUTTONS.iter().enumerate() {
+            let a = match *ps2 {
+                "l3" => L3,
+                "r3" => R3,
+                p => pad_button(&p.to_uppercase()).unwrap(),
+            };
+            assert_eq!(TRIGGER_INPUTS[k][0], a, "{word}");
+            let pad = Pad { held: 1 << a, pressed: 1 << a, ..Pad::default() };
+            let (pressed, held) = trigger_buttons(&pad);
+            assert!(pressed & (1 << k) != 0 && held & (1 << k) != 0, "{word}");
+        }
+        // R2 is the attack too; a held button isn't pressed.
+        let (pressed, held) = trigger_buttons(&Pad { held: 1 << R2, ..Pad::default() });
+        assert_eq!((pressed, held), (0, (1 << 1) | (1 << 7)));
+        assert_eq!(NAMES[TRIGGER_INPUTS[0][0]], "Jump, confirm (X)");
+        assert_eq!(NAMES[TRIGGER_INPUTS[2][0]], "Use, talk (Square)");
+    }
 
     #[test]
     fn settings_round_trip() {
