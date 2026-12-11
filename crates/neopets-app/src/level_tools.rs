@@ -16,8 +16,12 @@
 //! - `--level-export WORLD [FILE.world]`: one of the user's worlds as one world file (its level file and its sculpted
 //!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
-//!   id written on it.
+//!   id written on it. Part 69's pictures for AIs (ai_pics.rs): `grid [X0 Z0 X1 Z1]` (from straight above with a
+//!   grid, a north arrow, a scale and the pieces' ids and names) and `piece ID` (one piece from four sides);
+//!   `--before FILE.png` puts an earlier picture beside the new one; `--json` prints the picture's JSON line alone.
 //! - `--level-op WORLD [FILE.json|-]`: a batch of operations on a world (part 67, `level_op`), answered in JSON.
+//! - `--level-sheet KIND [PACK|all] FILE.png [--page N] [--json]` (part 69): a contact sheet of a catalogue kind's
+//!   pictures, each tile with the numbers the level file uses.
 //! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
 //!   when no file is named): its lines, its start, its worlds and the ways between them.
 //! - `--level-schema [TABLE] [WORD]` (part 65): the level format as one JSON object, from the tables the parser reads
@@ -68,6 +72,7 @@ pub fn run() -> Option<i32> {
         "--level-scenery" => scenery(rest),
         "--level-script" => script(rest),
         "--level-shot" => shot(rest),
+        "--level-sheet" => sheet(rest),
         "--level-import" => import(rest),
         "--level-export" => export(rest),
         "--level-op" => crate::level_op::run(rest),
@@ -1883,28 +1888,169 @@ fn export(rest: &[String]) -> i32 {
     }
 }
 
-/// `--level-shot WORLD [VIEW...] OUT.png [--show]`: a script that opens the world, writes the ids, sets the view and
-/// takes the picture.
+/// `--level-shot WORLD [VIEW...] OUT.png [--before FILE.png] [--json] [--show]`: the world opened in the editor and
+/// the picture taken (`take_shot`): for the plain views (top, all, camera ID, X Y Z X Y Z; part 65) each piece's id
+/// written on, and for part 69's pictures for AIs (ai_pics.rs) `grid [X0 Z0 X1 Z1]` and `piece ID`. With `--before`,
+/// an earlier picture and this one side by side. With `--json` only the picture's JSON line goes to standard output.
 fn shot(rest: &[String]) -> i32 {
-    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
-    let (Some(world), Some(out)) = (words.first().and_then(|w| w.parse::<u32>().ok()), words.last().filter(|w| w.ends_with(".png"))) else {
-        eprintln!("--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show] [--json]");
-        return 2;
+    let usage = "--level-shot WORLD [top|all|camera ID|X Y Z X Y Z|grid [X0 Z0 X1 Z1]|piece ID] OUT.png [--before FILE.png] [--json] [--show]";
+    let json_out = rest.iter().any(|a| a == "--json");
+    let show = rest.iter().any(|a| a == "--show");
+    let mut words: Vec<&str> = Vec::new();
+    let mut before = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--before" => before = it.next().map(String::as_str),
+            a if a.starts_with("--") => {}
+            a => words.push(a),
+        }
+    }
+    let (Some(world), Some(out)) = (words.first().and_then(|w| w.parse::<u32>().ok()), words.last().filter(|w| w.ends_with(".png") && words.len() > 1)) else {
+        if !json_out {
+            eprintln!("{usage}");
+            return 2;
+        }
+        return answer(Err(crate::ai_pics::failure("the world or the picture's file is missing", usage)), true);
     };
     let view = words[1..words.len() - 1].join(" ");
     let view = if view.is_empty() { "top".to_string() } else { view };
-    let text = shot_script(world, &view, out);
-    let show = rest.iter().any(|a| a == "--show");
-    if !rest.iter().any(|a| a == "--json") {
-        return run_script(&text, show);
+    // A plain picture for people: the game's output shown as it comes, as before part 65.
+    if !json_out && before.is_none() && shot_view(&view).is_ok_and(|v| v == ShotView::Plain) {
+        return run_script(&shot_script(world, &view, out), show);
     }
-    match run_script_captured(&text, show, None).and_then(|done| shot_json(world, &view, &done)) {
-        Ok(v) => {
+    answer(take_shot(world, &view, out, before, show, None), json_out)
+}
+
+/// What `--level-shot` and the MCP's pictures take: a plain view (the editor's, ids written on) or a picture for AIs
+/// (part 69).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ShotView {
+    Plain,
+    Grid,
+    Piece,
+}
+
+/// A view's words read: top, all, camera ID, X Y Z X Y Z, grid, grid X0 Z0 X1 Z1 or piece ID.
+pub(crate) fn shot_view(view: &str) -> Result<ShotView, String> {
+    let w: Vec<&str> = view.split_whitespace().collect();
+    let nums = |v: &[&str]| v.iter().all(|x| x.parse::<f32>().is_ok());
+    match w.as_slice() {
+        ["top"] | ["all"] => Ok(ShotView::Plain),
+        ["camera", n] if n.parse::<u32>().is_ok() => Ok(ShotView::Plain),
+        v if v.len() == 6 && nums(v) => Ok(ShotView::Plain),
+        ["grid"] => Ok(ShotView::Grid),
+        ["grid", r @ ..] if r.len() == 4 && nums(r) => Ok(ShotView::Grid),
+        ["piece", n] if n.parse::<u32>().is_ok() => Ok(ShotView::Piece),
+        _ => Err(format!("the view is top, all, camera ID, X Y Z X Y Z, grid, grid X0 Z0 X1 Z1 or piece ID, not \"{view}\"")),
+    }
+}
+
+/// A picture of world `world` taken by the game run hidden (`--level-shot`, the MCP's picture tools), with `before`
+/// put beside it when given: its JSON answer, `{world, view, picture, file, width, height, kind}` and for the
+/// pictures for AIs what ai_pics.rs says of them (a grid's mapping, a piece's views, a pair's panels), or a failure
+/// `{error, fix}`.
+pub(crate) fn take_shot(world: u32, view: &str, out: &str, before: Option<&str>, show: bool, timeout: Option<std::time::Duration>) -> Result<Value, Value> {
+    let failure = crate::ai_pics::failure;
+    let kind = shot_view(view).map_err(|e| failure(e, "give one of those views"))?;
+    if !out.ends_with(".png") {
+        return Err(failure(format!("{out} isn't a .png file"), "give the picture a file ending .png"));
+    }
+    if let Some(b) = before.filter(|b| !Path::new(b).exists()) {
+        return Err(failure(format!("{b} isn't there"), "take the before picture first (keep it in a file), then the after one with before"));
+    }
+    let text = match kind {
+        ShotView::Plain => shot_script(world, view, out),
+        ShotView::Grid => ai_script(world, &format!("gridshot {out}{}", view.strip_prefix("grid").unwrap_or(""))),
+        ShotView::Piece => ai_script(world, &format!("pieceshot {} {out}", view.trim_start_matches("piece").trim())),
+    };
+    // A picture already there isn't taken for the new one.
+    let _ = std::fs::remove_file(out);
+    let done = run_script_captured(&text, show, timeout).map_err(|e| failure(e, "see that the game runs here (its ISO set: private/iso-path.txt); try again with a longer timeout"))?;
+    let mut v = match kind {
+        ShotView::Plain => {
+            let mut v = shot_json(world, view, &done).map_err(|e| failure(e, "see that the world is there (--level-catalog world) and that the view is top, all, camera ID or X Y Z X Y Z"))?;
+            v["file"] = json!(shown(Path::new(out)));
+            v["kind"] = json!(view.split_whitespace().next().filter(|w| matches!(*w, "top" | "all" | "camera")).unwrap_or("view"));
+            v
+        }
+        _ => match done.steps.iter().flat_map(|s| &s.answers).last() {
+            Some(a) if a.get("error").is_some() => return Err(a.clone()),
+            Some(a) => a.clone(),
+            None => {
+                let why = if done.errors.is_empty() { String::new() } else { format!(": {}", done.errors.lines().last().unwrap_or("")) };
+                return Err(failure(format!("no picture was made (the game ended with {}{why})", done.exit), "see that the world is there (--level-check WORLD), then try again with show"));
+            }
+        },
+    };
+    v["world"] = json!(world);
+    v["view"] = json!(view);
+    v["picture"] = json!(shown(Path::new(out)));
+    let Some(b) = before else { return Ok(v) };
+    let mut p = crate::ai_pics::pair_files(b, out, out, Some(&v))?;
+    p["world"] = json!(world);
+    p["view"] = json!(view);
+    p["picture"] = json!(shown(Path::new(out)));
+    Ok(p)
+}
+
+/// The script of a picture for AIs (part 69): the world opened in the editor (a disc world warped to), the command.
+fn ai_script(world: u32, take: &str) -> String {
+    let open = if crate::play::quests::is_user_world(world) { format!("world open {world}") } else { format!("world warp {world}\neditor") };
+    format!("{open}\n{take}\nquit\n")
+}
+
+/// `--level-sheet KIND [PACK|all] FILE.png [--page N] [--json]` (part 69): a page of a contact sheet of a catalogue
+/// kind (`ai_pics::sheet`).
+fn sheet(rest: &[String]) -> i32 {
+    let usage = "--level-sheet KIND [PACK|all] FILE.png [--page N] [--json] (KIND: model, kit, character, item, effect, texture, foliage, or another of --level-catalog's kinds)";
+    let json_out = rest.iter().any(|a| a == "--json");
+    let mut page = 1;
+    let mut words: Vec<&str> = Vec::new();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--page" => page = it.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0),
+            a if a.starts_with("--") => {}
+            a => words.push(a),
+        }
+    }
+    let (Some(kind), Some(file)) = (words.first().filter(|w| !w.ends_with(".png")), words.iter().find(|w| w.ends_with(".png"))) else {
+        return answer(Err(crate::ai_pics::failure("the kind or the picture's file is missing", usage)), json_out);
+    };
+    let pack = match words.get(1).filter(|w| !w.ends_with(".png")) {
+        None => None,
+        Some(&"all") => None,
+        Some(w) => match w.parse::<u32>() {
+            Ok(p) => Some(p),
+            Err(_) => return answer(Err(crate::ai_pics::failure(format!("{w} isn't a world's number"), usage)), json_out),
+        },
+    };
+    let lines = match catalog_lines() {
+        Ok(l) => l,
+        Err(e) => return answer(Err(crate::ai_pics::failure(format!("the disc couldn't be read: {e}"), "check private/iso-path.txt names the game's ISO")), json_out),
+    };
+    answer(crate::ai_pics::sheet(&lines, kind, pack, file, page), json_out)
+}
+
+/// A picture tool's answer printed: its JSON line with `--json`, else a line for people; 0, or 1 on a failure.
+fn answer(made: Result<Value, Value>, json_out: bool) -> i32 {
+    let text = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    match made {
+        Ok(v) if json_out => {
             out!("{v}");
             0
         }
+        Ok(v) => {
+            out!("picture {} ({} x {}, {})", text(&v, "file"), v["width"], v["height"], text(&v, "kind"));
+            0
+        }
         Err(e) => {
-            out!("{}", json!({"error": e, "fix": "see that the world is there (--level-catalog world) and that the view is top, all, camera ID or X Y Z X Y Z"}));
+            if json_out {
+                out!("{e}");
+            } else {
+                eprintln!("{} ({})", text(&e, "error"), text(&e, "fix"));
+            }
             1
         }
     }
@@ -1939,12 +2085,14 @@ pub(crate) struct Picture {
     pub(crate) size: Option<(u32, u32)>,
 }
 
-/// A script's line as it ran: its line number, its words, what it printed (`script: ...`), the pictures it took.
+/// A script's line as it ran: its line number, its words, what it printed (`script: ...`), the pictures it took, and
+/// the answers its pictures for AIs gave (`aipic {...}`, part 69: a grid's mapping, a piece's views, a pair's panels).
 pub(crate) struct Step {
     pub(crate) step: usize,
     pub(crate) line: String,
     pub(crate) result: Vec<String>,
     pub(crate) pictures: Vec<Picture>,
+    pub(crate) answers: Vec<Value>,
 }
 
 impl Step {
@@ -1957,7 +2105,11 @@ impl Step {
                 None => json!({"file": shown(&p.file), "error": "the picture wasn't made", "fix": "give the shot a file in a folder that can be written, ending .png"}),
             })
             .collect();
-        json!({"step": self.step, "line": self.line, "result": self.result, "pictures": pictures})
+        let mut v = json!({"step": self.step, "line": self.line, "result": self.result, "pictures": pictures});
+        if !self.answers.is_empty() {
+            v["answers"] = json!(self.answers);
+        }
+        v
     }
 }
 
@@ -1986,14 +2138,22 @@ pub(crate) fn run_script_captured(text: &str, show: bool, timeout: Option<std::t
     cmd.env("NEOPETS_SCRIPT_STEPS", "1");
     let (exit, out, err) = run_child(cmd, timeout)?;
     let mut steps: Vec<Step> = Vec::new();
+    let first = || Step { step: 0, line: String::new(), result: Vec::new(), pictures: Vec::new(), answers: Vec::new() };
     for l in out.lines() {
+        if let Some(a) = l.strip_prefix("aipic ").and_then(|j| serde_json::from_str::<Value>(j).ok()) {
+            if steps.is_empty() {
+                steps.push(first());
+            }
+            steps.last_mut().expect("a step").answers.push(a);
+            continue;
+        }
         let Some(said) = l.strip_prefix("script: ") else { continue };
         if let Some((n, line)) = said.strip_prefix("step ").and_then(|r| r.split_once(": ")).and_then(|(n, line)| Some((n.parse::<usize>().ok()?, line))) {
-            steps.push(Step { step: n, line: line.to_string(), result: Vec::new(), pictures: Vec::new() });
+            steps.push(Step { step: n, line: line.to_string(), result: Vec::new(), pictures: Vec::new(), answers: Vec::new() });
             continue;
         }
         if steps.is_empty() {
-            steps.push(Step { step: 0, line: String::new(), result: Vec::new(), pictures: Vec::new() });
+            steps.push(first());
         }
         let step = steps.last_mut().expect("a step");
         match said.strip_prefix("picture ") {
@@ -2052,8 +2212,7 @@ pub(crate) fn run_child(mut cmd: std::process::Command, timeout: Option<std::tim
     }
 }
 
-/// The game run again (this program) with a script: in play at the reed field, Dev mode on for the run (not saved),
-/// no movies, a hidden window whose keys and pad still reach the game.
+/// The game run with a script (`script_command`), its output shown as it comes.
 fn run_script(text: &str, show: bool) -> i32 {
     let mut cmd = match script_command(text, show) {
         Ok(c) => c,
