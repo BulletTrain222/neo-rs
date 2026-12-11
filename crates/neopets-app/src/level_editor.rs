@@ -10082,6 +10082,13 @@ pub fn editor_script(
                 println!("script: journal \"{}\"{}{}: {} marker {:?}", r.name, if r.side { " (side)" } else { "" }, if r.done { " (done)" } else { "" }, r.objective.replace('\n', " / "), r.marker);
             }
         }
+        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`).
+        ["solve"] => {
+            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::new(), neopets_sim::level_solve::MOST);
+            for l in a.lines() {
+                println!("script: {l}");
+            }
+        }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a
         // place, the sculpted ground taken away; and the land's height and slope at a place.
         ["sculpt", "on" | "off"] => {
