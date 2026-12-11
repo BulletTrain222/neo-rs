@@ -229,6 +229,89 @@ impl Need {
             Need::Reach(id) => format!("go to piece {id}{}", named(*id)),
         }
     }
+
+    /// Its key, as a playtest's run is handed a way through (`way talk 6`, `way town NAME`, `way pickup 10`, ...).
+    pub fn key(&self) -> String {
+        match self {
+            Need::Talk(id) => format!("talk {id}"),
+            Need::TalkTown(n) => format!("town {n}"),
+            Need::Pickup(id) => format!("pickup {id}"),
+            Need::Area(id) => format!("area {id}"),
+            Need::Press(id) => format!("press {id}"),
+            Need::Hit(id) => format!("hit {id}"),
+            Need::Defeat(id) => format!("defeat {id}"),
+            Need::Clear(id) => format!("clear {id}"),
+            Need::Chest(id) => format!("chest {id}"),
+            Need::Break(id) => format!("break {id}"),
+            Need::Reach(id) => format!("reach {id}"),
+        }
+    }
+
+    /// A need from its key (`key`).
+    pub fn from_key(key: &str) -> Option<Need> {
+        let (word, rest) = key.trim().split_once(' ')?;
+        if word == "town" {
+            return Some(Need::TalkTown(rest.trim().to_string())).filter(|n| !matches!(n, Need::TalkTown(t) if t.is_empty()));
+        }
+        let id = rest.trim().parse::<u32>().ok()?;
+        Some(match word {
+            "talk" => Need::Talk(id),
+            "pickup" => Need::Pickup(id),
+            "area" => Need::Area(id),
+            "press" => Need::Press(id),
+            "hit" => Need::Hit(id),
+            "defeat" => Need::Defeat(id),
+            "clear" => Need::Clear(id),
+            "chest" => Need::Chest(id),
+            "break" => Need::Break(id),
+            "reach" => Need::Reach(id),
+            _ => return None,
+        })
+    }
+}
+
+/// Part 73's way through (`level_solve`'s steps) as the needs `Plan::given` follows, for the steps in world `world`
+/// the bot can do: talk to a character or the townsfolk a conversation names, pick up, defeat, clear a spawner's
+/// waves (its waves' steps one need), open a chest, break a breakable, walk into, press in or hit an event's area. The
+/// steps it can't do itself (buy, dig, a door, a game, use an item, what happens by itself) are the second list, in
+/// words.
+pub fn way_needs(edits: &Edits, world: u32, way: &[crate::level_solve::WayStep]) -> (Vec<Need>, Vec<String>) {
+    let (mut needs, mut left): (Vec<Need>, Vec<String>) = (Vec::new(), Vec::new());
+    for s in way {
+        match s.id.filter(|_| s.world == world).and_then(|id| way_need(edits, id, &s.text)) {
+            Some(n) if needs.last() == Some(&n) => {}
+            Some(n) => needs.push(n),
+            None => left.push(s.text.clone()),
+        }
+    }
+    (needs, left)
+}
+
+/// One of the solver's steps (its piece and its words, as `level_solve` writes them) as a need, if the bot can do it.
+fn way_need(edits: &Edits, id: u32, text: &str) -> Option<Need> {
+    let t = text.trim_start();
+    match edits.pieces.get(&id)? {
+        Piece::Added(x) => match x.thing {
+            Thing::Character { .. } if t.starts_with("talk to ") => Some(Need::Talk(id)),
+            Thing::Character { .. } if t.starts_with("defeat ") => Some(Need::Defeat(id)),
+            Thing::Item { .. } if t.starts_with("pick up ") => Some(Need::Pickup(id)),
+            _ => None,
+        },
+        Piece::Talk(talk) if t.starts_with("talk to ") => match &talk.who {
+            TalkWho::Added(c) => Some(Need::Talk(*c)),
+            TalkWho::Town(n) => Some(Need::TalkTown(n.clone())),
+        },
+        Piece::Chest(_) if t.starts_with("open chest ") => Some(Need::Chest(id)),
+        Piece::Breakable(_) if t.starts_with("break ") => Some(Need::Break(id)),
+        Piece::Spawner(_) if t.starts_with("defeat ") => Some(Need::Clear(id)),
+        Piece::Event(e) => match &e.trigger {
+            Trigger::Area if t.starts_with("walk into ") => Some(Need::Area(id)),
+            Trigger::Press(_) if t.starts_with("press ") => Some(Need::Press(id)),
+            Trigger::Hit if t.starts_with("hit ") => Some(Need::Hit(id)),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// What the plan sees of the game: the play's own tests and state (neopets-app), or a test's.
@@ -861,6 +944,29 @@ event 4 box at 1 0 1 size 2 2 2 once do done "Other"
         let p = Plan::given(&steps, |n| *n == Need::Talk(6));
         assert_eq!(needs(&p), [Need::Pickup(10)]);
         assert!(Plan::given(&steps, |_| true).wants.is_empty());
+    }
+
+    #[test]
+    fn the_solvers_way_is_handed_on_as_needs() {
+        // Part 73's solver on the rebuild's quest: its way through, as the needs the bot follows, in order.
+        let e = level(LEVEL);
+        let a = crate::level_solve::solve_text(91000, LEVEL, &crate::level_solve::NoAtlas, crate::level_solve::MOST);
+        assert!(a.finished, "{:?}", a.findings);
+        let (needs, left) = way_needs(&e, 91000, &a.way);
+        assert_eq!(needs.first(), Some(&Need::Talk(6)), "{needs:?}");
+        assert_eq!(needs.last(), Some(&Need::Clear(20)), "{needs:?}");
+        let mut found: Vec<u32> = needs.iter().filter_map(|n| if let Need::Pickup(id) = n { Some(*id) } else { None }).collect();
+        found.sort_unstable();
+        assert_eq!(found, [10, 11, 12], "{needs:?}");
+        assert_eq!(needs.iter().filter(|n| **n == Need::Talk(6)).count(), 2, "{needs:?}");
+        // (Coming into the world is the solver's first step, and the game's to do.)
+        assert_eq!(left, ["come into world 91000"]);
+        // Each need's key reads back as the need.
+        for n in needs.iter().cloned().chain([Need::TalkTown("Old Man Joe".into()), Need::Reach(22), Need::Press(5)]) {
+            assert_eq!(Need::from_key(&n.key()), Some(n.clone()), "{}", n.key());
+        }
+        assert_eq!(Need::from_key("talk six"), None);
+        assert_eq!(Need::from_key("fly 3"), None);
     }
 
     #[test]

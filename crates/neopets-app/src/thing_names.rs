@@ -1,6 +1,6 @@
 //! Part 71 (docs/EDITOR-ROADMAP.md, docs/LEVEL-AI.md): the user's own names and tags for the disc's things
 //! (`neopets_sim::names`, kept beside the levels as names.txt, as the sound names are) on the command line, in the
-//! catalogue and for the MCP server (part 66), which calls `find`, `unnamed`, `set_name`, `clear_name` and `check`
+//! catalogue and for the MCP server (part 66), which calls `find`, `unnamed`, `set_name` and `clear_name`
 //! in-process. This build's own; nothing of it is the game's.
 //!
 //! - `--level-name KIND NUMBERS... NAME [tags TAG, TAG...]`: a thing named or renamed (its tags changed with `tags`;
@@ -230,8 +230,6 @@ fn catalogue() -> Result<Vec<String>, Value> {
 
 /// Part 71 for the MCP server: the catalogue's named things of a kind (None, "all" or "find": every kind) whose names
 /// and tags hold every word (an empty list: every named thing), as `find_in` gives them.
-// The MCP server (part 66) calls it in-process; the command line takes `find_in`.
-#[allow(dead_code)]
 pub fn find(kind: Option<&str>, words: &[String]) -> Result<Vec<Value>, Value> {
     let lines = catalogue()?;
     let (names, _) = load();
@@ -241,8 +239,6 @@ pub fn find(kind: Option<&str>, words: &[String]) -> Result<Vec<Value>, Value> {
 
 /// Part 71 for the MCP server: the catalogue's things of a kind (None or "all": every kind) not named yet whose lines
 /// hold every word, with their contact sheet pages, as `unnamed_in` gives them.
-// The MCP server (part 66) calls it in-process; the command line takes `find_in`.
-#[allow(dead_code)]
 pub fn unnamed(kind: Option<&str>, words: &[String]) -> Result<Vec<Value>, Value> {
     let lines = catalogue()?;
     let (names, _) = load();

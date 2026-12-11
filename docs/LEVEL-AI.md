@@ -59,6 +59,65 @@ While the editor is open in the game, it reads the file again whenever the file 
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
 
+### Answers as data: `--json` and `--level-schema`
+
+Add `--json` to `--level-catalog`, `--level-check`, `--level-script` or `--level-shot` and the answer comes as JSON
+Lines: one JSON object a line, nothing else on standard output. A failure is `{"error": "...", "fix": "..."}`; a
+place is `[x, y, z]`; ids are numbers; the field names are the level file's own words.
+
+- `--level-catalog --json`: `{"kind": "model", "count": 3110}` for each kind; `--level-catalog KIND [WORDS...]
+  --json`: each entry, as `{"kind": "model", "world": 1023, "object": 5, "size": [2.1, 3.0, 2.1], "solid": true,
+  "area": "Meridell Village", "line": "model 1023 5 about 2.1 x 3.0 x 2.1 solid (Meridell Village)"}`: its numbers
+  by the file's words (`world`, `object`, `group`, `entry`, `region`, `record`, `item`, `music`, `effect`, `bank`,
+  ...), its `name` (a world, character, item, movie, book, line of text, townsfolk) or what it is `about`, the
+  `area` in brackets at its end (a character's `group`, an item's `seen`), any `at`, `turn` and `size`, and the
+  catalogue's `line` itself.
+- `--level-check WORLD|FILE --json`: each problem as `{"file": "private/levels/91003.txt", "line": 12, "level":
+  "error", "message": "...", "fix": "..."}` (`fix` is null when the message says all there is), then `{"errors": 1,
+  "warnings": 2, "summary": "World 91003 ...", "notes": [...]}` (`notes`: what couldn't be checked).
+- `--level-script FILE --json`: each line of the script that does something as `{"step": 3, "line": "hero",
+  "result": ["hero at 1.00 0.00 -4.50 in world 91003"], "pictures": [{"file": "private/shots/a.png", "width":
+  1280, "height": 720}]}` (`step` is its line number; `result` is what it printed), then `{"exit": 0, "steps": 6,
+  "pictures": 1}`.
+- `--level-shot WORLD [VIEW] OUT.png --json`: `{"world": 91003, "view": "top", "picture": "private/shots/top.png",
+  "width": 1280, "height": 720}`.
+
+`neopets-app --level-schema` prints the whole level format as one JSON object, made from the tables the game reads
+level files by (so it is always the game's own): `lines` (every kind of line: the world's settings, the disc
+world's own things, every piece, `event`, `node`, `step`, the editor's lines), `triggers`, `tests`, `actions` and
+`campaign` (a campaign file's lines), with `types`, `conventions` and the file's `format` line. Each form has its
+`name`, `word`, `syntax` (lowercase words as they are written, UPPERCASE words its fields, `[ ]` may be left out,
+`a|b` one of them), `fields` (each `name`, `type`, `optional`, and `min`, `max`, `default` and `words` where it has
+them), `keywords`, an `example` that reads with no error, and what it is `about`. `--level-schema TABLE [WORD]`
+gives one table's forms, or one word's: `--level-schema actions fade`.
+
+### The MCP server: `--mcp`
+
+`neopets-app --mcp` is these tools as an MCP server, for an AI's client to call as tools instead of commands. To
+add it to Claude Code:
+
+```text
+claude mcp add neopets -- "<full path to neopets-app.exe>" --mcp
+```
+
+Other MCP clients take the same command and arguments (a stdio server). It finds the game's folder from its own
+(the folder neopets-app.exe is in, or the project folder above a build), wherever the client starts it; `--mcp --root
+DIR` names the folder. It reads the levels folder as the game does (`NEOPETS_LEVELS_DIR` too) and the disc through
+the game's ISO setting, reads the catalogue once and keeps it, and opens no window of its own: a picture or a
+script runs the game hidden as a child. It ends when the client closes it.
+
+Its tools (each answer is JSON Lines as above; a failure is `{"error": ..., "fix": ...}` with `isError`):
+`world_new` (`name`), `catalog` (`kind`, `words`, `limit`), `schema` (`table`, `word`), `world_read` (`world`: the
+file's text), `world_write` (`world`, `text`: the whole file, checked first and refused with its problems while it
+has errors unless `force`; the file as it was kept as a version, as the editor's File > Save keeps them; only your
+worlds unless `allow_disc`), `check` (`world`, or `world` and `text` to check without writing), `picture` (`world`,
+`view`: the picture as an image, with its line), `run_script` (`script`: its steps and its pictures), `import`
+(`file` or `world`) and `export` (`world`, `file`); and for the names of the disc's things (part 71, below):
+`names_find` (`kind`, `words`: the things named so, as catalogue entries with their names and tags),
+`names_unnamed` (`kind`, `words`: the things not named yet, with the contact sheet page and tile each is on),
+`name_set` (`kind`, `numbers`, `name`, `tags`) and `name_clear` (`kind`, `numbers`). Its resources:
+`neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play,
+fix.
 ### Names for the disc's things (part 71)
 
 The disc names few of its models, scenery pieces and characters (a model is "object 12 of world 909", many
@@ -87,9 +146,11 @@ that can't be read is kept as it is and reported with its number.
   the catalogue's order, pages and tiles counted from 1 (`sheet` is the sheet of its world for the kinds whose first
   number is a world: models, kits, chests, breakables, dig sites, plants and ground textures; else of its whole
   kind). Name things by looking at a contact sheet (`--level-sheet`) and calling `--level-name` with what you see.
-- `--json` (with `--level-catalog` and `--level-name`): one JSON object a line. A catalogue entry is
-  `{"kind", "numbers", "text", "key"}` with `name` and `tags` when it has them (`key` is what `--level-name` takes,
-  as `model 909 3`); `--unnamed` adds `sheet`, `page`, `tile`, `sheet_all`, `page_all` and `tile_all`; a name set is
+- `--json` (with `--level-catalog` and `--level-name`): one JSON object a line. A catalogue entry is as `--json`
+  gives it above (its numbers by the file's words, its `line`), with `key` (what `--level-name` takes, as `model 909
+  3`) for a thing names are kept for, and `name` and `tags` when you have named it (your name stands in for the
+  disc's, which stays in `line`); `--unnamed` adds `sheet`, `page`, `tile`, `sheet_all`, `page_all` and
+  `tile_all`; a name set is
   `{"key", "kind", "numbers", "name", "tags", "line", "file"}`, a name cleared `{"key", "kind", "numbers", "cleared",
   "file"}`; a failure `{"error", "fix"}`.
 - **In the editor**: the Project panel shows a named thing's name on its tile in gold, over its own words (a name
@@ -104,44 +165,100 @@ that can't be read is kept as it is and reported with its number.
   `--level-name` does; `add name WORDS` starts naming the tile picked (as a right click and typing do) and `add
   enter` keeps it.
 
+### Can it be finished (--level-solve)
+
+`neopets-app --level-solve 91003` says whether the world's quests can be finished from its start, and how. It reads
+the quests, steps, talks, events, chests, shops, spawners and games and tries every order the hero could do things
+in (talk to someone and pick each answer, pick up, open, break, dig, buy, defeat, finish a wave or a game, go through
+a door), as the game would run them. It takes the hero as able to reach every place; whether a place can be walked
+to is not part of it yet.
+
+- **Can be finished**: it prints `world 91003: can be finished`, then the way through, a step a line
+  (`2. talk to Sir Aldwin (id 12), choose "Yes": quest "Bandits" step 1`), then each quest.
+- **Can't**: it prints the first step that can't be reached and why, with the fix on the next line, for example
+
+  ```text
+  step: quest "Bandits" can't reach step 2 ("Report back"): event 14 (when) would move it on, but its test
+  `flag 7 on` never holds then: nothing sets flag 7 on
+      fix: set it in event 13's actions (`flag 7 on`)
+  ```
+
+- **Locks**: an answer in a talk, or an order of doing things, after which a quest can never be finished
+  (`lock: quest "Herbs" can be locked for good: after ... talk to Hermit (id 1), choose "No", ...`).
+- **What can't be got**: a flag or value tested that nothing sets (`flag`), an item asked for that nothing gives
+  (`item`), a shop's price above all the NeoPoints there are to find (`shop`), a `go`, `warp`, `exit` or `land` to a
+  world, point, entry or door that isn't there (`way`), and a quest nothing starts (`start`).
+- **Notes**: what it took for granted, such as a flag of the game's own story (a world built on a disc world's land
+  with `base`, or a flag the game's quests set) counted as set by the game, a way out of the world taken as coming
+  back on a new visit, or a price above the NeoPoints a world on a disc world's land gives (its land's own chests
+  and breakables aren't counted).
+
+`--level-solve campaign [FILE]` solves the campaign's worlds together, from its start, with its flags, values, items
+and NeoPoints (the levels folder's campaign.txt when no file is named). `--level-solve FILE` takes a level file.
+`--most N` sets how many states it looks at before it stops (100000 by default); when it stops it says so, and what
+it found until then still holds (`bound`). `--json` prints JSON lines instead: first
+`{"solve": [WORLDS], "start": W, "finished": true|false, "goals": [...], "states": N, "most": N, "bound": false}`,
+then `{"step": N, "world": W, "id": ID|null, "text": "..."}` for each step of the way through,
+`{"quest": "NAME", "world": W, "id": ID, "steps": [...], "reached": [...], "started": B, "done": B, "way": [...]}`,
+`{"finding": "step|start|lock|flag|item|shop|way|bound", "world": W, "id": ID|null, "message": "...", "fix": "..."}`
+and `{"note": "...", "world": W|null, "id": ID|null}`; a failure is `{"error": "...", "fix": "..."}`. The exit code
+is 1 while it can't be finished (or wasn't within the bound), 2 when the world or campaign couldn't be read.
+
+`--level-check` gives the same findings as warnings, each on its piece's line (it looks at fewer states), with its
+fix on the next line (`    fix: ...`; in `--level-check --json` and the MCP server's `check`, the problem's
+`fix`). The MCP server's `solve` tool takes `world` (or `campaign: true`) and `most`, and answers with the JSON lines
+above. In a script (below), `solve` prints the open world's answers as the editor has it now, a `script:` line each.
+
 ### Playtests: the player bot (part 75)
 
-`neopets-app --level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--json]` plays one of your worlds with
-nobody at the pad: a bot (the autopilot, given goals) plays it headless at full speed and answers with what it did,
-which goals it reached and when, how long it took in game time, and where it got stuck and why, with a picture from
-above each place it got stuck. Use it after writing a quest, to see that a player can finish it.
+`neopets-app --level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--solve] [--json]` plays one of your worlds
+with nobody at the pad: a bot (the autopilot, given goals) plays it headless at full speed and answers with what it
+did, which goals it reached and when, how long it took in game time, and where it got stuck and why, with a picture
+from above each place it got stuck. Use it after writing a quest (and after `--level-solve` says it can be
+finished), to see that a player can walk to its places and win its fights.
 
 - **Goals** (one or more, worked in order, the next while one has nothing to go for or everything it wants is out
-  of reach for now; a name with spaces in quotes): `quest NAME` or `quest ID` (the quest
-  done: the bot works toward its step, reading the world's events and conversations for the ones that move it on
-  and what they need first: the step's talk, the area to walk into, the item a `value` or `item` test wants, the
-  spawner whose `cleared` event moves it on; with nothing else to go for, the step's `marker`), `reach ID` (a
-  point, a character or any piece's place) or `reach X Y Z` (within 2.5 across and 4 up or down), `fight ID` (a
-  spawner's waves all cleared, or an added character defeated), `chests` (every chest opened), `items` (every added
-  item not for sale picked up), `talks` (every added character that isn't an enemy talked to, and the townsfolk a
-  `talk town` names).
+  of reach for now; a name with spaces in quotes): `quest NAME` or `quest ID` (the quest done: the bot works toward
+  its step, reading the world's events and conversations for the ones that move it on and what they need first: the
+  step's talk, the area to walk into, the item a `value` or `item` test wants, the spawner whose `cleared` event
+  moves it on; with nothing else to go for, the step's `marker`), `reach ID` (a point, a character or any piece's
+  place) or `reach X Y Z` (within 2.5 across and 4 up or down), `fight ID` (a spawner's waves all cleared, or an
+  added character defeated), `chests` (every chest opened), `items` (every added item not for sale picked up),
+  `talks` (every added character that isn't an enemy talked to, and the townsfolk a `talk town` names).
+- **`--solve`**: part 73's solver (`--level-solve`) works out the way through first, and for its quest goals the
+  bot follows the way's steps in order instead of its own plan: each talk, pickup, chest, breakable, defeat,
+  spawner's waves and area to walk into, press in or hit. The steps it doesn't do itself (buying, digging, doors,
+  games, using an item, what happens by itself) are left out and named. When the solver has no way the bot can
+  follow, the answer is an error with the solver's finding and fix.
 - **How it plays**: from a new game's kit (the clothes and six Juppies) and the items `--give` adds (`--give 98`, a
-  Wooden Sword, to fight), in the world at its start (on its land for a `base` world). It walks the routes a player
-  can walk, talks with Square, answers a question with its first choice, presses Square in a `press` area and at a
-  chest, hits a `hit` area or a breakable, drinks a potion when low, and fights enemies that come within 12 when
-  armed. It doesn't buy or play minigames, and doesn't go looking for doors (a `door` line says when it went into
-  another world all the same). `--ticks N` is the most time it has (60 ticks a second;
-  36000, ten minutes, when not given).
+  Wooden Sword, to fight; `--give 58` a Kauvara's Potion), in the world at its start (on its land for a `base`
+  world). It walks the routes a player can walk, talks with Square, answers a question with its first choice,
+  presses Square in a `press` area and at a chest, hits a `hit` area or a breakable, drinks a potion when low, and
+  fights enemies that come within 12 when armed. It doesn't buy or play minigames, and doesn't go looking for doors
+  (a `door` line says when it went into another world all the same). `--ticks N` is the most time it has (60 ticks
+  a second; 36000, ten minutes, when not given).
 - **Stuck**: `no route` (no way to walk there), `blocked` (it couldn't get on along its route), `same spot` (30 s
   within 3 of one place with nothing moving on), `nothing to do` (nothing in the world moves the quest on from its
-  step, with which step), `dead` (each fall; the game-over page or a third fall ends the run: give it a better
-  weapon or potions with `--give`), `no progress` (three minutes with nothing moving on) and `out of time`. The
-  picture of each place (up to three places) is `LEVELS/playtest/WORLD-stuck-K.png`, from 40 above it, with each piece's id written on it: open it and look.
-- **The answer** with `--json`, one JSON object a line, in this order: what it did, `{"did": "target", "want",
-  "to"}` (something it went for, with why), `{"did": "fight", "enemy"}`, `{"did": "talk", "talk", "with",
-  "character"}`, `{"did": "pickup", "item", "name", "count"}`, `{"did": "door", "from", "to"}`, `{"did": "quest",
-  "quest", "step", "done"}`, `{"did": "chest", "chest"}`, `{"did": "died"}`, `{"did": "goal", "goal"}` (each with
-  `tick`, `seconds` and `at`, the hero's `[x, y, z]`; after 400 of them `{"did": "more", "count"}`); where it got
-  stuck, `{"stuck", "why", "at", "to", "tick", "seconds", "goal", "picture"}` (`to`: where it was going, for `no
-  route` and `blocked`, which come once for each thing it gave up on; it tries that thing again later); each goal, `{"goal", "reached", "tick",
-  "seconds"}`; and last `{"world", "goals", "reached", "ended", "ticks", "seconds", "deaths", "fights", "talks",
-  "pickups"}` (`ended` is `all goals reached`, `stuck`, `dead` or `out of time`). A failure is `{"error", "fix"}`
-  and the exit code 1. Only JSON lines go to standard output. Without `--json` the same in words.
+  step, with which step and what waits for what), `dead` (each fall; the game-over page or a third fall ends the
+  run: give it a better weapon or potions with `--give`), `no progress` (three minutes with nothing moving on) and
+  `out of time`. The picture of each place (up to three places) is `LEVELS/playtest/WORLD-stuck-K.png`, from 40
+  above it, with each piece's id written on it: open it and look.
+- **The answer** with `--json`, one JSON object a line, in this order: with `--solve` first the way handed on,
+  `{"way": [KEYS], "left": [TEXTS], "finished", "steps"}` (each key one step, as `talk 6`, `pickup 10`, `clear 20`,
+  `area 31`, `town NAME`); what it did, `{"did": "target", "want", "to"}` (something it went for, with why),
+  `{"did": "fight", "enemy"}`, `{"did": "talk", "talk", "with", "character"}`, `{"did": "pickup", "item", "name",
+  "count"}`, `{"did": "door", "from", "to"}`, `{"did": "quest", "quest", "step", "done"}`, `{"did": "chest",
+  "chest"}`, `{"did": "died"}`, `{"did": "way", "step", "need"}` (a step of the way given done), `{"did": "goal",
+  "goal"}` (each with `tick`, `seconds` and `at`, the hero's `[x, y, z]`; after 400 of them `{"did": "more",
+  "count"}`); where it got stuck, `{"stuck", "why", "at", "to", "tick", "seconds", "goal", "picture"}` (`to`: where
+  it was going, for `no route` and `blocked`, which come once for each thing it gave up on; it tries that thing
+  again later); each goal, `{"goal", "reached", "tick", "seconds"}`; and last `{"world", "goals", "reached",
+  "ended", "ticks", "seconds", "deaths", "fights", "talks", "pickups"}` (`ended` is `all goals reached`, `stuck`,
+  `dead` or `out of time`). A failure is `{"error", "fix"}` and the exit code 1. Only JSON lines go to standard
+  output. Without `--json` the same in words.
+- **The MCP server's `playtest` tool** takes `world`, `goals` (a list, each goal one string, as `quest The broken
+  sword` or `reach 22`), `ticks`, `give` (a list of item numbers) and `solve`, and answers with the JSON lines above
+  and each stuck place's picture as an image.
 - **In a script**: `playtest GOAL...` turns the bot on in the game as it is (in play, in the world the hero is in,
   in real time: `wait` while it plays); `playtest` prints its answer so far as `script: playtest {...}` lines;
   `playtest off` stops it. No pictures there.

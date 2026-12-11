@@ -50,6 +50,13 @@ pub struct Bot {
     /// Part 73's hook: a quest solver's way through (`--level-solve`), the needs in order; the bot then works through
     /// them one by one for its quest goals instead of planning from the events itself.
     pub given: Option<Vec<Need>>,
+    /// The step of the way given it is on, and for a talk step how many talks with that one there had been when the
+    /// step came up (the same one is often talked to again further on).
+    given_at: usize,
+    given_base: u32,
+    /// Talks had with each added character, and with each of the townsfolk by name.
+    talk_counts: BTreeMap<u32, u32>,
+    town_counts: BTreeMap<String, u32>,
     started: Option<u64>,
     /// What it may go for now (the first goal with anything to go for), with why; and why there is nothing.
     wants: Vec<(Target, String)>,
@@ -95,6 +102,10 @@ impl Bot {
             edits,
             goals: goals.into_iter().map(|g| (g, None)).collect(),
             given: None,
+            given_at: 0,
+            given_base: 0,
+            talk_counts: BTreeMap::new(),
+            town_counts: BTreeMap::new(),
             started: None,
             wants: Vec::new(),
             note: String::new(),
@@ -208,21 +219,28 @@ impl pb::View for Seen<'_> {
     }
 }
 
-/// A playtest's settings as the child run is given them (NEOPETS_PLAYTEST): `world N`, `give ID` lines and a
-/// `goals WORDS` line.
-pub fn read_spec(spec: &str) -> Result<(u32, Vec<u16>, Vec<Goal>), String> {
-    let (mut world, mut give, mut goals) = (None, Vec::new(), None);
+/// A playtest's settings as the child run is given them (NEOPETS_PLAYTEST): `world N`, `give ID` lines, a `goals
+/// WORDS` line, and with `--solve` a `way KEY` line for each step of the solver's way through (`Need::key`; `way` alone:
+/// a way of no steps).
+pub fn read_spec(spec: &str) -> Result<(u32, Vec<u16>, Vec<Goal>, Option<Vec<Need>>), String> {
+    let (mut world, mut give, mut goals, mut way) = (None, Vec::new(), None, None::<Vec<Need>>);
     for line in spec.lines() {
         let (key, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
         match key {
             "world" => world = rest.trim().parse::<u32>().ok(),
             "give" => give.extend(rest.split_whitespace().filter_map(|w| w.parse::<u16>().ok())),
             "goals" => goals = Some(pb::parse_goals(&pb::split_words(rest))?),
+            "way" => {
+                let steps = way.get_or_insert_with(Vec::new);
+                if !rest.trim().is_empty() {
+                    steps.push(Need::from_key(rest).ok_or_else(|| format!("`{rest}` isn't a step of a way through"))?);
+                }
+            }
             _ => {}
         }
     }
     match (world, goals) {
-        (Some(w), Some(g)) => Ok((w, give, g)),
+        (Some(w), Some(g)) => Ok((w, give, g, way)),
         _ => Err("the playtest wants a world and its goals".into()),
     }
 }
@@ -246,12 +264,15 @@ impl Play {
     /// `--level-playtest`'s child run (NEOPETS_PLAYTEST, `read_spec`): a new game's kit and the items given, then the
     /// bot on. Returns the world to enter.
     pub fn playtest_start(&mut self, spec: &str) -> Result<u32, String> {
-        let (world, give, goals) = read_spec(spec)?;
+        let (world, give, goals, way) = read_spec(spec)?;
         self.new_game_kit();
         for id in give {
             self.give(id);
         }
         self.playbot_on(world, goals)?;
+        if let Some(bot) = self.autopilot.as_mut().and_then(|a| a.bot.as_mut()) {
+            bot.given = way;
+        }
         Ok(world)
     }
 
@@ -544,7 +565,35 @@ impl Play {
         }
     }
 
-    /// Whether a need of a way through given (part 73) is done.
+    /// Whether the step of the way given it is on is done: a talk once there has been another talk with that one since
+    /// the step came up; the rest as `bot_need_done`.
+    fn bot_given_done(&self, bot: &Bot, n: &Need) -> bool {
+        match n {
+            Need::Talk(id) => bot.talk_counts.get(id).copied().unwrap_or(0) > bot.given_base,
+            Need::TalkTown(name) => bot.town_counts.get(name).copied().unwrap_or(0) > bot.given_base,
+            _ => self.bot_need_done(bot, n),
+        }
+    }
+
+    /// The way given it (part 73's solver, `--level-playtest --solve`): on past each step done, a line for each.
+    fn bot_given_on(&self, bot: &mut Bot, t: u64, hero: [f32; 3]) {
+        let Some(steps) = bot.given.clone() else { return };
+        while let Some(n) = steps.get(bot.given_at) {
+            if !self.bot_given_done(bot, n) {
+                break;
+            }
+            bot.log(t, hero, json!({"did": "way", "step": bot.given_at + 1, "need": n.key()}));
+            bot.given_at += 1;
+            bot.given_base = match steps.get(bot.given_at) {
+                Some(Need::Talk(id)) => bot.talk_counts.get(id).copied().unwrap_or(0),
+                Some(Need::TalkTown(name)) => bot.town_counts.get(name).copied().unwrap_or(0),
+                _ => 0,
+            };
+            bot.planned_at = 0;
+        }
+    }
+
+    /// Whether a need is done as the game stands (a way's steps and the bot's own wants).
     fn bot_need_done(&self, bot: &Bot, n: &Need) -> bool {
         let seen = Seen { play: self };
         use pb::View;
@@ -635,7 +684,7 @@ impl Play {
                 Goal::Quest(q) => {
                     let name = pb::quest_name(&bot.edits, q).unwrap_or_default();
                     let plan = match &bot.given {
-                        Some(steps) => pb::Plan::given(steps, |n| self.bot_need_done(bot, n)),
+                        Some(steps) => pb::Plan::given(&steps[bot.given_at.min(steps.len())..], |n| self.bot_given_done(bot, n)),
                         None => pb::quest_plan(&bot.edits, &name, &seen),
                     };
                     // (A place it has stood at, a step's marker, isn't gone to again: standing there didn't move it on.)
@@ -729,6 +778,7 @@ impl Play {
             self.bot_plan(a, bot);
             bot.planned_at = t;
         }
+        self.bot_given_on(bot, t, hero);
         // Through a door to another world.
         if here != bot.pack_was {
             let from = bot.pack_was;
@@ -771,9 +821,13 @@ impl Play {
                 let name = partner.and_then(|h| self.characters.iter().find(|c| c.id == h)).map(|c| c.name.clone());
                 if let Some(c) = added {
                     bot.talked.insert(c);
+                    *bot.talk_counts.entry(c).or_default() += 1;
                 }
                 if let Some(h) = partner {
                     bot.town_talked.insert(h);
+                }
+                if let Some(n) = name.as_ref().filter(|_| added.is_none()) {
+                    *bot.town_counts.entry(n.clone()).or_default() += 1;
                 }
                 bot.talks += 1;
                 bot.log(t, hero, json!({"did": "talk", "talk": id, "with": name, "character": added}));
@@ -783,6 +837,7 @@ impl Play {
         let partner = if self.textbox.open { self.talk_partner.clone() } else { None };
         if partner != bot.partner_was {
             if let (Some(name), None) = (&partner, talk) {
+                *bot.town_counts.entry(name.clone()).or_default() += 1;
                 bot.talks += 1;
                 bot.log(t, hero, json!({"did": "talk", "with": name}));
             }
