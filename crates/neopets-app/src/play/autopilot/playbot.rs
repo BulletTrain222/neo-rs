@@ -324,13 +324,15 @@ impl Play {
         out
     }
 
-    /// Whether added piece `id` of the current world is here now (an item not picked up, a character standing).
+    /// Whether added piece `id` of the current world is here now (an item not picked up, a character standing). (An
+    /// item's token and a character's id are numbered apart, so only a character's is looked for among them.)
     fn bot_present(&self, id: u32) -> bool {
         match self.added_here.get(&(self.world.pack, id)) {
-            Some(AddedState::Here(_, h, _)) => match self.characters.iter().find(|c| c.id == *h) {
+            Some(AddedState::Here(Thing::Character { .. }, h, _)) => match self.characters.iter().find(|c| c.id == *h) {
                 Some(c) => !Self::has_fallen(c),
                 None => true,
             },
+            Some(AddedState::Here(..)) => true,
             _ => false,
         }
     }
@@ -813,11 +815,12 @@ impl Play {
                 _ => {}
             }
         }
-        // A conversation of the level's, or the game's own lines.
+        // A conversation of the level's, or the game's own lines. (Its partner is a character's id: an added item's
+        // token, numbered apart, can be the same number, so only added characters are looked at.)
         let talk = self.talk_run.as_ref().map(|r| (r.talk, r.partner));
         if talk.map(|x| x.0) != bot.talk_was {
             if let Some((id, partner)) = talk {
-                let added = partner.and_then(|h| self.added_here.iter().find(|(k, s)| k.0 == self.world.pack && matches!(s, AddedState::Here(_, x, _) if *x == h)).map(|(k, _)| k.1));
+                let added = partner.and_then(|h| self.added_here.iter().find(|(k, s)| k.0 == self.world.pack && matches!(s, AddedState::Here(Thing::Character { .. }, x, _) if *x == h)).map(|(k, _)| k.1));
                 let name = partner.and_then(|h| self.characters.iter().find(|c| c.id == h)).map(|c| c.name.clone());
                 if let Some(c) = added {
                     bot.talked.insert(c);

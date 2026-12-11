@@ -24,6 +24,7 @@ pub(crate) mod campaign;
 mod encounter;
 pub mod minigames;
 pub mod puzzles;
+pub(crate) mod query;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
@@ -1957,14 +1958,16 @@ struct RouteSolids {
 
 impl RouteSolids {
     fn of(play: &Play) -> Self {
-        let w = &play.world;
-        let at = play.player.loco.position();
-        let mut cylinders: Vec<([f32; 3], f32, f32)> = w.breakable_cylinders(at, f32::MAX).into_iter().map(|(b, l, r, _)| (b, l, r)).collect();
-        cylinders.extend(play.all_object_cylinders());
-        if let Some(patches) = play.foliage.get(&w.pack) {
-            let trees = patches.iter().filter(|p| p.kind.family == neopets_sim::foliage::Family::Tree && p.kind.near == Some(200) && p.kind.far.is_none());
-            cylinders.extend(trees.flat_map(|p| p.plants.iter().map(|q| (q.position, 25.0, 5.5 * q.scale))));
-        }
+        let mut more = play.all_object_cylinders();
+        more.extend(play.tree_cylinders());
+        Self::build(&play.world, more)
+    }
+
+    /// `of` from a world's own breakables, pushing spheres and boxes and the upright cylinders `more` (the placed
+    /// objects' and tree trunks', which need the game's poses and plants; part 68's queries build it for a world alone).
+    fn build(w: &World, more: Vec<([f32; 3], f32, f32)>) -> Self {
+        let mut cylinders: Vec<([f32; 3], f32, f32)> = w.breakable_cylinders([0.0; 3], f32::MAX).into_iter().map(|(b, l, r, _)| (b, l, r)).collect();
+        cylinders.extend(more);
         let spheres = w.push_spheres.clone();
         let boxes: Vec<BoxShape> = w.solid_boxes().copied().collect();
         let reach = contact::HERO_RADIUS + ROUTE_MARGIN;
@@ -4894,12 +4897,43 @@ impl Play {
     /// with `solids`, a step needs its end point and its middle clear of them for the hero's
     /// body (except the first steps away from where he stands).
     fn route_search(&self, p: [f32; 3], max_nodes: usize, goal: Goal, avoid: &std::collections::HashSet<(i32, i32)>, solids: Option<&RouteSolids>) -> (Option<Vec<[f32; 2]>>, usize) {
-        let o = self.other.as_ref();
+        let reached = |nx: f32, nz: f32, h: f32, other: bool| match goal {
+            Goal::NewNeighbour => !other && self.neighbour_at(nx, nz).is_some_and(|t| !self.resident(t)),
+            Goal::Swap => other,
+            Goal::Door => !other && !self.world.scripted_doors && self.world.door_within([nx, h, nz], 3.0).is_some(),
+            Goal::Point(t) => !other && (t[0] - nx).hypot(t[1] - nz) <= 3.0,
+            Goal::PointAt(t) => !other && (t[0] - nx).hypot(t[1] - nz) <= 3.0 && (h - t[2]).abs() < 2.5,
+        };
+        // A door route ends on the middle of the door's foot.
+        let end = |q: [f32; 3]| match goal {
+            Goal::Door => self.world.door_within(q, 3.0).map(|k| {
+                let pl = self.world.planes[k];
+                [pl.p[0] + 0.5 * pl.w * pl.d[0], pl.p[2] + 0.5 * pl.w * pl.d[2]]
+            }),
+            _ => None,
+        };
+        Self::route_lattice(&self.world, self.other.as_ref(), p, max_nodes, avoid, solids, &reached, &end)
+    }
+
+    /// `route_search`'s lattice in `world` (and the `other` world drawn with it) to the first cell `reached` takes
+    /// (its x, z, ground height and whether it is the other world's), the route then ending on the point `end` gives
+    /// (part 68's `walk` query searches a world alone with it).
+    #[allow(clippy::too_many_arguments)]
+    fn route_lattice(
+        world: &World,
+        o: Option<&World>,
+        p: [f32; 3],
+        max_nodes: usize,
+        avoid: &std::collections::HashSet<(i32, i32)>,
+        solids: Option<&RouteSolids>,
+        reached: &dyn Fn(f32, f32, f32, bool) -> bool,
+        end: &dyn Fn([f32; 3]) -> Option<[f32; 2]>,
+    ) -> (Option<Vec<[f32; 2]>>, usize) {
         let step = 4.0;
         // Cells are keyed by height too (2-unit bands), so stacked floors are separate nodes.
         let key = |x: f32, z: f32, y: f32| ((x / step).round() as i32, (z / step).round() as i32, (y / 2.0).round() as i32);
         let ground = |x: f32, z: f32, y: f32| {
-            let h = self.world.probe(x, z, y + 2.5);
+            let h = world.probe(x, z, y + 2.5);
             if h.found {
                 return Some((h.height, false));
             }
@@ -4931,7 +4965,7 @@ impl Play {
                 }
                 let a = [x, y + 1.5, z];
                 let b = [nx, h + 1.5, nz];
-                let blocked = self.world.ground.as_ref().is_some_and(|g| {
+                let blocked = world.ground.as_ref().is_some_and(|g| {
                     g.frames_at(x, z).iter().chain(g.frames_at(nx, nz).iter()).any(|f| f.crossed_by(a, b))
                 });
                 if blocked {
@@ -4939,24 +4973,15 @@ impl Play {
                 }
                 if let Some(s) = solids {
                     let near_start = (k.0 - start.0).abs() + (k.1 - start.1).abs() < 2;
-                    if !near_start && (s.hits(&self.world, [nx, h, nz]) || s.hits_shapes([0.5 * (x + nx), 0.5 * (y + h), 0.5 * (z + nz)])) {
+                    if !near_start && (s.hits(world, [nx, h, nz]) || s.hits_shapes([0.5 * (x + nx), 0.5 * (y + h), 0.5 * (z + nz)])) {
                         continue;
                     }
                 }
                 came.insert(n, (k, h));
-                let reached = match goal {
-                    Goal::NewNeighbour => !other && self.neighbour_at(nx, nz).is_some_and(|t| !self.resident(t)),
-                    Goal::Swap => other,
-                    Goal::Door => !other && !self.world.scripted_doors && self.world.door_within([nx, h, nz], 3.0).is_some(),
-                    Goal::Point(t) => !other && (t[0] - nx).hypot(t[1] - nz) <= 3.0,
-                    Goal::PointAt(t) => !other && (t[0] - nx).hypot(t[1] - nz) <= 3.0 && (h - t[2]).abs() < 2.5,
-                };
-                if reached {
+                if reached(nx, nz, h, other) {
                     let mut route = vec![[nx, nz]];
-                    // A door route ends on the middle of the door's foot.
-                    if let (Goal::Door, Some(k)) = (goal, self.world.door_within([nx, h, nz], 3.0)) {
-                        let pl = self.world.planes[k];
-                        route.insert(0, [pl.p[0] + 0.5 * pl.w * pl.d[0], pl.p[2] + 0.5 * pl.w * pl.d[2]]);
+                    if let Some(q) = end([nx, h, nz]) {
+                        route.insert(0, q);
                     }
                     let mut c = k;
                     while c != start {
@@ -5422,6 +5447,14 @@ impl Play {
     pub fn debug_object_solids(&self) -> String {
         let h = self.player.loco.position();
         self.object_solids(h).iter().map(|(p, b, s)| format!("pose at {:.1},{:.1},{:.1}: {} boxes {:?}, {} spheres", p.current[12], p.current[13], p.current[14], b.len(), b.first().map(|b| (b.origin, b.extents)), s.len())).collect::<Vec<_>>().join("; ")
+    }
+
+    /// The current world's tree trunks as upright cylinders (base, length, radius): the model-200 trees' (the route
+    /// search keeps clear of them).
+    fn tree_cylinders(&self) -> Vec<([f32; 3], f32, f32)> {
+        let Some(patches) = self.foliage.get(&self.world.pack) else { return Vec::new() };
+        let trees = patches.iter().filter(|p| p.kind.family == neopets_sim::foliage::Family::Tree && p.kind.near == Some(200) && p.kind.far.is_none());
+        trees.flat_map(|p| p.plants.iter().map(|q| (q.position, 25.0, 5.5 * q.scale))).collect()
     }
 
     /// All the drawn placed objects' solid upright cylinders.
