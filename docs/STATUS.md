@@ -534,6 +534,51 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 91 (2026-12-10): winning and losing.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 91; docs/LEVEL-AI.md "Winning and losing").
+  - **Ending a minigame.** A mode can name its score and up to 16 prizes (`prize LEAST money N|item ITEM [N]|flag N`). The action `mode ID win|lose` ends it. Then:
+    - the best score is kept;
+    - every prize the score reaches is given;
+    - the end screen comes up.
+  - **The end screen** (score_view.rs):
+    - **What it shows:** "You won!" or "You lost", the score, the best score or "New best!", and the prizes.
+    - **Buttons:** after a second, Circle retries (the hero is put back and the mode starts over) and Triangle closes it. While it is up, events, timers and hits wait.
+    - **How it is built:** from the game's own dialogue frame, fonts, box colours and button pictures. The layout is this build's own; R-0364 asks about the original's look.
+  - **Sounds:** a win plays stinger 7, a loss stinger 3, and the buttons use the betting screen's menu sounds.
+  - **Script commands:** `end`, and `save N` / `load N`. The save and load commands work only with NEOPETS_SAVE_FILE set.
+  - **Checked:**
+    - unit tests of prize thresholds and the checks;
+    - scenarios "winning and losing": a won round (prizes, a new best, retry), a lost round (no prize, best kept, the waiting text after Done), then a save and a load from another world that keeps the best;
+    - pictures of both screens.
+  - **Not verified:** the stingers were chosen but not heard, since the tests run with no sound. A retry from a talk is not supported; only events rerun.
+- **Editor part 88 (2026-12-10): score and lives.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 88; docs/LEVEL-AI.md "Score and lives").
+  - **Score and lives counters.** `counter NAME "LABEL" [of N] [score|lives]` extends the shown counters:
+    - a score is shown big at the top with its best under it;
+    - lives are shown under the score.
+  - **Losing lives.** A mode can take `lives NAME [hit]`: a death while it is on takes a life and spares the hero, and `hit` makes each hit take one instead of health.
+  - **New words:**
+    - the trigger `out NAME` runs when a value runs out;
+    - best scores are kept in the save per world and name (`best NAME`, with the test `best NAME OP N|beaten`);
+    - `random NAME MIN MAX`, and `choose ... or ... end` to run one part at random;
+    - a `list` piece picks one of its pieces at random, and `pick ID` picks again.
+  - **Script command:** `score`.
+  - **Checked:** unit tests; scenario "score and lives": three scores, a life lost by an action and one by a death, the last life running out, and a best kept over a lower round. Pictures of the HUD.
+  - **Not verified:** `lives NAME hit` has no scenario.
+- **Editor part 80 (2026-12-10): templates.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 80; docs/LEVEL-AI.md "Templates").
+  - **What a template is:** a prefab with named, typed blanks (template.rs), with sums, `repeat` and `if` in its lines. Blanks take numbers, catalogue names (part 71's names too) or pieces of the world, which then stand in for the template's own.
+  - **How it goes in:** `--level-make TEMPLATE WORLD at X Y Z [turn T] with NAME=VALUE ...` places it all-or-none through part 67's operations, checks it and runs the solver.
+  - **Other ways in:**
+    - `--level-templates`;
+    - script `template list|make|place`;
+    - MCP `template_list` and `template_make`;
+    - a Templates folder in the Project panel.
+  - **The first eight** ship in `templates/` as plain text with no game data: a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a treasure hunt, and a locked door with its key. Users' own templates in `LEVELS/templates` come first.
+  - **A bot fix on the way:** the player bot run without a window now reads the world's chests, so it can open them.
+  - **Checked:**
+    - unit tests;
+    - scenarios "templates": all eight are made with their defaults and checked, and the solver finishes every quest. The bot plays the fetch quest and the treasure hunt. Wrong values are refused with the file unchanged. The Templates folder works in the editor;
+    - the "mcp server" rows;
+    - 54 scenarios on the merged build.
+  - **Not verified:** the bot can't finish the escort (it can't set off `enters`), the time trial (`won`) or the arena (it doesn't pick up the sword). It strays after picking up key item 16. These are part 75 limits.
 - **Editor part 78 (2026-12-10): the level report, and tests kept with a world.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 78; docs/LEVEL-AI.md "The level report", "Tests kept with a world").
   - **The level report.** One report per world, or per campaign, from every tool, each analysis run once (level_report.rs). It covers:
     - the pieces by kind;

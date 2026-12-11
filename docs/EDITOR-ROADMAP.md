@@ -602,6 +602,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     templates: a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a
     treasure hunt, and a locked door with its key.
     Checked by: each first template made in a test world, checked, and played by the bot.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 80: `--level-make`, `templates/`, MCP `template_make`; the bot
+    plays two of the eight, the rest wait on part 75's limits).
 81. **Quests as outlines (AI, story).** A quest outline (the steps, who gives it, what each step needs and gives,
     what is said) is compiled into the editor's quest, talk and event lines, and read back from them. An AI can read
     an existing quest as an outline and change it.
@@ -639,6 +641,7 @@ All of this phase is this build's own: the game's minigames are fixed code.
 88. **Score and lives (gameplay).** Lives, a score (the shown counters of `counter NAME`, made big and kept apart
     from the quest list), best scores kept in the save, random numbers and choices, and lists of pieces to pick from.
     Checked by: unit tests of lives and best scores; pictures of the HUD.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 88).
 89. **Things that come and go (gameplay).** Items, models, characters and effects spawned by an event, each with a
     lifetime. Simple movers by rule: fall, bounce, follow a path, chase the hero, run away.
     Checked by: a trace of things spawned, moving and gone after their lifetime.
@@ -648,6 +651,7 @@ All of this phase is this build's own: the game's minigames are fixed code.
 91. **Winning and losing (gameplay).** An end screen with the score, a retry, prizes by score and the game's own
     sounds.
     Checked by: pictures of a win and a loss.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 91; R-0364 asks about the original's results screen).
 92. **Minigame templates (AI, gameplay).** Templates (part 80) for whack-a-mole, catching what falls, target
     shooting, a maze against the clock, following a pattern, hide and seek, a race, and defending a post. Each has
     blanks for its speed, counts, time and prizes.
