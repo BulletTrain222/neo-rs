@@ -149,10 +149,11 @@ plots from a sketch, paths between places and things scattered by rules, all or 
 (part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
 proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
 `proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and dressed like the game (part
-126, below): `world_style` (`world`, `again`: how a disc world is dressed, measured), `world_dress` (`world`, `like`,
-`area`, `seed`, `density`, `most`, `dry`, `propose`, `about`: one of your worlds dressed the same way, all or none)
-and `world_looks` (`world`, `like`, `area`, `picture`, `file`: what looks wrong, and the picture marked). Its resources:
-`neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
+126, below): `world_style` (`world`, `again`, `picture`, `file`, `area`: how a disc world is dressed, measured, and
+its picture), `world_dress` (`world`, `like`, `area`, `seed`, `density`, `most`, `houses`, `dry`, `propose`, `about`:
+one of your worlds dressed the same way, all or none) and `world_looks` (`world`, `like`, `area`, `picture`, `file`:
+what looks wrong, and the picture marked). Its resources: `neopets://guide` (this guide) and `neopets://schema`
+(`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -2212,17 +2213,23 @@ beside your levels, in `styles/PACK.txt`, with the pack's hash, and measured aga
 of your worlds the same way; and it checks how a world looks. The numbers that say what "near", "bare" and "too even"
 are are this build's own judgement.
 
-- `neopets-app --level-style PACK [again] [--json]` (the MCP's `world_style`: `world`, `again`): how disc world PACK
-  is dressed. What it measures: its foliage (each plant where its record puts it), its placed objects that stand still
-  and aren't buildings, the pieces of its scene that stand on the ground (cut as the editor cuts scenery, each copy of
-  an instanced one counted) and its character lights' point lights; each thing where it stands against the world as
-  `--level-query` loads it (its ground, walls and solids, water), and the area's path list as its paths. The first
-  time takes a few seconds; after, it answers at once (`again` measures it again).
-- `neopets-app --level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N] [--density D] [--most N] [--dry]
-  [--propose] [--again] [--json]` (or `--level-dress FILE.json|-` with the same keys as JSON; the MCP's
-  `world_dress`: `world`, `like`, `area`, `seed`, `density`, `most`, `dry`, `propose`, `about`, `again`; in a script:
-  `dress like PACK ...`, the world being edited unless a number is given, each answer printed as `dress {...}`): one
-  of your worlds dressed in PACK's style.
+- `neopets-app --level-style PACK [again] [--picture OUT.png [area X0 Z0 X1 Z1]] [--json]` (the MCP's `world_style`:
+  `world`, `again`, `picture`, `file`, `area`): how disc world PACK is dressed. What it measures: its foliage (each
+  plant where its record puts it), its placed objects that stand still and aren't buildings, the pieces of its scene
+  that stand on the ground (cut as the editor cuts scenery, each copy of an instanced one counted) and its character
+  lights' point lights; each thing where it stands against the world as `--level-query` loads it (its ground, walls
+  and solids, water), and the area's path list as its paths; and its buildings (its roofs, and the ground its walls
+  close in) with their doors (its teleport planes), what stands round them, and its fences in runs. The first time
+  takes a few seconds; after, it answers at once (`again` measures it again). `--picture` measures it again and takes
+  the grid picture from above (Pictures for AIs, above) of the 120 by 120 square round its thickest dressing (or of
+  the area given): its buildings framed in red with their doors in blue, its fence runs drawn in yellow, and each
+  thing a dot in its class's colour (trees dark green, plants light green, lights pale yellow, rocks grey, props
+  pink); the MCP returns it as an image.
+- `neopets-app --level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N] [--density D] [--most N] [--no-houses]
+  [--dry] [--propose] [--again] [--json]` (or `--level-dress FILE.json|-` with the same keys as JSON; the MCP's
+  `world_dress`: `world`, `like`, `area`, `seed`, `density`, `most`, `houses`, `dry`, `propose`, `about`, `again`; in
+  a script: `dress like PACK ...`, the world being edited unless a number is given, each answer printed as `dress
+  {...}`): one of your worlds dressed in PACK's style.
 - `neopets-app --level-looks WORLD [like PACK] [area X0 Z0 X1 Z1] [--picture OUT.png] [--json]` (the MCP's
   `world_looks`: `world`, `like`, `area`, `picture`, `file`; in a script: `looks [WORLD] [like PACK] [picture
   OUT.png]`, each answer printed as `looks {...}`; a section of the level report): what looks wrong in one of your
@@ -2261,14 +2268,55 @@ with two or more):
 - `turn`: for things with a facing of their own (placed objects), the share turned along the path they stand by,
   square to the wall they stand by, square to the world, or none of those (random); `turned` the way most are.
   `lift`: how high over the ground they stand (a light's height).
+- `long`: the way a kind is long (`x` or `z`, its own): a fence piece is laid end to end along it.
+- Its buildings: `{"buildings": {"count", "size": [LONG, SHORT], "apart", "doors"}}`: how many (its roofs, as the
+  kit's look test finds them and not leafy, and its placed models as big as a house, joined where they come within
+  half a unit of each other; and the pieces of ground its walls close in, not under a tree's leaves: its ground cut
+  into cells of 2, each piece one can't walk into from the place round it, walled off from it along at least half of
+  its edge by walls higher than a fence, filling at least half of the rectangle round it; each at least 3 and at most
+  40 across), the middle of their longer sides and of their shorter ones, how far each one's middle is from the
+  nearest other's (the middle), and how many doors they have (its teleport planes within 3 of a building's outline).
+- What stands round them: `{"groups": {"buildings", "outline", "door", "corner", "wall", "size", "single", "same",
+  "gap", "kinds": [[KIND, N], ...]}}`: its plants, props and rocks within 4 outside a building's outline or 1.5 in
+  under its eaves, each the nearest building's, in groups (each within 2.5 of another); how many buildings have them
+  and their outlines' mean length; a building's groups on average by its doors (the group's middle within 4 of one),
+  at its corners (the nearest point of the outline within 4 of one) and along its walls; the mean count in the groups
+  of two or more, the share of groups of one thing, the share of a group's things of its commonest kind, how far out
+  from the outline they stand (the middle), and the kinds in them (indexes into the kind lines, in their order) with
+  how many of each.
+- Its fences: `{"fences": {"runs", "pieces", "step", "alone", "house", "path"}}`: its fence pieces in runs (two or
+  more end to end), the pieces in a run on average, the step from one to the next over a piece's length (the middle),
+  the share standing alone, and the shares of the runs by a building and by a path.
 - The summary: `{"summary": true, "ok", "style", "classes", "kinds", "kept", "file"}` (`kept`: read from the file
-  beside the levels, not measured now).
+  beside the levels, not measured now); with `--picture`, also `picture`, `picture_file` and the picture's `grid` (or
+  `picture_error`).
 
-**Dressing.** For each kind the style keeps (grass left out), as many as its density gives on the open ground of the
-area (the kinds kept of a class standing in for all of the class: a class whose kept kinds are half its things has
-each of them twice) (the box round the world's pieces when no `area` is given; open ground is dry and level enough,
-not on a path, not in a room or a plot), times `density`, at most 80 of a kind and `most` (400) in all. They are
-shared out as the style's things stand: beside your paths (by their length), round your houses and plots (the rooms
+**Buildings, fences and groups.** A dressing starts with the buildings. Your world's buildings are its rooms (a
+layout's "Room N" walls, their doors the points named for them, and part 104's houses) and any piece the size of a
+house (a solid, a disc model or a scenery piece at least 3 across each way and as high as a storey, by the catalogue's
+sizes), their doors the door pieces near them. Each plot with no building on it gets a house (unless `--no-houses`,
+`"houses": false`): a room of a building kit (part 56; the wall, floor and roof of your rooms when the world has some,
+else the style's world's own kit when the catalogue has one, else the first it has) the size of the style's buildings
+(its `buildings` line's `size`), at least 1.5 in from the plot's edges, its door to the plot's front, named "Room N"
+as a layout names its rooms (to go in, part 104: the answer's `interior` says how). Then the style's fences in runs
+(its commonest fence kind, as many as its fences' density gives, shared between the plots and the paths as its runs
+are): pieces end to end, turned along the run (by the way the piece is long) and as far apart as the style's step;
+round a plot's edge 0.4 in from it, with a gate at the front (before its house's door when it has one), and beside the
+paths 1 out from their edges, one side of each, the longest first; gaps where a path crosses and by doors, each piece
+on ground it stands on; each piece named for what it fences ("Plot N fence", so that the looks check doesn't take a
+run for a grid). Then groups round each building as the style's stand round its buildings: by its doors, at its
+corners and along its walls, as many as the style's buildings have (times `density`), each of as many things as the
+style's groups have (one alone as often as theirs are) of the kinds that stand round its buildings (of the group's
+first kind as often as theirs are), side by side against the wall as far out as theirs, each put by the scatter's
+rules for one place (below).
+
+**Dressing.** Then for each kind the style keeps (grass left out; the fences when they went in runs), as many as its
+density gives on the place's ground (as the style's densities are of: dry ground within 10 of your paths, rooms, plots
+and the things in it, or the area's open ground when that is more) (the kinds kept of a class standing in for all of
+the class: a class whose kept kinds are half its things has each of them twice) (the box round the world's pieces when
+no `area` is given; open ground is dry and level enough, not on a path, not in a room or a plot), times `density`, at
+most 80 of a kind and `most` (400) in all. They are shared out as the style's things stand: beside your paths (by
+their length), round your houses and plots (not those by walls when the groups went round the buildings) (the rooms
 and plots a layout's sketch made: "Room N" walls, "Plot N" ground), by your water, and on the open ground, in clumps
 where the style's stand in clumps (what your world has none of goes to the open ground). Each is put by the layout's
 scatter rules (Laying out a place, above): on ground it stands on (part 79's test), off paths, rooms and plots, at
@@ -2284,12 +2332,16 @@ batch of operations, all or none (`--dry` tries it; `--propose` keeps it as a pr
 editor, "Changes to look at first" above).
 
 ```json
+{"order": K, "house": "Room N", "on": "Plot N (piece ID)", "box": [X0, Z0, X1, Z1], "size": [W, D], "door": "front", "door_at": [X, Y, Z], "kit": "...", "interior": "to go in: ...", "ops": [OP, ...], "ids": [ID, ...]}
+{"order": K, "thing": {"kind": "model", ...}, "name": "...", "class": "fence", "where": "round the edges of N plots (...)", "asked": N, "placed": N, "apart": STEP, "turned": "along", "kind": KIND, "ops": [OP, ...], "ids": [ID, ...]}
+{"order": K, "where": "round Room N: 1 by its doors, 2 at its corners", "groups": N, "asked": N, "placed": N, "things": ["..."], "ops": [OP, ...], "ids": [ID, ...]}
 {"order": K, "thing": {"kind": "lamp", ...}, "name": "...", "class": "light", "where": "beside path ID", "asked": N, "placed": N, "apart": D, "turned": "random", "ops": [OP, ...], "ids": [ID, ...]}
-{"summary": true, "ok": true, "world": WORLD, "ops": N, "written": true, "file": "...", "errors": 0, "warnings": 0, "like": PACK, "dressed": N, "orders": N, "area": [X0, Z0, X1, Z1], "open": A}
+{"summary": true, "ok": true, "world": WORLD, "ops": N, "written": true, "file": "...", "errors": 0, "warnings": 0, "like": PACK, "dressed": N, "houses": N, "orders": N, "area": [X0, Z0, X1, Z1], "open": A, "basis": A}
 ```
 
-An order that found room for fewer than asked says so in `short`, with the rules that turned places away. Look at
-the result: `--level-looks`, and a picture from above and from the side (Pictures for AIs, above).
+(`dressed`: the things put down, the houses not counted; `open`: the area's open ground; `basis`: what the densities
+were of.) An order that found room for fewer than asked says so in `short`, with the rules that turned places away.
+Look at the result: `--level-looks`, and a picture from above and from the side (Pictures for AIs, above).
 
 **Looks.** Each finding is `{"finding", "at", "ids", "about", "fix", "box", "op"}`:
 
@@ -2303,7 +2355,8 @@ the result: `--level-looks`, and a picture from above and from the side (Picture
   the bottom of its mesh's box. `op`: the move that sets it on the ground.
 - `inside`: two solids (the file's solids and the added things that are solid by a box, upright and taller than 0.6)
   going more than 0.3 into each other, with more than a fifth of the smaller one's footprint in the other (two walls
-  meeting at a corner aren't). `op`: a move that puts one beside the other.
+  meeting at a corner aren't, nor two pieces of one room, "Room N ...", or of one run of fences, "... fence": they are
+  built to meet). `op`: a move that puts one beside the other.
 - `too_even`: five or more of one thing (a model, a scenery piece, a character, an item, the lamps, one plants
   piece's plants) each as far from its nearest as the others (within 8 percent), lined up on one or two square axes,
   in two rows or more: a grid placed by a program. A single row (lamps along a street) is how streets are lit, and
@@ -2318,12 +2371,13 @@ Then `{"summary": true, "ok", "world", "findings", "counts": {"bare", "floating"
 above; its `grid` mapping in the summary): bare patches framed in orange, dark ones in blue, grid rows in violet,
 floating, sunken and overlapping pieces ringed in red.
 
-What it doesn't know: which of a disc world's scene pieces are props and which are bits of its buildings (a piece is
-taken as a thing standing about when its bottom is on the ground, is no wider than 3 and isn't a kit's wall, floor,
-roof or stairs; a fence or a rock up to 12; a placed object that stands still up to 12), where a disc world's streets
-are (its area path list stands in for them: a world without one has no things "by a path"), what the game's own
-scripts add at run time, and how good a place looks to a person: look at the pictures.
-
+What it doesn't know: which of a disc world's scene pieces are props and which are bits of its buildings (a house is
+found by its roof or by its walls: one whose roof the look test doesn't know and whose walls don't close it in isn't
+one, a row of houses under one roof or closed in by the same walls is one, and a walled yard can be taken for one) (a
+piece is taken as a thing standing about when its bottom is on the ground, is no wider than 3 and isn't a kit's wall,
+floor, roof or stairs; a fence or a rock up to 12; a placed object that stands still up to 12), where a disc world's
+streets are (its area path list stands in for them: a world without one has no things "by a path"), what the game's
+own scripts add at run time, and how good a place looks to a person: look at the pictures.
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from

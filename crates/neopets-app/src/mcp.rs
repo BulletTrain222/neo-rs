@@ -856,12 +856,15 @@ pub(crate) const TOOLS: &[Tool] = &[
     // `--level-looks`).
     Tool {
         name: "world_style",
-        description: "How a world of the disc is dressed, measured from the user's disc (this build's own measure, not the game's): the things it stands about its ground (its foliage, placed objects and the pieces of its scene that stand on the ground, and its point lights), each kind with how many there are on each 1000 square units of open ground within 10 of its things (its dressed part), how far each stands from the next of its kind (least, quarter, middle, three_quarters, most, mean; even: their spread over their mean), spread (the mean nearest distance over a random scatter's: under 0.7 in clumps, over 1.4 evenly spaced) and its clumps, what they stand by (shares: path, wall, water, open), the slope under them, how they are turned (along a path, square to a wall, square to the world, random; for placed objects) and how high they stand over the ground (lift: a light's height). Kept beside the levels once measured (styles/PACK.txt); again: true measures it again. Read the guide's section Dressed like the game. Returns one JSON object a line: {style: PACK, world (its name), area, box, paths, path_length, dressing_apart, left_out}, a line for each class {class: tree, plant, grass, light, fence, rock or prop, count, kinds, per_1000, apart, spread, spread_words, clumps, stands}, a line for each kind kept (the six of each class there are most of) {thing: its add operation's keys, name, class, count, per_1000, size, apart, spread, spread_words, clumps {count, mean, radius, alone}, stands {path, wall, water, open}, slope [middle, most], turn, turned, lift}, then {summary, ok, style, classes, kinds, kept, file}. A few seconds the first time (the world is loaded and read); at once after.",
+        description: "How a world of the disc is dressed, measured from the user's disc (this build's own measure, not the game's): the things it stands about its ground (its foliage, placed objects and the pieces of its scene that stand on the ground, and its point lights), each kind with how many there are on each 1000 square units of open ground within 10 of its things (its dressed part), how far each stands from the next of its kind (least, quarter, middle, three_quarters, most, mean; even: their spread over their mean), spread (the mean nearest distance over a random scatter's: under 0.7 in clumps, over 1.4 evenly spaced) and its clumps, what they stand by (shares: path, wall, water, open), the slope under them, how they are turned (along a path, square to a wall, square to the world, random; for placed objects) and how high they stand over the ground (lift: a light's height); its buildings (the ground its walls close in) and their doors, what stands round them (in groups by their doors, at their corners, along their walls) and its fences in runs. Kept beside the levels once measured (styles/PACK.txt); again: true measures it again. picture: true (or file) measures it again and returns the grid picture from above of the 120 by 120 square round its thickest dressing (or of area), its buildings framed red, their doors blue, its fence runs yellow and each thing a dot of its class's colour (the game runs hidden, about 15 to 30 seconds). Read the guide's section Dressed like the game. Returns one JSON object a line: {style: PACK, world (its name), area, box, paths, path_length, dressing_apart, left_out, thickest}, a line for each class {class: tree, plant, grass, light, fence, rock or prop, count, kinds, per_1000, apart, spread, spread_words, clumps, stands}, a line for each kind kept (the six of each class there are most of) {thing: its add operation's keys, name, class, count, per_1000, size, apart, spread, spread_words, clumps {count, mean, radius, alone}, stands {path, wall, water, open}, slope [middle, most], turn, turned, lift, long}, then {buildings: {count, size [long, short], apart, doors}}, {groups: {buildings, outline, door, corner, wall, size, single, same, gap, kinds [[kind, n], ...]}}, {fences: {runs, pieces, step, alone, house, path}}, then {summary, ok, style, classes, kinds, kept, file; with a picture picture, picture_file, grid}. A few seconds the first time (the world is loaded and read); at once after.",
         schema: || {
             object(
                 &[
                     ("world", world_prop("a disc world's pack (Meridell Village is 1023; catalog kind world lists them)")),
                     ("again", json!({"type": "boolean", "description": "measure it again instead of using the kept measurement"})),
+                    ("picture", json!({"type": "boolean", "description": "measure it again and return the grid picture round its thickest dressing, its buildings, doors, fence runs and things marked"})),
+                    ("file", json!({"type": "string", "description": "a .png to keep that picture in"})),
+                    ("area", json!({"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, z0, x1, z1]: the part the picture shows (left out: 60 each way round its thickest dressing)"})),
                 ],
                 &["world"],
             )
@@ -870,7 +873,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "world_dress",
-        description: "Dress one of the user's worlds in the style of a world of the disc (world_style's measure of it): for each kind the style keeps (grass left out), as many as its density gives on the open ground of the area (left out: the box round the world's pieces), shared out as the style's stand: beside the world's paths (by their length), round its houses and plots (rooms and plots a layout made), by its water, and on its open ground, in clumps where the style's stand in clumps; each put by part 83's scatter rules (on ground it stands on, off paths, rooms and plots, kept apart as the style's are, and from what the other kinds put down), turned as the style's are (along the path, facing out from the house, square, or random), a light as high over the ground as the style's; then each bare patch left (farther than 10 from everything) gets a plant of the style's commonest kind. All of it goes in through world_change's operations, all or none (dry: tried without writing; propose: kept as a proposal for the user to accept, as world_propose). Then look at it with world_looks or picture. Read the guide's section Dressed like the game. Returns one JSON object a line: each order {order, thing, name, class, where, asked, placed, apart, turned, ops, ids, short (when fewer found room)}, an operation's {error, fix, op} when one failed, then the batch's summary {summary, ok, world, ops, written, file, version, errors, warnings, like, dressed, orders, area, open} (proposed, proposal, changes with propose).",
+        description: "Dress one of the user's worlds in the style of a world of the disc (world_style's measure of it): first a house (a room of a building kit the size of the style's buildings, its door to the front) on each of its empty plots (houses: false leaves them empty), the style's fences in runs (end to end, turned along the run) round the plots with a gate at the front and beside the paths, and groups of the style's things round each building (by its doors, at its corners, along its walls) as the style's stand round its buildings; then for each kind the style keeps (grass left out; fences laid in runs left out), as many as its density gives on the place's ground (as the style's densities are of: dry ground within 10 of its paths, rooms, plots and things, or the area's open ground when that is more; the area left out: the box round the world's pieces), shared out as the style's stand: beside the world's paths (by their length), round its houses and plots (rooms and plots a layout made), by its water, and on its open ground, in clumps where the style's stand in clumps; each put by part 83's scatter rules (on ground it stands on, off paths, rooms and plots, kept apart as the style's are, and from what the other kinds put down), turned as the style's are (along the path, facing out from the house, square, or random), a light as high over the ground as the style's; then each bare patch left (farther than 10 from everything) gets a plant of the style's commonest kind. All of it goes in through world_change's operations, all or none (dry: tried without writing; propose: kept as a proposal for the user to accept, as world_propose). Then look at it with world_looks or picture. Read the guide's section Dressed like the game. Returns one JSON object a line: each house {order, house, on, box, size, door, door_at, kit, interior (how to go in, part 104), ops, ids}, each run of fences and each order {order, thing, name, class, where, asked, placed, apart, turned, ops, ids, short (when fewer found room)}, each building's groups {order, where, groups, asked, placed, things, ops, ids}, an operation's {error, fix, op} when one failed, then the batch's summary {summary, ok, world, ops, written, file, version, errors, warnings, like, dressed, houses, orders, area, open, basis} (proposed, proposal, changes with propose).",
         schema: || {
             object(
                 &[
@@ -884,6 +887,7 @@ pub(crate) const TOOLS: &[Tool] = &[
                     ("propose", json!({"type": "boolean", "description": "keep it as a proposal for the user to look at first (world_propose)"})),
                     ("about", json!({"type": "string", "description": "a proposal's words (\"dressed like world PACK\")"})),
                     ("again", json!({"type": "boolean", "description": "measure the style again first"})),
+                    ("houses", json!({"type": "boolean", "description": "put a house on each empty plot (true; false leaves the plots empty)"})),
                 ],
                 &["world", "like"],
             )
@@ -909,12 +913,40 @@ pub(crate) const TOOLS: &[Tool] = &[
     },
 ];
 
-/// Part 126: `world_style`.
-fn world_style(_: &mut Server, args: &Value) -> Done {
+/// Part 126: `world_style`, with its picture as an image when asked.
+fn world_style(server: &mut Server, args: &Value) -> Done {
     let pack = need(arg_u32(args, "world")?, "world")?;
-    let answers = crate::play::style::style(pack, arg_bool(args, "again")?);
+    let keep = arg_str(args, "file")?;
+    if keep.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("file ends with .png".into()));
+    }
+    let file = (arg_bool(args, "picture")? || keep.is_some()).then(|| {
+        let f = keep.map_or_else(|| temp_picture(server), PathBuf::from);
+        std::path::absolute(&f).unwrap_or(f)
+    });
+    let area = match arg_box(args, "area")? {
+        None => None,
+        Some(a) => {
+            let v: Vec<f32> = a.as_array().map(|l| l.iter().filter_map(Value::as_f64).map(|x| x as f32).collect()).unwrap_or_default();
+            (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+        }
+    };
+    let answers = crate::play::style::style(pack, arg_bool(args, "again")?, file.as_ref().map(|f| f.display().to_string()).as_deref(), area);
     let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
-    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+    if !ok {
+        return Err(Fail::Tool(json!({"content": [lines(answers)]})));
+    }
+    let mut content = Vec::new();
+    if let Some(f) = &file {
+        if let Ok(bytes) = std::fs::read(f) {
+            content.push(image(&bytes));
+            if keep.is_none() {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    }
+    content.push(lines(answers));
+    Ok(content)
 }
 
 /// An argument that is a box [x0, z0, x1, z1], if given.
@@ -949,6 +981,9 @@ fn world_dress(server: &mut Server, args: &Value) -> Done {
     }
     if let Some(a) = arg_str(args, "about")? {
         input["about"] = json!(a);
+    }
+    if args.get("houses").is_some_and(|v| !v.is_null()) && !arg_bool(args, "houses")? {
+        input["houses"] = json!(false);
     }
     server.reached = None;
     let answers = crate::play::style::dress(&input);

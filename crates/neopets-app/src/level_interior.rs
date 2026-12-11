@@ -192,7 +192,7 @@ fn about(w: &[&str]) -> Option<V3> {
 }
 
 /// A disc thing's size at size 1, from the catalogue's `model` and `kit` lines.
-fn catalog_size(lines: &[String], thing: &Thing) -> Option<V3> {
+pub(crate) fn catalog_size(lines: &[String], thing: &Thing) -> Option<V3> {
     lines.iter().find_map(|l| {
         let w: Vec<&str> = l.split_whitespace().collect();
         let n = |k: usize| w.get(k).and_then(|x| x.parse::<u32>().ok());

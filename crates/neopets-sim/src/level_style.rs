@@ -19,6 +19,7 @@
 //!
 //! The numbers that say what "near", "bare" and "too even" are are this build's own judgement, kept here as constants.
 
+use crate::level_layout::{Rect, Side, Stream};
 use crate::level_place::V3;
 
 pub type V2 = [f32; 2];
@@ -126,6 +127,8 @@ pub struct Kind {
     pub what: What,
     pub name: String,
     pub size: f32,
+    /// Whether its length (a fence piece's) is along its own x (else its own z), as it is put down unturned.
+    pub long_x: bool,
 }
 
 /// One thing standing in a world: its kind (an index into the kinds), its foot, and its yaw when it has one of its own
@@ -266,39 +269,7 @@ pub fn spread_words(s: Option<f32>) -> &'static str {
 /// The groups a set of points makes when each is joined to every other within `link` (single linkage): each group's
 /// points, the biggest first.
 pub fn groups(points: &[V2], link: f32) -> Vec<Vec<usize>> {
-    let n = points.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn root(p: &mut [usize], i: usize) -> usize {
-        let mut r = i;
-        while p[r] != r {
-            r = p[r];
-        }
-        let mut k = i;
-        while p[k] != r {
-            let next = p[k];
-            p[k] = r;
-            k = next;
-        }
-        r
-    }
-    for i in 0..n {
-        for j in i + 1..n {
-            if dist2(points[i], points[j]) <= link {
-                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
-                if a != b {
-                    parent[a] = b;
-                }
-            }
-        }
-    }
-    let mut by: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
-    for i in 0..n {
-        let r = root(&mut parent, i);
-        by.entry(r).or_default().push(i);
-    }
-    let mut out: Vec<Vec<usize>> = by.into_values().collect();
-    out.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
-    out
+    link_up(points.len(), &|i, j| dist2(points[i], points[j]) <= link)
 }
 
 /// How a kind's things group: the clumps of two or more (joined within twice the middle nearest distance), their mean
@@ -407,6 +378,10 @@ pub struct Style {
     pub kinds: Vec<KindStyle>,
     /// The nearest distance between dressing things of any kind (grass left out): what a bare patch is judged by.
     pub dressing: Option<Spacing>,
+    /// Its buildings, what stands round them in groups, and its fences in runs (none measured: all at their defaults).
+    pub houses: Houses,
+    pub groups: Groups,
+    pub fences: Fences,
 }
 
 impl Style {
@@ -547,7 +522,7 @@ pub fn measure(kinds: &[Kind], samples: &[Sample], area: f32, bounds: [f32; 4], 
         }
     }
     let dressing: Vec<V2> = (0..samples.len()).filter(|&i| kinds.get(samples[i].kind).is_some_and(|k| k.class.dresses())).map(at).collect();
-    Style { area, bounds, paths, classes, kinds: out_kinds, dressing: spacing_of(nearest(&dressing)) }
+    Style { area, bounds, paths, classes, kinds: out_kinds, dressing: spacing_of(nearest(&dressing)), houses: Houses::default(), groups: Groups::default(), fences: Fences::default() }
 }
 
 // --- Dressing ---------------------------------------------------------------------------------------------------------
@@ -560,6 +535,8 @@ pub struct House {
     pub name: String,
     pub at: V2,
     pub half: V2,
+    /// Its turn (a plot's front faces along it).
+    pub yaw: f32,
 }
 
 /// The world being dressed, as dressing needs it: its open ground's area in the dressed box, its paths (id and
@@ -570,6 +547,10 @@ pub struct Target {
     pub paths: Vec<(u32, f32)>,
     pub houses: Vec<House>,
     pub water: bool,
+    /// The things by walls go down in groups round the buildings (`group_spots`), and the fences in runs
+    /// (`lay_run`): left out of the orders.
+    pub grouped: bool,
+    pub fenced: bool,
 }
 
 /// Where an order's things go.
@@ -660,11 +641,12 @@ pub fn share_out(n: usize, weights: &[f32]) -> Vec<usize> {
 
 /// What dresses `target` in `style`: for each kind the style keeps (grass left out), as many as its density gives on
 /// the target's open ground (times `density`; the kinds kept of a class standing in for the whole class's density), at
-/// most `KIND_MOST`, shared out as the style's stand (beside its paths
-/// by length, by its houses and plots in turn, by its water, on its open ground: what the target hasn't goes to the
-/// open ground), the open ground's in clumps when the style's stand in clumps; all of them at most `most` (each kind
-/// cut alike). Spaced at least the quarter of the style's nearest distances apart (and their footprint), turned as
-/// most of the style's are.
+/// most `KIND_MOST`, shared out as the style's stand (beside its paths by length, by its houses and plots in turn, by
+/// its water, on its open ground: what the target hasn't goes to the open ground), the open ground's in clumps when the
+/// style's stand in clumps; all of them at most `most` (each kind cut alike). Spaced at least the quarter of the
+/// style's nearest distances apart (and their footprint), turned as most of the style's are. When the target puts its
+/// things by walls in groups round its buildings (`grouped`) the share by walls is left out, and when it lays its
+/// fences in runs (`fenced`) the fences.
 pub fn orders(style: &Style, target: &Target, density: f32, most: usize) -> Vec<Order> {
     // The kinds kept stand in for all of their class: each as many more as its class has of the kinds left out.
     let scale = |c: Class| {
@@ -675,7 +657,7 @@ pub fn orders(style: &Style, target: &Target, density: f32, most: usize) -> Vec<
         .kinds
         .iter()
         .enumerate()
-        .filter(|(_, k)| k.kind.class.dresses())
+        .filter(|(_, k)| k.kind.class.dresses() && !(target.fenced && k.kind.class == Class::Fence))
         .map(|(i, k)| (i, ((k.per_1000 * scale(k.kind.class) * target.area / 1000.0 * density.max(0.0)).round() as usize).min(KIND_MOST)))
         .filter(|(_, n)| *n > 0)
         .collect();
@@ -694,7 +676,10 @@ pub fn orders(style: &Style, target: &Target, density: f32, most: usize) -> Vec<
         let wall = if target.houses.is_empty() { 0.0 } else { s.wall };
         let water = if target.water { s.water } else { 0.0 };
         let open = (1.0 - path - wall - water).max(0.0);
-        let parts = share_out(n, &[path, wall, water, open]);
+        let mut parts = share_out(n, &[path, wall, water, open]);
+        if target.grouped {
+            parts[1] = 0;
+        }
         let apart = k.apart.map_or(k.kind.size, |a| a.quarter).max(0.8 * k.kind.size).max(0.5);
         let size = k.kind.size.max(0.3);
         // (A fence whose turn wasn't measured is squared to the world, as a layout's plots and rooms are.)
@@ -730,6 +715,605 @@ pub fn orders(style: &Style, target: &Target, density: f32, most: usize) -> Vec<
         }
     }
     out
+}
+
+// --- Buildings, the groups round them, fences in runs, houses on plots ------------------------------------------------
+
+/// A building is at least this across each way (seen from above), and at most this.
+pub const BUILDING_SIDE: (f32, f32) = (3.0, 40.0);
+/// Things standing within this outside a building's outline, or this far in under its eaves, stand round it.
+pub const GROUP_REACH: f32 = 4.0;
+pub const EAVES: f32 = 1.5;
+/// Things round a building within this of each other stand in one group.
+pub const GROUP_LINK: f32 = 2.5;
+/// A group with its middle within this of a door is the door's; else, with the nearest point of the outline within
+/// this of a corner, the corner's; else the wall's.
+pub const DOOR_NEAR: f32 = 4.0;
+pub const CORNER_NEAR: f32 = 2.5;
+/// How much of a door's way is kept clear each side of its middle by the things beside it.
+pub const DOOR_CLEAR: f32 = 2.0;
+/// Fence pieces whose middles are within this many times the longer's length of each other are one run.
+pub const RUN_LINK: f32 = 1.3;
+/// Wall groups along one building are kept this far apart at least.
+pub const SPOTS_APART: f32 = 3.0;
+
+/// A building: its footprint on the ground and its doors (each where it is on the outline and the way out of it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Building {
+    pub rect: Rect,
+    pub doors: Vec<(V2, V2)>,
+}
+
+fn rect_axes(r: &Rect) -> (V2, V2) {
+    let (s, c) = r.yaw.to_radians().sin_cos();
+    ([c, -s], [s, c])
+}
+
+fn to_local(r: &Rect, p: V2) -> V2 {
+    let (ax, az) = rect_axes(r);
+    let d = [p[0] - r.at[0], p[1] - r.at[1]];
+    [d[0] * ax[0] + d[1] * ax[1], d[0] * az[0] + d[1] * az[1]]
+}
+
+fn to_world(r: &Rect, l: V2) -> V2 {
+    let (ax, az) = rect_axes(r);
+    [r.at[0] + l[0] * ax[0] + l[1] * az[0], r.at[1] + l[0] * ax[1] + l[1] * az[1]]
+}
+
+/// How far (x, z) is outside a rectangle (below 0 inside it: minus how far in from its nearest side).
+pub fn signed_distance(r: &Rect, p: V2) -> f32 {
+    let l = to_local(r, p);
+    let (dx, dz) = (l[0].abs() - r.half[0], l[1].abs() - r.half[1]);
+    if dx <= 0.0 && dz <= 0.0 {
+        dx.max(dz)
+    } else {
+        dx.max(0.0).hypot(dz.max(0.0))
+    }
+}
+
+/// A rectangle's corners, round it.
+pub fn corners_of(r: &Rect) -> [V2; 4] {
+    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(a, b)| to_world(r, [a * r.half[0], b * r.half[1]]))
+}
+
+/// A rectangle's sides, each from a corner to the next, with the way out through it.
+fn sides_of(r: &Rect) -> [(V2, V2, V2); 4] {
+    let c = corners_of(r);
+    let (ax, az) = rect_axes(r);
+    [(c[0], c[1], [-az[0], -az[1]]), (c[1], c[2], ax), (c[2], c[3], az), (c[3], c[0], [-ax[0], -ax[1]])]
+}
+
+/// A rectangle's outline as a closed line, `inset` in from it.
+pub fn outline(r: &Rect, inset: f32) -> Vec<V2> {
+    let s = Rect { half: [(r.half[0] - inset).max(0.0), (r.half[1] - inset).max(0.0)], ..*r };
+    let c = corners_of(&s);
+    vec![c[0], c[1], c[2], c[3], c[0]]
+}
+
+/// The point of a rectangle's outline nearest (x, z): the point, the way out through that side, the way along it (from
+/// its corner to the next) and how far the point is from the side's nearer end.
+pub fn on_outline(r: &Rect, p: V2) -> (V2, V2, V2, f32) {
+    let mut best: Option<(f32, V2, V2, V2, f32)> = None;
+    for (a, b, out) in sides_of(r) {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = d[0].hypot(d[1]).max(1e-6);
+        let u = [d[0] / len, d[1] / len];
+        let t = ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]).clamp(0.0, len);
+        let q = [a[0] + u[0] * t, a[1] + u[1] * t];
+        let dist = dist2(p, q);
+        if best.is_none_or(|b| dist < b.0) {
+            best = Some((dist, q, out, u, t.min(len - t)));
+        }
+    }
+    best.map_or(([0.0; 2], [0.0, 1.0], [1.0, 0.0], 0.0), |b| (b.1, b.2, b.3, b.4))
+}
+
+/// How one goes from a cell of the ground to the next: freely, through a wall, or not at all (no ground, or a step too
+/// high).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Open,
+    Wall,
+    Step,
+}
+
+/// A walled-in piece of ground is a building when at least this share of its edge is a wall to the place round it, and
+/// it fills at least this share of the rectangle round it.
+pub const WALLED_EDGE: f32 = 0.5;
+pub const WALLED_FILL: f32 = 0.5;
+
+/// Buildings from the ground their walls close in: a grid of cells `w` by `h`, each `cell` across, its first cell's
+/// middle at `origin`; `ground[k]` whether cell k has ground to stand on; `right[k]` and `down[k]` how one goes from
+/// cell k to the next along x and along z. The ground is cut into the pieces one can walk round in; the biggest is
+/// the place, and each other piece is a building when at least `WALLED_EDGE` of its edge cells are walled off from the
+/// place (not cut off by a cliff or nothing), it fills at least `WALLED_FILL` of the rectangle round it, and that
+/// rectangle's sides are within `BUILDING_SIDE`. West to east, then north to south.
+pub fn walled_in(w: usize, h: usize, cell: f32, origin: V2, ground: &[bool], right: &[Edge], down: &[Edge]) -> Vec<Building> {
+    let n = w * h;
+    if n == 0 || ground.len() < n || right.len() < n || down.len() < n {
+        return Vec::new();
+    }
+    // Each cell's neighbours and the way to each.
+    let near = |k: usize| -> [(Option<usize>, Edge); 4] {
+        let (i, j) = (k % w, k / w);
+        [
+            ((i + 1 < w).then(|| k + 1), right[k]),
+            ((i > 0).then(|| k - 1), if i > 0 { right[k - 1] } else { Edge::Step }),
+            ((j + 1 < h).then(|| k + w), down[k]),
+            ((j > 0).then(|| k - w), if j > 0 { down[k - w] } else { Edge::Step }),
+        ]
+    };
+    let mut piece = vec![usize::MAX; n];
+    let mut pieces: Vec<Vec<usize>> = Vec::new();
+    for start in 0..n {
+        if !ground[start] || piece[start] != usize::MAX {
+            continue;
+        }
+        let id = pieces.len();
+        let mut cells = vec![start];
+        piece[start] = id;
+        let mut at = 0;
+        while at < cells.len() {
+            let k = cells[at];
+            at += 1;
+            for (m, e) in near(k) {
+                if let Some(m) = m.filter(|&m| e == Edge::Open && ground[m] && piece[m] == usize::MAX) {
+                    piece[m] = id;
+                    cells.push(m);
+                }
+            }
+        }
+        pieces.push(cells);
+    }
+    let Some(place) = (0..pieces.len()).max_by_key(|&p| (pieces[p].len(), usize::MAX - p)) else { return Vec::new() };
+    let mid = |k: usize| [origin[0] + (k % w) as f32 * cell, origin[1] + (k / w) as f32 * cell];
+    let mut out = Vec::new();
+    for (p, cells) in pieces.iter().enumerate() {
+        if p == place {
+            continue;
+        }
+        let (mut edge, mut walled) = (0usize, 0usize);
+        for &k in cells {
+            let ns = near(k);
+            if ns.iter().all(|(m, _)| m.is_some_and(|m| piece[m] == p)) {
+                continue;
+            }
+            edge += 1;
+            if ns.iter().any(|(m, e)| *e == Edge::Wall && m.is_some_and(|m| piece[m] == place)) {
+                walled += 1;
+            }
+        }
+        if edge == 0 || (walled as f32) < WALLED_EDGE * edge as f32 {
+            continue;
+        }
+        let pts: Vec<V2> = cells.iter().map(|&k| mid(k)).collect();
+        let Some(mut r) = fit_rect(&pts) else { continue };
+        r.half = [r.half[0] + 0.5 * cell, r.half[1] + 0.5 * cell];
+        let (lo, hi) = (2.0 * r.half[0].min(r.half[1]), 2.0 * r.half[0].max(r.half[1]));
+        if lo < BUILDING_SIDE.0 || hi > BUILDING_SIDE.1 || (cells.len() as f32 * cell * cell) < WALLED_FILL * 4.0 * r.half[0] * r.half[1] {
+            continue;
+        }
+        out.push(Building { rect: r, doors: Vec::new() });
+    }
+    out.sort_by(|a, b| a.rect.at[0].total_cmp(&b.rect.at[0]).then(a.rect.at[1].total_cmp(&b.rect.at[1])));
+    out
+}
+
+/// The rectangle of least area round points (its sides tried every 2 degrees of a quarter turn; square to the world
+/// when that is as small).
+pub fn fit_rect(pts: &[V2]) -> Option<Rect> {
+    if pts.is_empty() {
+        return None;
+    }
+    let mut best: Option<(f32, Rect)> = None;
+    for step in 0..45 {
+        let yaw = step as f32 * 2.0;
+        let r = Rect { at: [0.0, 0.0], half: [0.0, 0.0], yaw };
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in pts {
+            let u = to_local(&r, *p);
+            lo = [lo[0].min(u[0]), lo[1].min(u[1])];
+            hi = [hi[0].max(u[0]), hi[1].max(u[1])];
+        }
+        let area = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+        if best.as_ref().is_none_or(|b| area < b.0 - 1e-3 * b.0.max(1.0)) {
+            let at = to_world(&r, [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])]);
+            best = Some((area, Rect { at, half: [0.5 * (hi[0] - lo[0]), 0.5 * (hi[1] - lo[1])], yaw }));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// The groups of `n` things when each is joined to every other `joined` says (single linkage), the biggest first.
+fn link_up(n: usize, joined: &dyn Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(p: &mut [usize], i: usize) -> usize {
+        let mut r = i;
+        while p[r] != r {
+            r = p[r];
+        }
+        let mut k = i;
+        while p[k] != r {
+            let next = p[k];
+            p[k] = r;
+            k = next;
+        }
+        r
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            if joined(i, j) {
+                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                if a != b {
+                    parent[a] = b;
+                }
+            }
+        }
+    }
+    let mut by: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        by.entry(r).or_default().push(i);
+    }
+    let mut out: Vec<Vec<usize>> = by.into_values().collect();
+    out.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
+    out
+}
+
+/// Buildings from the boxes (x0, z0, x1, z1) of what they're made of (their roofs, or whole house models): boxes that
+/// overlap or come within `link` of each other are one building, its footprint the least rectangle round them; kept
+/// when each of its sides is within `BUILDING_SIDE`. West to east, then north to south.
+pub fn buildings(boxes: &[[f32; 4]], link: f32) -> Vec<Building> {
+    let touch = |a: &[f32; 4], b: &[f32; 4]| a[0] <= b[2] + link && b[0] <= a[2] + link && a[1] <= b[3] + link && b[1] <= a[3] + link;
+    let mut out: Vec<Building> = link_up(boxes.len(), &|i, j| touch(&boxes[i], &boxes[j]))
+        .into_iter()
+        .filter_map(|g| {
+            let pts: Vec<V2> = g.iter().flat_map(|&i| {
+                let b = boxes[i];
+                [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]
+            }).collect();
+            fit_rect(&pts)
+        })
+        .filter(|r| (BUILDING_SIDE.0..=BUILDING_SIDE.1).contains(&(2.0 * r.half[0])) && (BUILDING_SIDE.0..=BUILDING_SIDE.1).contains(&(2.0 * r.half[1])))
+        .map(|rect| Building { rect, doors: Vec::new() })
+        .collect();
+    out.sort_by(|a, b| a.rect.at[0].total_cmp(&b.rect.at[0]).then(a.rect.at[1].total_cmp(&b.rect.at[1])));
+    out
+}
+
+/// Each door (a point) given to the building whose outline it is nearest, within `near`: where the outline is nearest
+/// it, and the way out through that side. A door within 1.5 of one a building has already is the same door.
+pub fn give_doors(bs: &mut [Building], doors: &[V2], near: f32) {
+    for &p in doors {
+        let best = bs.iter().enumerate().map(|(i, b)| (i, signed_distance(&b.rect, p).abs())).filter(|x| x.1 <= near).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = best {
+            let (q, out, _, _) = on_outline(&bs[i].rect, p);
+            if !bs[i].doors.iter().any(|(d, _)| dist2(*d, q) < 1.5) {
+                bs[i].doors.push((q, out));
+            }
+        }
+    }
+}
+
+/// What stands round a world's buildings, in groups.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Groups {
+    /// How many buildings, and their outlines' mean length.
+    pub buildings: usize,
+    pub outline: f32,
+    /// The groups round a building, on average: by its doors, at its corners and along its walls.
+    pub door: f32,
+    pub corner: f32,
+    pub wall: f32,
+    /// The mean count of things in the groups of two or more, the share of groups of one thing, and the share of a
+    /// group's things that are of its commonest kind (in the groups of two or more).
+    pub size: f32,
+    pub single: f32,
+    pub same: f32,
+    /// How far out from the outline their things stand (the middle; 0 for those under the eaves).
+    pub gap: f32,
+    /// The kinds in them (indexes into the style's kinds) and how many of each, the most first.
+    pub kinds: Vec<(usize, usize)>,
+}
+
+/// The groups round buildings: the things (where each stands, and its kind: an index into the style's kinds, None for
+/// a kind not kept) within `GROUP_REACH` outside a building's outline or `EAVES` in under it, each the nearest
+/// building's; a building's joined within `GROUP_LINK` of each other; each group by a door, at a corner or along a wall.
+pub fn groups_round(bs: &[Building], things: &[(V2, Option<usize>)]) -> Groups {
+    if bs.is_empty() {
+        return Groups::default();
+    }
+    let mut by: Vec<Vec<usize>> = vec![Vec::new(); bs.len()];
+    for (i, (p, _)) in things.iter().enumerate() {
+        let best = bs.iter().enumerate().map(|(k, b)| (k, signed_distance(&b.rect, *p))).filter(|(_, d)| (-EAVES..=GROUP_REACH).contains(d)).min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+        if let Some((k, _)) = best {
+            by[k].push(i);
+        }
+    }
+    let (mut door, mut corner, mut wall) = (0usize, 0usize, 0usize);
+    let (mut sizes, mut singles, mut same, mut many) = (Vec::new(), 0usize, 0usize, 0usize);
+    let mut gaps = Vec::new();
+    let mut kinds: std::collections::BTreeMap<usize, usize> = Default::default();
+    for (k, list) in by.iter().enumerate() {
+        let b = &bs[k];
+        let pts: Vec<V2> = list.iter().map(|&i| things[i].0).collect();
+        for g in groups(&pts, GROUP_LINK) {
+            let n = g.len() as f32;
+            let mid = [g.iter().map(|&j| pts[j][0]).sum::<f32>() / n, g.iter().map(|&j| pts[j][1]).sum::<f32>() / n];
+            let (_, _, _, end) = on_outline(&b.rect, mid);
+            if b.doors.iter().any(|(d, _)| dist2(*d, mid) <= DOOR_NEAR) {
+                door += 1;
+            } else if end <= CORNER_NEAR {
+                corner += 1;
+            } else {
+                wall += 1;
+            }
+            if g.len() == 1 {
+                singles += 1;
+            } else {
+                sizes.push(n);
+                let mut of: std::collections::BTreeMap<Option<usize>, usize> = Default::default();
+                for &j in &g {
+                    *of.entry(things[list[j]].1).or_default() += 1;
+                }
+                same += of.values().copied().max().unwrap_or(0);
+                many += g.len();
+            }
+            for &j in &g {
+                let (p, kind) = things[list[j]];
+                gaps.push(signed_distance(&b.rect, p).max(0.0));
+                if let Some(kd) = kind {
+                    *kinds.entry(kd).or_default() += 1;
+                }
+            }
+        }
+    }
+    let n = bs.len() as f32;
+    let count = sizes.len() + singles;
+    let mut kinds: Vec<(usize, usize)> = kinds.into_iter().collect();
+    kinds.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    Groups {
+        buildings: bs.len(),
+        outline: bs.iter().map(|b| 4.0 * (b.rect.half[0] + b.rect.half[1])).sum::<f32>() / n,
+        door: door as f32 / n,
+        corner: corner as f32 / n,
+        wall: wall as f32 / n,
+        size: if sizes.is_empty() { 0.0 } else { sizes.iter().sum::<f32>() / sizes.len() as f32 },
+        single: if count == 0 { 0.0 } else { singles as f32 / count as f32 },
+        same: if many == 0 { 0.0 } else { same as f32 / many as f32 },
+        gap: middle(gaps),
+        kinds,
+    }
+}
+
+/// Where a group goes round a building: the point of the outline it starts from, and the ways it goes from there (the
+/// way out from the wall and the way along it): one along a wall (its things about the point, `centred`) or beside a
+/// door (from the point on, away from the door), two at a corner (an L round it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot {
+    pub at: V2,
+    pub ways: Vec<(V2, V2)>,
+    pub centred: bool,
+    pub place: &'static str,
+}
+
+/// A whole number from `x`: its whole part, and one more as often as its fraction says (from the stream).
+fn whole(x: f32, rng: &mut Stream) -> usize {
+    let x = x.max(0.0);
+    x.floor() as usize + usize::from(rng.unit() < x.fract())
+}
+
+/// The groups round a building as a style has them: on average `g.door` beside its doors (each door's way kept clear,
+/// `DOOR_CLEAR` each side of its middle), `g.corner` at its corners and `g.wall` along its walls (round a building with
+/// a longer outline than the style's mean, more), times `density`; the counts made whole, the corners and the points
+/// along the walls drawn from the stream (none near a door or a corner, the wall groups `SPOTS_APART` apart at least).
+pub fn group_spots(b: &Building, g: &Groups, density: f32, rng: &mut Stream) -> Vec<Spot> {
+    let mut out = Vec::new();
+    if g.buildings == 0 {
+        return out;
+    }
+    let length = 4.0 * (b.rect.half[0] + b.rect.half[1]);
+    let per = (length / g.outline.max(1.0)).clamp(0.25, 4.0);
+    let d = density.max(0.0);
+    let doors = whole(g.door * d, rng).min(2 * b.doors.len());
+    for k in 0..doors {
+        let (p, o) = b.doors[k % b.doors.len()];
+        let sign = if (k / b.doors.len()) % 2 == 0 { 1.0 } else { -1.0 };
+        let t = [o[1] * sign, -o[0] * sign];
+        out.push(Spot { at: [p[0] + t[0] * DOOR_CLEAR, p[1] + t[1] * DOOR_CLEAR], ways: vec![(o, t)], centred: false, place: "door" });
+    }
+    let sides = sides_of(&b.rect);
+    let corners = corners_of(&b.rect);
+    let mut order: Vec<usize> = (0..4).collect();
+    for i in (1..4).rev() {
+        let j = ((rng.unit() * (i + 1) as f32) as usize).min(i);
+        order.swap(i, j);
+    }
+    let want = whole(g.corner * d * per, rng).min(4);
+    for &i in order.iter().filter(|&&i| !b.doors.iter().any(|(p, _)| dist2(*p, corners[i]) < DOOR_NEAR)).take(want) {
+        let (a0, a1, out_a) = sides[i];
+        let (b0, b1, out_b) = sides[(i + 3) % 4];
+        let la = dist2(a0, a1).max(1e-6);
+        let lb = dist2(b0, b1).max(1e-6);
+        let ua = [(a1[0] - a0[0]) / la, (a1[1] - a0[1]) / la];
+        let ub = [(b0[0] - b1[0]) / lb, (b0[1] - b1[1]) / lb];
+        out.push(Spot { at: corners[i], ways: vec![(out_a, ua), (out_b, ub)], centred: false, place: "corner" });
+    }
+    let walls = whole(g.wall * d * per, rng);
+    let mut taken: Vec<V2> = Vec::new();
+    let mut tries = 0;
+    while taken.len() < walls && tries < 12 * walls.max(1) {
+        tries += 1;
+        let mut t = rng.unit() * length;
+        let mut side = 0;
+        let lens: Vec<f32> = sides.iter().map(|(a, b, _)| dist2(*a, *b)).collect();
+        while side < 3 && t > lens[side] {
+            t -= lens[side];
+            side += 1;
+        }
+        let (a, e, o) = sides[side];
+        let l = lens[side].max(1e-6);
+        let t = t.min(l);
+        if t.min(l - t) < CORNER_NEAR {
+            continue;
+        }
+        let u = [(e[0] - a[0]) / l, (e[1] - a[1]) / l];
+        let p = [a[0] + u[0] * t, a[1] + u[1] * t];
+        if b.doors.iter().any(|(q, _)| dist2(*q, p) < DOOR_NEAR) || taken.iter().any(|q| dist2(*q, p) < SPOTS_APART) {
+            continue;
+        }
+        taken.push(p);
+        out.push(Spot { at: p, ways: vec![(o, u)], centred: true, place: "wall" });
+    }
+    out
+}
+
+/// A group's things at its spot, each `sizes[k]` across: side by side (0.1 between) along its ways in turn, from its
+/// point (or about it, centred), each `gap` out from the wall and half its own size more; each with the yaw that faces
+/// out.
+pub fn members(s: &Spot, sizes: &[f32], gap: f32) -> Vec<(V2, f32)> {
+    let ways = s.ways.len().max(1);
+    let mut total = vec![0.0f32; ways];
+    for (k, size) in sizes.iter().enumerate() {
+        total[k % ways] += size + if k >= ways { 0.1 } else { 0.0 };
+    }
+    let mut run: Vec<f32> = (0..ways).map(|w| if s.centred { -0.5 * total[w] } else { 0.0 }).collect();
+    let mut out = Vec::new();
+    for (k, size) in sizes.iter().enumerate() {
+        let w = k % ways;
+        let Some(&(o, a)) = s.ways.get(w) else { break };
+        let along = run[w] + 0.5 * size;
+        run[w] += size + 0.1;
+        let off = gap.max(0.0) + 0.5 * size;
+        out.push(([s.at[0] + a[0] * along + o[0] * off, s.at[1] + a[1] * along + o[1] * off], yaw_toward(o)));
+    }
+    out
+}
+
+/// How a world's fences stand.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Fences {
+    /// Its fence pieces in runs (two or more pieces end to end): how many runs, their pieces on average, the step from
+    /// one piece to the next along a run over a piece's length (the middle), and the share of pieces standing alone.
+    pub runs: usize,
+    pub pieces: f32,
+    pub step: f32,
+    pub alone: f32,
+    /// The shares of its runs by a building and by a path (the rest on open ground).
+    pub house: f32,
+    pub path: f32,
+}
+
+/// Fence pieces (where each stands and how long it is) in runs: each joined to every other within `RUN_LINK` times the
+/// longer's length; the runs of two or more, the longest first.
+pub fn fence_runs(pieces: &[(V2, f32)]) -> Vec<Vec<usize>> {
+    link_up(pieces.len(), &|i, j| dist2(pieces[i].0, pieces[j].0) <= RUN_LINK * pieces[i].1.max(pieces[j].1).max(0.1)).into_iter().filter(|g| g.len() >= 2).collect()
+}
+
+/// A world's fences from their pieces and runs (`fence_runs`), and for each run whether it stands by a building and by
+/// a path.
+pub fn fences_of(pieces: &[(V2, f32)], runs: &[Vec<usize>], by: &[(bool, bool)]) -> Fences {
+    if pieces.is_empty() {
+        return Fences::default();
+    }
+    let mut steps = Vec::new();
+    for r in runs {
+        for &i in r {
+            let d = r.iter().filter(|&&j| j != i).map(|&j| dist2(pieces[i].0, pieces[j].0)).fold(f32::INFINITY, f32::min);
+            if d.is_finite() {
+                steps.push(d / pieces[i].1.max(0.1));
+            }
+        }
+    }
+    let inside: usize = runs.iter().map(Vec::len).sum();
+    let n = runs.len().max(1) as f32;
+    Fences {
+        runs: runs.len(),
+        pieces: if runs.is_empty() { 0.0 } else { inside as f32 / runs.len() as f32 },
+        step: middle(steps),
+        alone: 1.0 - inside as f32 / pieces.len() as f32,
+        house: by.iter().filter(|b| b.0).count() as f32 / n,
+        path: by.iter().filter(|b| !b.0 && b.1).count() as f32 / n,
+    }
+}
+
+fn tidy(yaw: f32) -> f32 {
+    let a = (yaw + 180.0).rem_euclid(360.0) - 180.0;
+    let a = (a * 100.0).round() / 100.0;
+    if a <= -180.0 { 180.0 } else if a == 0.0 { 0.0 } else { a }
+}
+
+/// Fence pieces end to end along a line: on each straight part of it as many as fit `step` apart (at least one), spread
+/// evenly from its start to its end, each turned along it (`long_x`: the piece's own x is its length, else its own z);
+/// none over a gap (a point on the line and how far each way of it is left open). Each piece's middle and yaw.
+pub fn lay_run(line: &[V2], step: f32, long_x: bool, gaps: &[(V2, f32)]) -> Vec<(V2, f32)> {
+    let mut out = Vec::new();
+    let step = step.max(0.2);
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = dist2(a, b);
+        if len < 0.5 * step {
+            continue;
+        }
+        let u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+        let yaw = tidy(if long_x { yaw_toward(u) - 90.0 } else { yaw_toward(u) });
+        let n = (len / step).round().max(1.0) as usize;
+        let each = len / n as f32;
+        for k in 0..n {
+            let t = (k as f32 + 0.5) * each;
+            let p = [a[0] + u[0] * t, a[1] + u[1] * t];
+            if gaps.iter().any(|(g, open)| dist2(p, *g) < open + 0.5 * each) {
+                continue;
+            }
+            out.push((p, yaw));
+        }
+    }
+    out
+}
+
+/// A house for an empty plot square to the world: its box (x0, z0, x1, z1), `want` (its width along the plot's front
+/// and its depth back from it) held inside the plot with `margin` round it, in the plot's middle; and its door's side,
+/// the plot's front. None when the plot isn't square to the world or the house would be under `BUILDING_SIDE.0`
+/// across.
+pub fn plot_house(plot: &House, want: V2, margin: f32) -> Option<([f32; 4], Side)> {
+    let q = plot.yaw.rem_euclid(90.0);
+    if q.min(90.0 - q) > 1.0 {
+        return None;
+    }
+    let turned = ((plot.yaw / 90.0).round() as i32).rem_euclid(4);
+    let odd = turned % 2 == 1;
+    let (hx, hz) = if odd { (plot.half[1], plot.half[0]) } else { (plot.half[0], plot.half[1]) };
+    let (wx, wz) = if odd { (want[1], want[0]) } else { (want[0], want[1]) };
+    let (w, d) = (wx.min(2.0 * (hx - margin)), wz.min(2.0 * (hz - margin)));
+    if w < BUILDING_SIDE.0 || d < BUILDING_SIDE.0 {
+        return None;
+    }
+    let side = match turned {
+        0 => Side::South,
+        1 => Side::East,
+        2 => Side::North,
+        _ => Side::West,
+    };
+    Some(([plot.at[0] - 0.5 * w, plot.at[1] - 0.5 * d, plot.at[0] + 0.5 * w, plot.at[1] + 0.5 * d], side))
+}
+
+/// How a world's buildings stand: how many, their size (the middle of their longer sides and of their shorter ones)
+/// and how far each one's middle is from the nearest other's (the middle).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Houses {
+    pub count: usize,
+    pub size: V2,
+    pub apart: f32,
+}
+
+pub fn houses_of(bs: &[Building]) -> Houses {
+    if bs.is_empty() {
+        return Houses::default();
+    }
+    let long = middle(bs.iter().map(|b| 2.0 * b.rect.half[0].max(b.rect.half[1])).collect());
+    let short = middle(bs.iter().map(|b| 2.0 * b.rect.half[0].min(b.rect.half[1])).collect());
+    let mids: Vec<V2> = bs.iter().map(|b| b.rect.at).collect();
+    Houses { count: bs.len(), size: [long, short], apart: middle(nearest(&mids)) }
 }
 
 // --- The looks check --------------------------------------------------------------------------------------------------
@@ -1022,10 +1606,10 @@ mod tests {
 
     fn kinds() -> Vec<Kind> {
         vec![
-            Kind { class: Class::Light, what: What::Lamp { colour: [255, 200, 120], strength: 1.0, radius: 15.0 }, name: "light".into(), size: 1.0 },
-            Kind { class: Class::Tree, what: What::Plants { pack: 900, key: 4 }, name: "trees".into(), size: 2.0 },
-            Kind { class: Class::Prop, what: What::Model { pack: 900, object: 7 }, name: "barrel".into(), size: 1.0 },
-            Kind { class: Class::Prop, what: What::Model { pack: 900, object: 9 }, name: "statue".into(), size: 3.0 },
+            Kind { class: Class::Light, what: What::Lamp { colour: [255, 200, 120], strength: 1.0, radius: 15.0 }, name: "light".into(), size: 1.0, long_x: true },
+            Kind { class: Class::Tree, what: What::Plants { pack: 900, key: 4 }, name: "trees".into(), size: 2.0, long_x: true },
+            Kind { class: Class::Prop, what: What::Model { pack: 900, object: 7 }, name: "barrel".into(), size: 1.0, long_x: true },
+            Kind { class: Class::Prop, what: What::Model { pack: 900, object: 9 }, name: "statue".into(), size: 3.0, long_x: true },
         ]
     }
 
@@ -1110,8 +1694,9 @@ mod tests {
         let t = Target {
             area: 20_000.0,
             paths: vec![(5, 300.0), (6, 100.0)],
-            houses: vec![House { id: 8, name: "Plot 1".into(), at: [0.0, 0.0], half: [5.0, 5.0] }, House { id: 9, name: "Plot 2".into(), at: [20.0, 0.0], half: [5.0, 5.0] }],
+            houses: vec![House { id: 8, name: "Plot 1".into(), at: [0.0, 0.0], half: [5.0, 5.0], yaw: 0.0 }, House { id: 9, name: "Plot 2".into(), at: [20.0, 0.0], half: [5.0, 5.0], yaw: 0.0 }],
             water: false,
+            ..Target::default()
         };
         let o = orders(&s, &t, 1.0, DRESS_MOST);
         let lamps: Vec<&Order> = o.iter().filter(|x| s.kinds[x.kind].kind.class == Class::Light).collect();
@@ -1214,5 +1799,189 @@ mod tests {
         assert_eq!(Turning { along: 0.6, wall: 0.1, square: 0.3, random: 0.0 }.word(), "along");
         assert_eq!(Class::from_word("fence"), Some(Class::Fence));
         assert!(!Class::Grass.dresses());
+    }
+
+    fn near(a: V2, b: V2) -> bool {
+        dist2(a, b) < 1e-3
+    }
+
+    #[test]
+    fn buildings_from_their_roofs_and_their_doors() {
+        // Two roof boxes making one 10 by 6 house, a box too small to be one, and a long wall too thin.
+        let mut bs = buildings(&[[-5.0, -3.0, 1.0, 3.0], [0.5, -3.0, 5.0, 3.0], [30.0, 30.0, 31.0, 31.0], [50.0, 0.0, 90.0, 0.5]], 0.5);
+        assert_eq!(bs.len(), 1, "{bs:?}");
+        let r = bs[0].rect;
+        assert!(near(r.at, [0.0, 0.0]) && (r.half[0] - 5.0).abs() < 1e-4 && (r.half[1] - 3.0).abs() < 1e-4 && r.yaw == 0.0, "{r:?}");
+        // A door just outside its south side, one far away; the same door twice is one.
+        give_doors(&mut bs, &[[1.0, 3.6], [40.0, 40.0], [1.2, 3.5]], 3.0);
+        assert_eq!(bs[0].doors.len(), 1);
+        assert!(near(bs[0].doors[0].0, [1.0, 3.0]) && near(bs[0].doors[0].1, [0.0, 1.0]), "{:?}", bs[0].doors);
+        // A turned rectangle's points are fitted turned.
+        let t = Rect { at: [10.0, -4.0], half: [4.0, 2.0], yaw: 30.0 };
+        let f = fit_rect(&corners_of(&t)).unwrap();
+        assert!((f.yaw - 30.0).abs() < 1e-3 && near(f.at, t.at) && (f.half[0] - 4.0).abs() < 1e-3 && (f.half[1] - 2.0).abs() < 1e-3, "{f:?}");
+        assert!(fit_rect(&[]).is_none());
+        // Inside is below 0; outside its corner, the distance to the corner.
+        assert!((signed_distance(&r, [0.0, 0.0]) + 3.0).abs() < 1e-4);
+        assert!((signed_distance(&r, [8.0, 7.0]) - 5.0).abs() < 1e-4);
+        let (q, out, along, end) = on_outline(&r, [2.0, -4.0]);
+        assert!(near(q, [2.0, -3.0]) && near(out, [0.0, -1.0]) && near(along, [1.0, 0.0]) && (end - 3.0).abs() < 1e-4);
+    }
+
+    fn house() -> Building {
+        Building { rect: Rect { at: [0.0, 0.0], half: [5.0, 3.0], yaw: 0.0 }, doors: vec![([0.0, 3.0], [0.0, 1.0])] }
+    }
+
+    #[test]
+    fn what_stands_round_buildings_in_groups() {
+        let b = house();
+        let things = vec![
+            // Three barrels beside the door, two crates at a corner, one bush along the back wall, one far off.
+            ([2.0, 3.8], Some(2)),
+            ([2.9, 3.8], Some(2)),
+            ([3.8, 3.8], Some(5)),
+            ([-5.6, -3.6], Some(5)),
+            ([-4.7, -3.7], Some(5)),
+            ([0.0, -3.6], None),
+            ([30.0, 30.0], Some(2)),
+        ];
+        let g = groups_round(&[b], &things);
+        assert_eq!(g.buildings, 1);
+        assert!((g.door, g.corner, g.wall) == (1.0, 1.0, 1.0), "{g:?}");
+        assert!((g.size - 2.5).abs() < 1e-5 && (g.single - 1.0 / 3.0).abs() < 1e-5, "{g:?}");
+        // Of the five in groups of two or more, four are of their group's commonest kind.
+        assert!((g.same - 0.8).abs() < 1e-5, "{g:?}");
+        assert_eq!(g.kinds, vec![(5, 3), (2, 2)]);
+        assert!((g.outline - 32.0).abs() < 1e-4 && g.gap > 0.5 && g.gap < 0.9, "{g:?}");
+        assert_eq!(groups_round(&[], &things), Groups::default());
+    }
+
+    #[test]
+    fn groups_go_beside_doors_at_corners_and_along_walls() {
+        let b = house();
+        let g = Groups { buildings: 1, outline: 32.0, door: 2.0, corner: 2.0, wall: 2.0, size: 3.0, single: 0.0, same: 1.0, gap: 0.3, kinds: vec![(0, 1)] };
+        let mut rng = Stream::new(5);
+        let spots = group_spots(&b, &g, 1.0, &mut rng);
+        let of = |p: &str| spots.iter().filter(|s| s.place == p).collect::<Vec<_>>();
+        // One each side of the door, its way kept clear.
+        let doors = of("door");
+        assert_eq!(doors.len(), 2);
+        assert!(doors.iter().all(|s| (dist2(s.at, [0.0, 3.0]) - DOOR_CLEAR).abs() < 1e-4 && near(s.ways[0].0, [0.0, 1.0])));
+        assert!(near(doors[0].ways[0].1, [-doors[1].ways[0].1[0], -doors[1].ways[0].1[1]]));
+        // Two corners, each an L of two ways; none at the door.
+        let corners = of("corner");
+        assert_eq!(corners.len(), 2);
+        assert!(corners.iter().all(|s| s.ways.len() == 2 && corners_of(&b.rect).iter().any(|c| near(*c, s.at))));
+        // Along the walls: away from the corners and the door, apart.
+        let walls = of("wall");
+        assert!(!walls.is_empty() && walls.len() <= 2);
+        for s in &walls {
+            assert!(on_outline(&b.rect, s.at).3 >= CORNER_NEAR - 1e-4 && dist2(s.at, [0.0, 3.0]) >= DOOR_NEAR && s.centred);
+        }
+        // The same stream gives the same spots; none for a style with no buildings.
+        assert_eq!(group_spots(&b, &g, 1.0, &mut Stream::new(5)), spots);
+        assert!(group_spots(&b, &Groups::default(), 1.0, &mut Stream::new(5)).is_empty());
+        // A wall group's things side by side about its point, out from the wall by the gap and their half size.
+        let s = Spot { at: [0.0, -3.0], ways: vec![([0.0, -1.0], [1.0, 0.0])], centred: true, place: "wall" };
+        let m = members(&s, &[1.0, 1.0, 1.0], 0.3);
+        assert_eq!(m.len(), 3);
+        assert!(m.iter().all(|(p, yaw)| (p[1] + 3.8).abs() < 1e-4 && *yaw == 180.0));
+        assert!((m[0].0[0] + 1.1).abs() < 1e-4 && m[1].0[0].abs() < 1e-4 && (m[2].0[0] - 1.1).abs() < 1e-4, "{m:?}");
+        // A corner's go round it, one way then the other.
+        let c = Spot { at: [-5.0, -3.0], ways: vec![([0.0, -1.0], [1.0, 0.0]), ([-1.0, 0.0], [0.0, 1.0])], centred: false, place: "corner" };
+        let m = members(&c, &[1.0, 1.0], 0.0);
+        assert!(near(m[0].0, [-4.5, -3.5]) && near(m[1].0, [-5.5, -2.5]), "{m:?}");
+    }
+
+    #[test]
+    fn fences_in_runs_and_laid_along_a_line() {
+        // A run of five pieces 2 long end to end, one of three, one alone.
+        let mut pieces: Vec<(V2, f32)> = (0..5).map(|k| ([2.0 * k as f32, 0.0], 2.0)).collect();
+        pieces.extend((0..3).map(|k| ([40.0, 2.0 * k as f32], 2.0)));
+        pieces.push(([80.0, 80.0], 2.0));
+        let runs = fence_runs(&pieces);
+        assert_eq!(runs.iter().map(Vec::len).collect::<Vec<_>>(), vec![5, 3]);
+        let f = fences_of(&pieces, &runs, &[(true, false), (false, true)]);
+        assert!(f.runs == 2 && (f.pieces - 4.0).abs() < 1e-5 && (f.step - 1.0).abs() < 1e-5 && (f.alone - 1.0 / 9.0).abs() < 1e-5, "{f:?}");
+        assert!((f.house - 0.5).abs() < 1e-5 && (f.path - 0.5).abs() < 1e-5);
+        // Along x then z, 2 a piece, a gate at (5, 0): the pieces turned along the line, the one over the gate left out.
+        let laid = lay_run(&[[0.0, 0.0], [10.0, 0.0], [10.0, 6.0]], 2.0, true, &[([5.0, 0.0], 0.8)]);
+        let along_x: Vec<f32> = laid.iter().filter(|(_, y)| *y == 0.0).map(|(p, _)| p[0]).collect();
+        assert_eq!(along_x, vec![1.0, 3.0, 7.0, 9.0]);
+        let along_z: Vec<&(V2, f32)> = laid.iter().filter(|(p, _)| p[0] == 10.0).collect();
+        assert!(along_z.len() == 3 && along_z.iter().all(|(_, y)| *y == -90.0), "{laid:?}");
+        // A piece whose length is its own z is turned the other way.
+        assert!(lay_run(&[[0.0, 0.0], [4.0, 0.0]], 2.0, false, &[]).iter().all(|(_, y)| *y == 90.0));
+        assert!(outline(&Rect { at: [0.0, 0.0], half: [5.0, 3.0], yaw: 0.0 }, 0.5).len() == 5);
+    }
+
+    #[test]
+    fn a_house_for_an_empty_plot() {
+        let plot = |yaw: f32, half: V2| House { id: 1, name: "Plot 1".into(), at: [10.0, 20.0], half, yaw };
+        // Facing south (+z): the house held in it with a margin, its door to the front.
+        assert_eq!(plot_house(&plot(0.0, [5.0, 5.0]), [12.0, 8.0], 1.0), Some(([6.0, 16.0, 14.0, 24.0], Side::South)));
+        // Facing east: its width along the front runs along z.
+        assert_eq!(plot_house(&plot(90.0, [6.0, 4.0]), [8.0, 6.0], 1.0), Some(([7.0, 16.0, 13.0, 24.0], Side::East)));
+        assert_eq!(plot_house(&plot(180.0, [5.0, 5.0]), [6.0, 6.0], 1.0).map(|h| h.1), Some(Side::North));
+        assert_eq!(plot_house(&plot(-90.0, [5.0, 5.0]), [6.0, 6.0], 1.0).map(|h| h.1), Some(Side::West));
+        // Not square to the world, or too small: none.
+        assert!(plot_house(&plot(30.0, [5.0, 5.0]), [6.0, 6.0], 1.0).is_none());
+        assert!(plot_house(&plot(0.0, [2.0, 2.0]), [6.0, 6.0], 1.0).is_none());
+        // The houses of a world: their size and spacing.
+        let bs: Vec<Building> = [0.0, 20.0, 50.0].iter().map(|x| Building { rect: Rect { at: [*x, 0.0], half: [5.0, 3.0], yaw: 0.0 }, doors: Vec::new() }).collect();
+        let h = houses_of(&bs);
+        assert!(h.count == 3 && h.size == [10.0, 6.0] && (h.apart - 20.0).abs() < 1e-4, "{h:?}");
+    }
+
+    #[test]
+    fn the_ground_walls_close_in_is_a_building() {
+        // A field 30 by 20 cells of 1 with a house 8 by 6 walled in (its door shut), a pit 3 by 3 walled but with no
+        // ground round it (cut off by nothing, not by walls) and a shed 2 by 2 (too small).
+        let (w, h) = (30usize, 20usize);
+        let mut ground = vec![true; w * h];
+        let mut right = vec![Edge::Open; w * h];
+        let mut down = vec![Edge::Open; w * h];
+        let k = |i: usize, j: usize| j * w + i;
+        let wall_round = |i0: usize, j0: usize, i1: usize, j1: usize, e: Edge, right: &mut Vec<Edge>, down: &mut Vec<Edge>| {
+            for j in j0..=j1 {
+                right[k(i0 - 1, j)] = e;
+                right[k(i1, j)] = e;
+            }
+            for i in i0..=i1 {
+                down[k(i, j0 - 1)] = e;
+                down[k(i, j1)] = e;
+            }
+        };
+        wall_round(3, 3, 10, 8, Edge::Wall, &mut right, &mut down);
+        wall_round(20, 3, 21, 4, Edge::Wall, &mut right, &mut down);
+        // The pit: its ground walled but the cells round it have none.
+        for j in 11..=15 {
+            for i in 19..=23 {
+                ground[k(i, j)] = (20..=22).contains(&i) && (12..=14).contains(&j);
+            }
+        }
+        wall_round(20, 12, 22, 14, Edge::Wall, &mut right, &mut down);
+        let bs = walled_in(w, h, 1.0, [0.5, 0.5], &ground, &right, &down);
+        assert_eq!(bs.len(), 1, "{bs:?}");
+        let r = bs[0].rect;
+        assert!((r.at[0] - 7.0).abs() < 0.01 && (r.at[1] - 6.0).abs() < 0.01, "{r:?}");
+        let sides = [2.0 * r.half[0].min(r.half[1]), 2.0 * r.half[0].max(r.half[1])];
+        assert!((sides[0] - 6.0).abs() < 0.01 && (sides[1] - 8.0).abs() < 0.01, "{sides:?}");
+        // With its door open it is part of the place.
+        right[k(10, 5)] = Edge::Open;
+        assert!(walled_in(w, h, 1.0, [0.5, 0.5], &ground, &right, &down).is_empty());
+        // Nothing to cut: none.
+        assert!(walled_in(0, 0, 1.0, [0.0, 0.0], &[], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn grouped_and_fenced_targets_leave_those_to_their_own_rules() {
+        let s = measure(&kinds(), &samples(), 10_000.0, [-50.0, -50.0, 50.0, 50.0], (1, 100.0), &mut Stage);
+        let homes = vec![House { id: 8, name: "Room 1".into(), at: [0.0, 0.0], half: [5.0, 5.0], yaw: 0.0 }];
+        let t = Target { area: 20_000.0, paths: vec![(5, 300.0)], houses: homes, water: false, grouped: true, fenced: true };
+        let o = orders(&s, &t, 1.0, DRESS_MOST);
+        // The barrels all stand by walls: none left to the orders. The lamps and the trees are as before.
+        assert!(o.iter().all(|x| s.kinds[x.kind].kind.class != Class::Prop), "{o:?}");
+        assert_eq!(o.iter().filter(|x| s.kinds[x.kind].kind.class == Class::Light).map(|x| x.count).sum::<usize>(), 16);
     }
 }

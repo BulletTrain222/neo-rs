@@ -736,7 +736,7 @@ fn kit_given(want: Option<&J>) -> Result<Option<ll::Kit>, Why> {
     Ok(Some(ll::Kit { wall, floor: kit_part(o, "floor")?, roof: kit_part(o, "roof")? }))
 }
 
-fn kit_of(lines: &[String], want: Option<&J>) -> Result<ll::Kit, Why> {
+pub(crate) fn kit_of(lines: &[String], want: Option<&J>) -> Result<ll::Kit, Why> {
     let (pack, nth): (Option<u32>, [usize; 3]) = match want {
         None | Some(J::Null) => (None, [1, 1, 1]),
         Some(J::Number(n)) => (Some(n.as_u64().and_then(|p| u32::try_from(p).ok()).ok_or_else(|| why(format!("\"kit\": {n} isn't a world"), "give \"kit\": a disc world's number (--level-catalog kits)"))?), [1, 1, 1]),

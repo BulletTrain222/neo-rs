@@ -860,6 +860,28 @@ fn segment_wall(a: V3, b: V3, f: &FrameRecord) -> Option<f32> {
     ((0.0..=1.0).contains(&t) && (-0.25..=f.length + 0.25).contains(&s) && (-0.25..=f.height - 0.25).contains(&u)).then_some(t)
 }
 
+/// Whether the straight line from `a` to `b` crosses a wall of the land (its frame records: a house's, a cliff's) or of
+/// a placed object, as `line` finds them (part 126: the buildings of a disc world are the ground their walls close in).
+pub(crate) fn crosses_wall(w: &World, a: V3, b: V3) -> bool {
+    let Some(g) = w.ground.as_ref() else { return false };
+    let owner = |o: usize| w.owner_poses.get(&o).copied();
+    let steps = (2.0 * dist(a, b)).ceil().max(1.0) as usize;
+    for i in 0..=steps {
+        let q = lerp(a, b, i as f32 / steps as f32);
+        for f in g.frames_at(q[0], q[2]) {
+            if segment_wall(a, b, &f).is_some() {
+                return true;
+            }
+        }
+        for (_, f) in g.object_frames_world(q[0], q[2], &owner) {
+            if segment_wall(a, b, &f).is_some() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The ground a line can't pass through at (x, z) under ceiling `c`, with what gave it: `World::probe` without the
 /// level's water and pits (water doesn't stop a line): the land (its kind: 2 is deadly ground), else a solid's top or an
 /// added model's floor (the piece's id).

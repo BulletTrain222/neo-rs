@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 126's world_style (Meridell Village measured, then read back), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 126's world_style (Meridell Village measured, then read back, then its picture with its buildings marked), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5593,6 +5593,10 @@ def mcp_server(env):
         bad, lines, _ = tool(197, 'world_style', {'world': place})
         if not bad or not lines or 'error' not in lines[0] or not lines[0].get('fix'):
             return f'world_style of a user\'s world: {bad} {lines}'
+        bad, lines, images = tool(198, 'world_style', {'world': 1023, 'picture': True}, 900)
+        last = lines[-1] if lines else {}
+        if bad or last.get('ok') is not True or len(images) != 1 or not last.get('grid') or not any('buildings' in l for l in lines):
+            return f'world_style with its picture: {bad} {lines[-3:]} {len(images)} images'
         # Part 104: houses you can enter. A kit house with a door piece in front of it written into a new world; its
         # interior made dry (nothing written), then made (the interior's file, the door sent to its Entry, a point back
         # out); a shed's door sent into it (into); a door there isn't and an into a world that isn't an interior
@@ -8728,7 +8732,7 @@ def dressed_like_the_game(env):
     import json
     folder = env['NEOPETS_LEVELS_DIR']
     level = os.path.join(folder, '91000.txt')
-    made = [os.path.join(folder, f) for f in ('dress-layout.json', 'dress-looks-before.png', 'dress-looks-after.png', 'dress-grid.png', 'dress-view.png', 'dress-meridell.png')]
+    made = [os.path.join(folder, f) for f in ('dress-layout.json', 'dress-looks-before.png', 'dress-looks-after.png', 'dress-grid.png', 'dress-view.png', 'dress-meridell.png', 'dress-style.png')]
     styles = os.path.join(folder, 'styles')
 
     def run(*args, wait=900):
@@ -8768,6 +8772,22 @@ def dressed_like_the_game(env):
                 return f'a kind\'s shares don\'t add up: {k}'
         if not any(c.get('class') in ('tree', 'plant') for c in classes):
             return f'the style has no trees or plants: {classes}'
+        # Its buildings (the ground its walls close in), what stands round them and its fences in runs.
+        built = next((l['buildings'] for l in style if 'buildings' in l), None)
+        grouped = next((l['groups'] for l in style if 'groups' in l), None)
+        fenced = next((l['fences'] for l in style if 'fences' in l), None)
+        if not built or built.get('count', 0) < 3 or len(built.get('size', [])) != 2 or not 3 <= built['size'][1] <= built['size'][0] <= 40:
+            return f'the style\'s buildings: {built}'
+        if not grouped or grouped.get('buildings') != built['count'] or not all(k in grouped for k in ('door', 'corner', 'wall', 'size', 'single', 'same', 'gap', 'kinds')):
+            return f'the style\'s groups round its buildings: {grouped}'
+        if not fenced or not all(k in fenced for k in ('runs', 'pieces', 'step', 'alone', 'house', 'path')) or any(k.get('long') not in ('x', 'z') for k in kinds):
+            return f'the style\'s fences: {fenced} {kinds}'
+        # Its picture from above: its buildings, doors, fence runs and things marked.
+        code, pic, text = run('--level-style', str(DRESS_LIKE), '--picture', made[6], '--json')
+        p = pic[-1] if pic else {}
+        problem = picture(made[6])
+        if code != 0 or p.get('ok') is not True or not p.get('grid') or problem or [l for l in pic if 'thing' in l] != kinds:
+            return f'the style\'s picture: exit {code}: {problem} {text[-1500:]}'
         code, again, text = run('--level-style', str(DRESS_LIKE), '--json')
         if code != 0 or not again or again[-1].get('kept') is not True or [l for l in again if 'thing' in l] != kinds:
             return f'--level-style the second time: exit {code}: {text[-800:]}'
@@ -8782,12 +8802,15 @@ def dressed_like_the_game(env):
         problem = picture(made[1])
         if problem:
             return f'the looks picture before: {problem}'
-        # A dry dressing writes nothing.
+        # A dry dressing writes nothing; without houses it leaves the plots empty.
         laid = read(level)
         code, dry, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--dry', '--json')
         d = dry[-1] if dry else {}
         if code != 0 or d.get('ok') is not True or d.get('dry') is not True or d.get('written') is not False or d.get('dressed', 0) < 1 or read(level) != laid:
             return f'the dry dressing: exit {code}: {text[-2000:]}'
+        code, bare, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--dry', '--no-houses', '--json')
+        if code != 0 or not bare or bare[-1].get('houses') != 0 or any('house' in l for l in bare) or read(level) != laid:
+            return f'the dry dressing without houses: exit {code}: {text[-2000:]}'
         # The dressing.
         code, dressed, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--json')
         s = dressed[-1] if dressed else {}
@@ -8796,6 +8819,21 @@ def dressed_like_the_game(env):
             return f'the dressing: exit {code}: {text[-2500:]}'
         if not orders or sum(len(o.get('ids', [])) for o in orders) < 1 or any(o['placed'] > o['asked'] for o in orders):
             return f'the dressing\'s orders: {orders}'
+        # A house on each empty plot (a kit's room named as a layout names its rooms, its door to the front, how to go in);
+        # the groups round the buildings; the fences in runs, turned along them.
+        houses = [l for l in dressed if 'house' in l]
+        plots = sum(1 for l in laid.splitlines() if l.startswith('name ') and l.rstrip().endswith('ground"'))
+        if s.get('houses') != len(houses) or not houses or len(houses) > plots or any(not h['house'].startswith('Room ') or not h.get('ids') or 'interior' not in h or len(h.get('door_at') or []) != 3 for h in houses):
+            return f'the houses on the plots ({plots} plots): {houses}'
+        written = read(level)
+        if not all(f'"{h["house"]}"' in written for h in houses):
+            return 'the houses weren\'t written'
+        groups = [l for l in dressed if 'groups' in l and 'where' in l]
+        if grouped.get('kinds') and not groups:
+            return f'no groups round the buildings: {dressed}'
+        fences = [l for l in dressed if l.get('class') == 'fence' and l.get('turned') == 'along']
+        if fenced.get('runs', 0) >= 2 and not fences:
+            return f'no fences in runs: {[l for l in dressed if l.get("class") == "fence"]}'
         # The same seed, the same places: the dry run's orders placed as many.
         if [o.get('placed') for o in dry if 'order' in o and 'placed' in o] != [o['placed'] for o in orders]:
             return f'the dry run and the dressing differ: {dry} {orders}'
@@ -8856,8 +8894,10 @@ def dressed_like_the_game(env):
 PY_DRIVERS['dress'] = dressed_like_the_game
 SCENARIOS.append(("dressed like the game (roadmap part 126): a village laid out in a fresh world (gentle ground, two streets with a hall of Market Town's kit "
                   "and plots, two paths) found bare by the looks check; Meridell Village's style measured from the disc and read back from the file kept "
-                  "beside the levels; a dry dressing writing nothing; the village dressed like Meridell Village (the same places as the dry run); the looks "
-                  "after with fewer findings and fewer bare patches, nothing floating, sunken or inside each other; the findings marked on the grid before and "
+                  "beside the levels, with its buildings (the ground its walls close in), the groups round them and its fences in runs, and pictured from "
+                  "above with them marked; a dry dressing writing nothing, and one without houses leaving the plots empty; the village dressed like Meridell "
+                  "Village (the same places as the dry run): a house of a kit on each empty plot, the groups round the buildings and the fences in runs; the "
+                  "looks after with fewer findings and fewer bare patches, nothing floating, sunken or inside each other; the findings marked on the grid before and "
                   "after, the dressed village from above and in 3D and Meridell Village itself pictured",
                   "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 126, docs/LEVEL-AI.md Dressed like the game; not in the original game): the style "
                   "is measured at run time from the disc's foliage (SPEC-0060), placed objects, scene and lights",

@@ -76,9 +76,11 @@
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
 //! - `--level-interior OUTSIDE DOOR [like PACK] [size W D H] [kit PACK] [into WORLD] [name "NAME"] [--dry]` (part 104,
 //!   level_interior.rs): an interior made for a house's door, linked both ways, all or none.
-//! - `--level-style PACK [again]`, `--level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N] [--dry] [--propose]`
-//!   and `--level-looks WORLD [like PACK] [--picture OUT.png]` (part 126, play/style.rs): how a disc world is dressed,
-//!   measured at run time; a world of the user's dressed the same way; how a world looks.
+//! - `--level-style PACK [again] [--picture OUT.png]`, `--level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N]
+//!   [--no-houses] [--dry] [--propose]` and `--level-looks WORLD [like PACK] [--picture OUT.png]` (part 126,
+//!   play/style.rs): how a disc world is dressed (its things, buildings, groups and fences), measured at run time; a
+//!   world of the user's dressed the same way (houses on its empty plots, fences, groups, then the rest); how a world
+//!   looks.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
