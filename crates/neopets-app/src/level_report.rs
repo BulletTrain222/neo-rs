@@ -146,11 +146,13 @@ pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &st
     let notes = flag_notes();
     let story = crate::story_notes::of_report(of);
     let story = story.as_ref().map(|(n, f)| (n, f.as_path()));
+    // Every world's level, for the quests across worlds (part 124).
+    let all: Vec<(u32, Edits)> = worlds.iter().map(|(w, t)| (*w, Edits::parse(t).0)).collect();
     for ((pack, text), reach) in worlds.iter().zip(&maps) {
         let grid = opts.picture.then(|| out.join(format!("{pack}-grid.png")));
         let reach_png = opts.picture.then(|| out.join(format!("{pack}-reach.png")));
         let shots = Shots { grid: grid.as_deref(), reach: reach_png.as_deref() };
-        sections.extend(world_sections(*pack, text, &atlas, cat, lands, &solved, &balanced, (&notes, story), reach, shots, opts.tests));
+        sections.extend(world_sections(*pack, text, &atlas, cat, lands, (&solved, &all), &balanced, (&notes, story), reach, shots, opts.tests));
         pictures.extend([grid, reach_png].into_iter().flatten().filter(|p| p.exists()));
     }
     sections.push(solve_section(&solved));
@@ -175,7 +177,7 @@ struct Shots<'a> {
 /// it is taken, `tests`), the check given the map of where the hero can go and the solver's and the balance's answers
 /// already found.
 #[allow(clippy::too_many_arguments)]
-fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalog, &str>, lands: Lands, solved: &neopets_sim::level_solve::Answers, balanced: &neopets_sim::level_balance::Balance, notes: (&le::FlagNotes, Story), reach: &Result<Reach, String>, shots: Shots, run_tests: bool) -> Vec<Value> {
+fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalog, &str>, lands: Lands, (solved, all): (&neopets_sim::level_solve::Answers, &[(u32, Edits)]), balanced: &neopets_sim::level_balance::Balance, notes: (&le::FlagNotes, Story), reach: &Result<Reach, String>, shots: Shots, run_tests: bool) -> Vec<Value> {
     let edits = Edits::parse(text).0;
     let unreached = Some(reach.as_ref().map(|r| &r.unreached).map_err(String::clone));
     let checked = lt::check_level_with(text, pack, &path(pack).with_extension("land"), cat, lands, unreached, Ran { solved: Some(solved), balanced: Some(balanced) });
@@ -186,7 +188,7 @@ fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalo
         "base": level.and_then(|l| l.base), "start": edits.start.map(|s| at(s.at)), "summary": checked.summary,
     })];
     out.push(pieces_section(pack, &edits));
-    out.push(quests_section(pack, &edits, solved));
+    out.push(quests_section(pack, &edits, solved, all));
     out.push(flags_section(pack, &edits, atlas, notes.0, notes.1));
     let problems: Vec<Value> = checked
         .problems
@@ -236,15 +238,36 @@ fn prize_words(p: &Prize) -> String {
     }
 }
 
-/// Each quest with its steps, and the solver's answer for it (`started`, `done`, the steps it `reached`).
-fn quests_section(pack: u32, edits: &Edits, solved: &neopets_sim::level_solve::Answers) -> Value {
+/// Each quest with its steps, and the solver's answer for it (`started`, `done`, the steps it `reached`). Part 124: each
+/// step's `world` (where it is done), and the quest's `worlds` (those that hold its parts, read across `all`, the
+/// report's worlds) and its giver's `{world, id}`; with each step the pieces that do it there (`pieces`).
+fn quests_section(pack: u32, edits: &Edits, solved: &neopets_sim::level_solve::Answers, all: &[(u32, Edits)]) -> Value {
+    let scope: Vec<(u32, &Edits)> = if all.iter().any(|(w, _)| *w == pack) { all.iter().map(|(w, e)| (*w, e)).collect() } else { vec![(pack, edits)] };
     let mut quests = Vec::new();
     for (&id, p) in &edits.pieces {
         let Piece::Quest(q) = p else { continue };
         let a = solved.quests.iter().find(|a| a.world == pack && (a.id == Some(id) || a.name == q.name));
-        let steps: Vec<Value> = q.steps.iter().map(|(n, s)| json!({"step": n, "text": s.text, "marker": s.marker, "reward": s.rewards.iter().map(prize_words).collect::<Vec<_>>()})).collect();
+        let at = neopets_sim::quest_span::locate(&scope, &q.name).filter(|w| w.home == pack && w.quest == id);
+        let steps: Vec<Value> = q
+            .steps
+            .iter()
+            .map(|(n, s)| {
+                let mut v = json!({"step": n, "world": s.world.unwrap_or(pack), "text": s.text, "marker": s.marker, "reward": s.rewards.iter().map(prize_words).collect::<Vec<_>>()});
+                if let Some((_, _, ids)) = at.as_ref().and_then(|w| w.steps.iter().find(|x| x.0 == *n)) {
+                    v["pieces"] = json!(ids);
+                }
+                v
+            })
+            .collect();
+        let mut worlds: Vec<u32> = at.as_ref().map_or_else(|| vec![pack], |w| w.worlds.clone());
+        for s in q.steps.values() {
+            if let Some(w) = s.world.filter(|w| !worlds.contains(w)) {
+                worlds.push(w);
+            }
+        }
         quests.push(json!({
             "id": id, "name": q.name, "side": q.side, "about": q.about, "reward": q.rewards.iter().map(prize_words).collect::<Vec<_>>(), "steps": steps,
+            "worlds": worlds, "giver": at.as_ref().and_then(|w| w.giver).map(|(w, id)| json!({"world": w, "id": id})),
             "started": a.map(|a| a.started), "done": a.map(|a| a.done), "reached": a.map(|a| a.reached.clone()),
         }));
     }
@@ -512,9 +535,18 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
                         (Some(false), _) => "The solver can't start it".to_string(),
                         _ => "The solver doesn't know it".to_string(),
                     };
-                    let _ = writeln!(s, "**\"{}\"** (id {}{}): {} Reward: {}. {solver}.\n", md(&q["name"]), q["id"], if q["side"] == true { ", side" } else { "" }, md(&q["about"]), if md(&q["reward"]).is_empty() { "none".into() } else { md(&q["reward"]) });
+                    // Part 124: a quest across worlds says so, and each step done elsewhere its world.
+                    let worlds: Vec<String> = q["worlds"].as_array().into_iter().flatten().map(Value::to_string).collect();
+                    let across = if worlds.len() > 1 {
+                        let giver = if q["giver"].is_null() { String::new() } else { format!("; given in world {} (piece {})", q["giver"]["world"], q["giver"]["id"]) };
+                        format!(" Across worlds {}{giver}.", worlds.join(", "))
+                    } else {
+                        String::new()
+                    };
+                    let _ = writeln!(s, "**\"{}\"** (id {}{}): {} Reward: {}. {solver}.{across}\n", md(&q["name"]), q["id"], if q["side"] == true { ", side" } else { "" }, md(&q["about"]), if md(&q["reward"]).is_empty() { "none".into() } else { md(&q["reward"]) });
                     for st in q["steps"].as_array().into_iter().flatten() {
-                        let _ = writeln!(s, "{}. {}{}{}", st["step"], md(&st["text"]), if st["marker"].is_null() { String::new() } else { format!(" (marker {})", st["marker"]) }, if md(&st["reward"]).is_empty() { String::new() } else { format!(" (reward {})", md(&st["reward"])) });
+                        let elsewhere = if worlds.len() > 1 { format!(" (in world {})", st["world"]) } else { String::new() };
+                        let _ = writeln!(s, "{}. {}{elsewhere}{}{}", st["step"], md(&st["text"]), if st["marker"].is_null() { String::new() } else { format!(" (marker {})", st["marker"]) }, if md(&st["reward"]).is_empty() { String::new() } else { format!(" (reward {})", md(&st["reward"])) });
                     }
                     s.push('\n');
                 }
@@ -706,7 +738,7 @@ pub(crate) fn script_report(pack: u32, edits: &Edits, reach: Reach) -> Vec<Value
     let solved = neopets_sim::level_solve::solve_text(pack, &text, &atlas, neopets_sim::level_solve::MOST);
     let balanced = crate::level_balance::judge_world(pack, edits, &atlas, false);
     let story = crate::story_notes::for_world(pack);
-    let mut sections = world_sections(pack, &text, &atlas, cat, &mut lt::land_meshes, &solved, &balanced, (&flag_notes(), story.as_ref().map(|(n, f)| (n, f.as_path()))), &Ok(reach), Shots::default(), false);
+    let mut sections = world_sections(pack, &text, &atlas, cat, &mut lt::land_meshes, (&solved, &[]), &balanced, (&flag_notes(), story.as_ref().map(|(n, f)| (n, f.as_path()))), &Ok(reach), Shots::default(), false);
     sections.push(solve_section(&solved));
     sections.push(balance_section(&balanced));
     let head = json!({"report": [pack], "of": "world", "name": edits.level.as_ref().map(|l| l.name.clone()), "summary": summary(&sections)});
@@ -830,10 +862,11 @@ mod tests {
         assert_eq!(p["pieces"][0], json!({"id": 1, "kind": "point", "name": "Gate", "at": [4.0, 0.0, 4.0]}));
         assert_eq!(p["pieces"][1]["name"], "Bells");
         let a = neopets_sim::level_solve::solve_world(91000, &e, &neopets_sim::level_solve::NoAtlas, 1000);
-        let q = quests_section(91000, &e, &a);
+        let q = quests_section(91000, &e, &a, &[]);
         let bells = &q["quests"][0];
         assert_eq!((bells["name"].as_str(), bells["side"].as_bool(), bells["reward"].clone()), (Some("Bells"), Some(true), json!(["money 50"])));
-        assert_eq!(bells["steps"], json!([{"step": 1, "text": "Ring the bell ({rung}/1)", "marker": 1, "reward": []}]));
+        // Each step's world, and the pieces that move it on there (part 124).
+        assert_eq!(bells["steps"], json!([{"step": 1, "text": "Ring the bell ({rung}/1)", "marker": 1, "reward": [], "world": 91000, "pieces": [4]}]));
         assert_eq!((bells["started"].as_bool(), bells["done"].as_bool()), (Some(true), Some(true)));
         let f = flags_section(91000, &e, &SolveAtlas::of(None), &le::FlagNotes { flags: [(301, "the bell rang".to_string())].into(), values: BTreeMap::new() }, None);
         let flags = f["flags"].as_array().unwrap();
@@ -885,7 +918,7 @@ mod tests {
         let mut sections = vec![
             json!({"section": "world", "world": 91000, "name": "Report test", "file": "x/91000.txt", "base": null, "start": [0.0, 0.0, 0.0], "summary": "World 91000"}),
             pieces_section(91000, &e),
-            quests_section(91000, &e, &a),
+            quests_section(91000, &e, &a, &[]),
             json!({"section": "check", "world": 91000, "errors": 0, "warnings": 1, "summary": "", "notes": [], "problems": [{"file": "x", "line": 9, "level": "warning", "message": "too long", "fix": "split it", "from": "text"}]}),
             json!({"section": "text", "world": 91000, "warnings": [{"line": 9}]}),
             reach_section(91000, &Ok(reach()), None),

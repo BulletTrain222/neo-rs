@@ -2437,7 +2437,9 @@ impl<'a> Model<'a> {
             Target::Start => "never starts".to_string(),
             Target::Step(k) => {
                 let text = def.and_then(|d| d.2.steps.get(&k)).map(|s| s.text.trim()).filter(|t| !t.is_empty());
-                format!("can't reach step {k}{}", text.map_or(String::new(), |t| format!(" ({})", quoted(t))))
+                // Part 124: a step done in another world than its quest line's says which.
+                let far = def.and_then(|d| d.2.steps.get(&k)?.world.filter(|w| *w != d.0));
+                format!("can't reach step {k}{}{}", text.map_or(String::new(), |t| format!(" ({})", quoted(t))), far.map_or(String::new(), |w| format!(" in world {w}")))
             }
             Target::Done => "can't be finished".to_string(),
         };
@@ -2465,7 +2467,16 @@ impl<'a> Model<'a> {
                 Target::Step(k) => (format!("nothing moves it to step {k}"), format!("move it on with `step {qn} next` in the actions of whatever ends step {m}")),
                 Target::Done => ("nothing finishes it".to_string(), format!("finish it with `step {qn} next` (or `done {qn}`) in the actions of whatever ends its last step")),
             };
-            return Stuck { what, why, fix, world: w0, id: id0, unstarted: target == Target::Start };
+            // Part 124: the step it is stuck on done in another world than its quest line's: what ends it is there.
+            let far = match target {
+                Target::Step(_) | Target::Done if m > 0 => def.and_then(|d| d.2.steps.get(&m)?.world).filter(|w| *w != w0),
+                _ => None,
+            };
+            let (world, id, fix) = match far {
+                Some(w) => (w, None, format!("{fix} (step {m} is done in world {w})")),
+                None => (w0, id0, fix),
+            };
+            return Stuck { what, why, fix, world, id, unstarted: target == Target::Start };
         }
         for p in &provs {
             if let Some((why, fix)) = self.why_src(p, &here, prev) {

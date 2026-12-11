@@ -92,22 +92,47 @@ pub(crate) fn journal_lines(def: Option<&le::UserQuest>, done: bool, step: u32, 
 }
 
 /// A user's quest made of steps as play keeps it (docs/EDITOR-ROADMAP.md part 49): the world whose level holds it,
-/// the quest, and where each step's marker stands (its piece's place in that world), by step.
+/// the quest, and where each step's marker stands, by step: the world it is in (part 124: a step done in another
+/// world, `in WORLD` on its line, has its marker there) and its piece's place in that world. `names`: the names of the
+/// worlds its steps are done in other than `pack`, by world (part 124, for the journal).
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuestDef {
     pub pack: u32,
     pub quest: le::UserQuest,
-    pub markers: std::collections::BTreeMap<u32, [f32; 3]>,
+    pub markers: std::collections::BTreeMap<u32, (u32, [f32; 3])>,
+    pub names: std::collections::BTreeMap<u32, String>,
 }
 
-/// A level's quests made of steps (`quest` pieces), for world `pack`.
+/// A world's name as the journal gives it (part 124): its level's name, else "world N".
+fn world_name(w: u32) -> String {
+    std::fs::read_to_string(crate::level_editor::path(w)).ok().and_then(|t| le::Edits::parse(&t).0.level.map(|l| l.name.trim().to_string())).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("world {w}"))
+}
+
+/// A level's quests made of steps (`quest` pieces), for world `pack`. A step done in another world (part 124) has its
+/// marker read from that world's level file.
 pub fn quest_defs(edits: &le::Edits, pack: u32) -> Vec<QuestDef> {
-    edits
-        .pieces
-        .values()
-        .filter_map(|p| if let le::Piece::Quest(q) = p { Some(q) } else { None })
-        .map(|q| QuestDef { pack, quest: q.clone(), markers: q.steps.iter().filter_map(|(&n, s)| Some((n, edits.pieces.get(&s.marker?)?.place().at))).collect() })
-        .collect()
+    let mut far: std::collections::BTreeMap<u32, Option<le::Edits>> = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for q in edits.pieces.values().filter_map(|p| if let le::Piece::Quest(q) = p { Some(q) } else { None }) {
+        let mut markers = std::collections::BTreeMap::new();
+        let mut names = std::collections::BTreeMap::new();
+        for (&n, s) in &q.steps {
+            let w = s.world.unwrap_or(pack);
+            let level = if w == pack {
+                Some(edits)
+            } else {
+                let e = far.entry(w).or_insert_with(|| std::fs::read_to_string(crate::level_editor::path(w)).ok().map(|t| le::Edits::parse(&t).0)).as_ref();
+                let name = e.and_then(|e| e.level.as_ref()).map(|l| l.name.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("world {w}"));
+                names.insert(w, name);
+                e
+            };
+            if let Some(at) = s.marker.and_then(|m| Some(level?.pieces.get(&m)?.place().at)) {
+                markers.insert(n, (w, at));
+            }
+        }
+        out.push(QuestDef { pack, quest: q.clone(), markers, names });
+    }
+    out
 }
 
 /// The quests made of steps of every level file but world `skip`'s, as `quest_defs` gives them (part 49): a quest is
@@ -2119,16 +2144,87 @@ impl Play {
     /// hero is in kept for their markers; when a world is made current.
     pub(super) fn quest_book_read(&mut self) {
         let pack = self.edit_pack();
+        // Part 124: the other worlds' ways out and names read again when they are next asked for.
+        if let Ok(mut l) = self.world_links.lock() {
+            l.clear();
+        }
+        if let Ok(mut n) = self.world_names.lock() {
+            n.clear();
+        }
         if let Some(m) = self.world.map_area {
             self.areas_seen.insert(pack, m);
         }
         self.quest_book = quest_book(pack);
     }
 
-    /// The map area a quest's markers are on: its world's, when the hero is there or has been this run (a user's flat
-    /// world has none; one built on a disc world's land has that world's).
-    fn quest_area(&self, d: &QuestDef) -> Option<i32> {
-        if d.pack == self.edit_pack() { self.world.map_area } else { self.areas_seen.get(&d.pack).copied() }
+    /// The map area of the world the hero is in: its own (a disc world's, or the land's a user's world is built on),
+    /// else the user's world's map page when it has a picture (part 51).
+    fn area_here(&self) -> Option<i32> {
+        self.world.map_area.or_else(|| self.world.user_map_rect.map(|_| crate::menus::USER_AREA))
+    }
+
+    /// Where step `step` of quest `d` shows on the map (area, x, z; parts 49 and 124): its marker's place on this
+    /// world's map when it is a piece of this world; when it is another world's, the way there from here (the door,
+    /// or the event or talk that goes, exits or warps, toward that world: `quest_span::way_toward`) on this world's map,
+    /// and the world it leads to; else its place on that world's map, when the hero has been there this run (a disc
+    /// world's land, whose map is the game's). None when it has no marker, or nothing of it is on a map.
+    pub(crate) fn quest_marker(&self, d: &QuestDef, step: u32) -> Option<((i32, f32, f32), Option<u32>)> {
+        let &(w, at) = d.markers.get(&step)?;
+        let pack = self.edit_pack();
+        if w == pack {
+            return Some(((self.area_here()?, at[0], at[2]), None));
+        }
+        if let Some((id, next)) = self.way_toward(w) {
+            let way = self.way_place(id);
+            if let (Some(a), Some(p)) = (self.area_here(), way) {
+                return Some(((a, p[0], p[2]), Some(next)));
+            }
+        }
+        Some(((self.areas_seen.get(&w).copied()?, at[0], at[2]), None))
+    }
+
+    /// The piece of this world that leads toward world `to` (part 124), and the world it leads to: this world's doors,
+    /// events and talks as play has them now; the other worlds' ways out read from their level files once each, until
+    /// a world is entered again (`quest_book_read`; the journal asks each tick).
+    pub(crate) fn way_toward(&self, to: u32) -> Option<(u32, u32)> {
+        let mut first: Vec<(u32, u32)> = Vec::new();
+        let mut take = |id: u32, a: &le::Action| match a {
+            le::Action::Go { pack, .. } | le::Action::Exit { pack, .. } | le::Action::Warp { pack, .. } => first.push((id, *pack)),
+            _ => {}
+        };
+        for (id, d) in &self.world.user_doors {
+            take(*id, &d.to);
+        }
+        for (id, e) in &self.world.user_events {
+            e.actions.iter().for_each(|a| take(*id, a));
+        }
+        for (id, t) in &self.world.user_talks {
+            t.nodes.values().flat_map(|n| &n.actions).for_each(|a| take(*id, a));
+        }
+        first.sort_by_key(|x| x.0);
+        let links = |w: u32| -> Option<Vec<u32>> {
+            let mut known = self.world_links.lock().ok()?;
+            known
+                .entry(w)
+                .or_insert_with(|| std::fs::read_to_string(crate::level_editor::path(w)).ok().map(|t| neopets_sim::quest_span::ways_out(&le::Edits::parse(&t).0).into_iter().map(|x| x.1).collect()))
+                .clone()
+        };
+        neopets_sim::quest_span::way_toward(self.edit_pack(), to, &first, &links, 16)
+    }
+
+    /// A world's name as the journal gives it (part 124): its level's name, else "world N"; read once, until a world
+    /// is entered again.
+    fn world_name(&self, w: u32) -> String {
+        match self.world_names.lock() {
+            Ok(mut known) => known.entry(w).or_insert_with(|| world_name(w)).clone(),
+            Err(_) => world_name(w),
+        }
+    }
+
+    /// Where a piece of this world that leads away stands: a door's, an event's or a talk's place.
+    fn way_place(&self, id: u32) -> Option<[f32; 3]> {
+        let w = &self.world;
+        w.user_doors.get(&id).map(|d| d.place.at).or_else(|| w.user_events.get(&id).map(|e| e.place.at)).or_else(|| w.user_talks.get(&id).map(|t| t.place.at))
     }
 
     /// A user's quest moved to step `to`, or on to its next (part 49): a quest not started starts, past its last step
@@ -2197,8 +2293,21 @@ impl Play {
             .iter()
             .map(|q| {
                 let def = self.quest_def(&q.name);
-                let lines = journal_lines(def.map(|d| &d.quest), q.done, q.step, self.quest_words(q), &fill, &item);
-                let marker = def.filter(|_| !q.done).and_then(|d| d.markers.get(&q.step).and_then(|at| Some((self.quest_area(d)?, at[0], at[2]))));
+                let mut lines = journal_lines(def.map(|d| &d.quest), q.done, q.step, self.quest_words(q), &fill, &item);
+                let found = def.filter(|_| !q.done).and_then(|d| self.quest_marker(d, q.step));
+                // Part 124: a step done in another world says where, and the way there when the map shows it.
+                if let Some(d) = def.filter(|_| !q.done) {
+                    let w = d.quest.steps.get(&q.step).map_or(d.pack, |s| s.world.unwrap_or(d.pack));
+                    if w != self.edit_pack() {
+                        let name = |w: u32| d.names.get(&w).cloned().unwrap_or_else(|| self.world_name(w));
+                        let at = lines.iter().position(|l| l.starts_with("Step ")).map_or(lines.len(), |i| i + 1);
+                        lines.insert(at, match found.and_then(|f| f.1) {
+                            Some(next) if next != w => format!("In {} (on the way: {})", name(w), self.world_name(next)),
+                            _ => format!("In {}", name(w)),
+                        });
+                    }
+                }
+                let marker = found.map(|f| f.0);
                 crate::menus::UserQuestRow { name: q.name.clone(), objective: lines.join("\n"), done: q.done, side: def.is_some_and(|d| d.quest.side), marker }
             })
             .collect()

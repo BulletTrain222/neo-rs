@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5020,9 +5020,11 @@ def mcp_server(env):
     doesn't take and a disc world refused), and part 85's world_propose, proposal_read, world_change with propose
     and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into the level; one that
     wouldn't go in refused), part 104's world_interior (an interior made for a kit house's door, dry and then
-    written, a shed's door sent into it, two refused, and its check), and part 102's world_copy and script_info
-    (an editable copy of Meridell Village and its script listed; a copy of a world of the user's and the script of
-    a flat world refused), each answer checked; it ends when its input ends. The files it made are taken away."""
+    written, a shed's door sent into it, two refused, and its check), part 124's quest_write and quest_read with
+    worlds (a quest across three worlds joined by doors; one with a mistake in one world's part refused, every file
+    as it was; campaign with none refused), and part 102's world_copy and script_info (an editable copy of Meridell
+    Village and its script listed; a copy of a world of the user's and the script of a flat world refused), each
+    answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5553,6 +5555,59 @@ def mcp_server(env):
         bad, lines, _ = tool(165, 'world_propose', {'world': world, 'ops': [{'op': 'move', 'id': 99999, 'to': [0, 0, 0]}]})
         if not bad or 'error' not in lines[0] or lines[-1].get('ok') is not False or lines[-1].get('proposed') is not False or os.path.exists(proposal_file):
             return f'world_propose of a move of a piece there isn\'t: {bad} {lines}'
+        # Part 124, quests across worlds: three worlds made and joined by doors to their starts (world_new,
+        # world_change), a quest written across them (quest_write with worlds), read back as one outline (quest_read
+        # with worlds), one with a mistake in the wood's part refused with every file as it was, and campaign: true
+        # with no campaign refused.
+        across = []
+        for n, name in ((180, 'MCP village'), (181, 'MCP farm'), (182, 'MCP wood')):
+            bad, lines, _ = tool(n, 'world_new', {'name': name})
+            w = lines[0].get('world', 0) if lines else 0
+            if bad or not 91000 <= w <= 91999 or w in across:
+                return f'world_new for the quest across worlds: {lines}'
+            made.append(w)
+            across.append(w)
+        v, fm, wd = across
+        joined = {
+            v: [{'op': 'add', 'line': 'point 801 at 0 0 -4'}, {'op': 'add', 'line': 'add 802 character 1026 3 at 4 0 8 turn 180 0 0'}, {'op': 'rename', 'id': 802, 'name': 'Mayor'},
+                {'op': 'add', 'line': f'door 803 go {fm} 0 touch at 20 0 0 size 2 4 6'}, {'op': 'add', 'line': f'door 804 go {wd} 0 touch at -20 0 0 size 2 4 6'}],
+            fm: [{'op': 'add', 'line': 'point 801 at -14 0 0'}, {'op': 'add', 'line': 'add 802 item 153 at 6 0 6'}, {'op': 'rename', 'id': 802, 'name': 'Hay'},
+                 {'op': 'add', 'line': f'door 803 go {v} 0 touch at -20 0 0 size 2 4 6'}],
+            wd: [{'op': 'add', 'line': 'point 801 at 14 0 0'}, {'op': 'add', 'line': 'add 802 item 40 at 0 0 14'}, {'op': 'rename', 'id': 802, 'name': 'Old blade'},
+                 {'op': 'add', 'line': f'door 803 go {v} 0 touch at 20 0 0 size 2 4 6'}],
+        }
+        for n, w in zip((183, 184, 185), across):
+            bad, lines, _ = tool(n, 'world_change', {'world': w, 'ops': joined[w]})
+            if bad or not lines or lines[-1].get('ok') is not True:
+                return f'world_change for the quest across worlds ({w}): {bad} {lines}'
+        bad, lines, _ = tool(186, 'quest_write', {'worlds': across, 'outline': across_outline(v, fm, wd)}, 300)
+        head = lines[0] if lines else {}
+        files = head.get('files', [])
+        if bad or head.get('ok') is not True or head.get('home') != v or head.get('worlds') != across or [f.get('world') for f in files] != across or not all(f.get('written') for f in files) or head.get('errors') != 0 or head.get('finished') is not True:
+            return f'quest_write across worlds: {bad} {lines[:3]}'
+
+        def level_of(w):
+            with open(os.path.join(folder, f'{w}.txt'), encoding='utf-8') as f:
+                return f.read()
+        texts = {w: level_of(w) for w in across}
+        q = head.get('id')
+        for w, want in ((v, f'step {q} 1 "Fetch the hay at the farm" in {fm} marker 802\nstep {q} 2 "Find the old blade in the wood" in {wd} marker 802\n'), (fm, 'pickup 802 at 6 0 6 if step "The mayor\'s hay" = 1 do step "The mayor\'s hay" next'), (wd, 'pickup 802 at 0 0 14 if step "The mayor\'s hay" = 2 do step "The mayor\'s hay" next')):
+            if want not in texts[w]:
+                return f'quest_write across worlds wrote no {want!r} into {w}: {texts[w]}'
+        bad, lines, _ = tool(187, 'quest_read', {'worlds': across, 'name': "The mayor's hay"})
+        o = lines[0] if lines else {}
+        if bad or o.get('home') != v or [s.get('world') for s in o.get('steps', [])] != [fm, wd, v] or o.get('giver', {}).get('world') != v or o['steps'][0].get('needs') != {'pickup': 802} or [x.get('world') for x in o.get('from', {}).get('by_world', [])] != across:
+            return f'quest_read across worlds: {bad} {lines}'
+        wrong = json.loads(json.dumps(o))
+        wrong['steps'][1]['needs'] = {'pickup': 'Bear'}
+        bad, lines, _ = tool(188, 'quest_write', {'worlds': across, 'outline': wrong})
+        if not bad or not any(l.get('world') == wd and l.get('part') == 'step 2' and '"Bear"' in l.get('error', '') for l in lines) or lines[-1].get('ok') is not False or lines[-1].get('written') is not False:
+            return f'quest_write across worlds with a mistake in one: {bad} {lines}'
+        if any(level_of(w) != texts[w] for w in across):
+            return 'the refused quest_write across worlds changed a file'
+        bad, lines, _ = tool(189, 'quest_read', {'campaign': True, 'name': "The mayor's hay"})
+        if not bad or not lines or 'there is no campaign' not in lines[0].get('error', '') or not lines[0].get('fix'):
+            return f'quest_read of the campaign with none: {bad} {lines}'
         # Part 104: houses you can enter. A kit house with a door piece in front of it written into a new world; its
         # interior made dry (nothing written), then made (the interior's file, the door sent to its Entry, a point back
         # out); a shed's door sent into it (into); a door there isn't and an into a world that isn't an interior
@@ -6382,6 +6437,370 @@ SCENARIOS.append(("quests as outlines (roadmap part 81): the rebuilt village's q
 SCENARIOS.append(("quests as outlines (roadmap part 81): the editor's script command quest read gives the open world's quest as one JSON line, and a quest it hasn't as an error with its fix",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 81; not in the original game)", 0, 91000, ['--level-script', 'outline'], {'NEOPETS_LEVELS_DIR': OUTLINES},
                   both(has(r'script: quest \{"about":"Sir Aldwin[^\n]*"giver":\{[^\n]*"needs":\{"talk":6\}[^\n]*"quest":"The broken sword"'), has(r'script: quest \{"error":"the world has no quest line named \\"No such quest\\"","fix":"give one of its quests\' names exactly: \\"The broken sword\\""\}'))))
+
+
+# Part 124, quests across worlds: a campaign of three worlds made with the tools (a village with the mayor, a farm
+# with hay, a wood with an old blade, doors between them), and one quest across them: given by the mayor in the
+# village, the hay fetched on the farm, the blade found in the wood, then the hay brought back to him.
+ACROSS = os.path.abspath(os.path.join(LEVELS, 'across'))
+
+
+def across_outline(v=91000, fm=91001, wd=91002):
+    return {
+        'quest': "The mayor's hay", 'about': 'The mayor needs hay, and his old blade.', 'reward': 'money 100',
+        'giver': {'world': v, 'who': 'Mayor', 'say': ['Fetch me hay from the farm?']},
+        'steps': [
+            {'world': fm, 'text': 'Fetch the hay at the farm', 'marker': 'Hay', 'needs': {'pickup': 'Hay'}},
+            {'world': wd, 'text': 'Find the old blade in the wood', 'marker': 'Old blade', 'needs': {'pickup': 'Old blade'}},
+            {'world': v, 'text': 'Bring the hay to the mayor', 'marker': 'Mayor', 'needs': {'talk': 'Mayor', 'bring': [[153, 1]]}, 'say': ['Thank you!']},
+        ],
+    }
+
+
+ACROSS_OPS = {
+    91000: [{'op': 'add', 'line': 'point 1 at 0 0 -4'}, {'op': 'add', 'line': 'add 2 character 1026 3 at 4 0 8 turn 180 0 0'}, {'op': 'rename', 'id': 2, 'name': 'Mayor'},
+            {'op': 'add', 'line': 'door 3 go 91001 1 touch at 20 0 0 size 2 4 6'}, {'op': 'add', 'line': 'door 4 go 91002 1 touch at -20 0 0 size 2 4 6'}],
+    91001: [{'op': 'add', 'line': 'point 1 at -14 0 0'}, {'op': 'add', 'line': 'add 2 item 153 at 6 0 6'}, {'op': 'rename', 'id': 2, 'name': 'Hay'},
+            {'op': 'add', 'line': 'door 3 go 91000 1 touch at -20 0 0 size 2 4 6'}],
+    91002: [{'op': 'add', 'line': 'point 1 at 14 0 0'}, {'op': 'add', 'line': 'add 2 item 40 at 0 0 14'}, {'op': 'rename', 'id': 2, 'name': 'Old blade'},
+            {'op': 'add', 'line': 'door 3 go 91000 1 touch at 20 0 0 size 2 4 6'}],
+}
+ACROSS_CAMPAIGN = 'neo-rs campaign 1\nname "The mayor\'s errands"\nworld 91000\nworld 91001\nworld 91002\nstart 91000\n'
+# Played through: the campaign started in the village, the mayor talked to, the door to the farm, the hay, back
+# through the village to the wood, the blade, and the game saved there (each world's map picture taken on the way,
+# before the journal is read there: a world with no map picture has no map for its markers, part 51). Each item's
+# first-find box (a Negg's has three pages, a press sometimes only finishing a page's words) is closed with Square
+# before the hero goes on: an open box holds him out of the doors.
+ACROSS_PLAY = '''campaign new
+wait 8
+log STEP start
+hero
+quests
+mapshot
+wait 1
+hero to 4 0 5.5
+wait 1
+pad SQUARE
+wait 2
+pad SQUARE
+wait 2
+log STEP given
+quests
+holds step "The mayor's hay" = 1
+page map
+wait 2
+page
+shot private/shots/p124_village_map.png
+page play
+wait 1
+hero to 20 0 0
+wait 10
+log STEP farm
+hero
+mapshot
+wait 1
+quests
+page map
+wait 2
+page
+shot private/shots/p124_farm_map.png
+page play
+wait 1
+hero to 6 0 6
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+textbox
+log STEP hay
+quests
+holds step "The mayor's hay" = 2 and item 153 >= 1
+hero to -20 0 0
+wait 10
+log STEP back
+hero
+hero to -20 0 0
+wait 10
+log STEP wood
+hero
+mapshot
+wait 1
+quests
+hero to 0 0 14
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+textbox
+log STEP blade
+quests
+holds step "The mayor's hay" = 3 and item 40 >= 1
+page map
+wait 2
+page
+shot private/shots/p124_wood_map.png
+page play
+wait 1
+save 1
+'''
+# The game loaded from the save made in the wood: the hero back in the wood on step 3, then home to the mayor.
+ACROSS_LOAD = '''world warp 909
+wait 3
+load 1
+wait 10
+log STEP loaded
+hero
+quests
+holds step "The mayor's hay" = 3 and item 153 >= 1 and item 40 >= 1
+hero to 20 0 0
+wait 10
+log STEP home
+hero
+quests
+hero to 4 0 5.5
+wait 1
+pad SQUARE
+wait 2
+pad SQUARE
+wait 2
+log STEP done
+quests
+holds quest "The mayor's hay" done
+'''
+
+
+def across_steps(out):
+    steps = {}
+    for block in out.split('script: STEP ')[1:]:
+        name, _, rest = block.partition('\n')
+        steps[name.strip()] = rest
+    return steps
+
+
+def quests_across_worlds(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    worlds = [91000, 91001, 91002]
+    report_dir = os.path.join(folder, 'report-out')
+    names = ['campaign.txt', 'catalog.txt', 'save.bin', 'save.bin.quests.txt', 'across-play.txt', 'across-load.txt', 'outline.json', 'wrong.json']
+    names += [f'{w}{e}' for w in worlds for e in ('.txt', '.land', '.map.png', '.map.txt')]
+    shots = [os.path.join('private', 'shots', f'p124_{n}_map.png') for n in ('village', 'farm', 'wood')]
+
+    def clean():
+        for n in names:
+            if os.path.exists(os.path.join(folder, n)):
+                os.remove(os.path.join(folder, n))
+        for w in worlds:
+            remove_world_files_versions(folder, w)
+        if os.path.isdir(report_dir):
+            for f in os.listdir(report_dir):
+                os.remove(os.path.join(report_dir, f))
+            os.rmdir(report_dir)
+
+    def run(*args, given=None, wait=600, more=None):
+        r = subprocess.run([exe, *args], env=dict(env, **(more or {})), capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def text_of(w):
+        with open(os.path.join(folder, f'{w}.txt'), encoding='utf-8') as f:
+            return f.read()
+
+    def write(name, text):
+        with open(os.path.join(folder, name), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    clean()
+    try:
+        # The three worlds, made and then joined with the tools (--level-new, part 67's --level-op; a door goes only
+        # to a world there is), and the campaign.
+        for w, name in zip(worlds, ('Village', 'Farm', 'Wood')):
+            code, out, err = run('--level-new', name)
+            if code != 0 or out.split()[:1] != [str(w)]:
+                return f'--level-new {name}: {code} {out[:200]} {err[-200:]}'
+        for w in worlds:
+            code, out, err = run('--level-op', str(w), '-', given=json.dumps(ACROSS_OPS[w]))
+            if code != 0:
+                return f'--level-op {w}: {code} {[l for l in out.splitlines() if "error" in l][:2]} {err[-200:]}'
+        write('campaign.txt', ACROSS_CAMPAIGN)
+        code, out, err = run('--campaign-check')
+        if code != 0 or '0 errors' not in out:
+            return f'--campaign-check: {code} {out[-400:]} {err[-200:]}'
+        before = {w: text_of(w) for w in worlds}
+        # The quest written across the campaign: each world its part, the solver finishing it.
+        code, out, err = run('--level-quest', 'campaign', 'write', '-', given=json.dumps(across_outline()))
+        lines = jl(out)
+        head = lines[0] if lines else {}
+        files = head.get('files', [])
+        if code != 0 or head.get('ok') is not True or head.get('home') != 91000 or head.get('worlds') != worlds or [f.get('world') for f in files] != worlds or not all(f.get('written') and f.get('version') for f in files) or head.get('errors') != 0 or head.get('finished') is not True or head.get('warnings') != []:
+            return f'--level-quest campaign write: {code} {lines[:2]} {err[-300:]}'
+        solved = lines[1] if len(lines) > 1 else {}
+        if solved.get('finished') is not True or sorted(solved.get('solve', [])) != worlds:
+            return f'the solver after the write: {lines[1:3]}'
+        q = head['id']
+        giver = files[0].get('giver')
+        wants = {91000: [f'quest {q} "The mayor\'s hay" about "The mayor needs hay, and his old blade." reward money 100 at 4 2 8\n'
+                         f'step {q} 1 "Fetch the hay at the farm" in 91001 marker 2\nstep {q} 2 "Find the old blade in the wood" in 91002 marker 2\nstep {q} 3 "Bring the hay to the mayor" marker 2\n',
+                         f'talk {giver} 2 at 4 2.5 8 if quest "The mayor\'s hay" new\nnode {giver} 1 "Mayor" "Fetch me hay from the farm?" do step "The mayor\'s hay" 1\n',
+                         'if item 153 >= 1 and step "The mayor\'s hay" = 3\n', '"Thank you!" do take 153 1; step "The mayor\'s hay" next\n'],
+                 91001: ['pickup 2 at 6 0 6 if step "The mayor\'s hay" = 1 do step "The mayor\'s hay" next\n'],
+                 91002: ['pickup 2 at 0 0 14 if step "The mayor\'s hay" = 2 do step "The mayor\'s hay" next\n']}
+        written = {w: text_of(w) for w in worlds}
+        for w, want in wants.items():
+            missing = [x for x in want if x not in written[w]]
+            if missing or not written[w].startswith(before[w].rstrip('\n')):
+                return f'world {w} has no {missing} (or its own lines changed): {written[w]}'
+        # Read back as one outline (JSON, text, and by the worlds' numbers), then written back over itself: no file changes.
+        code, out, err = run('--level-quest', 'campaign', 'read', "The mayor's hay", '--json')
+        o = (jl(out) or [{}])[0]
+        frm = o.get('from', {})
+        if code != 0 or o.get('home') != 91000 or o.get('giver', {}).get('world') != 91000 or o['giver'].get('needs') != {'talk': 2} or [s.get('world') for s in o.get('steps', [])] != worlds[1:] + [91000] \
+                or [s.get('needs') for s in o['steps']] != [{'pickup': 2}, {'pickup': 2}, {'talk': 2, 'bring': [[153, 1]]}] or [s.get('marker') for s in o['steps']] != [2, 2, 2] or 'kept' in o:
+            return f'read back across worlds: {code} {out[:600]} {err[-200:]}'
+        if frm.get('home') != 91000 or frm.get('id') != q or frm.get('worlds') != worlds or [b.get('world') for b in frm.get('by_world', [])] != worlds or [r.get('name') for r in frm['by_world'][1].get('refs', [])] != ['Hay']:
+            return f'read back across worlds, its from: {frm}'
+        code, text, err = run('--level-quest', 'campaign', 'read', "The mayor's hay")
+        if code != 0 or 'its line in world 91000' not in text or 'step 1 (in world 91001): "Fetch the hay at the farm" (marker 2 (Hay))' not in text or 'given by (in world 91000): talk to 2 (Mayor)' not in text:
+            return f'read back as text: {code} {text[:600]} {err[-200:]}'
+        code, out, err = run('--level-quest', '91000,91001,91002', 'read', "The mayor's hay", '--json')
+        by_numbers = (jl(out) or [{}])[0]
+        if code != 0 or {k: v for k, v in by_numbers.items() if k != 'from'} != {k: v for k, v in o.items() if k != 'from'}:
+            return f'read by the worlds\' numbers: {code} {out[:400]}'
+        write('outline.json', json.dumps(o))
+        code, out, err = run('--level-quest', 'campaign', 'write', os.path.join(folder, 'outline.json'))
+        lines = jl(out)
+        head = lines[0] if lines else {}
+        if code != 0 or head.get('ok') is not True or head.get('written') is not False or head.get('replaced') is not True or any(f.get('written') for f in head.get('files', [])) or any(text_of(w) != written[w] for w in worlds):
+            return f'written back over itself: {code} {lines[:1]} {err[-200:]}'
+        # A mistake in the wood's part: refused, with its world, and every file as it was.
+        wrong = json.loads(json.dumps(o))
+        wrong['steps'][1]['needs'] = {'pickup': 'Bear'}
+        write('wrong.json', json.dumps(wrong))
+        code, out, err = run('--level-quest', 'campaign', 'write', os.path.join(folder, 'wrong.json'))
+        lines = jl(out)
+        if code != 1 or len(lines) != 2 or lines[0].get('world') != 91002 or lines[0].get('part') != 'step 2' or 'no piece is named "Bear"' not in lines[0].get('error', '') or not lines[0].get('fix') \
+                or lines[1].get('ok') is not False or lines[1].get('written') is not False or lines[1].get('worlds') != worlds:
+            return f'the outline with a mistake in one world: {code} {lines} {err[-200:]}'
+        if any(text_of(w) != written[w] for w in worlds):
+            return 'the refused outline changed a file'
+        # The solver across the campaign, and the campaign's report: one quest with its worlds.
+        code, out, err = run('--level-solve', 'campaign', '--json')
+        a = jl(out)
+        quests = [x for x in a if x.get('quest') == "The mayor's hay"]
+        if code != 0 or not a or a[0].get('finished') is not True or not quests or quests[0].get('done') is not True:
+            return f'--level-solve campaign: {code} {out[:600]} {err[-200:]}'
+        code, out, err = run('--level-report', 'campaign', '--json', '--out', report_dir, '--no-picture', '--no-bot', wait=900)
+        a = jl(out)
+        qs = [x for s in a if s.get('section') == 'quests' for x in s.get('quests', [])]
+        mine = [x for x in qs if x.get('name') == "The mayor's hay"]
+        if code != 0 or len(mine) != 1 or mine[0].get('worlds') != worlds or mine[0].get('giver') != {'world': 91000, 'id': giver} or [s.get('world') for s in mine[0].get('steps', [])] != [91001, 91002, 91000] \
+                or [s.get('pieces') for s in mine[0]['steps']][:2] != [[files[1]['steps'][0]['id']], [files[2]['steps'][0]['id']]] or mine[0].get('done') is not True:
+            return f'--level-report campaign: {code} {mine or qs} {err[-300:]}'
+        md = [f for f in os.listdir(report_dir) if f.endswith('.md')]
+        report = ''
+        if md:
+            with open(os.path.join(report_dir, md[0]), encoding='utf-8') as f:
+                report = f.read()
+        if f'Across worlds 91000, 91001, 91002; given in world 91000 (piece {giver}).' not in report or '1. Fetch the hay at the farm (in world 91001)' not in report:
+            return f'the report\'s Markdown: {report[:1500]}'
+        # Played through by script across the worlds, saved in the wood, then loaded in a new run and finished.
+        play_env = {'NEOPETS_SAVE_FILE': os.path.join(folder, 'save.bin'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'}
+        os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+        for s in shots:
+            if os.path.exists(s):
+                os.remove(s)
+        write('across-play.txt', ACROSS_PLAY)
+        code, out1, err1 = run('--level-script', os.path.join(folder, 'across-play.txt'), wait=600, more=play_env)
+        write('across-load.txt', ACROSS_LOAD)
+        code, out2, err2 = run('--level-script', os.path.join(folder, 'across-load.txt'), wait=600, more=play_env)
+        problem = across_played(out1 + err1, out2 + err2)
+        if problem:
+            return problem
+        if not all(os.path.exists(s) for s in shots):
+            return f'the map pages\' pictures weren\'t taken: {shots}'
+        return None
+    finally:
+        clean()
+
+
+def across_played(out1, out2):
+    """Part 124: the quest across worlds played through: the journal in each world (its step, the world it is done in,
+    and its marker: the way there in this world, or the piece itself in its own), each step moved on by its own world's
+    piece, the map pages with the marker as an icon, the save in the wood, then the load there and the end at the
+    mayor's."""
+    a, b = across_steps(out1), across_steps(out2)
+    need = ['start', 'given', 'farm', 'hay', 'back', 'wood', 'blade']
+    if not set(need) <= set(a) or not {'loaded', 'home', 'done'} <= set(b):
+        return f'the steps printed: {sorted(a)} {sorted(b)} {out1[-800:]} {out2[-800:]}'
+    j = r'script: journal "The mayor\'s hay": The mayor needs hay, and his old blade\. / '
+    checks = [
+        (a['start'], r'script: hero at [-\d. ]+ in world 91000'),
+        (a['given'], j + r'Step 1 of 3: Fetch the hay at the farm / In Farm / Quest reward: 100 NP marker Some\(\(1000, 20\.0, 0\.0\)\)'),
+        (a['given'], r'script: way "The mayor\'s hay" step 1 in world 91001: piece 3 of world 91000 leads to world 91001'),
+        (a['given'], r'script: holds \{"holds":true'),
+        (a['given'], r"script: page \d+ \(map area 1000, the user's map of world 91000 with 1 icons"),
+        (a['farm'], r'script: hero at [-\d. ]+ in world 91001'),
+        (a['farm'], j + r'Step 1 of 3: Fetch the hay at the farm / Quest reward: 100 NP marker Some\(\(1000, 6\.0, 6\.0\)\)'),
+        (a['farm'], r"script: page \d+ \(map area 1000, the user's map of world 91001 with 1 icons"),
+        (a['hay'], j + r'Step 2 of 3: Find the old blade in the wood / In Wood \(on the way: Village\) / Quest reward: 100 NP marker Some\(\(1000, -20\.0, 0\.0\)\)'),
+        (a['hay'], r'script: way "The mayor\'s hay" step 2 in world 91002: piece 3 of world 91001 leads to world 91000'),
+        (a['hay'], r'script: holds \{"holds":true'),
+        (out1.split('script: STEP hay')[0][-400:], r'script: textbox closed'),
+        (a['back'], r'script: hero at [-\d. ]+ in world 91000'),
+        (a['wood'], r'script: hero at [-\d. ]+ in world 91002'),
+        (a['wood'], j + r'Step 2 of 3: Find the old blade in the wood / Quest reward: 100 NP marker'),
+        (a['blade'], j + r'Step 3 of 3: Bring the hay to the mayor / In Village / Quest reward: 100 NP marker Some\(\(1000, 20\.0, 0\.0\)\)'),
+        (a['blade'], r'script: holds \{"holds":true'),
+        (out1.split('script: STEP blade')[0][-400:], r'script: textbox closed'),
+        (a['blade'], r"script: page \d+ \(map area 1000, the user's map of world 91002 with 1 icons"),
+        (a['blade'], r'script: saved slot 1 of '),
+        (b['loaded'], r'script: hero at [-\d. ]+ in world 91002'),
+        (b['loaded'], j + r'Step 3 of 3: Bring the hay to the mayor / In Village / Quest reward: 100 NP marker Some\(\(1000, 20\.0, 0\.0\)\)'),
+        (b['loaded'], r'script: holds \{"holds":true'),
+        (b['home'], r'script: hero at [-\d. ]+ in world 91000'),
+        (b['home'], j + r'Step 3 of 3: Bring the hay to the mayor / Quest reward: 100 NP marker Some\(\(1000, 4\.0, 8\.0\)\)'),
+        (b['done'], r'script: journal "The mayor\'s hay" \(done\): Done / Reward: 100 NP marker None'),
+        (b['done'], r'script: holds \{"holds":true'),
+    ]
+    for text, p in checks:
+        if not re.search(p, text):
+            return f'no {p} in: {text[:1500]}'
+    # Each step moved on by its own world's piece, in order.
+    at = 0
+    for p in [r'QUEST quest "The mayor\'s hay" step 0 to 1', r'QUEST quest "The mayor\'s hay" step 1 to 2', r'QUEST quest "The mayor\'s hay" step 2 to 3']:
+        m = re.compile(p).search(out1, at)
+        if not m:
+            return f'no {p} after the one before: {[l for l in out1.splitlines() if "QUEST" in l]}'
+        at = m.end()
+    if not re.search(r'QUEST quest "The mayor\'s hay" step 3 to 4 \(done\), given money 100', out2):
+        return f'the quest didn\'t end at the mayor\'s: {[l for l in out2.splitlines() if "QUEST" in l]}'
+    return None
+
+
+PY_DRIVERS['across'] = quests_across_worlds
+SCENARIOS.append(("quests across worlds (roadmap part 124): a campaign of three worlds made with the tools (a village, a farm, a wood), one quest written across them "
+                  "(given in the village, the hay fetched on the farm, a blade found in the wood, back to the giver), each world's part in its file, read back as one "
+                  "outline (JSON, text, by the worlds' numbers) and written back unchanged, a mistake in the wood's part refused with every file as it was, the solver "
+                  "and the campaign's report treating it as one quest, and a script playing it through the doors with the journal and map read in each world, "
+                  "saved in the wood and loaded there to finish it",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 124; not in the original game)", 0, 91000, ['--py', 'across'], {'NEOPETS_LEVELS_DIR': ACROSS}, None))
 
 
 # Part 84, the story notes: a campaign of two worlds (the bell's world sets flag 300 and tests 301; the mill's tests

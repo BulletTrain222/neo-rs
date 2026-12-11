@@ -3821,6 +3821,10 @@ pub struct Play {
     /// area of each world the hero has been in this run (for their markers).
     quest_book: Vec<quests::QuestDef>,
     areas_seen: std::collections::BTreeMap<u32, i32>,
+    /// Part 124: the worlds each world's ways out lead to, and the worlds' names, as the journal's markers for steps
+    /// done in other worlds read them from the level files (once each, until a world is entered again).
+    world_links: std::sync::Mutex<std::collections::BTreeMap<u32, Option<Vec<u32>>>>,
+    world_names: std::sync::Mutex<std::collections::BTreeMap<u32, String>>,
     pub snapshot: Option<neopets_sim::save::Slot>,
     pub reload_wanted: bool,
     /// The developer menu's cheats (a test tool of this build; no spec).
@@ -4858,6 +4862,8 @@ impl Play {
             last_area: None,
             quest_book: Vec::new(),
             areas_seen: Default::default(),
+            world_links: Default::default(),
+            world_names: Default::default(),
             snapshot: None,
             reload_wanted: false,
             cheats: Cheats::default(),

@@ -1610,12 +1610,15 @@ pub struct UserQuest {
 }
 
 /// A step of a user's quest: what the hero is to do (shown in the journal and the quest list on the screen), the
-/// piece of the level it points to (its marker on the map), and what passing it gives.
+/// piece of the level it points to (its marker on the map), and what passing it gives. `world` (part 124, a quest
+/// across worlds; `in WORLD` on its line) is the world the step is done in when it isn't this level's: its marker is
+/// then a piece of that world.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuestStep {
     pub text: String,
     pub marker: Option<u32>,
     pub rewards: Vec<Prize>,
+    pub world: Option<u32>,
 }
 
 /// What passing a quest's step, or finishing the quest, gives: NeoPoints, some of an item, or a story flag set.
@@ -8309,9 +8312,12 @@ fn read_quest(c: &mut Cursor) -> Result<UserQuest, String> {
     }
 }
 
-/// A step as its line writes it after `step QUEST N `: `"TEXT" [marker ID] [reward ...]...`.
+/// A step as its line writes it after `step QUEST N `: `"TEXT" [in WORLD] [marker ID] [reward ...]...`.
 pub fn step_text(s: &QuestStep) -> String {
     let mut t = quote(&s.text);
+    if let Some(w) = s.world {
+        let _ = write!(t, " in {w}");
+    }
     if let Some(m) = s.marker {
         let _ = write!(t, " marker {m}");
     }
@@ -8323,6 +8329,10 @@ fn read_step(c: &mut Cursor) -> Result<QuestStep, String> {
     let mut s = QuestStep { text: c.quoted("the step's words")?, ..QuestStep::default() };
     loop {
         match c.peek_bare() {
+            Some("in") => {
+                c.at += 1;
+                s.world = Some(c.number("the world the step is done in")?);
+            }
             Some("marker") => {
                 c.at += 1;
                 s.marker = Some(c.number("the id of the piece the step points to")?);
@@ -11130,7 +11140,7 @@ script character 1023 4 off", "the land's character isn't brought in (a characte
     fm("event", "piece", "event ID TRIGGER [at X Y Z] [turn YAW PITCH ROLL] [size W H D] [once [ever]] [if TEST [and TEST ...]] do ACTION [; ACTION ...]", &[], "event 55 enter once do text \"Welcome!\"", "when TRIGGER happens and its tests hold, its actions run (once: the first time each visit; once ever: in the saved game)"),
     // Lines under a piece's line.
     fm("node", "talk", "node TALK N SPEAKER \"WORDS\" [emote E] [hero HE] [then M|ask \"CHOICE\" M ...] [do ACTION [; ACTION ...]]", &[fd("N", "whole", "the node's number").least(1.0), fd("SPEAKER", "text", "\"Name\", or the word hero or none"), fd("E", "whole", "the character's emote"), fd("HE", "whole", "the hero's emote"), fd("M", "whole", "the node it goes to (0 ends the talk)"), fd("CHOICE", "text", "a choice's words (2 to 4 choices)")], "add 4 character 754 0 at 9 0 -6\ntalk 27 4\nnode 27 1 \"Wymond\" \"Lost my key!\" ask \"I'll look\" 2 \"Not now\" 0\nnode 27 2 hero \"Leave it to me.\" do step \"The Lost Key\" 1", "a line of a talk (after the talk's line)"),
-    fm("step", "quest", "step QUEST N \"WORDS\" [marker ID] [reward PRIZE]...", &[fd("N", "whole", "the step's number").range(1.0, QUEST_STEPS as f64), fd("ID", "id", "the piece the step's map marker points to")], "quest 54 \"The Lost Key\"\nstep 54 1 \"Find the key\" reward money 20", "a step of a quest (after the quest's line)"),
+    fm("step", "quest", "step QUEST N \"WORDS\" [in WORLD] [marker ID] [reward PRIZE]...", &[fd("N", "whole", "the step's number").range(1.0, QUEST_STEPS as f64), fd("WORLD", "world", "the world the step is done in, when it isn't this one (a quest across worlds, part 124): its marker is a piece of that world"), fd("ID", "id", "the piece the step's map marker points to")], "quest 54 \"The Lost Key\"\nstep 54 1 \"Find the key\" reward money 20\nstep 54 2 \"Fetch the hay at the farm\" in 91001 marker 3", "a step of a quest (after the quest's line)"),
     // The editor's own (the game never reads these).
     fm("name piece", "editor", "name ID \"NAME\"", &[], "point 7 at 0 0 -10\nname 7 \"Gate\"", "a piece's name in the editor (after the piece's line)"),
     fm("group", "editor", "group ID \"NAME\" [in GROUP] [hide] [lock]", &[], "group 60 \"Market\" lock", "a folder of the editor's Hierarchy"),
@@ -11898,7 +11908,14 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             warn(&mut out, id, format!("quest {id} (\"{name}\") is never started (an action step \"{name}\" 1 starts it)"));
         }
         for (n, s) in &q.steps {
+            // Part 124: a step done in another world points to a piece of that world (`--level-quest campaign` checks
+            // it there).
+            let far = s.world.is_some_and(|w| w != pack);
+            if s.world == Some(pack) {
+                warn(&mut out, id, format!("step {n} of quest {id} says in {pack}, which is this world (leave in out)"));
+            }
             match s.marker {
+                _ if far => {}
                 Some(m) if !edits.pieces.contains_key(&m) => err(&mut out, id, format!("step {n} of quest {id} points to {m}, but there is no piece {m} (marker names a point or another piece of this level)")),
                 Some(m) if is(m, &["quest"]) => err(&mut out, id, format!("step {n} of quest {id} points to quest {m}, which has no place in the world (marker names a point or another piece of this level)")),
                 _ => {}
@@ -13309,7 +13326,7 @@ event 8 enter if step \"Errand\" > 0 do done \"Errand\"
         assert_eq!(q.rewards, vec![Prize::Money(100), Prize::Item { id: 12, n: 1 }]);
         assert_eq!(q.place.at, [0.0, 2.0, 0.0]);
         assert_eq!(q.steps.len(), 3);
-        assert_eq!(q.steps[&2], QuestStep { text: "Bring it to Wymond ({keys} found)".into(), marker: Some(1), rewards: vec![Prize::Item { id: 7, n: 2 }, Prize::Flag(742)] });
+        assert_eq!(q.steps[&2], QuestStep { text: "Bring it to Wymond ({keys} found)".into(), marker: Some(1), rewards: vec![Prize::Item { id: 7, n: 2 }, Prize::Flag(742)], world: None });
         assert_eq!((q.step_after(0), q.step_after(1), q.step_after(3), q.done_step()), (Some(1), Some(2), None, 4));
         // Going from step 1 to done passes steps 1 to 3; from 2 to 3 only step 2.
         assert_eq!(q.passed(1, 4), vec![Prize::Money(20), Prize::Item { id: 7, n: 2 }, Prize::Flag(742)]);
@@ -13327,7 +13344,14 @@ event 8 enter if step \"Errand\" > 0 do done \"Errand\"
         assert_eq!(look_settings(&edits.pieces[&3]).unwrap(), "\"The Lost Key\" about \"Wymond lost his key.\" reward money 100 reward item 12 1");
         let Ok(Piece::Quest(n)) = with_look_settings(&edits.pieces[&3], "\"Lost Key\" side reward flag 5") else { panic!() };
         assert_eq!((n.name.as_str(), n.side, n.rewards.clone(), n.steps.len(), n.place.at), ("Lost Key", true, vec![Prize::Flag(5)], 3, [0.0, 2.0, 0.0]));
-        assert_eq!(read_step_text("\"Go\" marker 1 reward money 5").unwrap(), QuestStep { text: "Go".into(), marker: Some(1), rewards: vec![Prize::Money(5)] });
+        assert_eq!(read_step_text("\"Go\" marker 1 reward money 5").unwrap(), QuestStep { text: "Go".into(), marker: Some(1), rewards: vec![Prize::Money(5)], world: None });
+        // Part 124: a step done in another world, its marker that world's piece (not looked for here).
+        let far = read_step_text("\"Fetch the hay\" in 91001 marker 30 reward money 5").unwrap();
+        assert_eq!((far.world, far.marker), (Some(91001), Some(30)));
+        assert_eq!(step_text(&far), "\"Fetch the hay\" in 91001 marker 30 reward money 5");
+        let (_, problems) = check("neo-rs level 1\nquest 1 \"A\"\nstep 1 1 \"Hay\" in 91001 marker 30\nstep 1 2 \"Here\" in 91000\nevent 3 enter do step \"A\" 1\n", 91000, true);
+        assert!(!problems.iter().any(|p| p.message.contains("no piece 30")), "{problems:?}");
+        assert!(problems.iter().any(|p| !p.error && p.message.contains("says in 91000, which is this world")), "{problems:?}");
         assert!(read_step_text("\"Go\" reward gold 5").is_err());
         // Lines that can't be read.
         for (bad, says) in [("step 9 1 \"x\"", "no quest 9"), ("quest 9 \"\"", "some words"), ("quest 3 \"A\"\nstep 3 0 \"x\"", "numbered 1"), ("quest 3 \"A\"\nstep 3 1 \"x\"\nstep 3 1 \"y\"", "twice"), ("quest 3 \"A\" reward money 0", "1 NeoPoint")] {
