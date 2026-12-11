@@ -231,6 +231,22 @@ pub struct FollowCamera {
 }
 
 impl FollowCamera {
+    /// The camera moved by `d` with everything it follows (docs/EDITOR-ROADMAP.md part 104, this build's own: the hero
+    /// walking across a joined edge into the next of the user's worlds keeps his camera as it was, in the new world's
+    /// frame). Its polar state, spin and timers are kept; the eye pass's contacts are let go.
+    pub fn shift(&mut self, d: Vec3) {
+        for p in [&mut self.eye, &mut self.focus, &mut self.prev_eye] {
+            *p = add(*p, d);
+        }
+        if let Some(t) = self.target_point.as_mut() {
+            *t = add(*t, d);
+        }
+        if let Some(b) = self.blend.as_mut() {
+            b.pivot = add(b.pivot, d);
+        }
+        self.eye_state.contacts.clear();
+    }
+
     /// The attach of SPEC-0027 Placement (boot and world load, hook flag 1): the eye at the
     /// position minus d times the facing, through the pull-in setter, then camera reset.
     /// `ground(x, z, ceiling)` is the SPEC-0018 probe; `push` is the eye wall push.

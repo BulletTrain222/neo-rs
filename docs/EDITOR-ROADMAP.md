@@ -762,6 +762,8 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
 104. **Insides and regions (world).** Interiors entered from an outside (the game's interior swap), and big worlds
      loaded in regions, as pieces and actions.
      Checked by: a trace in and out of an interior, and across two regions.
+     Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 104: interiors with `--level-interior`; regions only as
+     joined flat worlds so far).
 105. **The hero in scripts, third round (story).** Holding, walking and moving the hero, his animations, long falls,
      switching heroes inside a cutscene; the game's fades, tints and letterbox as timeline tracks (part 31).
      Checked by: pictures at set moments of a cutscene that uses each.

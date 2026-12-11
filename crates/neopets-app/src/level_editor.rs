@@ -10342,6 +10342,17 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 104: an interior made for a door (`interior OUTSIDE DOOR ...`, or `interior DOOR ...` for a door of the
+        // world being edited), as `--level-interior` makes it; an open editor reads the file again at once. And where
+        // the hero is in a house trip (`interior trip`: its world, whether it runs, the door he came in by).
+        ["interior", "trip"] => {
+            let came = play.progress.came_in.map_or("none".to_string(), |(w, d, s)| format!("world {w} door {d} {}", if s < 0 { "back" } else { "front" }));
+            println!("script: interior trip {} | inside {} | came in {came} | fade {:.0}", if play.house_trip_running() { "running" } else { "none" }, play.world.user_interior(), play.fade.alpha);
+        }
+        ["interior", ..] => {
+            println!("script: interior {}", crate::level_interior::script(line["interior".len()..].trim(), play.edit_pack()));
+            ed.file_check = 0.0;
+        }
         // Part 126: the world being edited (or the one named) dressed like a world of the game, and how it looks.
         ["dress", ..] => {
             for a in crate::play::style::dress_script(line["dress".len()..].trim(), play.edit_pack()) {

@@ -534,6 +534,29 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 104 (2026-12-11): houses you can enter.** The plan from 2026-12-11 (good-looking levels and quests across worlds). Mostly this build's own; the trip's fade timing follows SPEC-0026 (docs/LEVEL-EDITOR.md part 104; docs/LEVEL-AI.md "Houses you can enter").
+  - **Interiors.** A user's world marked `interior` is entered through a door piece of an outside world and left by its way out. The hero comes back out in front of the door he took, after the game's fade out and in (play/houses.rs). A save made inside loads outside that door.
+  - **Making one.** `--level-interior OUTSIDE DOOR [like PACK] [size W D H] [kit PACK] [into WORLD] [--dry]` makes an interior in one step, all or none, linked both ways (neopets-sim level_house.rs, level_interior.rs).
+    - **What it builds:** the room is sized from the house it belongs to, or from a game interior with `like`. It gets kit walls, a floor, a ceiling and soft lamps.
+    - **Sharing a room:** `into WORLD` sends another door into an interior that already exists.
+    - **Where to use it:** the MCP tool `world_interior` and the script command `interior` do the same.
+  - **Joined worlds** (the smallest step toward regions): `join WORLD north|south|east|west` lets the hero walk off one flat world's edge into the next.
+  - **A fix on the way:** loading a save while standing in any user world failed ("Resource 9100x is out of range"); it now starts from the game's own world first.
+  - **Checked:**
+    - unit tests;
+    - scenario "houses you can enter":
+      - two houses and a shed with interiors made by the tool, one of them `like` a game interior;
+      - in and out of each door by script, landing at the right door each time;
+      - a save inside and a load;
+      - a walk across a joined edge and back;
+    - pictures inside and outside looked at;
+    - the "mcp server" rows;
+    - 40 editor scenarios.
+  - **Not verified:**
+    - **Against the game:** where the hero is placed inside, how the camera keeps to a small room, where a save inside resumes, and how interiors are lit are this build's own (asked in R-0375).
+    - **The outside world** starts again when he comes out; it isn't kept.
+    - **Regions:** only a first step. The next world isn't drawn before he crosses, only flat user worlds join, and nothing streams.
+    - **Looks:** one kit leaves a small sky notch where two wall tops meet, and another's floor renders very dark.
 - **Editor part 92 (2026-12-11): minigame templates.** Roadmap 2, phase 4. This build's own; nothing in them is the original game's minigames (docs/LEVEL-EDITOR.md part 92; docs/LEVEL-AI.md "Minigame templates").
   - **The eight.** They sit in `templates/` beside part 80's, making sixteen: whack-a-mole, catching what falls, target shooting, a maze against the clock, following a pattern, hide and seek, a race, and defending a post.
   - **What each one makes:** a Play spot, a mode with its own camera and controls, a score (and lives where the game has them), a timer, a give-up (hold L1), a win and a loss with prizes by score, and the end screen's retry. There are blanks for speed, counts, time, prizes and the title.
