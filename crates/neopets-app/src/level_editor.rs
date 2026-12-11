@@ -10225,6 +10225,12 @@ pub fn editor_script(
             }
         }
         ["nav", rest @ ..] => println!("script: {}", script_nav(play, rest)),
+        // Where things are (part 68; play/query.rs): `query height X Z`, `query walk ...`, `free`, `near`, `line`, answered
+        // from the world as it is now, as `--level-query --json` answers them.
+        ["query", rest @ ..] => {
+            let q = serde_json::Value::Array(rest.iter().map(|w| serde_json::Value::String(w.to_string())).collect());
+            println!("script: query {}", crate::play::query::answer_live(play, &q));
+        }
         // The texture brush (part 40): on or off, its look (a floor look, a disc world's ground texture or the floor's
         // own), its repeat, size and strength, a stroke held at a place (or taking its look away there), the layers'
         // weights at a place, and the ground textures read from the disc so far.

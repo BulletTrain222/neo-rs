@@ -6,7 +6,7 @@
 Each scenario gives the world, the switches and a test of the run's output. Add one for every bug fixed, so that it stays
 fixed. They need the ISO, so they are not part of Check.cmd.
 """
-import math, os, re, shutil, struct, subprocess, sys
+import json, math, os, re, shutil, struct, subprocess, sys
 
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 os.chdir(repo)
@@ -4239,7 +4239,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 70's live tools with no game open", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4587,6 +4587,94 @@ SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it st
                    'NEOPETS_TRACE_FIGHT': '1:die@300;2:god@1;2:defeat@300', **STILL}, both(both(boss_piece_fought, has(r'CLOUD arena \[\[0\.0, 0\.0, 12\.0\], \[-12\.99')),
                        both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
+# Part 68 (where things are): a world of the user's on Meridell Village's land asked about with `--level-query --json`.
+# The house north of the river between the east road (x -30) and the west one (x -86): its east wall crosses z 486 near
+# x -33.9 and z 490 near x -34.5. The river by the bridge's west (-30 458). Guardsman Hector stands at -85.7 497.1 (the
+# land's character, not brought in). A box of the user's on the road east of the bridge.
+TEST_LEVELS['where'] = {91000: 'name "Where"\nbase 1023\nstart at 40 28 412 turn 0 0 0\nsolid 1 box at 20 27.5 412 size 4 4 4'}
+QUERY_FILES = {'where': '''# Part 68's scenario: the answers come back in this order.
+height -30 458
+line -30 29.5 486 -86 29.5 486
+line -30 29.5 490 -86 29.5 490
+walk -30 27.5 486 -86 27.5 486
+free -33.5 27.5 486 2
+line 40 29 412 0 29 412
+{"query": "near", "at": [-85.7, 28, 497], "radius": 6}
+["height", "20", "412"]
+fly 1 2
+'''}
+
+
+def where_answered(out):
+    """Part 68: the river is deep water; a line through the house's east wall is blocked by the wall there; the walk from
+    one road to the other goes round the house (longer than the straight line, every point on the ground and no leg
+    through a wall); the free spot asked for at the wall is on the road's side, its body clear of the wall; the box of
+    the user's blocks the line through it and has its top as the ground; near lists the land's guardsman, not here; a
+    query that isn't one is an error with its fix."""
+    answers = [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+    if len(answers) != 9:
+        return f'{len(answers)} answers, not 9: {out[-600:]}'
+    river, wall486, wall490, walk, free, box, near, top, bad = answers
+    if river.get('is') != 'water' or river.get('water') != 'deep':
+        return f'the river is {river.get("is")} {river.get("water")}, not deep water'
+    walls = []
+    for line, z in ((wall486, 486), (wall490, 490)):
+        hit = line.get('hit') or {}
+        if line.get('clear') is not False or hit.get('what') != 'wall' or not -36.5 < hit['at'][0] < -32:
+            return f'the line at z {z} through the house: {line}'
+        walls.append((hit['at'][0], hit['at'][2]))
+    if walk.get('reachable') is not True:
+        return f'no walk round the house: {walk}'
+    route = walk['route']
+    if walk['distance'] < 1.5 * walk['straight'] or len(route) < 3:
+        return f"the walk didn't go round the house: {walk['distance']} against {walk['straight']} straight"
+    (x0, z0), (x1, z1) = walls
+    nx, nz = z1 - z0, -(x1 - x0)
+    norm = math.hypot(nx, nz)
+    side = lambda x, z: ((x - x0) * nx + (z - z0) * nz) / norm
+    road = side(-30, 486)
+    spot = free.get('at')
+    if not spot or abs(spot[1] - 27.55) > 0.5:
+        return f'the free spot: {free}'
+    if side(spot[0], spot[2]) * road <= 0 or abs(side(spot[0], spot[2])) < 1 - 0.05:
+        return f'the free spot {spot} is {side(spot[0], spot[2]):.2f} from the wall (the road side {road:.2f}), not 1 out on the road side'
+    hit = box.get('hit') or {}
+    if hit.get('what') != 'piece' or hit.get('id') != 1 or hit.get('kind') != 'box' or abs(hit['at'][0] - 22) > 0.05:
+        return f'the line through the box: {box}'
+    if abs(top.get('at', [0, 0])[1] - 31.5) > 0.05:
+        return f"the box's top isn't the ground at 20 412: {top}"
+    hector = [t for t in near.get('things', []) if t.get('name') == 'Guardsman Hector']
+    if not hector or hector[0].get('of') != 'land' or hector[0].get('here') is not False or hector[0].get('kind') != 'character':
+        return f'near the guardsman: {near}'
+    if not bad.get('error') or not bad.get('fix'):
+        return f'a query that is not one: {bad}'
+    # The route, asked about again: each point on a dry floor, and each leg's line 1.5 above it through no wall or thing
+    # (a rise of the road between two far points may come above the line: the route follows the ground there).
+    check = os.path.join(LEVELS, 'where-check.txt')
+    with open(check, 'w', encoding='utf-8', newline='\n') as f:
+        for x, y, z in route:
+            f.write(f'height {x} {z}\n')
+        for (ax, ay, az), (bx, by, bz) in zip(route, route[1:]):
+            f.write(f'line {ax} {ay + 1.5} {az} {bx} {by + 1.5} {bz}\n')
+    r = subprocess.run([exe, '--level-query', '91000', '--from', check, '--json'], env=dict(env0, NEOPETS_LEVELS_DIR=os.path.join(LEVELS, 'where')),
+                       capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+    os.remove(check)
+    again = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+    if len(again) != 2 * len(route) - 1:
+        return f'{len(again)} answers about the route, not {2 * len(route) - 1}'
+    for (x, y, z), h in zip(route, again):
+        if not any(abs(f['y'] - y) < 0.05 and f['is'] == 'floor' for f in h.get('floors', [])):
+            return f'the route point {x} {y} {z} is not on the ground: {h}'
+    for leg in again[len(route):]:
+        if leg.get('clear') is not True and leg.get('hit', {}).get('what') != 'ground':
+            return f'a leg of the route goes through something: {leg}'
+    return None
+
+
+SCENARIOS.append(("where things are (roadmap part 68): on Meridell Village's land, a line through a house's wall is blocked by it, the walk between the roads on either side of the house goes round it on the ground, the river is deep water, a free spot asked for at the wall is clear of it, and a box of the user's and the land's guardsman are where they are",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 68, docs/LEVEL-AI.md Where things are), answered from the game's ground probe and death rules (SPEC-0018, SPEC-0055 8A), its walls (SPEC-0018 frame records), the autopilot's route search (docs/AUTOPLAY.md) and the land's regions (SPEC-0038)",
+                  0, 91000, ['--level-query', 'where'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'where')}, where_answered))
+
 
 
 def png_problem(data, width=None, height=None):
@@ -4631,8 +4719,12 @@ def remove_world_files(folder, pack):
 
 def mcp_server(env):
     """Part 66: neopets-app --mcp, started from another folder, over its pipes: initialize, the tool list, a new
-    world, its check, a good and a bad world_write, part 67's world_change (a batch in, one refused), a picture, and part 71's names (a model not named yet named, found
-    and its name taken away), each answer checked; it ends when its input ends. The files it made are taken away."""
+    world, its check, a good and a bad world_write, part 67's world_change (a batch in, one refused), a picture, part
+    71's names (a model not named yet named, found and its name taken away), part 73's solve and check on a quest
+    that can't be finished, part 69's pictures on that world (the grid, a piece from four sides, a pair, a contact
+    sheet page), and part 68's world_query (the five queries and a bad one on the box level written again, the world
+    kept for the next call, and loaded again once world_write moves the box), each answer checked; it ends when its
+    input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -4674,7 +4766,7 @@ def mcp_server(env):
         send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
-                  'picture_grid', 'picture_piece', 'contact_sheet',
+                  'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
@@ -4809,9 +4901,45 @@ def mcp_server(env):
         on = tiles[first['tile'] - 1]
         if on.get('key') != first['key'] or on.get('tile') != first['tile'] or on.get('numbers') != numbers:
             return f"names_unnamed put {first['key']} on tile {first['tile']} of page {first['page']}; the sheet has {on}"
+        # Part 68's world_query on the box level written again (its box 6 by 2 by 6 at 0 0 10: x -3 to 3, y 0 to 2, z 7
+        # to 13): each of the five queries as words, a list or an object, and one that isn't a query.
+        bad, lines, _ = tool(21, 'world_write', {'world': world, 'text': good})
+        if bad or lines[-1].get('errors') != 0:
+            return f'world_write of the box level again: {lines}'
+        queries = ['line 0 1 0 0 1 20', ['height', 0, 10], {'query': 'walk', 'from': [0, 0, -12], 'to': [0, 0, 20]}, 'free 3.5 0 10 2', 'near 0 0 0 12', 'fly 1 2']
+        bad, lines, _ = tool(22, 'world_query', {'world': world, 'queries': queries}, 300)
+        if bad or len(lines) != 7 or lines[-1] != {'world': world, 'answered': 5, 'errors': 1, 'loaded': True}:
+            return f'world_query: {bad} {lines}'
+        line, height, walk, free, near, wrong = lines[:6]
+        hit = line.get('hit') or {}
+        if line.get('clear') is not False or (hit.get('what'), hit.get('id'), hit.get('kind'), hit.get('distance')) != ('piece', 1, 'box', 7.0):
+            return f'world_query line through the box: {line}'
+        if height.get('is') != 'floor' or height.get('at') != [0.0, 2.0, 10.0] or [f['y'] for f in height.get('floors', [])] != [2.0, 0.0]:
+            return f"world_query height on the box: {height}"
+        route = walk.get('route') or []
+        if walk.get('reachable') is not True or walk.get('distance', 0) <= walk.get('straight', 99) or len(route) < 3 or not all(abs(q[1]) < 0.05 for q in route):
+            return f'world_query walk round the box: {walk}'
+        spot = free.get('at') or [0, 9, 10]
+        if abs(spot[1]) > 0.05 or (abs(spot[0]) < 4 - 0.05 and 6 + 0.05 < spot[2] < 14 - 0.05):
+            return f'world_query free spot by the box: {free}'
+        things = {(t.get('id'), t.get('kind')) for t in near.get('things', [])}
+        if near.get('pieces') != 2 or things != {(1, 'box'), (2, 'point')}:
+            return f'world_query near: {near}'
+        if not wrong.get('error') or not wrong.get('fix'):
+            return f'world_query of a query that is not one: {wrong}'
+        # Asked again: the world kept. Its file written again with the box moved away: loaded again, the ground bare.
+        bad, lines, _ = tool(23, 'world_query', {'world': world, 'queries': ['height 0 10']})
+        if bad or lines[0].get('at') != [0.0, 2.0, 10.0] or lines[-1].get('loaded') is not False:
+            return f'world_query asked again: {lines}'
+        bad, lines, _ = tool(24, 'world_write', {'world': world, 'text': good.replace('box at 0 0 10', 'box at 40 0 10')})
+        if bad or lines[-1].get('errors') != 0:
+            return f'world_write moving the box: {lines}'
+        bad, lines, _ = tool(25, 'world_query', {'world': world, 'queries': ['height 0 10', 'height 40 10']}, 300)
+        if bad or lines[0].get('at') != [0.0, 0.0, 10.0] or lines[1].get('at') != [40.0, 2.0, 10.0] or lines[-1].get('loaded') is not True:
+            return f'world_query after the file changed: {lines}'
         # Part 70: with no game open, each live tool says so and how the user turns the link on.
         for n, (name, args) in enumerate([('live_state', {}), ('live_picture', {}), ('live_select', {'piece': 1}), ('live_play', {}), ('live_stop', {}), ('live_read', {'flags': [300]})]):
-            bad, lines, _ = tool(21 + n, name, args)
+            bad, lines, _ = tool(31 + n, name, args)
             if not bad or "isn't open with its live link on" not in lines[0].get('error', '') or 'File > AI live link' not in lines[0].get('fix', ''):
                 return f'{name} with no game open: {bad} {lines}'
         p.stdin.close()
@@ -5453,6 +5581,12 @@ def main():
             for tool in TOOL_RUNS.get(args[1], []):
                 t = subprocess.run([exe] + tool, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
                 pre += f"tool: {' '.join(tool)} (exit {t.returncode})\n" + t.stdout + t.stderr
+        elif args[:1] == ['--level-query']:
+            # Part 68: one of QUERY_FILES asked of a world, one load, the answers as JSON lines.
+            path = os.path.join(LEVELS, args[1] + '-queries.txt')
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(QUERY_FILES[args[1]])
+            cmd = [exe, '--level-query', str(pack), '--from', path, '--json']
         else:
             cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:
