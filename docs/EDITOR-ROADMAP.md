@@ -489,6 +489,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     tables as the parser and the guide test, so it can't drift from the code.
     Checked by: a test that every kind and action the parser knows is in the schema; a scenario that parses each
     JSON answer.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 65; the parser now reads the schema's tables).
 66. **The MCP server (AI).** `neopets-app --mcp` speaks the Model Context Protocol (JSON-RPC over stdin and stdout),
     so Claude Code, Claude Desktop or any MCP client can use the editor's tools. One command adds it to Claude Code:
     `claude mcp add neopets -- <path to neopets-app.exe> --mcp`. The first tools wrap what exists: new world,
@@ -497,6 +498,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     catalogue, so calls are quick.
     Checked by: a scenario that starts the server, lists its tools, makes a world, checks it and takes a picture.
     **Milestone:** from here the user can point an AI at the editor.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 66: 14 tools and 2 resources; not yet tried with a real
+    AI client).
 67. **Changes as operations (AI).** Typed operations instead of writing text: add a piece, change a field, move,
     turn, delete, add an event or an action, add a quest step, rename. Each is checked when it comes in and answers
     with the piece's id, or a plain error and how to fix it. Operations sent together are one transaction: all or
