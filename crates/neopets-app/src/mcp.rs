@@ -619,21 +619,33 @@ pub(crate) const TOOLS: &[Tool] = &[
     // Part 81: quests as outlines (quest_outline.rs, `--level-quest`).
     Tool {
         name: "quest_read",
-        description: "Read one of a world's quests as an outline: its name, about and reward, who gives it (giver: what sets it off in needs, what is said in say and ask, actions in do and after), and its steps in order (each: text, marker, reward, needs: one of talk, pickup, defeat, cleared, reach or on, with if, bring, count and once; and what is said when it is done). The outline is what quest_write takes: change it and write it back. Lines of the quest's own that an outline can't say are in kept, as the file writes them; they are written back as they are. Pieces are named by id; from (not read back) gives the world, the quest's id, each part's piece ids, and each named piece's line and name. Read the guide's section Quests as outlines (resources/read neopets://guide). Returns one JSON object: the outline.",
-        schema: || object(&[("world", world_prop("the world's number")), ("name", json!({"type": "string", "description": "the quest's name, exactly as its quest line has it"}))], &["world", "name"]),
+        description: "Read one of a world's quests as an outline: its name, about and reward, who gives it (giver: what sets it off in needs, what is said in say and ask, actions in do and after), and its steps in order (each: text, marker, reward, needs: one of talk, pickup, defeat, cleared, reach or on, with if, bring, count and once; and what is said when it is done). The outline is what quest_write takes: change it and write it back. Lines of the quest's own that an outline can't say are in kept, as the file writes them; they are written back as they are. Pieces are named by id; from (not read back) gives the world, the quest's id, each part's piece ids, and each named piece's line and name. A quest across worlds (given in one world, its steps done in others: part 124): give campaign: true (the campaign's worlds) or worlds: [...] instead of world, and the outline is the whole quest, its home (the world whose level holds its quest line), the giver and each step with its world, and kept lines as {world, lines}; from then has by_world, each world's parts, kept pieces and refs. Read the guide's sections Quests as outlines and Quests across worlds (resources/read neopets://guide). Returns one JSON object: the outline.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number (or give campaign or worlds)")),
+                    ("name", json!({"type": "string", "description": "the quest's name, exactly as its quest line has it"})),
+                    ("campaign", json!({"type": "boolean", "description": "read the quest across the user's campaign's worlds (campaign.txt), as one outline"})),
+                    ("worlds", json!({"type": "array", "items": {"type": "integer"}, "description": "read the quest across these worlds, as one outline"})),
+                ],
+                &["name"],
+            )
+        },
         run: quest_read,
     },
     Tool {
         name: "quest_write",
-        description: "The preferred way to make or change a quest: write it as an outline, and it is compiled into the world's ordinary lines (its quest and steps, a talk with its nodes for each conversation, events for pickups, defeats, cleared waves, places reached and counts). outline is an object: {quest (its name), side, about, reward, at, make (pieces to make first, each part 67's add operation with a name: the outline names them by it; one of that name already there is used, not made again), giver {needs, speaker, say, ask, do, after}, steps [{text, marker, reward, needs {talk | pickup | defeat | cleared (+ wave) | reach (a piece or [x, y, z], + size) | on (any trigger's words) | if alone; if: [tests], bring: [[item, n]], count: a value to count pickups or defeats in, need, once}, speaker, say, ask, do, after}], kept}. A line said is \"words\" (the speaker's), [\"hero\" or \"none\" or a name, \"words\"], or {speaker, text, emote, hero, do}; a choice is {choice, say, ask, accept: true for the one that starts the quest or does the step}. Pieces are named by id or by their name in the Hierarchy. Writing over a quest of the same name replaces that quest's own lines (each part keeps its piece's id) and leaves the rest of the world alone. All or none: an outline with a mistake is refused with each {error, fix, part} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Quests as outlines first. Returns one JSON object a line: {outline, ok, world, written, replaced, id (the quest's), giver, steps [{step, id, counts}], made, reused, kept, removed, warnings, errors, finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written.",
+        description: "The preferred way to make or change a quest: write it as an outline, and it is compiled into the world's ordinary lines (its quest and steps, a talk with its nodes for each conversation, events for pickups, defeats, cleared waves, places reached and counts). outline is an object: {quest (its name), side, about, reward, at, make (pieces to make first, each part 67's add operation with a name: the outline names them by it; one of that name already there is used, not made again), giver {needs, speaker, say, ask, do, after}, steps [{text, marker, reward, needs {talk | pickup | defeat | cleared (+ wave) | reach (a piece or [x, y, z], + size) | on (any trigger's words) | if alone; if: [tests], bring: [[item, n]], count: a value to count pickups or defeats in, need, once}, speaker, say, ask, do, after}], kept}. A line said is \"words\" (the speaker's), [\"hero\" or \"none\" or a name, \"words\"], or {speaker, text, emote, hero, do}; a choice is {choice, say, ask, accept: true for the one that starts the quest or does the step}. Pieces are named by id or by their name in the Hierarchy. Writing over a quest of the same name replaces that quest's own lines (each part keeps its piece's id) and leaves the rest of the world alone. All or none: an outline with a mistake is refused with each {error, fix, part} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Quests as outlines first. Returns one JSON object a line: {outline, ok, world, written, replaced, id (the quest's), giver, steps [{step, id, counts}], made, reused, kept, removed, warnings, errors, finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written. A quest across worlds (part 124; the guide's Quests across worlds): give campaign: true or worlds: [...] instead of world, and in the outline home (the world that holds the quest line; else the giver's), world on the giver, on each step and on each make (where its pieces are, its marker a piece there, named or by id), kept lines as {world, lines}. Its quest and step lines go in the home (a step done elsewhere says in WORLD), each talk and event in the world where it happens. All or none across the files: a mistake in any world's part is refused with {error, fix, part, world} and no file is written; else each file is written through a temporary file once all are ready, a version of each kept. Then {outline, ok, home, id, worlds, written, replaced, files [{world, file, written, version, giver, steps, made, reused, kept, removed, errors}], warnings, errors, finished}, and the solver's lines across the worlds (the campaign from its start, worlds from the first given).",
         schema: || {
             object(
                 &[
-                    ("world", world_prop("the world's number")),
-                    ("outline", json!({"type": "object", "description": "the quest as an outline (quest_read gives one to start from; the guide's Quests as outlines has a full example)"})),
+                    ("world", world_prop("the world's number (or give campaign or worlds)")),
+                    ("outline", json!({"type": "object", "description": "the quest as an outline (quest_read gives one to start from; the guide's Quests as outlines has a full example, Quests across worlds one across worlds)"})),
                     ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                    ("campaign", json!({"type": "boolean", "description": "write the quest across the user's campaign's worlds (campaign.txt)"})),
+                    ("worlds", json!({"type": "array", "items": {"type": "integer"}, "description": "write the quest across these worlds"})),
                 ],
-                &["world", "outline"],
+                &["outline"],
             )
         },
         run: quest_write,
@@ -1446,9 +1458,11 @@ fn balance(server: &mut Server, args: &Value) -> Done {
 
 /// Part 81: a quest read back as an outline (`quest_outline::read_quest`).
 fn quest_read(_: &mut Server, args: &Value) -> Done {
-    let pack = need(arg_u32(args, "world")?, "world")?;
     let name = need(arg_str(args, "name")?, "name")?;
-    let out = crate::quest_outline::read_quest(pack, name);
+    let out = match quest_scope(args)? {
+        Some(sc) => crate::quest_outline::read_quest_span(&sc, name),
+        None => crate::quest_outline::read_quest(need(arg_u32(args, "world")?, "world (or campaign: true, or worlds)")?, name),
+    };
     match out.first() {
         Some(v) if v.get("error").is_some() => Err(Fail::Tool(v.clone())),
         _ => Ok(vec![lines(out)]),
@@ -1458,7 +1472,11 @@ fn quest_read(_: &mut Server, args: &Value) -> Done {
 /// Part 81: an outline compiled into a world (`quest_outline::write_quest`), the solver's answer after it; an outline
 /// refused is the tool's failure, with every answer.
 fn quest_write(server: &mut Server, args: &Value) -> Done {
-    let pack = need(arg_u32(args, "world")?, "world")?;
+    let scope = quest_scope(args)?;
+    let pack = match scope {
+        Some(_) => 0,
+        None => need(arg_u32(args, "world")?, "world (or campaign: true, or worlds)")?,
+    };
     let outline = match args.get("outline") {
         Some(o @ Value::Object(_)) => o.clone(),
         None | Some(Value::Null) => return Err(Fail::Params("outline is needed".into())),
@@ -1466,9 +1484,25 @@ fn quest_write(server: &mut Server, args: &Value) -> Done {
     };
     let allow_disc = arg_bool(args, "allow_disc")?;
     let atlas = lt::SolveAtlas::of(server.catalog().ok().map(|c| &*c));
-    let answers = crate::quest_outline::write_quest(pack, &outline, allow_disc, &atlas);
+    let answers = match &scope {
+        Some(sc) => crate::quest_outline::write_quest_span(sc, &outline, allow_disc, &atlas),
+        None => crate::quest_outline::write_quest(pack, &outline, allow_disc, &atlas),
+    };
     let ok = answers.iter().any(|a| a.get("outline").is_some() && a.get("ok") == Some(&Value::Bool(true)));
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// Part 124: the worlds quest_read and quest_write work across (campaign: true, or worlds), None for one world.
+fn quest_scope(args: &Value) -> Result<Option<crate::quest_outline::Scope>, Fail> {
+    let campaign = arg_bool(args, "campaign")?;
+    let worlds = arg_u32s(args, "worlds")?;
+    match (campaign, worlds) {
+        (true, Some(_)) => Err(Fail::Params("give campaign: true or worlds, not both".into())),
+        (true, None) => Ok(Some(crate::quest_outline::Scope::Campaign)),
+        (false, Some(w)) if w.is_empty() => Err(Fail::Params("worlds is an empty list (give the quest's worlds' numbers)".into())),
+        (false, Some(w)) => Ok(Some(crate::quest_outline::Scope::Worlds(w))),
+        (false, None) => Ok(None),
+    }
 }
 
 /// Part 78: a world's or the campaign's report made and written (`level_report::make`, `write`), its lines, then each

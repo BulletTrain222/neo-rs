@@ -7078,10 +7078,10 @@ pub(crate) fn quest_add_step(ed: &mut Editor, play: &mut crate::play::Play) -> O
     if q.steps.contains_key(&n) {
         return None;
     }
-    let marker = q.steps.values().next_back().and_then(|s| s.marker);
+    let (marker, world) = q.steps.values().next_back().map_or((None, None), |s| (s.marker, s.world));
     let k = q.steps.len();
     quest_change(ed, play, |q| {
-        q.steps.insert(n, neopets_sim::level_edit::QuestStep { text: "What to do next".into(), marker, rewards: Vec::new() });
+        q.steps.insert(n, neopets_sim::level_edit::QuestStep { text: "What to do next".into(), marker, rewards: Vec::new(), world });
     });
     Some(k)
 }
@@ -7113,7 +7113,7 @@ pub(crate) fn new_quest(ed: &mut Editor, play: &mut crate::play::Play, camera: &
     let taken = |n: &str| ed.edits.pieces.values().any(|p| matches!(p, Piece::Quest(q) if q.name == n));
     let name = std::iter::once("Quest".to_string()).chain((2..1000).map(|k| format!("Quest {k}"))).find(|n| !taken(n)).unwrap_or_else(|| "Quest".into());
     let marker = ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Point(_))).map(|(id, _)| *id);
-    let step = QuestStep { text: "What to do first".into(), marker, rewards: Vec::new() };
+    let step = QuestStep { text: "What to do first".into(), marker, rewards: Vec::new(), world: None };
     let quest = UserQuest { name: name.clone(), side: false, about: String::new(), rewards: Vec::new(), place: Place { at: [at[0], at[1] + 2.0, at[2]], ..Place::default() }, steps: [(1, step)].into() };
     let id = ed.edits.next_id();
     ed.change(play, |e| {
@@ -9342,7 +9342,8 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
         // A picked quest (part 49): a line from its flag to each step's marker, and a ring round the marker.
         if let (true, Piece::Quest(q)) = (picked, p) {
             let from = Vec3::from(q.place.at) + Vec3::Y * 1.2;
-            for m in q.steps.values().filter_map(|s| s.marker) {
+            // A step done in another world (part 124) points to a piece of that world.
+            for m in q.steps.values().filter(|s| s.world.is_none_or(|w| w == ed.pack)).filter_map(|s| s.marker) {
                 if let Some(to) = ed.edits.pieces.get(&m).map(|x| Vec3::from(x.place().at)) {
                     gizmos.line(from, to + Vec3::Y * 0.5, EVENT_COLOR);
                     gizmos.circle(Isometry3d::new(to + Vec3::Y * 0.1, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)), 1.2, EVENT_COLOR);
@@ -10265,8 +10266,9 @@ pub fn editor_script(
             ed.file_check = 0.0;
         }
         // Part 81: a quest of the world being edited read back as an outline, or an outline written into it (JSON on
-        // the rest of the line; an open editor reads the file again at once).
-        ["quest", "read" | "write", ..] => {
+        // the rest of the line; an open editor reads the file again at once). Part 124: `quest campaign read NAME`,
+        // `quest campaign write {JSON}` (or worlds' numbers with commas for campaign), a quest across worlds.
+        ["quest", w, ..] if matches!(*w, "read" | "write" | "campaign") || (w.contains(',') && w.split(',').all(|x| x.trim().is_empty() || x.trim().parse::<u32>().is_ok())) => {
             for a in crate::quest_outline::script_quest(line["quest".len()..].trim(), play.edit_pack()) {
                 println!("script: quest {a}");
             }
@@ -10607,6 +10609,18 @@ pub fn editor_script(
             }
             for r in play.journal_quests() {
                 println!("script: journal \"{}\"{}{}: {} marker {:?}", r.name, if r.side { " (side)" } else { "" }, if r.done { " (done)" } else { "" }, r.objective.replace('\n', " / "), r.marker);
+            }
+            // Part 124: a quest whose step is done in another world, and the way there from this one.
+            for q in play.progress.quests.iter().filter(|q| !q.done) {
+                let Some(d) = play.quest_def(&q.name) else { continue };
+                let w = d.quest.steps.get(&q.step).map_or(d.pack, |s| s.world.unwrap_or(d.pack));
+                if w == play.edit_pack() {
+                    continue;
+                }
+                match play.way_toward(w) {
+                    Some((id, next)) => println!("script: way \"{}\" step {} in world {w}: piece {id} of world {} leads to world {next}", q.name, q.step, play.edit_pack()),
+                    None => println!("script: way \"{}\" step {} in world {w}: no way there from world {}", q.name, q.step, play.edit_pack()),
+                }
             }
         }
         // Part 70: the live link turned on or off for this run (File > AI live link keeps it for the next), or how it

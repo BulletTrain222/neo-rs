@@ -48,7 +48,8 @@
 //!   part 77; `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the
 //!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
 //! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
-//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
+//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines. WORLD may be
+//!   `campaign` or worlds' numbers with commas (part 124, `neopets_sim::quest_span`): a quest across worlds.
 //! - `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]`: where the hero can go (part 74;
 //!   play/reach.rs): the places he gets to from the world's ways in by walking, jumping, climbing, riding and doors,
 //!   the pieces he has to get to but can't (with the fix), the places that trap him, and a picture of it.

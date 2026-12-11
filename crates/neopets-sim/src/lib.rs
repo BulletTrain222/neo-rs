@@ -70,6 +70,7 @@ pub mod level_ops;
 pub mod level_place;
 pub mod level_layout;
 pub mod quest_outline;
+pub mod quest_span;
 pub mod story_notes;
 pub mod talk_outline;
 pub mod mappage;
