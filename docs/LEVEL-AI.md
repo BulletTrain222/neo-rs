@@ -129,7 +129,9 @@ and for the game the user has open, through its live link (below): `live_state`,
 (`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what each of the game's fonts
 draws); and the player bot (part 75, below): `playtest` (`world`, `goals`, `ticks`, `give`, `solve`: what the bot did,
 the goals it reached, and where it got stuck and why, with a picture of each place it got stuck as an image); and
-`balance` (`world`, or `campaign`, and `bot`: fair fights and prices, part 77, below). Its resources:
+`balance` (`world`, or `campaign`, and `bot`: fair fights and prices, part 77, below); and quests as outlines (part
+81, below): `quest_read` (`world`, `name`: the quest as an outline) and `quest_write` (`world`, `outline`,
+`allow_disc`: the outline compiled into the world's lines, all or none, then the solver's answer). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -661,6 +663,183 @@ when the world or campaign couldn't be read.
 server's `check`, the problem's `fix`). The MCP server's `balance` tool takes `world` (or `campaign: true`) and `bot`
 (false: the time trials aren't run) and answers with the JSON lines above. In a script (below), `balance` prints the
 open world's answers as the editor has it now, a `script:` line each.
+
+### Quests as outlines
+
+A quest is many lines: its `quest` and `step` lines, a talk with its nodes for each conversation, and an event for
+each thing that moves it on. Instead, write it as an outline (part 81): the quest's name, who gives it, its steps in
+order, each with what it needs and gives, and what is said. The tool compiles the outline into those same lines, the
+ones the recipes below write by hand, so nothing new runs them; and it reads a quest of a world back into an
+outline, so you can change it and write it again.
+
+- `neopets-app --level-quest WORLD read "NAME" --json` prints the quest as one JSON line: its outline, with `from`
+  (the world, the quest's id, each part's piece ids, and each piece the outline names: its first line and its name).
+  Without `--json` it prints the outline as text for people to read (the JSON form is the one written back).
+- `neopets-app --level-quest WORLD write FILE.json` (or `-` for standard input) compiles an outline into the world.
+  `--allow-disc` lets it write a disc world's file of changes; otherwise only your worlds (91000 to 91999).
+- In a script: `quest read NAME` and `quest write {JSON}` (the outline on one line; `"world": N` for another world
+  than the one being edited), each answer printed as `quest {...}`. The MCP server's tools: `quest_read` (`world`,
+  `name`) and `quest_write` (`world`, `outline`, `allow_disc`).
+
+The outline is a JSON object (keys in any order):
+
+- `quest`: the quest's name (as its `quest` line has it; the actions and tests call it by it). `side`, `about`,
+  `reward` (a list: `"money 100"`, `"item 106"`, `"item 12 2"`, `"flag 600"`) and `at` (where the editor shows it)
+  are its `quest` line's. Left out, a new quest's `at` is above the character who gives it.
+- `make` (optional): pieces to make first, each part 67's add operation with a `name` ("Changing a world by
+  operations" above: `{"kind": "character", "character": [914, 0], "at": [4, 0, 8], "name": "Lucy"}` or `{"line":
+  "add _ item 153 at -10 0 20", "name": "Negg 1"}`). The outline names them by that name. A piece of that name
+  already in the world is used instead (so writing the same outline again doesn't make them twice). Pieces are made
+  only when `make` asks: the outline's other names and ids must be of pieces the world has.
+- `giver`: what starts the quest, as a step's `needs` and what is said (below). Its piece tests that the quest
+  hasn't started (`quest "NAME" new`), and starts it on its first step at the end of what is said (in a talk, at the
+  end of the choice that accepts). `"who": WHO` is short for `"needs": {"talk": WHO}`.
+- `steps`: a list, in order, each `{"text", "marker", "reward", "needs", ...what is said}`. `text` is the step's
+  words in the journal (`{NAME}` shows a value), `marker` the piece its marker points to, `reward` as the quest's.
+  The steps are numbered 1, 2, 3, ... (`"n": N` gives one its own number; numbers go up). A step's piece tests
+  that the quest is on that step (`step "NAME" = N`) and moves it on (`step "NAME" next`).
+- `kept`: lines of the quest's own that an outline can't say (a read gives them), each piece's lines as the file
+  writes them, `\n` between them: written back as they are. Leave them in when you write a read outline back; take
+  one out to take its piece away.
+
+A piece is named by its id (a number) or its name in the editor's Hierarchy (a string: its `name` line, or a name
+`make` gave it). Places are `[x, y, z]`.
+
+`needs` has one way it is set off, and what else must hold:
+
+- `"talk": WHO`: talking to an added character (its id or name), or `{"town": "NAME"}` a disc world's own
+  townsperson: a `talk` piece, its nodes what is said.
+- `"pickup": [ITEMS]` or `"defeat": [CHARACTERS]` (one, or a list): picking up added items, defeating added
+  characters or boss fights. With more than one, `"count": "VALUE"` counts them in a value (an event `pickup ID do
+  add VALUE 1` for each, so those picked up before the step count too) and the step moves on when the value reaches
+  `need` (all of them when left out): `{"pickup": [10, 11, 12], "count": "pieces"}`. Show the count in the step's
+  text: `"Find the pieces ({pieces}/3)"`.
+- `"cleared": SPAWNER` (and `"wave": N`): a spawner's wave cleared (that wave, or any).
+- `"reach": PIECE` or `[x, y, z]`: walking into an area round it, `"size": [6, 4, 6]` when left out (and `"turn"`,
+  `"shape": "cylinder"`).
+- `"on": "WORDS"`: any trigger, as an event's words after its id: `"bought 14"`, `"won 5"`, `"enter"`, `"leave box
+  at 0 0 5 size 4 4 4"`.
+- `"if": [TESTS]` (alone: as soon as they hold; with a way: they must hold too): tests as the file writes them,
+  `"flag 300 on"`, `"value gongs >= 3"`, `"item 40 >= 1"`.
+- `"bring": [[ITEM, N], ...]` (or an item's number for one): the hero must have them (`item ITEM >= N`), and they are
+  taken when the step is done (`take ITEM N`).
+- `"once": true` (the first time each visit) or `"ever"`; `"anytime": true`: no test of the quest's step (the piece
+  moves the quest on whatever step it is on; a read gives it for a hand-written piece with no such test).
+
+A step with no `needs` has no piece: nothing in the outline moves the quest past it (a warning says so; a line in
+`kept` may).
+
+What is said, in the giver and in each step:
+
+- `say`: the lines, in order. A line is `"words"` (said by the speaker), `["NAME", "words"]` (said by NAME; `"hero"`
+  the hero, `"none"` no name over the box), or `{"speaker", "text", "emote", "hero", "do"}` (the character's and the
+  hero's gestures, and actions run once the line is read). `speaker`: who says the lines with no name of their own;
+  left out, the character's name in the Hierarchy (in a talk) or no one.
+- `ask`: the choices after the last line, each `{"choice": "Yes", "say": [...], "ask": [...], "accept": true}`
+  (2 to 4; a plain string is a choice that ends the talk). The choice with `accept` starts the quest (or does the
+  step) once its lines are said; the others end the talk, and it can be talked to again.
+- `do`: actions run as it starts the quest or does the step, before the quest moves on; `after`: actions run after
+  it (each as the file writes it: `"spawn 20"`, `"text \"Thanks!\""`, `"give 12 1"`).
+- Without a talk (`pickup`, `reach`, `on`, ...), `say` is shown first, each line as a `say` action (or `text` with
+  `"none"`); choices, the hero's lines, gestures and a line's `do` need a talk.
+
+A full outline (Lucy, two neggs and her gate made in a new world; the neggs counted; brought back to her; then
+her gate reached):
+
+```json
+{
+  "quest": "Lucy's neggs",
+  "side": true,
+  "about": "Lucy dropped her neggs on the way home.",
+  "reward": ["money 50"],
+  "make": [
+    {"kind": "character", "character": [914, 0], "at": [4, 0, 8], "name": "Lucy"},
+    {"line": "add _ item 153 at -10 0 20", "name": "Negg 1"},
+    {"line": "add _ item 153 at 0 0 35", "name": "Negg 2"},
+    {"kind": "point", "at": [20, 0, 20], "name": "Lucy's gate"}
+  ],
+  "giver": {
+    "needs": {"talk": "Lucy"},
+    "say": ["Oh dear, I dropped my neggs on the way home.", "Will you find them for me?"],
+    "ask": [
+      {"choice": "Yes", "say": ["Thank you! There were two of them."], "accept": true},
+      {"choice": "Not now", "say": [["hero", "Sorry, not now."]]}
+    ]
+  },
+  "steps": [
+    {"text": "Find Lucy's neggs ({neggs}/2)", "marker": "Negg 1",
+     "needs": {"pickup": ["Negg 1", "Negg 2"], "count": "neggs"}},
+    {"text": "Bring the neggs to Lucy", "marker": "Lucy", "reward": ["item 60"],
+     "needs": {"talk": "Lucy", "bring": [[153, 2]]},
+     "say": ["My neggs! Thank you.", {"speaker": "hero", "text": "Glad to help.", "hero": 2}],
+     "after": ["heal"]},
+    {"text": "Meet Lucy at her gate", "marker": "Lucy's gate",
+     "needs": {"reach": "Lucy's gate", "size": [4, 4, 4]},
+     "say": [["Lucy", "Come in, come in!"]]}
+  ]
+}
+```
+
+Written into a new world (`--level-new`, then `--level-quest 91003 write lucy.json`), it adds these lines (the
+talks and the `when` event have places only for the editor to show them at: near their character or what they
+count):
+
+```text
+add 1 character 914 0 at 4 0 8
+name 1 "Lucy"
+add 2 item 153 at -10 0 20
+name 2 "Negg 1"
+add 3 item 153 at 0 0 35
+name 3 "Negg 2"
+point 4 at 20 0 20
+name 4 "Lucy's gate"
+quest 5 "Lucy's neggs" side about "Lucy dropped her neggs on the way home." reward money 50 at 4 2 8
+step 5 1 "Find Lucy's neggs ({neggs}/2)" marker 2
+step 5 2 "Bring the neggs to Lucy" marker 1 reward item 60 1
+step 5 3 "Meet Lucy at her gate" marker 4
+talk 6 1 at 4 2.5 8 if quest "Lucy's neggs" new
+node 6 1 "Lucy" "Oh dear, I dropped my neggs on the way home." then 2
+node 6 2 "Lucy" "Will you find them for me?" ask "Yes" 3 "Not now" 4
+node 6 3 "Lucy" "Thank you! There were two of them." do step "Lucy's neggs" 1
+node 6 4 hero "Sorry, not now."
+event 7 pickup 2 at -10 0 20 do add neggs 1
+event 8 pickup 3 at 0 0 35 do add neggs 1
+event 9 when at -10 0 20 if value neggs >= 2 and step "Lucy's neggs" = 1 do step "Lucy's neggs" next
+talk 10 1 at 4 2.5 8 if item 153 >= 2 and step "Lucy's neggs" = 2
+node 10 1 "Lucy" "My neggs! Thank you." then 2
+node 10 2 hero "Glad to help." hero 2 do take 153 2; step "Lucy's neggs" next; heal
+event 11 box at 20 0 20 size 4 4 4 if step "Lucy's neggs" = 3 do say "Lucy" "Come in, come in!"; step "Lucy's neggs" next
+```
+
+Writing it: the outline is checked first (its JSON, then each part: a name or id that isn't there, a test or action
+that doesn't read, choices with none that accepts), then the world as `--level-check` checks it (and the disc's
+things, as part 67's operations check them). It is all or none: an outline with a mistake is refused, nothing is
+written, and the answer is one `{"error": "...", "fix": "...", "part": "..."}` line for each mistake (`part`: where
+in the outline, `steps[1].needs` or `step 2`, `giver`, `make[0]`, `kept[0]`, ...), then `{"outline": "NAME", "ok":
+false, "written": false, ...}`; the exit code is 1 (2 when the file can't be read as JSON).
+
+Written, the answer is `{"outline": "NAME", "ok": true, "world": W, "written": true|false, "replaced": true|false,
+"id": QUEST, "giver": ID, "steps": [{"step": N, "id": ID, "counts": [IDS]}], "made": [{"name", "id"}], "reused":
+[{"name", "id"}], "kept": [IDS], "removed": [IDS], "warnings": [...], "errors": N, "finished": true|false, "file":
+"...", "version": "..."}` (`counts`: a step's counting events; `errors`: the level's errors after it; `finished`:
+whether the solver finishes the world's quests), then the solver's lines on the world as written ("Can it be
+finished" above). The file is written as part 67's operations write it: once, its other lines and comments kept,
+the quest's new lines at the end, a version of it kept first, an open editor reading it again at once.
+
+Writing over a quest: when the world has a quest of the outline's name, its own lines are replaced and nothing else
+is touched. Its own lines are its `quest` line and steps, the talks and events that test it or move it on, and the
+events that only count a value one of those tests (and nothing else uses). Each part keeps its piece's id, so a part
+that didn't change keeps its lines as they were (writing a read outline back changes nothing: `"written": false`); a
+part changed is written again in its place; a piece no part has any more goes (`removed`). Lines of the quest's own
+in `kept` are written back as they are.
+
+Reading back: each of the quest's own pieces becomes its part of the outline when compiling that part makes the same
+piece again (its tests may be in any order, and where the editor shows a talk, or an event with no area, doesn't
+count). A piece an outline can't say (a second piece for the same step, a talk whose choices do different things, a
+cutscene that tests `quest "NAME" done`) is put in `kept` instead, so a round trip loses nothing. A piece that moves
+the quest on with no test of its step is given to the first step nothing else moves on, with `"anytime": true`. A
+talk that takes items without testing for them reads as `do` actions (`"take 40 1"`), not `bring`. The answer's keys
+come in alphabetical order; give yours in any.
 
 ## The world
 
@@ -2014,6 +2193,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `op {JSON}` (part 67): a batch of operations (one operation, or a list, on the rest of the line) on the world being
   edited, or on `"world": N`; prints each answer as `op {...}`, then the summary. An open editor reads the file
   again at once (one undo step). `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
+- `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
+  and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
+  above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
   the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is

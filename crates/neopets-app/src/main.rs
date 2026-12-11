@@ -78,6 +78,7 @@ mod level_op;
 mod text_fit;
 mod map_shot;
 mod ai_pics;
+mod quest_outline;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;

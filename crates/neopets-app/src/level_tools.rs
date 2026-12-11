@@ -46,6 +46,8 @@
 //! - `--level-balance WORLD|FILE|campaign [FILE] [--json] [--no-bot]`: fair fights and prices (docs/EDITOR-ROADMAP.md
 //!   part 77; `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the
 //!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
+//! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
+//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -107,6 +109,7 @@ pub fn run() -> Option<i32> {
         "--level-text-fit" => crate::text_fit::cli(rest),
         "--level-playtest" => playtest_command(rest),
         "--level-balance" => crate::level_balance::command(rest),
+        "--level-quest" => crate::quest_outline::run(rest),
         _ => return None,
     })
 }
