@@ -178,6 +178,11 @@ impl FreeCam {
         Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos())
     }
 
+    /// Where it is (the live link's view, part 70).
+    pub(crate) fn eye(&self) -> Vec3 {
+        self.pos
+    }
+
     /// Moved along its view (the level editor's wheel).
     pub(crate) fn dolly(&mut self, by: f32) {
         self.pos += self.forward() * by;

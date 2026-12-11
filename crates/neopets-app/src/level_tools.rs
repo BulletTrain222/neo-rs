@@ -38,6 +38,8 @@
 //! - `--level-query WORLD QUERY ARGS... [--json]`, `--level-query WORLD --from FILE|- [--json]`: where things are in a
 //!   world (part 68; play/query.rs): `height`, `walk`, `free`, `near` and `line`, one query or a file's (or standard
 //!   input's) lines answered from one load.
+//! - `--level-live REQUEST [--out FILE.png]` (part 70, `level_editor::live_link`): one request to the game the user
+//!   has open, through its live link (File > AI live link), its answer a JSON line.
 //! - `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]`: where the hero can go (part 74;
 //!   play/reach.rs): the places he gets to from the world's ways in by walking, jumping, climbing, riding and doors,
 //!   the pieces he has to get to but can't (with the fix), the places that trap him, and a picture of it.
@@ -98,6 +100,8 @@ pub fn run() -> Option<i32> {
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
         "--level-query" => query(rest),
+        "--level-live" => crate::level_editor::live_link::command(rest),
+        "--level-text-fit" => crate::text_fit::cli(rest),
         "--level-reach" => reach(rest),
         _ => return None,
     })
@@ -175,7 +179,7 @@ fn check(rest: &[String]) -> i32 {
         }
         for p in &checked.problems {
             out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
-            // A fix kept apart from its message (the solver's, part 73) on the next line.
+            // A fix kept apart from its message (the text's, part 76, and the solver's, part 73) on the next line.
             if let Some(fix) = checked.fixes.get(&(p.line, p.message.clone())) {
                 out!("    fix: {fix}");
             }
@@ -211,8 +215,8 @@ fn world_reach(pack: u32, file: &Path) -> Result<crate::play::reach::Unreached, 
 /// What `--level-check` finds in a level's text: its problems by line, what couldn't be checked, and what it has.
 pub(crate) struct Checked {
     pub(crate) problems: Vec<le::Problem>,
-    /// The fixes that come apart from their problems' messages (the solver's, part 73), by the problem's line and
-    /// message.
+    /// The fixes that come apart from their problems' messages (the text's, part 76, and the solver's, part 73), by
+    /// the problem's line and message.
     pub(crate) fixes: BTreeMap<(usize, String), String>,
     pub(crate) notes: Vec<String>,
     pub(crate) summary: String,
@@ -262,6 +266,20 @@ pub(crate) fn check_level(
         Ok(cat) => cat.problems(&edits, &le::piece_lines(text), pack, &mut problems),
         Err(e) => notes.push(format!("the disc's own things weren't checked: {e}")),
     }
+    // Part 76: the text against where the game shows it, in the disc's fonts (read once and kept), each warning with
+    // its fix apart (as the solver's below).
+    let mut fixes = BTreeMap::new();
+    let measures = match crate::text_fit::disc() {
+        Ok(d) => Some(d.measures()),
+        Err(e) => {
+            notes.push(format!("the text wasn't measured: the game's fonts weren't read: {e}"));
+            None
+        }
+    };
+    for (p, fix) in crate::text_fit::check(&edits, text, pack, cat.ok().map(|c| &c.lines[..]), measures.as_ref()) {
+        fixes.insert((p.line, p.message.clone()), fix);
+        problems.push(p);
+    }
     // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
     // sculpted ground from the land file beside it.
     if user && edits.level.as_ref().is_none_or(|l| l.base.is_none()) {
@@ -288,7 +306,6 @@ pub(crate) fn check_level(
     }
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere
     // and the quests nothing starts are said above already).
-    let mut fixes = BTreeMap::new();
     if crate::play::reach::asked(&edits) {
         let mut atlas = SolveAtlas::of(cat.ok());
         let lines = le::piece_lines(text);
@@ -330,7 +347,7 @@ pub(crate) fn problem_json(file: &str, text: &str, p: &le::Problem) -> Value {
 
 /// What to write instead: the hint a message ends with in brackets when it says what to do, else for an error the
 /// form (or forms) its line's first word takes (`level_edit::LINE_FORMS`); None when there is nothing to add.
-fn problem_fix(text: &str, p: &le::Problem) -> Option<String> {
+pub(crate) fn problem_fix(text: &str, p: &le::Problem) -> Option<String> {
     const DO: &[&str] = &["add", "make", "use", "put", "give", "keep", "write", "set", "take", "move", "paint", "roll", "type", "start", "starts", "remove", "change", "name", "turns", "action", "hurt", "names"];
     let m = p.message.trim_end();
     if let Some(open) = m.strip_suffix(')').and_then(|m| m.rfind('(')) {

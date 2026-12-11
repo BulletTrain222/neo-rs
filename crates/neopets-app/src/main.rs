@@ -74,6 +74,7 @@ mod level_tools;
 mod mcp;
 mod thing_names;
 mod level_op;
+mod text_fit;
 mod map_shot;
 mod ai_pics;
 
@@ -1283,6 +1284,8 @@ fn main() {
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
     app.add_systems(PreUpdate, level_editor::hush_keys.after(bevy::input::InputSystems).before(level_editor::editor_script));
     app.add_systems(PreUpdate, level_editor::editor_script.after(bevy::input::InputSystems));
+    // The live link (part 70): the MCP server's requests, only while File > AI live link is on.
+    app.add_systems(PreUpdate, level_editor::live_link::live_link.run_if(level_editor::live_link::running).after(level_editor::editor_script));
     app.add_systems(
         Update,
         (
@@ -10235,18 +10238,8 @@ fn setup_play(mut commands: Commands, request: Option<Res<PlayRequest>>, archive
                     }
                     // SPEC-0035 section 14.3: the row drawer's words (wrap 0x2DCDA8, pulse
                     // 0x2DCDB4 to 0x2DCDBC, bar width 0x2DCDC0, colours 0x2DCDC8 and 0x2DCDD0).
-                    match neopets_data::archive::verified_boot_program(disc).and_then(|b| neopets_data::archive::boot_u32_table(&b, 0x002D_CDA8, 11)) {
-                        Ok(w) => {
-                            flow.rows = menus::RowWords {
-                                wrap: w[0] as i32,
-                                pulse_min: f32::from_bits(w[3]),
-                                pulse_max: f32::from_bits(w[4]),
-                                pulse_step: f32::from_bits(w[5]),
-                                bar_width: w[6] as f32,
-                                title_colour: w[8].to_le_bytes(),
-                                text_colour: w[10].to_le_bytes(),
-                            };
-                        }
+                    match neopets_data::archive::verified_boot_program(disc).and_then(|b| menus::RowWords::read(&b)) {
+                        Ok(w) => flow.rows = w,
                         Err(e) => error!("No row drawer words: {e}"),
                     }
                     // SPEC-0025 Card message records: table 9 of resource 533, the substitution

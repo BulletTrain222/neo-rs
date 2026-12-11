@@ -26,6 +26,10 @@ pub(crate) mod ui;
 #[path = "test_panel.rs"]
 pub(crate) mod test_panel;
 
+/// The live link (docs/EDITOR-ROADMAP.md part 70): the MCP server talks to the open editor (a child module too).
+#[path = "live_link.rs"]
+pub(crate) mod live_link;
+
 /// Where the next Play puts the hero (part 37): a spot and heading (Play here), or an entry point of the level (Play
 /// from this point).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8002,6 +8006,15 @@ pub fn editor_mouse(
             }
             None => ed.say(format!("{id} isn't an entry point of this level")),
         },
+        // Part 70: Play from a spot and heading (degrees about +y from +z), as Play here plays from where the camera
+        // looks (the live link's play at).
+        ["play", "at", x, y, z, rest @ ..] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>(), rest.first().map_or(Ok(0.0), |t| t.parse::<f32>())) {
+            (Ok(x), Ok(y), Ok(z), Ok(yaw)) if rest.len() <= 1 => {
+                ed.play_from = Some(PlayFrom::At([x, y, z], yaw));
+                ed.go_play = true;
+            }
+            _ => println!("script: play at X Y Z [YAW]"),
+        },
         ["world", "open", n] => {
             if let Ok(n) = n.parse::<u32>() {
                 play.enter_user_world(n, None);
@@ -10052,6 +10065,33 @@ pub fn editor_script(
                 println!("script: story {l}");
             }
         }
+        // Part 76: the open dialogue box's page as it is drawn (its lines), and words measured where the game shows
+        // them (`textfit WHERE [BUTTON] WORDS`, as --level-text-fit).
+        ["textbox"] => match art.as_deref() {
+            Some(a) if play.dialogue_open && play.textbox.open => {
+                for l in crate::text_fit::box_report(&a.f, &play.box_words, play.textbox.page()) {
+                    println!("script: {l}");
+                }
+            }
+            Some(_) => println!("script: textbox closed"),
+            None => println!("script: textbox (no fonts)"),
+        },
+        ["textfit", place, ..] => match (art.as_deref(), menu.as_deref()) {
+            (Some(a), Some(m)) => {
+                let after = line.trim_start()["textfit".len()..].trim_start()[place.len()..].trim_start();
+                let (button, words) = match after.split_once(' ') {
+                    Some((b, rest)) if ["l1", "l2", "r1", "r2", "square", "cross", "circle", "triangle"].contains(&b) => (Some(b), rest),
+                    _ => (None, after),
+                };
+                let measures = crate::text_fit::Measures { fe: &a.f, words: play.box_words, row_wrap: m.flow.rows.wrap, bar_width: m.flow.rows.bar_width, design: Some(&play.design) };
+                let mut args = vec![words.to_string(), "--where".to_string(), place.to_string()];
+                args.extend(button.map(|b| ["--button".to_string(), b.to_string()]).into_iter().flatten());
+                for v in crate::text_fit::answers(&measures, &args) {
+                    println!("script: textfit {v}");
+                }
+            }
+            _ => println!("script: textfit (no fonts)"),
+        },
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
         ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
             (Ok(x), Ok(y), Ok(z)) => play.player.loco.teleport([x, y, z], [0.0, 0.0, 1.0]),
@@ -10148,6 +10188,9 @@ pub fn editor_script(
                 println!("script: journal \"{}\"{}{}: {} marker {:?}", r.name, if r.side { " (side)" } else { "" }, if r.done { " (done)" } else { "" }, r.objective.replace('\n', " / "), r.marker);
             }
         }
+        // Part 70: the live link turned on or off for this run (File > AI live link keeps it for the next), or how it
+        // stands.
+        ["link", rest @ ..] => println!("script: {}", live_link::script(rest)),
         // Part 73: can the open world be finished, as the editor has it now (`--level-solve`); part 74: with the pieces
         // the hero can't get to in it as it is now.
         ["solve"] => {
