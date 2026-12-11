@@ -63,6 +63,9 @@
 //! - `--level-templates [--json]` and `--level-make TEMPLATE WORLD at X Y Z [turn T] [with] NAME=VALUE ...
 //!   [--allow-disc] [--json]` (part 80, templates.rs): the templates with their blanks, and one filled in and put into
 //!   a world.
+//! - `--level-layout WORLD FILE.json|- [--dry]` (part 83, play/layout.rs): a place laid out in big steps (the ground
+//!   from a description, rooms, streets and plots from a sketch, paths between places, things scattered by rules),
+//!   all or none.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -131,6 +134,7 @@ pub fn run() -> Option<i32> {
         "--level-test" => crate::world_tests::command(rest),
         "--level-templates" => crate::templates::run_list(rest),
         "--level-make" => crate::templates::run_make(rest),
+        "--level-layout" => crate::play::layout::cli(rest),
         _ => return None,
     })
 }

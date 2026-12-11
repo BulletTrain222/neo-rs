@@ -68,6 +68,7 @@ pub mod level_balance;
 pub mod level_solve;
 pub mod level_ops;
 pub mod level_place;
+pub mod level_layout;
 pub mod quest_outline;
 pub mod mappage;
 pub mod mortog;

@@ -25,6 +25,7 @@ mod encounter;
 pub mod minigames;
 pub mod puzzles;
 pub(crate) mod place;
+pub(crate) mod layout;
 pub(crate) mod query;
 pub(crate) mod reach;
 pub mod quests;

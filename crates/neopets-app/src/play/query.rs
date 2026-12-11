@@ -519,7 +519,7 @@ fn walls_near(w: &World, x: f32, z: f32, r: f32) -> Vec<FrameRecord> {
 /// spheres and boxes of every grid cell it reaches), a wall from either side (`wall_touches`), or a placed object's or
 /// added model's own boxes and spheres. A box is met at the feet, the middle and the top (the game's push takes the
 /// feet).
-fn body_hits(v: &View, p: V3, size: f32) -> bool {
+pub(super) fn body_hits(v: &View, p: V3, size: f32) -> bool {
     let w = v.world;
     let s = &v.solids;
     let r = 0.5 * size;
@@ -1134,6 +1134,18 @@ pub fn load(world: u32) -> Result<Scene, Value> {
 }
 
 impl Scene {
+    /// The world as `edits` has it now (part 83's layouts, step after step): its pieces set again, the added things'
+    /// solid parts read from the disc and set, the placed objects posed and the plants built, as `load` does.
+    pub fn set_edits(&mut self, edits: Edits) {
+        self.play.world.apply_edits(&edits);
+        let mut store = crate::added_view::AddedModels::default();
+        crate::added_view::read_added_solids(&mut self.archive, &mut self.play, &mut store);
+        self.play.user_models_step();
+        self.play.refresh_owner_poses();
+        self.play.foliage_build();
+        self.edits = edits;
+    }
+
     /// One query (words, an array or an object: `parse`) answered as a JSON object, or `{"error", "fix"}`.
     pub fn answer(&mut self, q: &Value) -> Value {
         let query = match parse(q) {
