@@ -123,11 +123,14 @@ or `campaign`, and `most`: can it be finished, below); and for the names of the 
 (`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair), and
 `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for where things are (part 68,
 below): `world_query` (`world`, `queries`: a list of queries, each answered as `--level-query --json` answers it, then
-`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file changes);
-and the player bot (part 75, below): `playtest` (`world`, `goals`, `ticks`, `give`, `solve`: what the bot did, the
-goals it reached, and where it got stuck and why, with a picture of each place it got stuck as an image).
-Its resources: `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look,
-check, play, fix.
+`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file
+changes); and for the game the user has open, through its live link (below): `live_state`, `live_picture`,
+`live_select`, `live_play`, `live_stop` and `live_read`; and for the words a level shows (part 76, Text that fits
+below): `text_fit` (`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what
+each of the game's fonts draws); and the player bot (part 75, below): `playtest` (`world`, `goals`, `ticks`,
+`give`, `solve`: what the bot did, the goals it reached, and where it got stuck and why, with a picture of each
+place it got stuck as an image). Its resources: `neopets://guide` (this guide) and `neopets://schema`
+(`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -397,6 +400,135 @@ world couldn't be loaded.
 A play script asks the same with `query ...` (below), about the world as it is at that moment. The MCP server's
 `world_query` tool asks them too (`world`, and `queries`: a list of them, each words, a list or an object as above),
 keeping the world loaded between calls until its level or land file changes.
+
+### The live link
+
+The tools above work on the files, with a hidden game of their own for pictures and scripts. The live link (part
+70) lets the MCP server work in the game the user has open, while they watch: see what is selected, where the
+editor's view is and which world is open, take a picture of the window as it is, select a piece and frame it, start
+and stop a play-test, and read the story flags, values and quest steps during play. Without it every other tool
+still works on the files.
+
+- **Turning it on** (the user): in the level editor, File > AI live link. Its words say `on (port N)` or `off`. It
+  is kept in the editor's settings file (private/level-editor.txt, the line `live_link on`), so it comes on again
+  each time the game starts, until it is turned off the same way. It is off until then. In a script, `link on` and
+  `link off` turn it on and off for that run only (not kept), `link` prints how it stands, and `filemenu link` is
+  the File menu's entry clicked (kept: in a script's run, in the levels folder's level-editor.txt).
+- **This computer only, with a key**: the game listens on 127.0.0.1 alone, at a port the system picks. Each time
+  the link comes on the game makes a new random key and writes the port and the key to `live-link.txt` in the levels
+  folder (private/levels): `neo-rs live link 1`, `port N`, `key HEX`. The MCP server reads that file for each call
+  and sends the key first; a connection without the right key is refused and closed. The file goes when the link is
+  turned off or the game ends.
+- **The MCP tools** (each says so when the game isn't open or its link is off, and how the user turns it on):
+  - `live_state`: `{world, user_world, name, editor, playtest, selected, camera, hero}`: `selected` is the editor's
+    selection, the main one first, each `{piece, kind, name, at, turn, size}` (a path's point `{piece, point}`, a
+    disc world's own placed object `{object}` or scenery piece `{scenery: [TREE, LEAF, PIECE]}`); `camera` is the
+    view, `{eye, looking, at}` (`looking` a unit direction, `at` the point the view turns about). With the editor
+    open also `pieces` (how many) and `unsaved`.
+  - `live_picture`: the window as the user sees it, panels and all, as an image, with `{world, editor, playtest,
+    width, height}`.
+  - `live_select`: `piece` (an id), `also` (more ids) and `frame` (true: the view framed on it, as F does); `frame`
+    alone frames what is selected. Answers with the state.
+  - `live_play`: a play-test as the editor's Play buttons start one: from where the hero stood (no arguments),
+    `from: "camera"` (Play here: the ground where the view looks), `point` (an entry point's id), or `at: [x, y, z]`
+    with `turn` (degrees: 0 faces +z, 90 faces +x). Answers with the state once it runs.
+  - `live_stop`: back to the editor, as the play-test panel's Editor button (the selection isn't kept).
+  - `live_read`: `{world, editor, playtest, flags_on, values, quests, hero, watch, log}`, with `flags` (the story
+    flags asked for, each `"N": true|false`) and `flags_changed: {on, off}` (since the play-test began): `quests` are
+    `{name, step, done, objective}` (`objective` as the journal shows it, such as `Step 1 of 2: Ring the bell`),
+    `hero` is `{at, hp, max, np}`, `watch` and `log` are the play-test panel's
+    lines.
+  The editor must be open for `live_select` and `live_play` (not a play-test: `live_stop` first). A world written
+  with `world_write` is read again by the open editor within a second, so the user sees it, and `live_play` plays it.
+- **The protocol** (between the server and the game; for another client of your own): a TCP connection to
+  127.0.0.1 at the file's port, one JSON object a line each way. The first line is `{"key": "HEX"}`, answered
+  `{"ok": true, "game": "neopets-app", "version": "..."}` (or `{"error", "fix"}` and the connection closed). Then
+  each request is `{"id": ID, "do": WHAT, ...}` and is answered `{"id": ID, ...}` or `{"id": ID, "error": "...",
+  "fix": "..."}`, one at a time in order. WHAT and its fields: `state`; `picture` (answered with `png`, the PNG in
+  base64, and `width` and `height`); `select` (`piece`, `also`, `frame`); `play` (`from: "hero"|"camera"`, `point`,
+  or `at` and `turn`); `stop`; `read` (`flags`). A connection must give its key within 5 seconds; the game takes 4
+  connections at once and lines up to 64 KB.
+- **On the command line**: `neopets-app --level-live state` sends one request to the open game and prints its
+  answer as a JSON line (exit 0), or `{"error", "fix"}` (exit 1; 2 when the command itself is wrong). The request
+  is one of the words `state`, `picture`, `stop`, `read` and `play`, or a request of the protocol below without its
+  id: `--level-live '{"do": "select", "piece": 1, "frame": true}'`, `--level-live '{"do": "read", "flags": [300]}'`.
+  `--level-live picture --out private/shots/live.png` writes the picture there, its line giving `file` instead of
+  `png`.
+- **The same commands as a script's**: what the link does in the editor goes through the script commands (`pick
+  ID`, `pick also ID`, `focus`, `play`, `play here`, `play point ID`, `play at X Y Z [YAW]`, `editor`, `shot`), so
+  it does just what they and the editor's own buttons do.
+
+### Text that fits
+
+Every word you write is shown somewhere: a `say`, a `text`, a conversation's node and a sign's words in the dialogue
+box, a `message` near the top of the screen, a `prompt` beside its button at the bottom, a question's two choices on
+the box's bottom row, a quest's words and steps in the journal, a `counter`'s label in the quest list. Before you
+write a long line, measure it:
+
+`neopets-app --level-text-fit "TEXT" [--where dialogue|prompt|choice|sign|message|journal|title|counter|name]
+[--button l1|l2|r1|r2|square|cross|circle|triangle] [--speaker NAME] [--json]`
+
+It lays the words out with the game's own fonts (read from the disc) and box sizes, exactly as the game draws them.
+`--where` is `dialogue` when left out; `--button` picks a prompt's button (`square` when left out) or a choice
+(`circle`, the first, on the right; `triangle`, the second, on the left). Write the words as in the level file: `\n`
+is a new line. Each `{NAME}` is measured as 999. With `--json` the answer is one line:
+
+`{"where": "dialogue", "fits": false, "measured": "...", "lines": ["line one", "line two", ...], "widths": [402, 377,
+...], "line_count": 9, "room": 410, "most_lines": 7, "pages": 2, "what_happens": "...", "too_long": "...", "split":
+["first piece", "second piece"], "empty": false, "missing": [{"char": "é", "shows": "?", "write": "e"}]}`
+
+- `lines` are the lines as the game breaks them (without the space a line ends at) and `widths` their widths in
+  pixels; `room` is the width a line has and `most_lines` how many the place shows.
+- `fits` is false when the words take more lines than the place shows, or a one-line place's words are wider than
+  its room. Then `too_long` says by how much and what happens, and either `split` gives the words cut into pieces that
+  each fit (ending at a sentence's end where one is near: put each in its own `say`, node or `message`) or `shorten`
+  gives a one-line place's words cut back at a word's end to what fits. `pages` is how many pieces it takes.
+- `missing` lists each character the place's font doesn't draw as written: what shows instead (`?`, nothing, or one
+  of the dialogue font's icons) and what to `write` instead.
+- `empty` is true for words that are only spaces.
+- A prompt's or a choice's answer has its `button`; `--speaker NAME` adds `"speaker": {...}`, the name measured over
+  the box; a sign's has `"board": {"lines": [...], "letter_height": H}`, the words on a plain board of size 1 (it
+  shrinks its letters to fit, so it always fits; H is in world units).
+- A failure is `{"error": "...", "fix": "..."}`.
+
+`neopets-app --level-text-fit --fonts --json` lists each of the game's fonts, one line each: `{"font": N, "used_for":
+"...", "line_height": H, "draws": "...", "lacks": "...", "latin1": "...", "composites": "...", "icons": [{"char": "@",
+"draws": "the Triangle button's icon"}, ...]}`: the plain letters and marks it draws and lacks, the Latin-1 ones it has
+a letter of its own for, the accented vowels the game draws as a vowel with an accent over it (this build doesn't draw
+those yet), and the dialogue font's icons.
+
+What each place does with words too long for it:
+
+- **dialogue** (`say`, `text`, a node, a sign when it is read): the box wraps the words at 410 pixels and grows a line
+  at a time; it never pages your words. With more than 7 lines its Next or Finish row is off the bottom of the
+  screen, so 7 is the most. A node with three or four choices lists them under its words, and they count too.
+- **message**: wrapped at 448 pixels; the first 3 lines show and the rest is cut.
+- **journal**: a quest's words, and each step as the journal shows it (`Step K of N: ...` after the quest's `about`,
+  with its rewards) are wrapped in the journal's row; a row shows as many lines as it has room for (18 at the top of
+  the page, fewer lower down) and the rest is cut. **title** is the quest's name over them, one line.
+- **prompt**: one line beside its button's icon, not wrapped: L1 and L2 have room for 72 pixels before the icons,
+  the others run to the right edge.
+- **choice**: one line each side of the box's bottom row, not wrapped.
+- **name**: the speaker's name over the box, one line.
+- **counter**: `LABEL: 3 / 10` in the quest list at the top right; a longer line wraps there onto two.
+
+Characters: the dialogue box, the message, the prompts and the signs show plain ASCII only (anything else, such as
+`é` or a curly quote, shows as `?`), and not all of it: the prompts' and choices' font has no `( ) / & #` and others
+(`--fonts` lists them). The journal takes Latin-1, but its accented vowels (`é`, `ü`) are not drawn by this build yet.
+In the dialogue box `@ # ^ ~ _ = $` are the Triangle, Circle, Cross, Square, SELECT and START buttons' icons and
+NeoPoints'.
+
+`--level-check` measures every line of the file the same way and warns, with the fix, of: words that don't fit where
+they are shown (the lines they take against the lines that show, and where to split them); a character the font
+doesn't draw; an empty `say`, `text`, quest, step, counter label or choice, and a node with no words, actions or
+choices; a `say` or node speaker who isn't one of the world's characters (an added character's name, its `name`, a
+`talk town` name, or `Tor` or `Roberta`; in your own worlds); and a choice that leads nowhere (to a node that says
+nothing, does nothing and ends the talk). Each warning has its fix on the next line (`    fix: ...`, such as where to split
+the words); in `--level-check --json` and the MCP server's `check` it is the problem's `fix`.
+
+In a script, `textbox` prints the open dialogue box's lines as it draws them now (`script: textbox N lines`, then
+`script: textbox line K: WORDS`, or `script: textbox closed`), and `textfit WHERE [BUTTON] WORDS` prints the same
+answer as `--level-text-fit` (`script: textfit {...}`).
 
 ### Playtests: the player bot (part 75)
 
@@ -1693,7 +1825,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
   its start, and its `enter` events run); `editor` goes back to the editor. `play here` (in the editor) plays from
   where the editor's camera looks: the hero stands on the ground there, facing the camera's way. `play point ID`
-  plays from entry point ID (on the ground under it, facing its way).
+  plays from entry point ID (on the ground under it, facing its way). `play at X Y Z [YAW]` plays from that spot
+  (on the ground under it), facing YAW degrees (0 faces +z, 90 faces +x).
+- `link on|off` turns the live link (above) on or off for the run; `link` prints how it stands.
 - While a play from the editor runs (the play-test, part 37): `fly [on|off]` (the stick moves the hero through the
   air and through walls the way the camera looks, `CROSS` held rises, `SQUARE` held sinks, `R1` held is faster; with
   it off he falls), `god [on|off]` (the hero takes no harm), `fire ID` (event ID's actions run now, whatever its

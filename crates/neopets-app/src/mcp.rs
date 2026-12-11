@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, and the world `world_query` last loaded.
@@ -431,6 +431,86 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: world_query,
     },
+    // Part 70: the live link to the game the user has open (`level_editor::live_link`), off until the user turns it
+    // on in the editor (File > AI live link). Each says so when the game isn't open or the link is off.
+    Tool {
+        name: "live_state",
+        description: "See the game the user has open now, through its live link (the user turns it on in the level editor: File > AI live link): the world open (world, name, user_world), whether the editor is open (editor) or a play-test runs (playtest), what is selected in the editor (selected: each {piece, kind, name, at, turn, size}, the main one first; a world's own placed things as {object} or {scenery}), where the editor's view is (camera: eye, looking (a unit direction) and at, the point it turns about) and where the hero is (hero). Use it first when working with the user in their editor, and when they say 'this' or 'the selected'. When the game isn't open or its link is off it says so: the other tools still work on the world files.",
+        schema: || object(&[], &[]),
+        run: live_state,
+    },
+    Tool {
+        name: "live_picture",
+        description: "A picture of the game's window as it is now, as the user sees it (the editor with its panels and view, or the play-test), through the live link. Returns the image and {world, editor, playtest, width, height}. Use it to see what the user sees, after live_select or live_play, or to check a change in the open editor (the editor reads a world's file again within a second of world_write).",
+        schema: || object(&[], &[]),
+        run: live_picture,
+    },
+    Tool {
+        name: "live_select",
+        description: "Select a piece in the user's open level editor, as a click on it in the Hierarchy does, and with frame: true frame the view on it (the editor's F), so the user sees it too. piece is its id (live_state and world_read give the ids); also selects more pieces with it; frame: true alone frames what is selected. The editor must be open, not a play-test (live_stop first). Returns the state as live_state gives it.",
+        schema: || {
+            object(
+                &[
+                    ("piece", json!({"type": "integer", "minimum": 0, "description": "the piece's id"})),
+                    ("also", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "more pieces selected with it"})),
+                    ("frame", json!({"type": "boolean", "description": "frame the view on what is selected"})),
+                ],
+                &[],
+            )
+        },
+        run: live_select,
+    },
+    Tool {
+        name: "live_play",
+        description: "Start a play-test in the user's open level editor while they watch, as the editor's Play buttons do: from where the hero stood (the default, Play), from: camera (Play here: the ground where the editor's view looks), point (an entry point piece's id: Play from this point), or at [x, y, z] with turn (the heading in degrees: 0 faces +z, 90 faces +x). The world plays as the editor has it (write it first with world_write; the editor reads the file again within a second). The play-test panel shows its watch and log on the screen. Returns the state once it runs (playtest true, hero). Then read flags, values and quest steps with live_read, look with live_picture, and stop with live_stop.",
+        schema: || {
+            object(
+                &[
+                    ("from", json!({"type": "string", "enum": ["hero", "camera"], "description": "hero (the default) or camera"})),
+                    ("point", json!({"type": "integer", "minimum": 0, "description": "an entry point piece's id to start at"})),
+                    ("at", json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "a spot [x, y, z] to start at (the hero stands on the ground there)"})),
+                    ("turn", json!({"type": "number", "description": "the heading at the spot, in degrees (with at)"})),
+                ],
+                &[],
+            )
+        },
+        run: live_play,
+    },
+    Tool {
+        name: "live_stop",
+        description: "Stop the play-test in the user's game and go back to the level editor, as the play-test panel's Editor button does (the view comes back where it was; what is selected is not kept). Returns the state as live_state gives it.",
+        schema: || object(&[], &[]),
+        run: live_stop,
+    },
+    Tool {
+        name: "live_read",
+        description: "Read the game's state in the user's open game, during a play-test or at any time: the story flags on (flags_on), each story flag asked for (flags: their numbers; answered in flags as number: true or false), those turned on and off since the play-test began (flags_changed: on, off), the values (values: name: number), the quests started with their step and its words (quests: name, step, done, objective), the hero (hero: at, hp, max, np), the play-test panel's watch lines (watch: timers, counters, spawners, games) and the end of its log (log: each event that ran, why, and its actions). Use it to check that an event, a quest step or a value worked while the world is played.",
+        schema: || object(&[("flags", json!({"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 65535}, "description": "story flags' numbers to say on or off"}))], &[]),
+        run: live_read,
+    },
+    // Part 76: words measured where the game shows them, with the disc's fonts and the app's own layout (text_fit.rs).
+    Tool {
+        name: "text_fit",
+        description: "Measure words before you write them into a level: they are laid out with the game's own fonts and boxes, as the game draws them, and the answer says whether they fit where they are shown. where (default dialogue): dialogue (a say, text or conversation node: the box wraps at 410 pixels and shows at most 7 lines; with more its bottom runs off the screen), sign (read in the same box, 7 lines; its board shrinks the letters to fit), message (wraps at 448 pixels; the first 3 lines show and the rest is cut), journal (a quest's words, or a step as the journal shows it with the quest's about and rewards: wraps at 316 pixels; at most 18 lines show, fewer lower down the page, the rest is cut), title (a quest's name: one line, 320 pixels), prompt (a button prompt: one line, 72 pixels for l1 and l2, 185 for r1, r2, square and cross; button picks it, default square), choice (one of a question's two choices: one line, 168 pixels for circle, the first, and 149 for triangle, the second; button picks it, default circle), name (a speaker's name over the box: one line, 406 pixels), counter (a counter's label as the quest list shows it, LABEL: 99 / 99: 29 letters a line). Write the words as the level file has them (\\n a new line; each {NAME} is measured as 999). The box, message, prompts and signs show plain ASCII only (anything else shows as ?). Returns one JSON object: {where, fits, lines (as the game breaks them), widths (pixels), line_count, room, most_lines, pages, what_happens, empty, missing ([{char, shows, write}]: characters the font doesn't draw as written, and what to write instead)}, and when it doesn't fit too_long and either split (the words cut into pieces that each fit, at sentence ends where it can: put each in its own say, node or message) or shorten (a one-line place's words cut back to what fits); with speaker, speaker (the name measured as name); for a sign, board ({lines, letter_height}).",
+        schema: || {
+            object(
+                &[
+                    ("text", json!({"type": "string", "description": "the words, as the level file has them"})),
+                    ("where", json!({"type": "string", "enum": ["dialogue", "prompt", "choice", "sign", "message", "journal", "title", "counter", "name"], "description": "where the game shows them (default dialogue)"})),
+                    ("button", json!({"type": "string", "enum": ["l1", "l2", "r1", "r2", "square", "cross", "circle", "triangle"], "description": "a prompt's button (l1 to cross) or a choice's (circle or triangle)"})),
+                    ("speaker", json!({"type": "string", "description": "the speaker's name, measured over the box too"})),
+                ],
+                &["text"],
+            )
+        },
+        run: text_fit,
+    },
+    Tool {
+        name: "fonts",
+        description: "What each of the game's three fonts can draw, read from the disc: one JSON object a font, {font, used_for, line_height, draws (the plain letters and marks it has), lacks (those it hasn't: they draw nothing), latin1 (letters and marks past ASCII it has a glyph for), composites (the accented vowels the game builds from a vowel and an accent; this build doesn't draw them yet), icons ([{char, draws}])}. Font 0 is the dialogue box's, the speaker's name's, the message's and the signs'; in it @ # ^ ~ _ = $ are the Triangle, Circle, Cross, Square, SELECT and START buttons' icons and NeoPoints'. Font 1 is the prompts' and choices' (it has no ( ) / & # @ and more); font 2 the journal's. Look here before writing marks other than letters, digits and . , ! ? ' \" - : ; (text_fit's missing says the same for one text).",
+        schema: || object(&[], &[]),
+        run: fonts,
+    },
     // Part 75: the player bot (`--level-playtest`, play/autopilot/playbot.rs).
     Tool {
         name: "playtest",
@@ -460,6 +540,25 @@ fn before_prop() -> Value {
 fn names_kind(about: &str) -> Value {
     let kinds: Vec<&str> = neopets_sim::names::KINDS.iter().map(|k| k.word).collect();
     json!({"type": "string", "enum": kinds, "description": about})
+}
+
+/// The disc's fonts and box words (text_fit.rs, read once and kept), or why not.
+fn disc_text() -> Result<&'static crate::text_fit::DiscText, Fail> {
+    crate::text_fit::disc().map_err(|e| fail(format!("the game's fonts weren't read: {e}"), "set the game's ISO (Set-ISO.cmd, private/iso-path.txt)"))
+}
+
+fn text_fit(_: &mut Server, args: &Value) -> Done {
+    let text = need(arg_str(args, "text")?, "text")?;
+    let place = arg_str(args, "where")?.unwrap_or("dialogue");
+    let v = crate::text_fit::answer(&disc_text()?.measures(), text, place, arg_str(args, "button")?, arg_str(args, "speaker")?);
+    if v.get("error").is_some() {
+        return Err(Fail::Tool(v));
+    }
+    Ok(vec![lines([v])])
+}
+
+fn fonts(_: &mut Server, _: &Value) -> Done {
+    Ok(vec![lines(crate::text_fit::font_answers(&disc_text()?.measures()))])
 }
 
 fn world_new(_: &mut Server, args: &Value) -> Done {
@@ -794,6 +893,75 @@ fn solve(server: &mut Server, args: &Value) -> Done {
     Ok(vec![lines(lt::solve_json(&answers))])
 }
 
+/// A request through the live link (part 70) and its answer; the game not open, its link off, or the game's own
+/// error, as the tool's failure.
+fn live(ask: Value, seconds: u64) -> Result<Value, Fail> {
+    let v = crate::level_editor::live_link::call(&ask, std::time::Duration::from_secs(seconds)).map_err(Fail::Tool)?;
+    match v.get("error") {
+        Some(e) => Err(Fail::Tool(json!({"error": e, "fix": v.get("fix").cloned().unwrap_or_else(|| json!("call live_state to see how the game stands"))}))),
+        None => Ok(v),
+    }
+}
+
+fn live_state(_: &mut Server, _: &Value) -> Done {
+    Ok(vec![lines([live(json!({"do": "state"}), 15)?])])
+}
+
+fn live_picture(_: &mut Server, _: &Value) -> Done {
+    let mut v = live(json!({"do": "picture"}), 30)?;
+    let png = v.as_object_mut().and_then(|m| m.remove("png")).and_then(|p| p.as_str().map(str::to_string)).ok_or_else(|| fail("the game sent no picture", "call live_picture again"))?;
+    Ok(vec![json!({"type": "image", "data": png, "mimeType": "image/png"}), lines([v])])
+}
+
+fn live_select(_: &mut Server, args: &Value) -> Done {
+    let piece = arg_u32(args, "piece")?;
+    let also = arg_u32s(args, "also")?.unwrap_or_default();
+    let frame = arg_bool(args, "frame")?;
+    if piece.is_none() && (!frame || !also.is_empty()) {
+        return Err(Fail::Params("give piece (an id), or frame: true alone to frame what is selected".into()));
+    }
+    Ok(vec![lines([live(json!({"do": "select", "piece": piece, "also": also, "frame": frame}), 15)?])])
+}
+
+fn live_play(_: &mut Server, args: &Value) -> Done {
+    let mut ask = json!({"do": "play"});
+    if let Some(from) = arg_str(args, "from")? {
+        if !matches!(from, "hero" | "camera") {
+            return Err(Fail::Params(format!("from is hero or camera, not \"{from}\" (point and at are their own arguments)")));
+        }
+        ask["from"] = json!(from);
+    }
+    if let Some(p) = arg_u32(args, "point")? {
+        ask["point"] = json!(p);
+    }
+    match args.get("at") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(a)) if a.len() == 3 && a.iter().all(Value::is_number) => ask["at"] = json!(a),
+        Some(v) => return Err(Fail::Params(format!("at is [x, y, z], not {v}"))),
+    }
+    match args.get("turn") {
+        None | Some(Value::Null) => {}
+        Some(t) if t.is_number() => ask["turn"] = t.clone(),
+        Some(t) => return Err(Fail::Params(format!("turn is a number of degrees, not {t}"))),
+    }
+    if [ask.get("from").is_some_and(|f| f == "camera"), ask.get("point").is_some(), ask.get("at").is_some()].iter().filter(|b| **b).count() > 1 {
+        return Err(Fail::Params("give one of from: camera, point or at".into()));
+    }
+    Ok(vec![lines([live(ask, 30)?])])
+}
+
+fn live_stop(_: &mut Server, _: &Value) -> Done {
+    Ok(vec![lines([live(json!({"do": "stop"}), 30)?])])
+}
+
+fn live_read(_: &mut Server, args: &Value) -> Done {
+    let flags = arg_u32s(args, "flags")?.unwrap_or_default();
+    if let Some(f) = flags.iter().find(|f| **f > u32::from(u16::MAX)) {
+        return Err(Fail::Params(format!("a story flag is 0 to 65535, not {f}")));
+    }
+    Ok(vec![lines([live(json!({"do": "read", "flags": flags}), 15)?])])
+}
+
 fn playtest(_: &mut Server, args: &Value) -> Done {
     let world = need(arg_u32(args, "world")?, "world")?;
     let goals = need(arg_strs(args, "goals")?, "goals")?;
@@ -1010,8 +1178,12 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "playtest"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest"] {
             assert!(names.contains(&n), "{n}");
+        }
+        // Part 70: the guide has each live tool.
+        for n in names.iter().filter(|n| n.starts_with("live_")) {
+            assert!(lt::GUIDE.contains(&format!("`{n}`")), "the guide has no `{n}`");
         }
         for t in tools {
             assert_eq!(t["inputSchema"]["type"], "object", "{t}");
@@ -1076,9 +1248,32 @@ mod tests {
         assert_eq!(a["result"]["isError"], true);
         let said: Vec<Value> = a["result"]["content"][0]["text"].as_str().unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert!(said[0]["error"].as_str().unwrap().contains("isn't one of the user's") && said[1]["summary"] == true && said[1]["written"] == false, "{said:?}");
+        // Part 70: the live tools' arguments checked before the game is asked.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_select","arguments":{}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_select","arguments":{"also":[2],"frame":true}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_play","arguments":{"at":[1,2]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_play","arguments":{"from":"camera","point":2}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_play","arguments":{"from":"moon"}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_read","arguments":{"flags":[70000]}}}"#)), Some(-32602));
         // A batch is answered as one, its notifications left out.
         let a = ask(&mut s, r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#);
         assert_eq!(a.as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn the_live_tools_say_when_the_game_isnt_open() {
+        // Part 70: no link file (no game open with its link on): a failure saying so and how to turn it on.
+        if crate::level_editor::live_link::file().exists() {
+            return;
+        }
+        let mut s = Server::default();
+        for name in ["live_state", "live_picture", "live_stop", "live_read"] {
+            let a = ask(&mut s, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{{}}}}}}"#));
+            assert_eq!(a["result"]["isError"], true, "{a}");
+            let e: Value = serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert!(e["error"].as_str().unwrap().contains("isn't open with its live link on"), "{e}");
+            assert!(e["fix"].as_str().unwrap().contains("File > AI live link"), "{e}");
+        }
     }
 
     #[test]

@@ -534,6 +534,49 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 76 (2026-12-10): text that fits.** Roadmap 2, phase 2. This build's own check, measured with the game's own fonts and boxes (docs/LEVEL-EDITOR.md part 76; docs/LEVEL-AI.md "Text that fits").
+  - **The check.** Text is measured with the disc's fonts against the place the game shows it: dialogue, prompt, choice, sign, message, journal, title, counter and name. The measures the views already use are now plain functions in hud_view.rs, play.rs, quests.rs, menus.rs, quest_view.rs and sign_text.rs (text_fit.rs).
+  - **What it reports:**
+    - lines the box can't show, with where to split them (the dialogue box shows 7 lines);
+    - characters the fonts can't draw, and what to write instead;
+    - missing speakers, choices that lead nowhere, and empty lines.
+  - **Where it runs:**
+    - `--level-text-fit "TEXT" [--where ...] [--button ...] [--speaker] [--json]` and `--fonts`;
+    - script commands `textbox` and `textfit`;
+    - the MCP tools `text_fit` and `fonts`;
+    - its warnings in `--level-check`, with the fix as its own field.
+  - **Checked:**
+    - unit tests with long and short lines;
+    - scenario "text that fits": a long line takes 15 lines against the box's 7, and the fix says to put it in 3 `say` actions;
+    - pictures of the dialogue box, where the game wrapped the lines exactly where the check said;
+    - the "mcp server" rows;
+    - all 25 editor scenarios on the merged build.
+- **Editor part 70 (2026-12-10): the live link.** Roadmap 2, phase 1. This build's own (docs/LEVEL-EDITOR.md part 70; docs/LEVEL-AI.md "The live link"). The MCP server can talk to the game window the user has open.
+  - **Turning it on.** The user turns it on in the level editor: File > AI live link. It stays on with the game until turned off; the setting is the line `live_link on|off` in private/level-editor.txt.
+  - **Safety:**
+    - It listens on 127.0.0.1 only, at a port the system picks.
+    - Each time it opens it makes a new 128-bit key (the system's random source) and writes it with the port to `live-link.txt` in the levels folder.
+    - A connection must send the key first, within 5 s; a wrong key or no key is refused and closed.
+    - The file is deleted when the link closes.
+    - It is never open with edits off or in a hidden run that isn't a script's.
+    - It costs nothing per frame while off.
+  - **MCP tools:**
+    - `live_state`: world, selection, camera, play-test.
+    - `live_picture`: the window as it is.
+    - `live_select`: select or frame pieces.
+    - `live_play` and `live_stop`: a play-test the user watches.
+    - `live_read`: flags, values, quests and the hero during play.
+    - Each says plainly when the game isn't open or the link is off. The actions go through the editor script's own commands.
+  - **Also:** `--level-live` on the command line; script commands `link on|off` and `play at X Y Z`.
+  - **Checked:**
+    - unit tests, including a real socket with the right key, a wrong key and no key;
+    - scenario "live link", with a hidden game: link off, then on, select and frame, a 1920x1080 picture, a play-test from a point reading its flag, coins and quest step, a refused second play, stop, refused keys, and a stale link file after the game is closed;
+    - pictures looked at;
+    - all 25 editor scenarios on the merged build.
+  - **Not checked:**
+    - with a real AI client or the user's own visible game;
+    - `live_play` from the camera or a point given as coordinates, end to end;
+    - the non-Windows key source.
 - **Editor part 68 (2026-12-10): where things are.** Roadmap 2, phase 1. This build's own (docs/LEVEL-EDITOR.md part 68; docs/LEVEL-AI.md "Where things are").
   - **What it does:** answers an AI's questions about a world without a picture (play/query.rs). A world is loaded headless with the game's own code: the land, added solids, user models, foliage and the walking mesh.
   - **`height X Z`**: the floors there and what each is (floor, wading or deep water, deadly), with slope. Uses the ground probe, the death rules and the slope limit.
