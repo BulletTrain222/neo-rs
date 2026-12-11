@@ -1707,11 +1707,19 @@ REBUILD_LEVEL = (
     'event 33 cleared 20 2 do step "The broken sword" next; text "The north road is safe again."'
 )
 TEST_LEVELS['rebuild'] = {91000: REBUILD_LEVEL}
+# Part 74 found the sword's three pieces 9 to 18 above the road, where the hero can't get to them (the scenarios
+# "where the hero can go" below). Part 73's solving is of a copy with them lowered to the ground under them, where
+# `--level-reach` says to put them.
+REBUILD_REACHABLE = (REBUILD_LEVEL
+                     .replace('add 10 item 40 at -35.70717 36.657326 512.37756', 'add 10 item 40 at -30 27.6 508')
+                     .replace('add 11 item 41 at 1.2854494 45.57813 517.11914', 'add 11 item 41 at 0 27.6 514')
+                     .replace('add 12 item 43 at -8.454188 36.705 550.0041', 'add 12 item 43 at -14 27.51 544'))
+assert REBUILD_REACHABLE.count(' 27.6 5') == 2 and 'at -14 27.51 544' in REBUILD_REACHABLE
 # Part 73, can it be finished: the rebuild solved, and a copy with event 28's `add pieces 1` taken out (the blade
 # picked up no longer counts), whose step 2 can then never be reached.
-SOLVE_BROKEN = REBUILD_LEVEL.replace('event 28 pickup 10 do add pieces 1', 'event 28 pickup 10 do text "The blade!"')
-assert SOLVE_BROKEN != REBUILD_LEVEL
-TEST_LEVELS['solve'] = {91000: REBUILD_LEVEL, 91001: SOLVE_BROKEN}
+SOLVE_BROKEN = REBUILD_REACHABLE.replace('event 28 pickup 10 do add pieces 1', 'event 28 pickup 10 do text "The blade!"')
+assert SOLVE_BROKEN != REBUILD_REACHABLE
+TEST_LEVELS['solve'] = {91000: REBUILD_REACHABLE, 91001: SOLVE_BROKEN}
 EDITOR_SCRIPTS['solve'] = '''world open 91001
 wait 6
 editor
@@ -4507,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 80's template_list, template_make (the fetch quest made and finished) and two refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4999,10 +5007,12 @@ def mcp_server(env):
     that can't be finished, part 69's pictures on that world (the grid, a piece from four sides, a pair, a contact
     sheet page), and part 68's world_query (the five queries and a bad one on the box level written again, the world
     kept for the next call, and loaded again once world_write moves the box), part 70's live tools (each refused with
-    no game open), part 76's text_fit, fonts and check's text-fit warning, part 75's playtest, part 77's balance
-    (a wave far too strong warned of, and refused with no world), and part 80's template_list and template_make (the
-    fetch quest made and finished, a wrong value and a template there isn't refused), each answer checked; it ends
-    when its input ends.
+    no game open), part 76's text_fit, fonts and check's text-fit warning, part 75's playtest, and part 77's balance
+    (a wave far too strong warned of, and refused with no world), and part 74's world_reach (an item on a box too
+    high out of reach with its fix, then its picture), part 79's world_place and world_change with a place, part
+    78's world_test (tests written on the wave's world again, one failing; a line that can't be read refused) and
+    report (its sections, files and pictures), and part 80's template_list and template_make (the fetch quest made
+    and finished, a wrong value and a template there isn't refused), each answer checked; it ends when its input ends.
     The files it made are taken away."""
     import base64
     import json
@@ -5016,6 +5026,7 @@ def mcp_server(env):
     threading.Thread(target=lambda: [answers.put(l) for l in p.stdout], daemon=True).start()
     threading.Thread(target=lambda: [said.append(l.decode('utf-8', 'replace')) for l in p.stderr], daemon=True).start()
     made, made_files = [], []
+    report_dir = os.path.abspath(os.path.join(folder, 'mcp-report'))
 
     def send(msg):
         p.stdin.write((json.dumps(msg) + '\n').encode('utf-8'))
@@ -5046,7 +5057,7 @@ def mcp_server(env):
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
-                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write',
+                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
                   'template_list', 'template_make'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
@@ -5297,6 +5308,108 @@ def mcp_server(env):
         a = ask(72, 'tools/call', {'name': 'balance', 'arguments': {}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'balance with no world: {a}'
+        # Part 74's world_reach: an item on a box 9 high, out of reach with its fix, and one by the start, got to;
+        # then the picture, the map kept from the call before.
+        tall = ('neo-rs level 1\nname "MCP scenario"\nstart at 0 0 -12 turn 0 0 0\nsolid 1 box at 0 0 10 size 6 9 6\n'
+                'add 2 item 40 at 0 9 10\nadd 3 item 41 at 4 0 -8\n')
+        bad, lines, _ = tool(80, 'world_write', {'world': world, 'text': tall})
+        if bad or lines[-1].get('errors') != 0:
+            return f'world_write of the tall box: {lines}'
+        bad, lines, images = tool(81, 'world_reach', {'world': world}, 300)
+        head = lines[0] if lines else {}
+        lost = [l for l in lines if l.get('problem') == 'unreached']
+        if bad or images or head.get('reach') != world or head.get('unreached') != [2] or head.get('reached') != [3] or len(lost) != 1 or not lost[0].get('fix', '').startswith('lower piece 2 to the ground at'):
+            return f'world_reach: {lines}'
+        bad, lines, images = tool(82, 'world_reach', {'world': world, 'picture': True}, 400)
+        line = lines[-1] if lines else {}
+        if bad or len(images) != 1 or line.get('kind') != 'reach' or [u.get('id') for u in line.get('unreached', [])] != [2] or lines[0].get('unreached') != [2]:
+            return f'world_reach with its picture: {str(lines)[:400]}'
+        problem = png_problem(base64.b64decode(images[0]['data']), line.get('width'), line.get('height'))
+        if problem:
+            return f"world_reach's picture: {problem}"
+        # Part 79: put it by something, on the world part 74's calls left (the tall box at 0 0 10, 6 by 9 by 6, start at
+        # 0 0 -12). world_place puts a ring of 4 lamps round the box facing out without writing (the world and part
+        # 74's map kept from the calls before), each one where the hero gets to; world_change puts a lamp against the
+        # box's nearest wall from 0 0 0 (its south side, z 7) and writes it; a placement with no wall near is refused
+        # with its fix.
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            boxed = f.read()
+        bad, lines, _ = tool(90, 'world_place', {'world': world, 'ops': {'kind': 'lamp', 'place': {'ring': 4, 'round': 1, 'radius': 6, 'facing': 'out'}}}, 300)
+        placed = lines[0].get('placed', []) if lines else []
+        if bad or len(lines) != 2 or lines[0].get('written') is not False or lines[1].get('dry') is not True or len(placed) != 4:
+            return f'world_place of a ring: {bad} {lines}'
+        for q in placed:
+            x, y, z = q['at']
+            out = math.degrees(math.atan2(x, z - 10))
+            if abs(math.hypot(x, z - 10) - 6) > 0.02 or abs(y) > 0.05 or abs((q['turn'][0] - out + 180) % 360 - 180) > 0.1 or q.get('reaches') is not True:
+                return f'world_place put a lamp of the ring at {q}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != boxed:
+                return 'world_place changed the file'
+        bad, lines, _ = tool(91, 'world_change', {'world': world, 'ops': [{'op': 'add', 'kind': 'lamp', 'at': [0, 0, 0], 'place': {'wall': True}}]}, 300)
+        q = (lines[0].get('placed') or [{}])[0] if lines else {}
+        if bad or len(lines) != 2 or lines[1].get('written') is not True or q.get('at') != [0, 0, 6.4] or q.get('turn', [0])[0] != 180 or q.get('against') != 'piece 1 (box)' or q.get('reaches') is not True:
+            return f'world_change with a place: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f'lamp {q.get("id")} at 0 0 6.4 turn 180 0 0' + chr(10) not in f.read():
+                return "world_change's placed lamp isn't in the file"
+        bad, lines, _ = tool(92, 'world_place', {'world': world, 'ops': [{'kind': 'lamp', 'at': [-300, 0, -300], 'place': {'wall': True, 'reach': 5}}]}, 300)
+        if not bad or 'error' not in (lines[0] if lines else {}) or 'reach' not in lines[0].get('fix', ''):
+            return f'world_place with no wall near: {bad} {lines}'
+        # Part 78: the wave's world written again; tests kept with it, written and run by world_test: check finds no
+        # errors (passes) but warns of the wave (fails), the solver finds nothing (passes), and the hero gets to every
+        # piece he has to (passes). A tests file with a line that can't be read is refused, nothing written. Then the
+        # level report (no bot; its tests run): its head, sections, files, grid and reach pictures; and report and
+        # world_test with no world refused.
+        bad, lines, _ = tool(120, 'world_write', {'world': world, 'text': hard}, 600)
+        if bad or lines[-1].get('errors') != 0:
+            return f'world_write of the wave again: {lines}'
+        tests_file = os.path.join(folder, f'{world}.tests.txt')
+        made_files.extend([tests_file] + [os.path.join(report_dir, f'{world}{e}') for e in ('.md', '.json', '-grid.png', '-reach.png')])
+        tests = 'neo-rs tests 1\n"no errors": check => no errors\ncheck => no warnings\nsolve => no findings\nreach => everything\n'
+        bad, lines, _ = tool(121, 'world_test', {'world': world, 'text': tests}, 600)
+        res = {l['line']: l for l in lines if 'pass' in l}
+        if bad or lines[0].get('written') is None or lines[0].get('tests') != 4 or set(res) != {2, 3, 4, 5} or lines[-1].get('passed') != 3 or lines[-1].get('failed') != 1:
+            return f'world_test: {bad} {lines}'
+        if res[2]['pass'] is not True or res[2].get('name') != 'no errors' or res[3]['pass'] is not False or res[3].get('warnings', 0) < 1 or 'warnings' not in res[3].get('got', '') or res[4]['pass'] is not True or res[4].get('kind') != 'solve':
+            return f'world_test answers: {res}'
+        if res[5]['pass'] is not True or res[5].get('kind') != 'reach' or res[5].get('unreached') != []:
+            return f'world_test reach answer: {res[5]}'
+        bad, lines, _ = tool(122, 'world_test', {'world': world, 'text': 'neo-rs tests 1\nsolve => finished\nfly => high\n'})
+        if not bad or "can't be read" not in lines[0].get('error', '') or [l.get('line') for l in lines[0].get('lines', [])] != [3]:
+            return f'world_test with a line that can\'t be read: {bad} {lines}'
+        with open(tests_file, encoding='utf-8') as f:
+            if f.read() != tests:
+                return 'the refused world_test changed the tests file'
+        bad, lines, images = tool(123, 'report', {'world': world, 'bot': False, 'tests': True, 'out': report_dir}, 600)
+        head = lines[0] if lines else {}
+        sections = [l.get('section') for l in lines[1:]]
+        sm = head.get('summary', {})
+        if bad or head.get('report') != [world] or head.get('of') != 'world' or sections != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'picture', 'tests', 'solve', 'balance']:
+            return f'report: {bad} {head} {sections}'
+        if sm.get('pieces') != 2 or sm.get('errors') != 0 or sm.get('balance_warnings', 0) < 1 or sm.get('fights', {}).get('too strong') != 1 or sm.get('tests') != 4 or sm.get('tests_passed') != 3 or sm.get('tests_failed') != 1 or sm.get('unreached') != 0:
+            return f'report summary: {sm}'
+        by = {l.get('section'): l for l in lines[1:]}
+        if by['pieces'].get('kinds') != {'item': 1, 'spawner': 1} or by['pieces'].get('count') != 2:
+            return f'report pieces: {by["pieces"]}'
+        if not [p for p in by['check'].get('problems', []) if p.get('from') == 'balance'] or by['reach'].get('checked') is not True or by['reach'].get('unreached') != [] or not by['reach'].get('places'):
+            return f'report check and reach: {by["check"]} {by["reach"]}'
+        if len(images) != 2 or any(i['mimeType'] != 'image/png' for i in images) or png_problem(base64.b64decode(images[0]['data']), by['picture'].get('width'), by['picture'].get('height')):
+            return f'report pictures: {len(images)} images, {by["picture"]}'
+        rp = by['reach'].get('picture', {})
+        if rp.get('kind') != 'reach' or png_problem(base64.b64decode(images[1]['data']), rp.get('width'), rp.get('height')):
+            return f'report reach picture: {rp}'
+        for f in (head.get('markdown', ''), head.get('json', ''), os.path.join(report_dir, f'{world}-grid.png'), os.path.join(report_dir, f'{world}-reach.png')):
+            if not (os.path.exists(f) or os.path.exists(os.path.join(os.path.dirname(exe), '..', f))):
+                return f'report wrote no {f}'
+        with open(os.path.join(report_dir, f'{world}.md'), encoding='utf-8') as f:
+            md = f.read()
+        if f'# Level report: world {world}' not in md or '| spawner 2' not in md or 'too strong' not in md or '**pass**' not in md or '**fail**' not in md or f'({world}-reach.png)' not in md:
+            return f'report markdown: {md[:600]}'
+        for n, name in ((124, 'report'), (125, 'world_test')):
+            a = ask(n, 'tools/call', {'name': name, 'arguments': {}})
+            if 'error' not in a and not a.get('result', {}).get('isError'):
+                return f'{name} with no world: {a}'
         # Part 80: the templates listed (the eight that come with the game), the fetch quest made into the world with
         # two to find (the solver finishing it), then refused: a value of the wrong type (its blank named, the file as
         # it was) and a template there isn't.
@@ -5336,6 +5449,8 @@ def mcp_server(env):
                 os.remove(f)
         if os.path.exists(os.path.join(folder, 'names.txt')):
             os.remove(os.path.join(folder, 'names.txt'))
+        if os.path.isdir(report_dir) and not os.listdir(report_dir):
+            os.rmdir(report_dir)
 
 
 def level_tools_json(env):
@@ -6070,6 +6185,205 @@ SCENARIOS.append(("quests as outlines (roadmap part 81): the editor's script com
                   both(has(r'script: quest \{"about":"Sir Aldwin[^\n]*"giver":\{[^\n]*"needs":\{"talk":6\}[^\n]*"quest":"The broken sword"'), has(r'script: quest \{"error":"the world has no quest line named \\"No such quest\\"","fix":"give one of its quests\' names exactly: \\"The broken sword\\""\}'))))
 
 
+# Part 78, the level report and tests kept with a world: the rebuilt village (world 91000, as "can it be finished" has
+# it: the sword's pieces lowered where part 74 says the hero gets to them) reported with --level-report (its sections, where the hero can go with its picture as part 74 maps it, its
+# Markdown and JSON files and its grid picture); tests kept beside
+# it, four passing (the solver, the check, a script whose blade counts once the arrival cutscene is skipped and Sir
+# Aldwin's greeting closed, a short walk by the player bot, the sword's pieces got to) and one failing
+# (three blades counted after one), answered by --level-test as JSON and in words; then a smaller tests file across a
+# breaking change (event 28's count taken out: the solver's test fails, saying why) and its fix (passes again), run
+# within the report too; and a world with no tests file and a report of no world, each refused. The tests files and
+# the report's files are then taken away.
+REPORTS = os.path.abspath(os.path.join(LEVELS, 'report'))
+TEST_LEVELS['report'] = {91000: REBUILD_REACHABLE}
+REPORT_TESTS = ('neo-rs tests 1\n'
+                '# The broken sword stays finishable, its blades count, and the bot can walk off.\n'
+                '"finishable": solve => finished\n'
+                'check => no errors\n'
+                '"a blade counts": script play; wait 3; pad SQUARE; wait 5; pad SQUARE; wait 2; fire 28; wait 1 => value pieces = 1 and quest "The broken sword" new\n'
+                '"three blades": script play; wait 3; pad SQUARE; wait 5; pad SQUARE; wait 2; fire 28; wait 1 => value pieces >= 3\n'
+                '"a short walk": playtest reach -30 27.6 522 ticks 7200 => reached within 120\n'
+                '"the sword\'s pieces": reach => 10 11 12\n')
+EDITOR_SCRIPTS['report'] = '''world open 91000
+wait 6
+editor
+wait 3
+report
+play
+wait 3
+pad SQUARE
+wait 5
+pad SQUARE
+wait 2
+fire 28
+wait 1
+holds value pieces = 1 and flag 300 off and quest "The broken sword" new
+holds weather sunny
+'''
+
+
+def level_report(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    out_dir = os.path.join(folder, 'report-out')
+    tests_file = os.path.join(folder, '91000.tests.txt')
+    made = [tests_file] + [os.path.join(out_dir, f'91000{e}') for e in ('.md', '.json', '-grid.png', '-reach.png')]
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.strip()]
+
+    def write(path, text):
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    level = os.path.join(folder, '91000.txt')
+    with open(level, encoding='utf-8') as f:
+        world = f.read()
+    try:
+        # The report, with the player bot (no time trials here) and the picture; no tests kept yet.
+        code, out, err = run('--level-report', '91000', '--json', '--out', out_dir)
+        lines = jl(out)
+        if code != 0 or not lines:
+            return f'--level-report: {code} {out[:300]} {err[-400:]}'
+        head, by = lines[0], {l.get('section'): l for l in lines[1:]}
+        names = [l.get('section') for l in lines[1:]]
+        if head.get('report') != [91000] or head.get('of') != 'world' or head.get('name') != 'World 1 (Meridell Village)' or names != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'picture', 'tests', 'solve', 'balance']:
+            return f'the report\'s head and sections: {head} {names}'
+        sm = head.get('summary', {})
+        if sm.get('pieces') != 33 or sm.get('quests') != 1 or sm.get('errors') != 0 or sm.get('finished') is not True or sm.get('tests') != 0 or sm.get('tests_passed') is not None:
+            return f'the summary: {sm}'
+        k = by['pieces'].get('kinds', {})
+        if by['pieces'].get('count') != 33 or k.get('event') != 7 or k.get('character') != 10 or k.get('item') != 7 or k.get('quest') != 1 or k.get('talk') != 2 or k.get('camera') != 2:
+            return f'pieces by kind: {k}'
+        q = by['quests'].get('quests', [])
+        if len(q) != 1 or q[0].get('name') != 'The broken sword' or q[0].get('reward') != ['money 100'] or [st.get('step') for st in q[0].get('steps', [])] != [1, 2, 3] or q[0]['steps'][2].get('reward') != ['item 106 1'] or q[0].get('done') is not True:
+            return f'the quests: {q}'
+        v = [x for x in by['flags'].get('values', []) if x.get('value') == 'pieces']
+        if not v or v[0].get('set') is not True or v[0].get('tested') is not True or v[0].get('shown') is not True or 'event 28 adds to it' not in v[0].get('uses', []) or 'meaning' not in v[0]:
+            return f'the values: {by["flags"]}'
+        if by['check'].get('errors') != 0 or any('from' not in x for x in by['check'].get('problems', [])):
+            return f'the check: {by["check"]}'
+        # Where the hero can go (part 74): the map made once, given to the check (a warning from reach for each piece out
+        # of reach), summed up, and its picture.
+        r = by['reach']
+        lost = r.get('unreached')
+        if r.get('checked') is not True or not r.get('places') or not isinstance(lost, list) or sm.get('unreached') != len(lost) or sm.get('traps') != r.get('traps'):
+            return f'the reach: {r} {sm}'
+        if len([x for x in by['check'].get('problems', []) if x.get('from') == 'reach']) != len(lost) or [x.get('id') for x in r.get('problems', []) if x.get('problem') == 'unreached'] != lost:
+            return f'the reach in the check: {r} {by["check"]}'
+        rp = r.get('picture', {})
+        reach_png = os.path.join(out_dir, '91000-reach.png')
+        if 'error' in rp or rp.get('kind') != 'reach' or not os.path.exists(reach_png):
+            return f'the reach picture: {rp}'
+        with open(reach_png, 'rb') as f:
+            bad = png_problem(f.read(), rp.get('width'), rp.get('height'))
+        if bad:
+            return f'the reach picture: {bad}'
+        if by['solve'].get('finished') is not True or not by['solve'].get('way') or [x.get('quest') for x in by['solve'].get('quests', [])] != ['The broken sword']:
+            return f'the solver\'s section: {by["solve"]}'
+        fights = [x for x in by['balance'].get('fights', []) if x.get('id') == 20]
+        if not fights or fights[0].get('fight') != 'spawner' or not fights[0].get('verdict'):
+            return f'the balance\'s section: {by["balance"]}'
+        pic = by['picture']
+        grid = os.path.join(out_dir, '91000-grid.png')
+        if 'error' in pic or not os.path.exists(grid) or not pic.get('grid') or not pic.get('pieces'):
+            return f'the picture: {pic}'
+        with open(grid, 'rb') as f:
+            bad = png_problem(f.read(), pic.get('width'), pic.get('height'))
+        if bad:
+            return f'the grid picture: {bad}'
+        with open(os.path.join(out_dir, '91000.md'), encoding='utf-8') as f:
+            md = f.read()
+        for want in ('# Level report: world 91000 "World 1 (Meridell Village)"', '## Summary', '### Pieces by kind', '| event | 7 |', '### Quests', '**"The broken sword"** (id 21)',
+                     '1. Find the blade, the guard and the tip', '### Story flags and values', '| pieces |', '### Problems (`--level-check`)', '### Text that fits',
+                     '### Where the hero can go', 'He gets to ', '](91000-reach.png)', '### Picture', '](91000-grid.png)', '### Tests kept with the world', '## Can it be finished (the solver)',
+                     'It can be finished (', 'states looked at). The way through:', '## Fair fights and prices', '| spawner 20'):
+            if want not in md:
+                return f'the Markdown has no {want!r}: {md[:1500]}'
+        with open(os.path.join(out_dir, '91000.json'), encoding='utf-8') as f:
+            whole = json.load(f)
+        if whole.get('report') != [91000] or [x.get('section') for x in whole.get('sections', [])] != names or whole.get('summary') != sm:
+            return f'the JSON file: {str(whole)[:400]}'
+        # The tests kept with it: five pass, one fails (as JSON, then in words).
+        write(tests_file, REPORT_TESTS)
+        code, out, err = run('--level-test', '91000', '--json')
+        lines = jl(out)
+        res = {l.get('line'): l for l in lines if 'pass' in l}
+        last = lines[-1] if lines else {}
+        if code != 1 or set(res) != {3, 4, 5, 6, 7, 8} or last.get('tests') != 6 or last.get('passed') != 5 or last.get('failed') != 1 or last.get('unreadable') != 0:
+            return f'--level-test: {code} {lines} {err[-600:]}'
+        want = {3: ('solve', True), 4: ('check', True), 5: ('script', True), 6: ('script', False), 7: ('playtest', True), 8: ('reach', True)}
+        for n, (kind, ok) in want.items():
+            if res[n].get('kind') != kind or res[n].get('pass') is not ok:
+                return f'test {n} answered {res[n]}'
+        if res[3].get('name') != 'finishable' or res[5].get('holds', [{}])[0].get('now') != 'pieces is 1' or [h.get('holds') for h in res[5].get('holds', [])] != [True, True]:
+            return f'the passing tests: {res[3]} {res[5]}'
+        if 'pieces is 1' not in res[6].get('got', '') or "doesn't hold" not in res[6].get('got', '') or res[6].get('holds', [{}])[0].get('holds') is not False:
+            return f'the failing test: {res[6]}'
+        if res[7].get('ended') != 'all goals reached' or not res[7].get('game_seconds'):
+            return f'the playtest test: {res[7]}'
+        if not {10, 11, 12} <= set(res[8].get('reached', [])) or res[8].get('unreached') != lost:
+            return f'the reach test: {res[8]} (the report: {lost})'
+        # A breaking change and its fix, with only the solver's test kept (fast).
+        write(tests_file, 'neo-rs tests 1\n"finishable": solve => finished\n')
+        write(level, world.replace('event 28 pickup 10 do add pieces 1', 'event 28 pickup 10 do text "The blade!"'))
+        code, out, err = run('--level-test', '91000')
+        if code != 1 or 'FAIL line 2 "finishable": solve => finished: can\'t be finished' not in out or 'World 91000: 1 tests, 0 passed, 1 failed' not in out:
+            return f'--level-test after the breaking change: {code} {out[-600:]} {err[-300:]}'
+        write(level, world)
+        code, out, err = run('--level-test', '91000')
+        if code != 0 or 'PASS line 2 "finishable": solve => finished: can be finished' not in out:
+            return f'--level-test after the fix: {code} {out[-600:]} {err[-300:]}'
+        # The report runs them too (no picture, no bot).
+        code, out, err = run('--level-report', '91000', '--json', '--out', out_dir, '--tests', '--no-picture', '--no-bot')
+        lines = jl(out)
+        t = [l for l in lines if l.get('section') == 'tests']
+        if code != 0 or not t or t[0].get('kept') != 1 or t[0].get('passed') != 1 or t[0].get('failed') != 0 or 'picture' in [l.get('section') for l in lines] or lines[0].get('summary', {}).get('tests_passed') != 1:
+            return f'the report with its tests: {code} {lines[:1]} {t} {err[-300:]}'
+        # Nothing to run, and nothing to report.
+        os.remove(tests_file)
+        code, out, err = run('--level-test', '91000', '--json')
+        if code != 2 or 'no tests file' not in out:
+            return f'--level-test with no tests file: {code} {out} {err[-300:]}'
+        code, out, err = run('--level-report', '91999', '--json', '--out', out_dir)
+        if code != 2 or 'error' not in (jl(out) or [{}])[0]:
+            return f'--level-report of no world: {code} {out} {err[-300:]}'
+        return None
+    finally:
+        write(level, world)
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        if os.path.isdir(out_dir) and not os.listdir(out_dir):
+            os.rmdir(out_dir)
+        # The versions the editor kept of the world as it opened it (the script tests open it).
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+
+
+PY_DRIVERS['report'] = level_report
+SCENARIOS.append(("level report (roadmap part 78): the rebuilt village reported (its pieces by kind, quest, values, problems, the solver's and balance's sections, where "
+                  "the hero can go (part 74's map, given to the check, and its picture), its Markdown and JSON files and its grid picture); its kept tests answered by --level-test (five pass, one fails, each saying what "
+                  "happened); the solver's test failing after a breaking change and passing after its fix, and run by the report; no tests file and no world refused",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 78; not in the original game)", 0, 91000, ['--py', 'report'], {'NEOPETS_LEVELS_DIR': REPORTS}, None))
+SCENARIOS.append(("level report (roadmap part 78): the editor's script commands report (the open world's sections as JSON lines) and holds (the level's tests looked at in play "
+                  "after a blade's event: the count 1, a flag off, the quest new; a test that isn't one refused with its fix)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 78; not in the original game)", 0, 91000, ['--level-script', 'report'], {'NEOPETS_LEVELS_DIR': REPORTS},
+                  both(both(both(has(r'script: report \{"name":"World 1 \(Meridell Village\)","of":"world","report":\[91000\],"summary":\{[^\n]*"pieces":33'),
+                                 has(r'script: report \{"count":33,"kinds":\{[^\n]*"event":7')),
+                            both(has(r'script: report \{[^\n]*"section":"solve"'),
+                                 has(r'script: holds \{"holds":true,"now":"pieces is 1","test":"value pieces = 1"\}'))),
+                       both(both(has(r'script: holds \{"holds":true,"now":"flag 300 is off","test":"flag 300 off"\}'),
+                                 has(r'script: holds \{"holds":true,"now":"quest \\"The broken sword\\" is new","test":"quest \\"The broken sword\\" new"\}')),
+                            has(r'script: holds \{"error":"[^\n]*isn\'t a test[^\n]*","fix":"holds TEST')))))
+
 # Part 87 (buttons and modes): a counting game. Walking into event 3's box turns mode 2 on (a fixed camera 20 over the
 # box looking straight down, the controls taking nothing) and shows the count; each Jump adds one, the attack held half
 # a second adds one to held, three Jumps end the mode. Modes 7, 8 and 9 (above, side, and follow with the hero hidden)
@@ -6245,6 +6559,343 @@ SCENARIOS.append(("buttons and modes: a mode turned on by an area takes the came
                   "fixed code, nothing here is the game's); the buttons are read from the virtual pad (bindings.rs)",
                   0, 91000, ['--level-script', 'buttons'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'buttons'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
                   buttons_and_modes))
+
+
+# Part 74, where the hero can go (docs/LEVEL-AI.md "Where the hero can go"): an island in deep water with a chest on
+# it and an item on the near shore; the same with a bridge to it, and with a platform sliding to it and back; a copy
+# of the rebuilt village (part 58) whose sword pieces 10, 11 and 12 lie 9 to 18 above the road; and the picture.
+REACH = os.path.join(LEVELS, 'reach')
+REACH_ISLAND = ('name "Island"\nstart at 0 0 -20\nwater 1 deep at 0 1 30 size 60 2 40\nsolid 2 box at 0 0 30 size 8 2 8\n'
+                'chest 3 1023 1 item 40 1 at 0 2 30\nadd 4 item 41 at 10 0 -10')
+TEST_LEVELS['reach'] = {
+    91000: REACH_ISLAND,
+    91001: REACH_ISLAND + '\nsolid 5 box at 0 0 18 size 4 1.5 18',
+    91002: REBUILD_LEVEL,
+    91003: REACH_ISLAND + '\nsolid 5 box at 0 0 7 size 4 1 4\nmover 6 slide 0 0 18 3 things 5 at 0 0 7',
+}
+EDITOR_SCRIPTS['reach'] = '''world open 91002
+wait 6
+editor
+wait 3
+reach
+solve
+'''
+REACH_PICTURE = os.path.abspath(os.path.join(REACH, 'island-reach.png'))
+
+
+def reach_json(out):
+    """The JSON lines of `--level-reach --json` (part 74): its head, its problems and every line, or a problem."""
+    import json
+    lines = []
+    for l in out.splitlines():
+        if l.startswith('{'):
+            try:
+                lines.append(json.loads(l))
+            except ValueError as e:
+                return None, f'a line that is not JSON ({e}): {l[:120]}'
+    head = next((l for l in lines if 'reach' in l and 'problem' not in l and 'kind' not in l), None)
+    if head is None:
+        return None, 'no {"reach": ...} line: ' + out[-300:]
+    return (head, [l for l in lines if 'problem' in l], lines), None
+
+
+def reach_island(out):
+    got, problem = reach_json(out)
+    if problem:
+        return problem
+    head, problems, _ = got
+    if head['unreached'] != [3] or head['reached'] != [4] or head['places'] < 100 or abs(head['jump']['height'] - 3.2) > 0.05 or abs(head['jump']['distance'] - 14) > 0.5:
+        return f'not the chest alone out of reach: {head}'
+    p = problems[0]
+    if p['problem'] != 'unreached' or p['id'] != 3 or p['kind'] != 'chest' or "can't be got to" not in p['message'] or 'bridge' not in p['fix']:
+        return f'the chest: {p}'
+    if not p.get('nearest') or not 5 < p['nearest'][2] < 10.5 or p.get('via') != ['walk']:
+        return f'the chest\'s nearest place is not the near shore, walked to: {p}'
+    traps = [q for q in problems if q['problem'] == 'trap']
+    if traps:
+        return f'a trap on the island level: {traps}'
+    return None
+
+
+def reach_joined(way):
+    def test(out):
+        got, problem = reach_json(out)
+        if problem:
+            return problem
+        head, problems, _ = got
+        if head['unreached'] or sorted(head['reached']) != [3, 4] or problems:
+            return f'not everything got to: {head} {problems}'
+        if not head['ways'].get(way):
+            return f'no {way} among the ways: {head["ways"]}'
+        return None
+    return test
+
+
+def reach_rebuild(out):
+    got, problem = reach_json(out)
+    if problem:
+        return problem
+    head, problems, _ = got
+    if not {10, 11, 12} <= set(head['unreached']) or 6 not in head['reached']:
+        return f'pieces 10, 11 and 12 are not all out of reach (with Sir Aldwin got to): reached {head["reached"]}, not {head["unreached"]}'
+    for n in (10, 11, 12):
+        p = next((q for q in problems if q.get('id') == n), {})
+        if 'above the ground he can get to under it' not in p.get('message', '') or not p.get('fix', '').startswith(f'lower piece {n} to the ground at') or len(p.get('to') or []) != 3:
+            return f'piece {n}: {p}'
+    return None
+
+
+def reach_solved(out):
+    got, problem = solve_json(out)
+    if problem:
+        return problem
+    head, lines = got
+    if head['finished']:
+        return 'finished, though the sword\'s pieces are out of reach'
+    steps = [l for l in lines if l.get('finding') == 'step']
+    if not steps:
+        return 'no step finding: ' + '; '.join(l.get('message', '') for l in lines if 'finding' in l)[:500]
+    f = steps[0]
+    for want in ('quest "The broken sword" can\'t reach step 2', "the hero can't get to", 'piece 10 (an item to pick up)', 'piece 11 (', 'piece 12 ('):
+        if want not in f['message']:
+            return f'the step finding has no "{want}": {f["message"]}'
+    if 'lower piece 10 to the ground at' not in f['fix']:
+        return f'the fix does not lower piece 10: {f["fix"]}'
+    return None
+
+
+def reach_checked(out):
+    lines = REBUILD_LEVEL.split('\n')
+    for n in (10, 11, 12):
+        line = 2 + lines.index(next(l for l in lines if l.startswith(f'add {n} ')))
+        m = re.search(rf"91002\.txt:{line}: warning: the hero can't get to it: piece {n} [^\n]*\n    fix: lower piece {n} to the ground at", out)
+        if not m:
+            return f'no warning on piece {n}\'s line {line} with its fix: ' + '; '.join(re.findall(r'warning: [^\n]*', out))[:600]
+    if not re.search(r'warning: quest "The broken sword" can\'t reach step 2 [^\n]*piece 10', out):
+        return 'no warning for step 2 naming piece 10: ' + '; '.join(re.findall(r'warning: [^\n]*', out))[:600]
+    return None
+
+
+def reach_pictured(out):
+    """The island's picture: its JSON line last (kind reach, the map's head, the chest ringed where it is), the
+    file a whole PNG of that size, green where he goes and red on the island. The picture is then taken away."""
+    try:
+        got, problem = reach_json(out)
+        if problem:
+            return problem
+        _, _, lines = got
+        line = lines[-1]
+        if line.get('kind') != 'reach' or line.get('reach', {}).get('unreached') != [3] or [u.get('id') for u in line.get('unreached', [])] != [3]:
+            return f'the picture\'s line: {str(line)[:400]}'
+        px = line['unreached'][0].get('px')
+        if not px or not os.path.exists(REACH_PICTURE):
+            return f'the chest is not on the picture, or there is no picture: {line["unreached"]}'
+        w, h, bpp, rows = png_rows(REACH_PICTURE)
+        if (w, h) != (line['width'], line['height']):
+            return f'the picture is {w} by {h}, its line says {line["width"]} by {line["height"]}'
+
+        def rgb(x, y):
+            r = rows[int(y)]
+            return tuple(r[int(x) * bpp:int(x) * bpp + 3])
+        g = line['grid']
+        to_px = lambda x, z: (g['origin_px'][0] + x / g['units_per_pixel'], g['origin_px'][1] + z / g['units_per_pixel'])
+        greenish = lambda c: c[1] > c[0] + 30 and c[1] > c[2] + 30
+        reddish = lambda c: c[0] > c[1] + 40 and c[0] > c[2] + 40
+        # The near shore (by the start, off its dot and the grid's lines) green; the island's top, off the chest's ring
+        # and the labels over it, red.
+        shore = [rgb(*to_px(x, z)) for x, z in ((-6, -14), (6, -14), (-8, -4), (8, 4))]
+        island = [rgb(*to_px(x, z)) for x, z in ((-2.5, 33), (2.5, 33))]
+        if not all(greenish(c) for c in shore):
+            return f'the near shore is not green: {shore}'
+        if not all(reddish(c) for c in island):
+            return f'the island is not red: {island}'
+        return None
+    finally:
+        if os.path.exists(REACH_PICTURE):
+            os.remove(REACH_PICTURE)
+
+
+SCENARIOS.extend([
+    ("where the hero can go (roadmap part 74): an island in deep water, its chest out of the hero's reach with a bridge, steps, a platform or a ladder as the fix, the item on the near shore got to",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md part 74, docs/LEVEL-AI.md Where the hero can go; the jump from SPEC-0033 Behavior 50, the rest this build's own, specs/REQUESTS.md R-0362)",
+     0, 91000, ['--level-reach', '91000', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_island),
+    ("where the hero can go (roadmap part 74): the island with a bridge to it, everything got to",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md part 74)", 0, 91001, ['--level-reach', '91001', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_joined('walk')),
+    ("where the hero can go (roadmap part 74): the island with a platform sliding to it and back, everything got to by riding it",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md part 74)", 0, 91003, ['--level-reach', '91003', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_joined('ride')),
+    ("where the hero can go (roadmap part 74): a copy of the rebuilt village, the sword's pieces 10, 11 and 12 above the road out of reach, each with its fix to lower it",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md parts 58 and 74)", 0, 91002, ['--level-reach', '91002', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_rebuild),
+    ("where the hero can go (roadmap part 74): --level-solve on the copy, the quest's step 2 waiting on pieces 10, 11 and 12 that the hero can't get to, with the fix",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md parts 73 and 74)", 0, 91002, ['--level-solve', '91002', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_solved),
+    ("where the hero can go (roadmap part 74): --level-check on the copy, each piece out of reach a warning on its line with its fix, and step 2's naming them",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md parts 73 and 74)", 0, 91002, ['--level-check', '91002'], {'NEOPETS_LEVELS_DIR': REACH}, reach_checked),
+    ("where the hero can go (roadmap part 74): the island's picture from straight above, green where the hero goes, the island red and the chest ringed",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md parts 69 and 74)", 0, 91000, ['--level-reach', '91000', '--json', '--picture', REACH_PICTURE],
+     {'NEOPETS_LEVELS_DIR': REACH, 'NEOPETS_NO_MOVIES': '1'}, reach_pictured),
+    ("where the hero can go (roadmap part 74): the editor's script commands reach and solve on the open copy, the pieces out of reach named",
+     "this build's own level editor (docs/EDITOR-ROADMAP.md part 74)", 0, 91002, ['--level-script', 'reach'], {'NEOPETS_LEVELS_DIR': REACH},
+     both(has(r"script: can't get to: piece 10 \(an item to pick up\)[^\n]*\nscript:     fix: lower piece 10 "), has(r'script: step: quest "The broken sword" can\'t reach step 2 [^\n]*piece 10'))),
+])
+
+
+# Part 79: put it by something. A well (a solid cylinder) with a low round hill beside it under the ring's east lamp, a
+# box, a character facing +x, a path, a pond of deep water, and a pen of four boxes 6 high (his jump is 3.2) shut on
+# every side.
+PLACE = os.path.join(LEVELS, 'place')
+PLACE_LEVEL = ('name "Put it by something"\nstart at 0 0 -20 turn 0 0 0\n'
+               'solid 1 cylinder at 0 0 0 size 3 1.2 3\nname 1 "Well"\n'
+               'solid 2 box at 30 0 0 size 8 4 8\n'
+               'add 3 character 914 0 at -20 0 10 turn 90 0 0\n'
+               'path 4 dirt width 2 at -30 0 -30 points 0 0 0 20 0 0\n'
+               'water 5 deep at 0 1 25 size 6 2 6\n'
+               'hill 6 round at 6 0 0 size 8 1 8\n'
+               'solid 7 box at 45 0 -45.5 size 12 6 1\nsolid 8 box at 45 0 -34.5 size 12 6 1\n'
+               'solid 9 box at 39.5 0 -40 size 1 6 10\nsolid 10 box at 50.5 0 -40 size 1 6 10\n')
+TEST_LEVELS['place'] = {91000: PLACE_LEVEL}
+# A chest of the disc's to put against the box (`--level-catalog chest`).
+PLACE_CHEST = [790, 1]
+
+
+def put_it_by_something(env):
+    """Part 79: a dry run in words (a ring of 8 lamps round the well facing in: where each would go, nothing written),
+    a dry run in JSON (a lamp asked for in the pond: moved out of it, and why; strict, refused; one in the pen, where
+    part 74's map says the hero can't get to, with its warning, and one outside it he can), then one batch of
+    operations with places written (a ring of 8 lamps round the well at radius 6 facing out, a chest against the
+    nearest wall of the box, a character in front of the other facing it, a lamp along the path every 5), each piece
+    checked where it went: on the ground (the world asked again, `height`), 6 from the well and facing out, against
+    the box's west side facing away from it, 2 from the character's front facing it, 5 apart along the path facing the
+    way it runs; then the grid picture of the ring. Its files are taken away after."""
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    made = [os.path.join(folder, f) for f in ('place-ops.json', 'place-queries.txt', 'place-ring.png')]
+
+    def run(*args):
+        r = subprocess.run([exe] + list(args), env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+        return r.returncode, lines, r.stdout + r.stderr
+
+    def out_of(x, z):
+        return math.degrees(math.atan2(x, z))
+
+    def same_angle(a, b):
+        return abs((a - b + 180) % 360 - 180) < 0.1
+
+    try:
+        with open(level, encoding='utf-8') as f:
+            before = f.read()
+        # The dry run in words: facing in, nothing written.
+        code, lines, text = run('--level-place', '91000', 'lamp', 'ring', '8', 'round', '1', 'radius', '6', 'facing', 'in', '--json')
+        if code != 0 or len(lines) != 2 or not lines[0].get('ok') or lines[0].get('written') is not False or lines[1].get('dry') is not True or lines[1].get('written') is not False:
+            return f'--level-place of a ring facing in: exit {code}: {text[-800:]}'
+        placed = lines[0].get('placed', [])
+        if len(placed) != 8 or lines[0].get('ids') != [p['id'] for p in placed]:
+            return f'the dry ring placed {len(placed)}: {lines[0]}'
+        for p in placed:
+            x, y, z = p['at']
+            if abs(math.hypot(x, z) - 6) > 0.02 or not same_angle(p['turn'][0], out_of(x, z) + 180):
+                return f'a lamp of the ring facing in: {p}'
+        with open(level, encoding='utf-8') as f:
+            if f.read() != before:
+                return 'the dry run changed the file'
+        # The dry run in JSON: a lamp asked for in the pond goes to the nearest dry spot, saying why; strict, refused.
+        code, lines, text = run('--level-place', '91000', '{"kind": "lamp", "place": {"at": [0, 0, 25]}}', '--json')
+        moved = (lines[0].get('placed') or [{}])[0].get('moved') if lines else None
+        if code != 0 or not moved or 'water' not in moved.get('why', '') or [moved.get('asked', [])[k] for k in (0, 2)] != [0, 25]:
+            return f'a lamp asked for in the pond: exit {code}: {text[-600:]}'
+        x, y, z = lines[0]['placed'][0]['at']
+        if -3.5 + 0.02 < x < 3.5 - 0.02 and 25 - 3.5 + 0.02 < z < 25 + 3.5 - 0.02:
+            return f'the lamp moved out of the pond is still over it: {lines[0]}'
+        code, lines, text = run('--level-place', '91000', '{"kind": "lamp", "place": {"at": [0, 0, 25], "strict": true}}', '--json')
+        if code != 1 or not lines or 'error' not in lines[0] or 'strict' not in lines[0].get('fix', ''):
+            return f'a strict lamp in the pond: exit {code}: {text[-600:]}'
+        # Part 74's map: a lamp in the pen is where the hero can't get to (said, and warned of), one by it is.
+        code, lines, text = run('--level-place', '91000', '[{"kind": "lamp", "place": {"at": [45, 0, -40]}}, {"kind": "lamp", "place": {"at": [45, 0, -50]}}]', '--json')
+        pen, by = ((l.get('placed') or [{}])[0] for l in lines[:2]) if len(lines) == 3 else ({}, {})
+        if code != 0 or pen.get('at') != [45, 0, -40] or pen.get('reaches') is not False or not any("can't get to" in w for w in lines[0].get('warnings', [])) or by.get('reaches') is not True:
+            return f'lamps in and by the pen: exit {code}: {text[-800:]}'
+        # The batch, written.
+        ops = [
+            {'op': 'add', 'kind': 'lamp', 'place': {'ring': 8, 'round': 1, 'radius': 6, 'facing': 'out'}},
+            {'op': 'add', 'kind': 'chest', 'chest': PLACE_CHEST, 'at': [20, 0, 2], 'place': {'wall': True}},
+            {'op': 'add', 'kind': 'character', 'character': [914, 0], 'name': 'Visitor', 'place': {'near': 3, 'side': 'front', 'gap': 2, 'facing': 3}},
+            {'op': 'add', 'kind': 'lamp', 'place': {'along': 4, 'every': 5, 'facing': 'along'}},
+        ]
+        with open(made[0], 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(ops, f)
+        code, lines, text = run('--level-op', '91000', made[0])
+        if code != 0 or len(lines) != 5 or not all(l.get('ok') for l in lines[:4]) or lines[4].get('written') is not True:
+            return f'--level-op with places: exit {code}: {text[-1200:]}'
+        ring, chest, visitor, along = (l.get('placed', []) for l in lines[:4])
+        if len(ring) != 8 or len(chest) != 1 or len(visitor) != 1 or len(along) != 5:
+            return f'placed {len(ring)}, {len(chest)}, {len(visitor)}, {len(along)}: {lines[:4]}'
+        for p in ring:
+            x, y, z = p['at']
+            if abs(math.hypot(x, z) - 6) > 0.02 or not same_angle(p['turn'][0], out_of(x, z)) or p.get('moved') or p.get('reaches') is not True:
+                return f'a lamp of the ring facing out: {p}'
+        east = min(ring, key=lambda p: abs(p['at'][0] - 6) + abs(p['at'][2]))
+        if east['at'][1] < 0.5:
+            return f"the ring's east lamp isn't up on the hill: {east}"
+        c = chest[0]
+        if abs(c['at'][0] - (26 - 1.5 - 0.1)) > 0.05 or abs(c['at'][2] - 2) > 0.05 or not same_angle(c['turn'][0], -90) or c.get('against') != 'piece 2 (box)':
+            return f"the chest isn't against the box's west side facing away from it: {c}"
+        v = visitor[0]
+        if abs(v['at'][0] - (-20 + 1.2 + 2 + 1.2)) > 0.02 or abs(v['at'][2] - 10) > 0.02 or not same_angle(v['turn'][0], -90):
+            return f"the visitor isn't 2 in front of the character facing it: {v}"
+        for k, p in enumerate(along):
+            if abs(p['at'][0] - (-30 + 5 * k)) > 0.02 or abs(p['at'][2] + 30) > 0.02 or not same_angle(p['turn'][0], 90):
+                return f'lamp {k} along the path: {p}'
+        with open(level, encoding='utf-8') as f:
+            after = f.read()
+        if any(l not in after for l in before.splitlines()) or after.count('\nlamp ') != 13 or '\nchest ' not in after or 'name ' + str(v['id']) + ' "Visitor"' not in after:
+            return f'the file after the batch: {after}'
+        # Each piece on the ground: the world asked again where the ground is under it.
+        everything = ring + chest + visitor + along
+        with open(made[1], 'w', encoding='utf-8', newline='\n') as f:
+            for p in everything:
+                f.write(f"height {p['at'][0]} {p['at'][2]}\n")
+        code, heights, text = run('--level-query', '91000', '--from', made[1], '--json')
+        if code != 0 or len(heights) != len(everything):
+            return f'--level-query of the pieces: exit {code}: {text[-600:]}'
+        for p, h in zip(everything, heights):
+            if h.get('is') != 'floor' or abs(h['at'][1] - p['at'][1]) > 0.05:
+                return f"piece {p['id']} at {p['at']} isn't on the ground ({h})"
+        # The ring from above, on the grid.
+        code, lines, text = run('--level-shot', '91000', 'grid', '-12', '-12', '12', '12', made[2], '--json')
+        line = lines[-1] if lines else {}
+        dots = {q['id']: q.get('px') for q in line.get('pieces', [])}
+        if code != 0 or line.get('kind') != 'grid' or not os.path.exists(made[2]) or any(not dots.get(p['id']) for p in ring):
+            return f'the grid picture of the ring: exit {code}: {text[-600:]}'
+        with open(made[2], 'rb') as f:
+            problem = png_problem(f.read(), line.get('width'), line.get('height'))
+        if problem:
+            return f'the grid picture: {problem}'
+        # Its dots round the well's: 6 units out, at the grid's scale.
+        g = line['grid']
+        cx, cy = g['origin_px'][0], g['origin_px'][1]
+        for p in ring:
+            px = dots[p['id']]
+            if abs(math.hypot(px[0] - cx, px[1] - cy) * g['units_per_pixel'] - 6) > 0.6:
+                return f"lamp {p['id']}'s dot {px} isn't 6 from the well's {[cx, cy]} on the picture"
+        return None
+    finally:
+        keep = os.environ.get('NEOPETS_SCEN_KEEP_PICTURES')
+        for f in made:
+            if os.path.exists(f) and not (keep and f.endswith('.png')):
+                os.remove(f)
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['place'] = put_it_by_something
+SCENARIOS.append(("put it by something (roadmap part 79): a ring of 8 lamps round a well at radius 6 (each on the ground, 6 from it, facing out, where the hero gets to; a dry run facing in), a chest against the nearest wall of a box, a character in front of another facing it, a lamp along a path every 5, a lamp asked for in a pond moved out of it, one in a shut pen where he can't get to, and the ring's grid picture",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 79, docs/LEVEL-AI.md Put it by something), placed on the game's ground probe, walls and solids as part 68's queries read them",
+                  0, 91000, ['--py', 'place'], {'NEOPETS_LEVELS_DIR': os.path.abspath(PLACE)}, None))
 
 
 # Part 80 (templates): the eight templates that come with the game (its folder's templates) listed with their blanks;
@@ -6519,8 +7170,9 @@ def main():
             # 2 s after its --screenshot-at.
             cmd = [exe, '--play'] + [a for a in args if a != '--window']
             env = dict(env, NEOPETS_HIDDEN_WINDOW='1')
-        elif args[:1] in (['--level-solve'], ['--level-check'], ['--level-balance']):
-            # A level tool on the command line (parts 73 and 77), with no game.
+        elif args[:1] in (['--level-solve'], ['--level-check'], ['--level-balance'], ['--level-reach']):
+            # A level tool on the command line (parts 73, 77 and 74), with no game (`--level-reach --picture` runs it
+            # hidden as its child).
             cmd = [exe] + args
         elif args[:1] == ['--level-script']:
             # The editor in a hidden window, driven by one of EDITOR_SCRIPTS.

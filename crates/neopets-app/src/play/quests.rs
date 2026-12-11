@@ -238,6 +238,24 @@ impl Play {
         }
     }
 
+    /// Part 78: a test as a script's `holds` looks at it (the tests kept with a world): whether it holds now, and what
+    /// the game has for it now (a flag on or off; a value's, an item's, the NeoPoints' or the hero's health's number;
+    /// where a quest stands), empty for the other tests.
+    pub(crate) fn test_now(&self, t: &Test) -> (bool, String) {
+        let now = match t {
+            Test::Flag { flag, .. } => format!("flag {flag} is {}", if u16::try_from(*flag).is_ok_and(|f| self.state.flag(f)) { "on" } else { "off" }),
+            Test::Value { name, .. } => format!("{name} is {}", self.progress.value(name)),
+            Test::Item { id, .. } => format!("the hero holds {} of item {id}", u16::try_from(*id).ok().and_then(|i| self.state.items.get(&i)).copied().unwrap_or(0)),
+            Test::Money { .. } => format!("the hero has {} NP", self.state.neopoints),
+            Test::Quest { name, .. } => format!("quest \"{name}\" is {}", self.progress.quest(name).word()),
+            Test::Step { name, .. } => format!("quest \"{name}\" is on step {}", self.progress.step(name)),
+            Test::HeroHp { .. } => format!("the hero's health is {}", self.player.hero_hp),
+            Test::Alive { id, .. } => format!("{} of {id} stand", self.alive_count(*id)),
+            _ => String::new(),
+        };
+        (self.test_holds(t), now)
+    }
+
     /// How many play in this world (part 57): player 1 and the other players (co-op on this computer, and the joiners
     /// in the host's world online; a joiner off on its own isn't counted).
     pub(crate) fn players_here(&self) -> i32 {

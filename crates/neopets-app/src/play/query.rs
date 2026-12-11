@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
 /// A ceiling above everything: the top surface.
-const TOP: f32 = 1.0e6;
+pub(super) const TOP: f32 = 1.0e6;
 /// The most floors a `height` lists.
 const FLOORS_MOST: usize = 16;
 /// How close under a floor another is the same ground for `height` (no body stands between them).
@@ -164,11 +164,11 @@ pub struct View<'a> {
     pub world: &'a World,
     other: Option<&'a World>,
     /// The hero's body against the solids, as the route search keeps it clear of them.
-    solids: RouteSolids,
+    pub(super) solids: RouteSolids,
     /// The placed objects' solid upright cylinders and the tree trunks (base, length, radius), with what each is.
     cylinders: Vec<(V3, f32, f32, Value)>,
     /// The placed objects and added models with solid volumes: pose, what it is, header.
-    posed: Vec<(OwnerPose, Value, &'a ObjectHeader)>,
+    pub(super) posed: Vec<(OwnerPose, Value, &'a ObjectHeader)>,
     /// The drawn placed objects: index and where they stand (their matrices' origins).
     objects: Vec<(usize, V3)>,
 }
@@ -243,7 +243,7 @@ impl Floor {
     }
 
     /// Where the hero can stand and walk on: not deadly, not deep water.
-    fn walkable(&self) -> bool {
+    pub(super) fn walkable(&self) -> bool {
         self.is != "deadly" && !matches!(self.water, Some(("deep", _)))
     }
 
@@ -307,7 +307,7 @@ pub fn floors(w: &World, x: f32, z: f32) -> Vec<Floor> {
 
 /// The floor the hero's feet near `p` take: the highest at or under 2.5 above it (as the route search probes), else the
 /// top one.
-fn floor_under(w: &World, p: V3) -> Option<Floor> {
+pub(super) fn floor_under(w: &World, p: V3) -> Option<Floor> {
     let h = w.probe(p[0], p[2], p[1] + 2.5);
     let h = if h.found { h } else { w.probe(p[0], p[2], TOP) };
     h.found.then(|| classify(w, &h, p[0], p[2]))
@@ -563,7 +563,7 @@ fn body_hits(v: &View, p: V3, size: f32) -> bool {
 /// of its footprint (this build's own sizes; the file gives none): characters, items, chests, save points,
 /// breakables, books, dig sites, signs, lamps and bosses; doors and puzzle pieces by their sizes. Solids, rocks,
 /// climbing pieces and added models with solid parts are met as solids; areas, points, paths and cameras take no room.
-fn occupants(edits: &Edits) -> Vec<(u32, V3, f32)> {
+pub(super) fn occupants(edits: &Edits) -> Vec<(u32, V3, f32)> {
     let half = |p: &le::Place| 0.5 * p.size[0].abs().max(p.size[2].abs());
     edits
         .pieces
@@ -589,13 +589,53 @@ fn occupants(edits: &Edits) -> Vec<(u32, V3, f32)> {
         .collect()
 }
 
-fn free(v: &View, edits: &Edits, p: V3, size: f32, radius: Option<f32>) -> Value {
+/// Whether a thing `size` across stands at (x, z) on the floor under `ceiling` (`free`'s test, and part 79's
+/// placements'): on dry ground all round (under its rim and halfway in, about as high), clear of `others` (the level's
+/// pieces that take room, `occupants`) and of what `body_hits` meets. Its feet, or why not.
+pub(super) fn stands(v: &View, others: &[(u32, V3, f32)], x: f32, z: f32, ceiling: f32, size: f32) -> Result<V3, String> {
     let w = v.world;
+    let r = 0.5 * size;
+    let tolerance = 0.5 + 0.5 * r;
+    let h = w.probe(x, z, ceiling);
+    if !h.found {
+        return Err("there is no ground there".into());
+    }
+    let floor = classify(w, &h, x, z);
+    if !floor.dry() {
+        let what = match (floor.is, floor.water) {
+            (_, Some((deep, _))) => format!("{deep} water is there"),
+            ("deadly", _) => "the ground there is deadly".to_string(),
+            _ if floor.hurts => "the ground there hurts".to_string(),
+            _ => format!("the ground there is too steep ({:.0} degrees)", floor.slope),
+        };
+        return Err(what);
+    }
+    let rim = [r, 0.5 * r].iter().all(|&rr| {
+        (0..8).all(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let (rx, rz) = (x + rr * a.cos(), z + rr * a.sin());
+            let g = w.probe(rx, rz, h.height + 1.5);
+            g.found && (g.height - h.height).abs() <= tolerance && classify(w, &g, rx, rz).dry()
+        })
+    });
+    if !rim {
+        return Err("the ground round it isn't level, dry ground all the way (an edge, a step, water or a slope)".into());
+    }
+    let feet = [x, h.height, z];
+    if let Some(&(id, _, _)) = others.iter().find(|&&(_, o, or)| (o[0] - x).hypot(o[2] - z) < or + r && (o[1] - feet[1]).abs() < HERO_HEIGHT.max(size)) {
+        return Err(format!("piece {id} is there"));
+    }
+    if body_hits(v, feet, size) {
+        return Err("a wall, a solid or an object is in the way".into());
+    }
+    Ok(feet)
+}
+
+fn free(v: &View, edits: &Edits, p: V3, size: f32, radius: Option<f32>) -> Value {
     if size.is_nan() || size <= 0.0 {
         return error(format!("free: the size {size} isn't above 0"), "free X Y Z SIZE [RADIUS]: SIZE is how wide the thing is");
     }
     let reach = radius.unwrap_or(FREE_RADIUS.max(4.0 * size)).max(0.0);
-    let r = 0.5 * size;
     let step = (0.25 * size).clamp(0.25, 1.0);
     let others = occupants(edits);
     let n = (reach / step).ceil() as i32;
@@ -612,33 +652,10 @@ fn free(v: &View, edits: &Edits, p: V3, size: f32, radius: Option<f32>) -> Value
     // The nearest first; at one distance, by angle.
     spots.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
     let ceiling = p[1] + 2.5f32.max(size);
-    let tolerance = 0.5 + 0.5 * r;
     for &(d, _, dx, dz) in &spots {
-        let (x, z) = (p[0] + dx, p[2] + dz);
-        let h = w.probe(x, z, ceiling);
-        if !h.found || !classify(w, &h, x, z).dry() {
-            continue;
+        if let Ok(feet) = stands(v, &others, p[0] + dx, p[2] + dz, ceiling, size) {
+            return json!({"query": "free", "asked": at(p), "size": r2(size), "at": at(feet), "distance": r2(d)});
         }
-        // It stands on dry ground all round: under its rim and halfway in, about as high.
-        let rim = [r, 0.5 * r].iter().all(|&rr| {
-            (0..8).all(|k| {
-                let a = k as f32 * std::f32::consts::FRAC_PI_4;
-                let (rx, rz) = (x + rr * a.cos(), z + rr * a.sin());
-                let g = w.probe(rx, rz, h.height + 1.5);
-                g.found && (g.height - h.height).abs() <= tolerance && classify(w, &g, rx, rz).dry()
-            })
-        });
-        if !rim {
-            continue;
-        }
-        let feet = [x, h.height, z];
-        if others.iter().any(|&(_, o, or)| (o[0] - x).hypot(o[2] - z) < or + r && (o[1] - feet[1]).abs() < HERO_HEIGHT.max(size)) {
-            continue;
-        }
-        if body_hits(v, feet, size) {
-            continue;
-        }
-        return json!({"query": "free", "asked": at(p), "size": r2(size), "at": at(feet), "distance": r2(d)});
     }
     let mut e = error(
         format!("no spot within {reach:.1} of {:.2} {:.2} {:.2} has room for something {size} across on dry ground", p[0], p[1], p[2]),
@@ -872,7 +889,7 @@ fn solid_ground(w: &World, x: f32, z: f32, c: f32) -> Option<(f32, Option<u32>, 
     best
 }
 
-fn line(v: &View, edits: &Edits, a: V3, b: V3) -> Value {
+pub(super) fn line(v: &View, edits: &Edits, a: V3, b: V3) -> Value {
     let w = v.world;
     let length = dist(a, b);
     let mut hits: Vec<(f32, Value)> = Vec::new();

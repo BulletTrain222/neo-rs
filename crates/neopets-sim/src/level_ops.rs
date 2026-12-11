@@ -11,10 +11,16 @@
 //! A batch (`run`) is checked one operation at a time, by reading the text back and by the level checker
 //! (`level_edit::check`, and what the caller adds), and is all or nothing. The text it ends with keeps the file's other
 //! lines as they were (their order, comments and spacing): only the lines of what changed are written again (`patch`).
+//!
+//! An `add`, a `move` or a `turn` may be placed by relation instead of by coordinates (`Op::Place`, part 79's
+//! `level_place`): in front of a piece, against a wall, in a ring, along a path, facing something. The placement is
+//! worked out against the world's ground (the caller's `Ground`) and the level as the batch has made it so far, and
+//! goes in as an ordinary operation.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::level_edit::{self as le, Action, Edits, Node, Once, Piece, Place, Problem, QuestStep, Talk, TalkWho, UserQuest, Word, HEADER};
+use crate::level_place::{self as lp, Ground, Placed, Relation};
 use crate::prefab::{refs, Ref};
 
 /// What a `set` changes: a piece's own line, a step of a quest, a node of a talk, or the world's settings.
@@ -72,10 +78,16 @@ pub enum Op {
     AddNode { id: u32, n: Option<u32>, text: String },
     /// A piece's (or a group's) name in the editor's Hierarchy; None takes a piece's away.
     Rename { id: u32, name: Option<String> },
+    /// An `Add` or `AddLine` (its `at` only where it starts looking from), a `Move` (with no `to` or `by`) or a `Turn`
+    /// placed by relation (docs/EDITOR-ROADMAP.md part 79): put by a piece, against a wall, in a ring, along a path,
+    /// facing something. An add put in a ring or along a path is copied to each of its spots; a turn changes only the
+    /// turn, by `how`'s facing. It needs the world's ground (`run_with`).
+    Place { op: Box<Op>, how: Relation },
 }
 
 /// What an operation did: the piece it made or changed (and its step or node), where an action went, what to look at
-/// (warnings), and the piece's lines as the file now has them (filled in by `run`).
+/// (warnings), the piece's lines as the file now has them (filled in by `run`; a placement's every piece's), and
+/// where a placement put each piece.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Done {
     pub id: Option<u32>,
@@ -83,6 +95,7 @@ pub struct Done {
     pub index: Option<usize>,
     pub warnings: Vec<String>,
     pub line: String,
+    pub placed: Vec<Placed>,
 }
 
 /// Why an operation was refused, and how to put it right.
@@ -947,7 +960,67 @@ fn read_actions(text: &str) -> Result<Vec<Action>, String> {
 }
 
 /// One operation applied to `e` (world `pack`). Nothing is checked here beyond reading: `run` checks the level after it.
+/// A placement (`Op::Place`) is refused here: it needs the world's ground (`apply_with`).
 pub fn apply(e: &mut Edits, op: &Op, pack: u32) -> Result<Done, Failed> {
+    apply_with(e, op, pack, None)
+}
+
+/// `apply`, with the world's ground for a placement.
+pub fn apply_with(e: &mut Edits, op: &Op, pack: u32, ground: Option<&mut dyn Ground>) -> Result<Done, Failed> {
+    let Op::Place { op: inner, how } = op else { return apply_plain(e, op, pack) };
+    let Some(g) = ground else {
+        return Err(fail(
+            "placing by relation needs the world's ground (its floors, walls and solids), and none is loaded here",
+            "use world_change, world_place, --level-op, --level-place or a script's op (they load the world); or give coordinates (\"to\" / \"at\") instead of \"place\"",
+        ));
+    };
+    let mut done = match &**inner {
+        Op::Add { .. } | Op::AddLine { .. } => {
+            let mut done = apply_plain(e, inner, pack)?;
+            let id = done.id.ok_or_else(|| fail("the add made no piece to place", "add one piece with each placed add"))?;
+            done.placed = lp::place(e, id, how, true, g)?;
+            done
+        }
+        Op::Move { id, to, by } => {
+            if to.is_some() || by.is_some() {
+                return Err(fail("a move is placed by \"place\" or by \"to\" / \"by\", not both", "leave out \"to\" and \"by\" (or \"place\")"));
+            }
+            if !e.pieces.contains_key(id) {
+                return Err(missing_piece(*id, "move"));
+            }
+            Done { id: Some(*id), placed: lp::place(e, *id, how, false, g)?, ..Done::default() }
+        }
+        Op::Turn { id, to, by } => {
+            if to.iter().any(Option::is_some) || by.iter().any(|v| *v != 0.0) {
+                return Err(fail("a turn is placed by \"place\" (its facing) or by numbers, not both", "leave out the turn's numbers (or \"place\")"));
+            }
+            if !e.pieces.contains_key(id) {
+                return Err(missing_piece(*id, "turn"));
+            }
+            Done { id: Some(*id), placed: vec![lp::face(e, *id, how, g)?], ..Done::default() }
+        }
+        Op::Place { .. } => return Err(fail("a placement can't hold another placement", "give \"place\" once, on the add, move or turn")),
+        _ => return Err(fail("only an add, a move or a turn is placed by relation", "give \"place\" on an add, a move or a turn; set the other fields with set")),
+    };
+    // Each piece read back from its line (a place rounded as the file writes it), and its answer as the file has it.
+    for p in &mut done.placed {
+        settle(e, p.id);
+        if let Some(x) = e.pieces.get(&p.id) {
+            p.at = x.place().at;
+            p.turn = x.place().turn;
+        }
+    }
+    let said: Vec<String> = done.placed.iter().filter(|p| p.moved.is_some()).map(lp::said).collect();
+    done.warnings.extend(said.into_iter().map(|s| format!("moved: {s}")));
+    // Part 74's map (the caller's ground has one): a piece the hero can't get to is said.
+    done.warnings.extend(done.placed.iter().filter(|p| p.reaches == Some(false)).map(lp::out_of_reach).collect::<Vec<_>>());
+    for p in &done.placed {
+        done.warnings.extend(p.notes.iter().cloned());
+    }
+    Ok(done)
+}
+
+fn apply_plain(e: &mut Edits, op: &Op, pack: u32) -> Result<Done, Failed> {
     match op {
         Op::AddLine { text, id } => add_lines(e, text, *id),
         Op::Add { kind, id, what, fields, name } => add_fields(e, kind, *id, what.as_ref(), fields, name.as_deref()),
@@ -1107,6 +1180,7 @@ pub fn apply(e: &mut Edits, op: &Op, pack: u32) -> Result<Done, Failed> {
             }
             Ok(Done { id: Some(*id), ..Done::default() })
         }
+        Op::Place { .. } => apply_with(e, op, pack, None),
     }
 }
 
@@ -1266,6 +1340,13 @@ pub struct Outcome {
 /// an error the level didn't have before refuses it (a deletion's only warns, naming what pointed at it), and the
 /// warnings it didn't have come with its answer.
 pub fn run(text: &str, pack: u32, user_world: bool, ops: &[Op], more: &dyn Fn(&str, &Edits) -> Vec<Problem>) -> Outcome {
+    run_with(text, pack, user_world, ops, more, None)
+}
+
+/// `run`, with the world's ground for the operations placed by relation (`Op::Place`): the ground, walls and solids are
+/// the world's as the file was when the batch began; the pieces the batch adds or moves before a placement are kept
+/// clear of by their sizes.
+pub fn run_with(text: &str, pack: u32, user_world: bool, ops: &[Op], more: &dyn Fn(&str, &Edits) -> Vec<Problem>, mut ground: Option<&mut dyn Ground>) -> Outcome {
     let checked = |t: &str| {
         let (e, mut p) = le::check(t, pack, user_world);
         p.extend(more(t, &e));
@@ -1278,7 +1359,7 @@ pub fn run(text: &str, pack: u32, user_world: bool, ops: &[Op], more: &dyn Fn(&s
     let refuse = |answers: Vec<Result<Done, Failed>>| Outcome { answers, ok: false, text: text.to_string(), problems: first_problems.clone() };
     for op in ops {
         let before = edits.clone();
-        let mut done = match apply(&mut edits, op, pack) {
+        let mut done = match apply_with(&mut edits, op, pack, ground.as_mut().map(|g| &mut **g as &mut dyn Ground)) {
             Ok(d) => d,
             Err(f) => {
                 answers.push(Err(f));
@@ -1291,6 +1372,7 @@ pub fn run(text: &str, pack: u32, user_world: bool, ops: &[Op], more: &dyn Fn(&s
         let lines = match (&done.id, op) {
             (_, Op::Set { target: Target::World, .. }) => world_block(&parsed),
             (Some(id), Op::Delete { .. }) if !parsed.pieces.contains_key(id) => String::new(),
+            (Some(_), Op::Place { .. }) if done.placed.len() > 1 => done.placed.iter().map(|p| piece_block(&parsed, p.id)).collect::<Vec<_>>().join("\n"),
             (Some(id), _) => piece_block(&parsed, *id),
             _ => String::new(),
         };

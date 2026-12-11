@@ -839,6 +839,51 @@ pub(crate) fn grid_picture(scene: &Canvas, m: Mapping, title: &str, marks: &[Mar
     GridPicture { canvas: c, mapping: om, step, shows, scene: [LEFT, TOP, scene.w, scene.h], placed }
 }
 
+/// Part 74's colours: where the hero gets to, ground he can't get to, and where he can't get back out of.
+const GREEN: [u8; 3] = [70, 220, 90];
+const RED: [u8; 3] = [240, 60, 50];
+const ORANGE: [u8; 3] = [255, 160, 30];
+
+/// The scene (mapping `m`) tinted lattice cell by lattice cell (`reach::STEP` across) by what `shade` says of each.
+pub(crate) fn reach_tint(scene: &mut Canvas, m: Mapping, shade: impl Fn(f32, f32) -> Option<crate::play::reach::Shade>) {
+    use crate::play::reach::{Shade, STEP};
+    let (a, b) = (m.to_world(0.0, 0.0), m.to_world(scene.w as f32, scene.h as f32));
+    let (i0, i1) = ((a[0] / STEP).floor() as i32, (b[0] / STEP).ceil() as i32);
+    let (j0, j1) = ((a[1] / STEP).floor() as i32, (b[1] / STEP).ceil() as i32);
+    if (i1 - i0) as i64 * (j1 - j0) as i64 > 1_000_000 {
+        return;
+    }
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            let (x, z) = (i as f32 * STEP, j as f32 * STEP);
+            let colour = match shade(x, z) {
+                Some(Shade::Reached) => GREEN,
+                Some(Shade::Trapped) => ORANGE,
+                Some(Shade::Unreached) => RED,
+                None => continue,
+            };
+            let p = m.to_px(x - 0.5 * STEP, z - 0.5 * STEP);
+            let q = m.to_px(x + 0.5 * STEP, z + 0.5 * STEP);
+            scene.rect(p[0], p[1], q[0], q[1], colour, 0.38);
+        }
+    }
+}
+
+/// A ring round a point.
+fn ring(c: &mut Canvas, at: [f32; 2], r: f32, colour: [u8; 3]) {
+    let n = 28;
+    let pt = |k: usize| {
+        let a = k as f32 / n as f32 * std::f32::consts::TAU;
+        [at[0] + r * a.cos(), at[1] + r * a.sin()]
+    };
+    for k in 0..n {
+        c.line(pt(k), pt(k + 1), 4.5, DARK, 0.5);
+    }
+    for k in 0..n {
+        c.line(pt(k), pt(k + 1), 2.5, colour, 1.0);
+    }
+}
+
 // ------------------------------------------------------------------------------------------- the other compositions
 
 /// Four views of a piece (the window's pictures) in two rows, each cut to 4:3 about its middle and labelled, under a
@@ -1245,14 +1290,15 @@ fn paint(keys: &[Option<crate::asset_pics::PicKey>], effects: bool) -> Result<Ve
 /// A picture the level script asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Job {
-    /// The top view with the grid, of a box of x and z (x0 z0 x1 z1) or of the level's pieces.
-    Grid { file: String, rect: Option<[f32; 4]> },
+    /// The top view with the grid, of a box of x and z (x0 z0 x1 z1) or of the level's pieces; with `reach` (part 74)
+    /// tinted by where the hero can go.
+    Grid { file: String, rect: Option<[f32; 4]>, reach: bool },
     /// Piece ID from four sides.
     Piece { file: String, id: u32 },
 }
 
 /// The script commands taken here (`level_editor::editor_script`).
-pub const COMMANDS: [&str; 3] = ["gridshot", "pieceshot", "pair"];
+pub const COMMANDS: [&str; 4] = ["gridshot", "pieceshot", "pair", "reachshot"];
 
 /// What a script command came to: a picture being taken (the script waits for it, `busy`), or lines to print.
 pub enum Answer {
@@ -1267,16 +1313,16 @@ pub(crate) fn job_of(line: &str) -> Result<Job, String> {
     let rest = line[cmd.len()..].trim();
     let w: Vec<&str> = rest.split_whitespace().collect();
     match cmd {
-        "gridshot" => {
+        "gridshot" | "reachshot" => {
             let nums: Option<Vec<f32>> = (w.len() >= 5).then(|| w[w.len() - 4..].iter().map(|v| v.parse::<f32>().ok()).collect()).flatten();
             let (file, rect) = match nums {
                 Some(n) => (w[..w.len() - 4].join(" "), Some([n[0].min(n[2]), n[1].min(n[3]), n[0].max(n[2]), n[1].max(n[3])])),
                 None => (rest.to_string(), None),
             };
             if file.is_empty() || rect.is_some_and(|r| r[2] - r[0] < 1.0 || r[3] - r[1] < 1.0) {
-                return Err("gridshot FILE.png [X0 Z0 X1 Z1] (a box at least 1 across)".into());
+                return Err(format!("{cmd} FILE.png [X0 Z0 X1 Z1] (a box at least 1 across)"));
             }
-            Ok(Job::Grid { file, rect })
+            Ok(Job::Grid { file, rect, reach: cmd == "reachshot" })
         }
         "pieceshot" => match (w.first().and_then(|v| v.parse::<u32>().ok()), rest.split_once(char::is_whitespace).map(|(_, f)| f.trim())) {
             (Some(id), Some(file)) if !file.is_empty() => Ok(Job::Piece { file: file.to_string(), id }),
@@ -1319,6 +1365,8 @@ struct GridPlan {
     y: f32,
     fov: f32,
     marks: Vec<Mark>,
+    /// Part 74: tinted by where the hero can go.
+    reach: bool,
 }
 
 struct Run {
@@ -1506,13 +1554,17 @@ pub fn ai_shot(
         let pack = play.edit_pack();
         let name = ed.level().level.as_ref().map_or(String::new(), |l| format!(" \"{}\"", l.name));
         let (file, eyes, grid, piece) = match job {
-            Job::Grid { file, rect } => {
+            Job::Grid { file, rect, reach } => {
                 let (marks, auto, y) = marks(&ed, play, &win);
                 let rect = rect.unwrap_or(auto);
                 let (eye, _) = top_plan(rect, y, fov, [size.x, size.y]);
                 let t = Transform::from_translation(Vec3::from(eye)).looking_to(Vec3::NEG_Y, Vec3::NEG_Z);
-                let title = format!("World {pack}{name} from straight above, the grid's numbers in the level file's units");
-                (file, vec![t], Some(GridPlan { title, rect, y, fov, marks }), None)
+                let title = if reach {
+                    format!("World {pack}{name}: where the hero can go. Green: he gets there; red: ground he can't get to; orange: no way back out; red rings: pieces he can't get to")
+                } else {
+                    format!("World {pack}{name} from straight above, the grid's numbers in the level file's units")
+                };
+                (file, vec![t], Some(GridPlan { title, rect, y, fov, marks, reach }), None)
             }
             Job::Piece { file, id } => {
                 use neopets_sim::level_edit::Piece;
@@ -1635,9 +1687,30 @@ pub fn ai_shot(
     let file = run.file.clone();
     let out = Path::new(&file);
     if let Some(g) = &run.grid {
-        let scene = &run.images[0];
+        let mut scene = run.images[0].clone();
         let (_, m) = top_plan(g.rect, g.y, g.fov, [scene.w as f32, scene.h as f32]);
-        let pic = grid_picture(scene, m, &g.title, &g.marks);
+        // Part 74: the ground tinted by where the hero can go (the map of the world as the game has it now).
+        let reach = match (g.reach, state.as_ref()) {
+            (true, Some(st)) => {
+                let map = crate::play::reach::of_play(&st.play, ed.level());
+                reach_tint(&mut scene, m, |x, z| map.shade(&st.play.world, x, z));
+                Some(map)
+            }
+            _ => None,
+        };
+        let mut pic = grid_picture(&scene, m, &g.title, &g.marks);
+        let mut rings = Vec::new();
+        if let Some(map) = &reach {
+            for l in &map.lost {
+                let p = pic.mapping.to_px(l.need.at[0], l.need.at[2]);
+                let s = pic.scene;
+                let inside = p[0] >= s[0] as f32 && p[1] >= s[1] as f32 && p[0] < (s[0] + s[2]) as f32 && p[1] < (s[1] + s[3]) as f32;
+                if inside {
+                    ring(&mut pic.canvas, p, 12.0, RED);
+                }
+                rings.push(json!({"id": l.need.id, "at": r3(l.need.at), "px": inside.then(|| [r(p[0], 1), r(p[1], 1)])}));
+            }
+        }
         if let Err(e) = pic.canvas.save(out) {
             shot.fail(format!("{file} couldn't be written: {e}"), "write it to a folder you can write to, such as private/shots");
             return;
@@ -1651,8 +1724,8 @@ pub fn ai_shot(
             .collect();
         let start = g.marks.iter().zip(&pic.placed).find(|(m, _)| m.id.is_none()).map(|(m, p)| json!({"at": r3(m.at), "turn": r(m.facing.unwrap_or(0.0), 1), "px": p.map(|p| [r(p[0], 1), r(p[1], 1)])}));
         let s = pic.shows;
-        let v = json!({
-            "file": file, "width": pic.canvas.w, "height": pic.canvas.h, "kind": "grid", "world": run.pack,
+        let mut v = json!({
+            "file": file, "width": pic.canvas.w, "height": pic.canvas.h, "kind": if reach.is_some() { "reach" } else { "grid" }, "world": run.pack,
             "grid": {
                 "step": pic.step,
                 "origin_px": [r(pic.mapping.origin[0], 2), r(pic.mapping.origin[1], 2)],
@@ -1665,6 +1738,13 @@ pub fn ai_shot(
             "start": start,
             "pieces": pieces,
         });
+        if let Some(map) = &reach {
+            v["reach"] = map.answers().into_iter().next().unwrap_or(Value::Null);
+            v["unreached"] = json!(rings);
+            v["colours"] = json!({"reached": "green", "unreached": "red", "trapped": "orange", "pieces out of reach": "red rings"});
+        } else if g.reach {
+            v["reach"] = json!({"error": "no game to work it out in", "fix": "open a world first"});
+        }
         let off = pic.placed.iter().filter(|p| p.is_none()).count();
         let off = if off > 0 { format!(" ({off} outside it)") } else { String::new() };
         shot.said = vec![
@@ -1859,8 +1939,9 @@ mod tests {
 
     #[test]
     fn script_commands_read_their_files_and_boxes() {
-        assert_eq!(job_of("gridshot private/shots/a.png"), Ok(Job::Grid { file: "private/shots/a.png".into(), rect: None }));
-        assert_eq!(job_of("gridshot my shots/a.png 10 -5 -10 5"), Ok(Job::Grid { file: "my shots/a.png".into(), rect: Some([-10.0, -5.0, 10.0, 5.0]) }));
+        assert_eq!(job_of("gridshot private/shots/a.png"), Ok(Job::Grid { file: "private/shots/a.png".into(), rect: None, reach: false }));
+        assert_eq!(job_of("gridshot my shots/a.png 10 -5 -10 5"), Ok(Job::Grid { file: "my shots/a.png".into(), rect: Some([-10.0, -5.0, 10.0, 5.0]), reach: false }));
+        assert_eq!(job_of("reachshot r.png 0 0 20 30"), Ok(Job::Grid { file: "r.png".into(), rect: Some([0.0, 0.0, 20.0, 30.0]), reach: true }));
         assert!(job_of("gridshot").is_err());
         assert!(job_of("gridshot a.png 1 1 1 1").is_err());
         assert_eq!(job_of("pieceshot 12 private/shots/p.png"), Ok(Job::Piece { file: "private/shots/p.png".into(), id: 12 }));
