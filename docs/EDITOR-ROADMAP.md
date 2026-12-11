@@ -506,6 +506,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     none, one undo step, a version kept before it. The level file stays the same text, so people and the editor see
     the same world.
     Checked by: unit tests of each operation; a failing transaction leaves the file untouched.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 67: `--level-op`, script `op`, MCP `world_change`).
 68. **Where things are (AI).** The questions an AI without eyes needs answered:
     - the ground's height at a point, and what it is (floor, water, deadly ground);
     - whether the hero can walk from A to B, how far it is, and the route as points;
