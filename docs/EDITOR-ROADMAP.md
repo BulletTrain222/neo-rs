@@ -587,6 +587,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     it sets and tests, its warnings, the solver's and the bot's answers, and pictures. A world can keep its own tests
     (scripts and goals) beside it, run again after every AI change.
     Checked by: a world whose test fails after a breaking change and passes after the fix.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 78: `--level-report`, `--level-test`, `WORLD.tests.txt`,
+    MCP `report` and `world_test`).
 
 ### Phase 3: building in big steps (parts 79 to 86)
 

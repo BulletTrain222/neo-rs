@@ -534,6 +534,31 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 78 (2026-12-10): the level report, and tests kept with a world.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 78; docs/LEVEL-AI.md "The level report", "Tests kept with a world").
+  - **The level report.** One report per world, or per campaign, from every tool, each analysis run once (level_report.rs). It covers:
+    - the pieces by kind;
+    - the quests and their steps;
+    - the flags and values set and tested;
+    - `--level-check`'s problems, tagged by where they came from;
+    - the solver's answer;
+    - balance verdicts;
+    - text warnings;
+    - part 74's reach: how much the hero gets to, each piece out of reach and each trap, with its fix;
+    - a labelled grid picture and the tinted reach picture.
+  - **How to get one:** `--level-report WORLD|campaign [--json] [--out DIR] [--no-bot] [--no-picture] [--tests]` writes Markdown, JSON and PNGs. The MCP tool `report` and the script command `report` give the same.
+  - **Tests kept with a world.** These live in `WORLD.tests.txt` beside the level (world_tests.rs). Each line is one test, in one of these kinds:
+    - a player-bot goal with what should happen;
+    - a solver expectation;
+    - a script whose flags or values should hold;
+    - `check => no errors`;
+    - `reach => everything | ID... | not ID... | no traps`.
+  - **Running the tests:** `--level-test WORLD [--json]` answers pass or fail for each, with what happened. They can also be run from the MCP tool `world_test` (which can write the file, all or none), File > Run this world's tests, and the script commands `holds` and `filemenu tests`.
+  - **Checked:**
+    - unit tests of the tests-file parser and answers;
+    - scenario "level report": a report of the reachable copy of the rebuild, every section checked, plus the files and pictures. A tests file in it has passing tests and failing ones, answered correctly. A breaking change (an event's count taken out) fails the solve test, and putting it back passes it;
+    - the "mcp server" rows;
+    - 30 editor scenarios on the merged build.
+  - **Not done:** flag meanings wait on part 84 (a hook). A campaign report was not tried on a real campaign. Script tests on the rebuild must skip its arrival cutscene first. Each picture is a separate hidden game run, so the reach picture takes about a minute.
 - **Editor part 79 (2026-12-10): put it by something.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 79; docs/LEVEL-AI.md "Put it by something").
   - **Placing by relation instead of coordinates** (neopets-sim level_place.rs, play/place.rs). A piece can go:
     - in front of, behind, left of, right of or on top of a piece, a point or the start;
