@@ -29,6 +29,8 @@
 //!   own words) and lists the things not named yet (`--unnamed`).
 //! - `--level-solve WORLD|FILE|campaign [FILE] [--json] [--most N]`: can it be finished (docs/EDITOR-ROADMAP.md part
 //!   73; `neopets_sim::level_solve`): a way through its quests, or the first step that can't be reached and why.
+//! - `--level-live REQUEST [--out FILE.png]` (part 70, `level_editor::live_link`): one request to the game the user
+//!   has open, through its live link (File > AI live link), its answer a JSON line.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -83,6 +85,7 @@ pub fn run() -> Option<i32> {
         "--mcp" => crate::mcp::serve(rest),
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
+        "--level-live" => crate::level_editor::live_link::command(rest),
         _ => return None,
     })
 }
