@@ -1347,6 +1347,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
     Verified: unit tests; scenario "hits and touches" (a target hit three times; falling things caught for points).
 91. **Winning and losing** (roadmap part 91, built 2026-12-10; this build's own). A mode's `score NAME` and `prize LEAST ...`; the action `mode ID win|lose`; an end screen with the score, the best, the prizes, Retry and Done, and the game's stingers. Open question R-0364 (the original's results screen).
     Verified: unit tests; scenarios "winning and losing" (a win, a loss, a retry, a best kept across a save and load); pictures of both screens.
+92. **Minigame templates** (roadmap part 92, built 2026-12-11; this build's own). Eight templates in `templates/` (whack-a-mole, catching what falls, target shooting, a maze, following a pattern, hide and seek, a race, defending a post), each a mode with a camera, score, timer, win and loss, prizes and retry, with blanks for speed, counts, time and prizes. The guide lists the words they were missing.
+    Verified: unit test; scenario "minigame templates" (each made, checked, and played to a win and a loss).
 
 ## Toward the whole game
 

@@ -534,6 +534,25 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 92 (2026-12-11): minigame templates.** Roadmap 2, phase 4. This build's own; nothing in them is the original game's minigames (docs/LEVEL-EDITOR.md part 92; docs/LEVEL-AI.md "Minigame templates").
+  - **The eight.** They sit in `templates/` beside part 80's, making sixteen: whack-a-mole, catching what falls, target shooting, a maze against the clock, following a pattern, hide and seek, a race, and defending a post.
+  - **What each one makes:** a Play spot, a mode with its own camera and controls, a score (and lives where the game has them), a timer, a give-up (hold L1), a win and a loss with prizes by score, and the end screen's retry. There are blanks for speed, counts, time, prizes and the title.
+  - **How they're built:** only from parts 87–91's words, with no new level-format kinds.
+  - **Checked:**
+    - a unit test makes each with its defaults: no problems, and a camera, score, prize, win, loss and give-up present;
+    - scenario "minigame templates": each made in a fresh world with 0 errors and solved, then played to its win and its loss with the end screen's score read (the maze by the player bot, the rest by script);
+    - pictures of six looked at;
+    - 39 editor scenarios on the merged build.
+  - **Not verified:** the defaults are not tuned for fun or difficulty. The race's in-order win teleports between gates, because the bot snags on posts. Not tried online.
+  - **Missing words,** listed in the guide as input for parts 93 and 94:
+    - lines that grow with a blank;
+    - comparing two values;
+    - "for each" over pieces;
+    - a kit piece as a blank;
+    - "holds any weapon";
+    - prizes on a win only;
+    - changing a copy's mover after it spawns;
+    - the player bot's limits at Play spots and gates.
 - **Editor part 85 (2026-12-11): changes to look at first.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 85; docs/LEVEL-AI.md "Changes to look at first").
   - **What a proposal is:** a batch of part 67's operations, `place` included, can be proposed instead of written. It is dry-run, checked, and kept as `WORLD.proposal.json`, with each change stored exactly as the dry run made it (neopets-sim proposal.rs, app proposal.rs). Changes that depend on each other are grouped, for example a talk on a new character.
   - **How to make one:** `--level-op WORLD FILE --propose [--about "WORDS"]`; `--level-proposal WORLD read|accept|reject|clear`; MCP `world_propose`, `world_change` with `propose`, `proposal_read`, `proposal_clear`; script `propose`/`proposal`.

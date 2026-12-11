@@ -662,6 +662,8 @@ All of this phase is this build's own: the game's minigames are fixed code.
     shooting, a maze against the clock, following a pattern, hide and seek, a race, and defending a post. Each has
     blanks for its speed, counts, time and prizes.
     Checked by: each one made from its template and played by the bot.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 92; played by script, the maze by the bot; the missing words
+    are listed in docs/LEVEL-AI.md "Minigame templates").
 93. **A minigame bot (AI).** The player bot (part 75) plays a minigame by its rules, both badly and well, to show it
     can be won and lost, and how long it takes.
     Checked by: a win and a loss for each template of part 92.
