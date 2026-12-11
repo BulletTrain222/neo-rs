@@ -16867,6 +16867,11 @@ pub fn admits(pack: u32, ordinal: usize, s: &GameState) -> Option<bool> {
         985 => Some(if s.flag(281) { ordinal <= 4 || ordinal == 6 } else { matches!(ordinal, 5 | 7 | 8) }),
         // SPEC-0054 Activation: the effective filter refuses the three Minion Grunts.
         1432 => Some(!matches!(ordinal, 5..=7)),
+        // SPEC-0041 1428 Init: with flag 322 set the filter admits every ordinal but 1, the
+        // Darkest Faerie, whom only the boss-room return activates (after movie 55), so Queen
+        // Fyora waits for her and nothing fights before the scene (user report 410); with 322
+        // clear a second filter refuses every ordinal.
+        1428 => Some(s.flag(322) && ordinal != 1),
         _ => None,
     }
 }
@@ -22846,6 +22851,25 @@ mod tests {
         at(&mut s, 4000);
         assert!(s.flag(331));
         assert!(at(&mut s, 4001).contains(&Action::ActStart { stage: 4 }) && s.flag(333));
+    }
+
+    #[test]
+    fn module_1428_filter_waits_for_the_scene() {
+        // SPEC-0041 1428 Init (user report 410): with 322 set the filter refuses only ordinal 1, the
+        // Darkest Faerie, so streaming never brings her before the boss-room return; with 322 clear
+        // it refuses every ordinal.
+        let mut s = GameState::default();
+        assert!((0..6).all(|o| admits(1428, o, &s) == Some(false)));
+        s.set(322, true);
+        assert_eq!(admits(1428, 1, &s), Some(false));
+        assert!([0, 2, 3, 4, 5].iter().all(|&o| admits(1428, o, &s) == Some(true)));
+        // The boss-room return activates her, after movie 55.
+        on_init(1428, &mut s);
+        on_trigger(1428, 2, TriggerCall { index: 4, state: 1, object: true, square: false, block: -1 }, &mut s);
+        s.hero.tick = 1;
+        let ret = on_update(1428, &mut s, false);
+        let at = |a: &Action| ret.iter().position(|b| b == a).unwrap_or(usize::MAX);
+        assert!(at(&Action::PlayFmv { movie: 55 }) < at(&Action::ActivateEntity { entity: 1 }));
     }
 
     #[test]
