@@ -30,6 +30,11 @@ pub(crate) mod test_panel;
 #[path = "live_link.rs"]
 pub(crate) mod live_link;
 
+/// Changes to look at first (docs/EDITOR-ROADMAP.md part 85): a proposal shown over the world, and its panel (a child
+/// module too).
+#[path = "proposal_view.rs"]
+pub(crate) mod proposal_view;
+
 /// Where the next Play puts the hero (part 37): a spot and heading (Play here), or an entry point of the level (Play
 /// from this point).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -707,6 +712,8 @@ pub struct Editor {
     music_clock: f32,
     /// The flag browser (part 49, editor_ui's `flags_panel`).
     pub(crate) fl: ui::flags_panel::Fl,
+    /// The proposal shown over the world (part 85, `proposal_view`).
+    pub(crate) proposal: proposal_view::Shown,
     /// The animation being tried in the view (an Inspector Try box): whose (None the hero), which, what was picked
     /// then (it stops when that changes) and the hero's animation before it.
     anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
@@ -10184,6 +10191,40 @@ pub fn editor_script(
             for a in crate::level_op::script_place(line["place".len()..].trim(), play) {
                 println!("script: place {a}");
             }
+        }
+        // Part 85: changes to look at first. `propose {JSON}` keeps a batch of operations as the world's proposal
+        // instead of writing it (shown over the world at once); `proposal [read]`, `proposal accept N...|all`,
+        // `proposal reject N...|all` and `proposal clear` as --level-proposal's (an open editor takes what is accepted
+        // as one undo step); `proposal click accept|reject N|all` clicks the panel's button; `proposal shown` says what
+        // the editor shows.
+        ["propose", ..] => {
+            for a in crate::proposal::script_propose(line["propose".len()..].trim(), play) {
+                println!("script: propose {a}");
+            }
+            proposal_view::refresh(&mut ed, true);
+        }
+        ["proposal", "shown"] => println!("script: proposal {}", proposal_view::shown_json(&ed)),
+        ["proposal", "click", act @ ("accept" | "reject"), rest @ ..] => match crate::proposal::Which::of(rest) {
+            Ok(w) => {
+                println!("script: proposal click {act} {}", rest.join(" "));
+                proposal_view::aim(&mut ed, *act == "accept", w);
+            }
+            Err(e) => println!("script: proposal {}", serde_json::json!({"error": e, "fix": "proposal click accept|reject N or all"})),
+        },
+        ["proposal", act @ ("accept" | "reject"), rest @ ..] => match crate::proposal::Which::of(rest) {
+            Ok(w) => {
+                for a in proposal_view::act(&mut ed, play, *act == "accept", &w) {
+                    println!("script: proposal {a}");
+                }
+            }
+            Err(e) => println!("script: proposal {}", serde_json::json!({"error": e, "fix": format!("proposal {act} N... or all")})),
+        },
+        ["proposal", rest @ ..] => {
+            let world = if ed.open { ed.pack } else { play.edit_pack() };
+            for a in crate::proposal::command_words(world, rest) {
+                println!("script: proposal {a}");
+            }
+            proposal_view::refresh(&mut ed, true);
         }
         // Part 80: the templates listed, or one filled in and put into the world being edited (or the one it names).
         ["template", "list" | "make", ..] => {

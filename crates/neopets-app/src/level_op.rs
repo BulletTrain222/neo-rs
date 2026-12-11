@@ -248,7 +248,7 @@ fn done(name: &str, op: &Op, d: &ops::Done, kept: bool) -> J {
 }
 
 /// The operations of a batch, and whether it may change a world of the disc.
-fn split(input: &J) -> Result<(Vec<J>, bool), Why> {
+pub(crate) fn split(input: &J) -> Result<(Vec<J>, bool), Why> {
     let (list, outer) = match input {
         J::Array(a) => (a.clone(), None),
         J::Object(o) if o.contains_key("ops") => match &o["ops"] {
@@ -635,13 +635,20 @@ pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
     Ok((name, op))
 }
 
-/// `--level-op WORLD [FILE.json|-]`: a batch of operations from a file (or standard input) on a world; one JSON line
-/// for each operation, then the summary. Exit code 0 when the batch went in, 1 when it didn't, 2 when it can't be read.
+/// `--level-op WORLD [FILE.json|-] [--propose [--about WORDS]]`: a batch of operations from a file (or standard input)
+/// on a world; one JSON line for each operation, then the summary. Exit code 0 when the batch went in, 1 when it
+/// didn't, 2 when it can't be read. With `--propose` (part 85, proposal.rs) the batch is kept as a proposal beside the
+/// level for the person to accept or reject in the editor, nothing written into the level.
 pub(crate) fn run(rest: &[String]) -> i32 {
     use std::io::{Read as _, Write as _};
     let say = |v: &J| {
         let _ = writeln!(std::io::stdout(), "{v}");
     };
+    // Part 85: --propose, and --about's words (what the proposal is for).
+    let propose = rest.iter().any(|a| a == "--propose");
+    let about = rest.iter().position(|a| a == "--about").and_then(|i| rest.get(i + 1)).cloned();
+    let rest: Vec<String> = rest.iter().enumerate().filter(|(i, a)| *a != "--propose" && *a != "--about" && !(*i > 0 && rest[i - 1] == "--about")).map(|(_, a)| a.clone()).collect();
+    let rest = rest.as_slice();
     let Some(world) = rest.first().and_then(|w| w.parse::<u32>().ok()) else {
         say(&json!({"error": "--level-op needs a world's number", "fix": "--level-op WORLD [FILE.json|-] (the operations from the file, or standard input)"}));
         return 2;
@@ -660,7 +667,7 @@ pub(crate) fn run(rest: &[String]) -> i32 {
             return 2;
         }
     };
-    let answers = apply_ops(world, &input);
+    let answers = if propose { crate::proposal::propose(world, &input, None, "cli", about.as_deref(), true) } else { apply_ops(world, &input) };
     for a in &answers {
         say(a);
     }
@@ -695,7 +702,7 @@ pub(crate) fn script_place(text: &str, play: &crate::play::Play) -> Vec<String> 
 }
 
 /// `f` with the ground of the world being played when the batch is on it (else None: the batch loads its world).
-fn live_ground(play: &crate::play::Play, world: u32, f: impl FnOnce(Option<&mut dyn Ground>) -> Vec<J>) -> Vec<J> {
+pub(crate) fn live_ground(play: &crate::play::Play, world: u32, f: impl FnOnce(Option<&mut dyn Ground>) -> Vec<J>) -> Vec<J> {
     if world != play.edit_pack() {
         return f(None);
     }

@@ -117,6 +117,7 @@ pub mod walker;
 pub mod wheel;
 pub mod whinny;
 pub mod zone;
+pub mod proposal;
 pub use step::FixedStep;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

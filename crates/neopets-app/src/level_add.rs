@@ -3160,8 +3160,13 @@ pub fn add_ghost(
 /// A drawing's parts as the ghost's meshes: each in its texture and colours (the GS's gamma made linear), tinted and
 /// half see-through, both sides drawn, not lit.
 fn ghost_parts(d: &crate::asset_pics::Drawing, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
+    tinted_parts(d, GHOST, meshes, materials, images)
+}
+
+/// `ghost_parts` in another tint (part 85: a proposal's new pieces in green, its moved ones in orange).
+pub(crate) fn tinted_parts(d: &crate::asset_pics::Drawing, tint: Color, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>, images: &mut Assets<Image>) -> Vec<(Handle<Mesh>, Handle<StandardMaterial>)> {
     use bevy::mesh::{Indices, PrimitiveTopology};
-    let mut look = |texture: Option<Handle<Image>>| materials.add(StandardMaterial { base_color: GHOST, base_color_texture: texture, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, ..default() });
+    let mut look = |texture: Option<Handle<Image>>| materials.add(StandardMaterial { base_color: tint, base_color_texture: texture, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, ..default() });
     let textured: Vec<Handle<StandardMaterial>> = d.model.textures.iter().map(|t| look(Some(images.add(crate::model_texture(t))))).collect();
     let plain = look(None);
     let mut out = Vec::new();

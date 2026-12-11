@@ -83,6 +83,7 @@ mod quest_outline;
 mod level_report;
 mod world_tests;
 mod templates;
+mod proposal;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1327,6 +1328,8 @@ fn main() {
     app.add_systems(Update, quest_view::sync_falls.after(step_sim));
     // The play-test panel (part 37), after the frame's ticks.
     app.add_systems(Update, level_editor::test_panel::test_panel.after(play_frame));
+    // Changes to look at first (part 85): a proposal's panel, and its pieces drawn over the world.
+    app.add_systems(Update, (level_editor::proposal_view::proposal_panel, level_editor::proposal_view::proposal_marks).chain().after(play_frame).after(level_editor::editor_draw));
     // A user's world's map picture (part 51): the view held straight down after the frame's cameras are placed.
     app.init_resource::<map_shot::MapShot>();
     app.add_systems(Update, map_shot::map_shot.after(dev_menu::free_camera).after(level_editor::ui::sync_id_labels));

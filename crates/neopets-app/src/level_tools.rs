@@ -63,6 +63,8 @@
 //! - `--level-templates [--json]` and `--level-make TEMPLATE WORLD at X Y Z [turn T] [with] NAME=VALUE ...
 //!   [--allow-disc] [--json]` (part 80, templates.rs): the templates with their blanks, and one filled in and put into
 //!   a world.
+//! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
+//!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -131,6 +133,7 @@ pub fn run() -> Option<i32> {
         "--level-test" => crate::world_tests::command(rest),
         "--level-templates" => crate::templates::run_list(rest),
         "--level-make" => crate::templates::run_make(rest),
+        "--level-proposal" => crate::proposal::command(rest),
         _ => return None,
     })
 }
