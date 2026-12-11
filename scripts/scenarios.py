@@ -1699,6 +1699,17 @@ REBUILD_LEVEL = (
     'event 33 cleared 20 2 do step "The broken sword" next; text "The north road is safe again."'
 )
 TEST_LEVELS['rebuild'] = {91000: REBUILD_LEVEL}
+# Part 73, can it be finished: the rebuild solved, and a copy with event 28's `add pieces 1` taken out (the blade
+# picked up no longer counts), whose step 2 can then never be reached.
+SOLVE_BROKEN = REBUILD_LEVEL.replace('event 28 pickup 10 do add pieces 1', 'event 28 pickup 10 do text "The blade!"')
+assert SOLVE_BROKEN != REBUILD_LEVEL
+TEST_LEVELS['solve'] = {91000: REBUILD_LEVEL, 91001: SOLVE_BROKEN}
+EDITOR_SCRIPTS['solve'] = '''world open 91001
+wait 6
+editor
+wait 3
+solve
+'''
 EDITOR_SCRIPTS['rebuild'] = '''world open 91000
 wait 2
 hierarchy
@@ -3273,6 +3284,93 @@ def rocks_lie(out):
     return None
 
 
+def solve_json(out):
+    """The JSON lines of `--level-solve --json` (part 73), or a problem."""
+    import json
+    lines = []
+    for l in out.splitlines():
+        if l.startswith('{'):
+            try:
+                lines.append(json.loads(l))
+            except ValueError as e:
+                return None, f'a line that is not JSON ({e}): {l[:120]}'
+    head = next((l for l in lines if 'solve' in l), None)
+    if head is None:
+        return None, 'no {"solve": ...} line: ' + out[-300:]
+    return (head, lines), None
+
+
+def solve_finished(out):
+    got, problem = solve_json(out)
+    if problem:
+        return problem
+    head, lines = got
+    findings = [l for l in lines if 'finding' in l]
+    if not head['finished'] or head['bound']:
+        return f"not finished (bound {head['bound']}): " + '; '.join(f['message'] for f in findings)[:500]
+    way = [l['text'] for l in lines if 'step' in l]
+    if not way or 'quest "The broken sword" done' not in way[-1]:
+        return f'the way through does not end with the quest done: {way[-3:]}'
+    for want in ('talk to Sir Aldwin (id 6), choose "Yes": quest "The broken sword" step 1', 'pick up item 40 (id 10)', 'pick up item 43 (id 12)', 'quest "The broken sword" step 2', 'talk to Sir Aldwin (id 6): quest "The broken sword" step 3', 'spawner 20'):
+        if not any(want in t for t in way):
+            return f'the way through has no "{want}": ' + ' / '.join(way)
+    quest = next((l for l in lines if l.get('quest') == 'The broken sword'), None)
+    if quest is None or not quest['done'] or quest['reached'] != [1, 2, 3]:
+        return f'the quest is not done with steps 1 to 3 reached: {quest}'
+    bad = [f for f in findings if f['finding'] in ('step', 'lock', 'flag', 'item', 'way', 'start')]
+    if bad:
+        return 'findings on a world that can be finished: ' + '; '.join(f['message'] for f in bad)[:500]
+    return None
+
+
+def solve_reports_step(out):
+    got, problem = solve_json(out)
+    if problem:
+        return problem
+    head, lines = got
+    if head['finished']:
+        return 'finished, though the blade picked up no longer counts'
+    steps = [l for l in lines if l.get('finding') == 'step']
+    if not steps:
+        return 'no step finding: ' + '; '.join(l.get('message', '') for l in lines if 'finding' in l)[:500]
+    f = steps[0]
+    for want in ('quest "The broken sword" can\'t reach step 2', 'event 31 (when) would move it on', '`value pieces >= 3` never holds then', 'value pieces is 0 to 2'):
+        if want not in f['message']:
+            return f'the step finding has no "{want}": {f["message"]}'
+    if f['id'] != 31 or 'event 28' not in f['fix']:
+        return f'the fix does not name event 28 (on event 31): {f["id"]} {f["fix"]}'
+    return None
+
+
+def solve_event31_line():
+    """The line of the copy's file (after its header) that event 31 is on."""
+    lines = SOLVE_BROKEN.split('\n')
+    return 2 + lines.index(next(l for l in lines if l.startswith('event 31 ')))
+
+
+def solve_checked(out):
+    m = re.search(r'91001\.txt:(\d+): warning: quest "The broken sword" can\'t reach step 2 ([^\n]*)\n    fix: ([^\n]*)', out)
+    if not m:
+        return 'no warning for step 2 with its fix on the next line: ' + '; '.join(re.findall(r'warning: [^\n]*', out))[:500]
+    if m.group(1) != str(solve_event31_line()):
+        return f'the warning is on line {m.group(1)}, not event 31\'s'
+    if '(fix:' in m.group(2) or 'event 28' not in m.group(3):
+        return f'the fix is not on its own line naming event 28: {m.group(0)}'
+    return None
+
+
+def solve_checked_json(out):
+    import json
+    found = [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+    step = [p for p in found if "can't reach step 2" in p.get('message', '')]
+    if not step:
+        return 'no problem for step 2: ' + '; '.join(p.get('message', '') for p in found)[:500]
+    p = step[0]
+    if p.get('level') != 'warning' or p.get('line') != solve_event31_line() or '(fix:' in p['message'] or 'event 28' not in (p.get('fix') or ''):
+        return f'the problem is not a warning on event 31\'s line with its fix apart: {p}'
+    return None
+
+
 def files_saved_and_opened(out):
     """Part 64: each `file versions` line says the world open, how many versions it has and whether it has changed
     since the last save, in the order the script makes them; the level file ends as the version found (no boxes);
@@ -3947,7 +4045,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, picture; part 71's names_unnamed, name_set, names_find and name_clear", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
     ('rope gun from the farm plane', 'SPEC-0058 goal 354', 1500, 1217, ['--flag', '6', '--flag', '278', '--start', '5.5,45,-3'], {'NEOPETS_TRACE_PUSH': '5.5,52', 'NEOPETS_TRACE_GOD': '1'}, has(r'Held items at the end: .*\(36, 1\)')),
@@ -4243,6 +4341,11 @@ SCENARIOS = [
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
     ("the land's doors (roadmap part 59): a door piece that is Meridell Village's inn door and an event's landdoor take the hero into the inn and a house by the land's own door script, and their ways out bring him back to those doors in the user's world", "the game's doors (SPEC-0006 Doors: the registered teleport callback and its context; Interior entry and leaving) in this build's own level editor (docs/EDITOR-ROADMAP.md part 59; coming back out at the land's door is this build's own, as the land's script doesn't run in a user's world)", 0, 91000, ['--level-script', 'land_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, land_doors_taken),
     ("rebuild a world (roadmap part 58): Meridell Village's land and townsfolk with a stall, a three-step quest, a conversation with a choice, an arrival cutscene and two waves of bandits, all made in the editor's files, played through from the editor to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 58) on the game's own land and characters (SPEC-0006, SPEC-0018, SPEC-0028), its Buy prompt and rules (SPEC-0050 section 3), its two-choice question (SPEC-0022 G7), its enemies (SPEC-0029)", 0, 91000, ['--level-script', 'rebuild'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rebuild'), 'NEOPETS_TRACE_EVENTS': '1'}, village_rebuilt),
+    ("can it be finished (roadmap part 73): the rebuilt village's quest solved from the start, a way through it step by step to the quest's end", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91000, ['--level-solve', '91000', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_finished),
+    ("can it be finished (roadmap part 73): a copy of the rebuilt village with the blade's add taken out reports step 2 as never reached, with event 28 to fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-solve', '91001', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_reports_step),
+    ("can it be finished (roadmap part 73): --level-check gives the copy's step 2 as a warning on event 31's line with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-check', '91001'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_checked),
+    ("can it be finished (roadmap part 73): --level-check --json gives the copy's step 2 as a warning on event 31's line, its fix its own field", "this build's own level editor (docs/EDITOR-ROADMAP.md parts 65 and 73; not in the original game)", 0, 91001, ['--level-check', '91001', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, solve_checked_json),
+    ("can it be finished (roadmap part 73): the editor's script command solve gives the open copy's step 2 with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-script', 'solve'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, both(has(r"script: world 91001: can't be finished"), has(r'script: step: quest "The broken sword" can\'t reach step 2 [^\n]*event 31 \(when\)[^\n]*\nscript:     fix: change it in event 28'))),
 ]
 
 # Part 55: every fight the boss piece offers, lost then won from a user's world (`boss_level`): the first fight's hero
@@ -4374,7 +4477,7 @@ def mcp_server(env):
             return f'initialize: {r}'
         send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
-        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear'):
+        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -4432,6 +4535,29 @@ def mcp_server(env):
         bad, lines, _ = tool(12, 'names_find', {'words': 'mcptest'})
         if not bad or 'error' not in lines[0]:
             return f'names_find after name_clear: {bad} {lines}'
+        # Part 73: a quest whose step 2 tests a flag nothing sets. solve says so with its fix, and check gives it as a
+        # warning on event 4's line with the fix its own field.
+        quest = ('neo-rs level 1\nname "MCP scenario"\nstart at 0 0 -12 turn 0 0 0\nadd 1 character 1031 0 at 0 0 5\n'
+                 'quest 2 "Bandits" at 0 0 0\nstep 2 1 "Clear the road"\nstep 2 2 "Report back"\n'
+                 'event 3 enter once ever do step "Bandits" 1\nevent 4 when if flag 7 on and step "Bandits" = 1 do step "Bandits" next\n'
+                 'talk 5 1 if step "Bandits" = 2\nnode 5 1 "Knight" "Well done." do step "Bandits" next\n')
+        bad, lines, _ = tool(13, 'world_write', {'world': world, 'text': quest})
+        if bad or lines[-1].get('errors') != 0:
+            return f'world_write of the quest: {lines}'
+        bad, lines, _ = tool(14, 'solve', {'world': world})
+        head = lines[0] if lines else {}
+        steps = [l for l in lines if l.get('finding') == 'step']
+        if bad or head.get('solve') != [world] or head.get('finished') is not False or head.get('bound') is not False or not steps:
+            return f'solve: {lines}'
+        if steps[0].get('id') != 4 or "can't reach step 2" not in steps[0].get('message', '') or 'flag 7 on' not in steps[0].get('fix', ''):
+            return f'solve gave {steps[0]}'
+        bad, lines, _ = tool(15, 'check', {'world': world})
+        found = [l for l in lines if "can't reach step 2" in l.get('message', '')]
+        if bad or not found or found[0].get('line') != 9 or found[0].get('level') != 'warning' or '(fix:' in found[0]['message'] or 'flag 7 on' not in (found[0].get('fix') or ''):
+            return f'check of the quest: {lines}'
+        a = ask(16, 'tools/call', {'name': 'solve', 'arguments': {}})
+        if 'error' not in a and not a.get('result', {}).get('isError'):
+            return f'solve with no world: {a}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -4567,6 +4693,9 @@ def main():
             # 2 s after its --screenshot-at.
             cmd = [exe, '--play'] + [a for a in args if a != '--window']
             env = dict(env, NEOPETS_HIDDEN_WINDOW='1')
+        elif args[:1] in (['--level-solve'], ['--level-check']):
+            # A level tool on the command line (part 73), with no game.
+            cmd = [exe] + args
         elif args[:1] == ['--level-script']:
             # The editor in a hidden window, driven by one of EDITOR_SCRIPTS.
             path = os.path.join(LEVELS, args[1] + '-script.txt')

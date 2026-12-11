@@ -165,6 +165,50 @@ that can't be read is kept as it is and reported with its number.
   `--level-name` does; `add name WORDS` starts naming the tile picked (as a right click and typing do) and `add
   enter` keeps it.
 
+### Can it be finished (--level-solve)
+
+`neopets-app --level-solve 91003` says whether the world's quests can be finished from its start, and how. It reads
+the quests, steps, talks, events, chests, shops, spawners and games and tries every order the hero could do things
+in (talk to someone and pick each answer, pick up, open, break, dig, buy, defeat, finish a wave or a game, go through
+a door), as the game would run them. It takes the hero as able to reach every place; whether a place can be walked
+to is not part of it yet.
+
+- **Can be finished**: it prints `world 91003: can be finished`, then the way through, a step a line
+  (`2. talk to Sir Aldwin (id 12), choose "Yes": quest "Bandits" step 1`), then each quest.
+- **Can't**: it prints the first step that can't be reached and why, with the fix on the next line, for example
+
+  ```text
+  step: quest "Bandits" can't reach step 2 ("Report back"): event 14 (when) would move it on, but its test
+  `flag 7 on` never holds then: nothing sets flag 7 on
+      fix: set it in event 13's actions (`flag 7 on`)
+  ```
+
+- **Locks**: an answer in a talk, or an order of doing things, after which a quest can never be finished
+  (`lock: quest "Herbs" can be locked for good: after ... talk to Hermit (id 1), choose "No", ...`).
+- **What can't be got**: a flag or value tested that nothing sets (`flag`), an item asked for that nothing gives
+  (`item`), a shop's price above all the NeoPoints there are to find (`shop`), a `go`, `warp`, `exit` or `land` to a
+  world, point, entry or door that isn't there (`way`), and a quest nothing starts (`start`).
+- **Notes**: what it took for granted, such as a flag of the game's own story (a world built on a disc world's land
+  with `base`, or a flag the game's quests set) counted as set by the game, a way out of the world taken as coming
+  back on a new visit, or a price above the NeoPoints a world on a disc world's land gives (its land's own chests
+  and breakables aren't counted).
+
+`--level-solve campaign [FILE]` solves the campaign's worlds together, from its start, with its flags, values, items
+and NeoPoints (the levels folder's campaign.txt when no file is named). `--level-solve FILE` takes a level file.
+`--most N` sets how many states it looks at before it stops (100000 by default); when it stops it says so, and what
+it found until then still holds (`bound`). `--json` prints JSON lines instead: first
+`{"solve": [WORLDS], "start": W, "finished": true|false, "goals": [...], "states": N, "most": N, "bound": false}`,
+then `{"step": N, "world": W, "id": ID|null, "text": "..."}` for each step of the way through,
+`{"quest": "NAME", "world": W, "id": ID, "steps": [...], "reached": [...], "started": B, "done": B, "way": [...]}`,
+`{"finding": "step|start|lock|flag|item|shop|way|bound", "world": W, "id": ID|null, "message": "...", "fix": "..."}`
+and `{"note": "...", "world": W|null, "id": ID|null}`; a failure is `{"error": "...", "fix": "..."}`. The exit code
+is 1 while it can't be finished (or wasn't within the bound), 2 when the world or campaign couldn't be read.
+
+`--level-check` gives the same findings as warnings, each on its piece's line (it looks at fewer states), with its
+fix on the next line (`    fix: ...`; in `--level-check --json` and the MCP server's `check`, the problem's
+`fix`). The MCP server's `solve` tool takes `world` (or `campaign: true`) and `most`, and answers with the JSON lines
+above. In a script (below), `solve` prints the open world's answers as the editor has it now, a `script:` line each.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
