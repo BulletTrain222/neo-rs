@@ -534,6 +534,30 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 69 (2026-12-10): pictures for AIs.** Roadmap 2, phase 1. This build's own (docs/LEVEL-EDITOR.md part 69; docs/LEVEL-AI.md "Pictures for AIs").
+  - **`--level-shot WORLD grid [X0 Z0 X1 Z1] OUT.png`:** a top view with:
+    - grid lines labelled x and z;
+    - a north arrow and a scale bar;
+    - area outlines and paths;
+    - the start and its facing;
+    - each piece's dot with its id and name, kept off one another.
+  - **`--level-shot WORLD piece ID OUT.png`:** one piece from its four sides.
+  - **`--before FILE.png`** on any shot gives a labelled before/after pair.
+  - **`--level-sheet KIND [PACK|all] OUT.png [--page N]`:** numbered contact sheets of any catalogue kind, 48 tiles a page.
+    - They are numbered as part 71's `--unnamed` names sheet, page and tile, so a model can look at a page and name what it sees.
+    - A user's name is shown in gold.
+  - **JSON:** with `--json` each picture's JSON line carries the mapping from world to pixels (exact at the grid's height), so an AI can point at places in the picture.
+  - **Script commands:** `gridshot`, `pieceshot` and `pair`.
+  - **MCP tools:** `picture_grid`, `picture_piece`, `contact_sheet`, and `before` on `picture`, each returning the image with its JSON.
+  - **Rendering:** while a picture is taken, the depth haze, panels, HUD and letterbox are hidden.
+  - **Checked:**
+    - unit tests (grid step, the mapping both ways, the font, sheet numbering against part 71's);
+    - scenario "pictures for AIs": sizes against the JSON, a character's dot where the mapping puts it, grid lines read back from the pixels, sheets against the catalogue order;
+    - the "mcp server" rows;
+    - pictures of each kind looked at.
+  - **Not checked:**
+    - taller things lean out from the picture's middle, so the mapping is exact only at the grid's height;
+    - a pair about 2600 wide has labels near 9 px.
 - **Editor part 67 (2026-12-10): changes as operations.** Roadmap 2, phase 1. This build's own (docs/LEVEL-EDITOR.md part 67; docs/LEVEL-AI.md "Changing a world by operations").
   - An AI changes a world by typed operations instead of rewriting its text: add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node and rename (neopets-sim level_ops.rs; neopets-app level_op.rs).
   - Each operation is checked as it comes in. It answers with the piece's id, line and warnings, or a plain error and how to fix it.

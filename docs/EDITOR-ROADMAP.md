@@ -520,6 +520,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     names. A close-up of one piece from four sides. Before and after pictures of a change. Numbered contact sheets of
     a catalogue kind (models, characters, items, effects), so a model can choose by looks.
     Checked by: pictures looked at; a scenario checks their sizes and labels.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 69: grid and piece shots, before/after pairs, contact sheets
+    numbered as part 71 names them; MCP picture_grid, picture_piece, contact_sheet).
 70. **The live link (AI).** The MCP server talks to the open editor over a local connection: this computer only, off
     until the user turns it on, with a key kept under private/. Through it an AI can:
     - see what is selected, where the view is, and a picture of the window as it is;
