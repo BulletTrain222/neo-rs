@@ -6219,7 +6219,7 @@ fn place_text(p: &Place, always_size: bool) -> String {
 }
 
 /// A string in double quotes, with `\` and `"` escaped and line breaks as `\n`.
-fn quote(t: &str) -> String {
+pub(crate) fn quote(t: &str) -> String {
     let mut s = String::from("\"");
     for c in t.chars() {
         match c {
@@ -6236,13 +6236,13 @@ fn quote(t: &str) -> String {
 
 /// A word of a line: a bare word, a quoted string, or the `;` between actions.
 #[derive(Clone, Debug, PartialEq)]
-enum Word {
+pub(crate) enum Word {
     Bare(String),
     Quoted(String),
     Semi,
 }
 
-fn words(line: &str) -> Result<Vec<Word>, String> {
+pub(crate) fn words(line: &str) -> Result<Vec<Word>, String> {
     let mut out = Vec::new();
     let mut chars = line.chars().peekable();
     while let Some(&c) = chars.peek() {
@@ -6384,7 +6384,7 @@ impl Cursor {
     }
 }
 
-fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
+pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
     let mut c = Cursor { words: words(line)?, at: 0 };
     let keyword = c.bare("a keyword")?;
     if !has_form(LINE_FORMS, &keyword) {

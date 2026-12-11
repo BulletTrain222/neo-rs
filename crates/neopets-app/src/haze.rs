@@ -107,8 +107,16 @@ impl Plugin for HazePlugin {
 
 /// Each world view (the play cameras and the water mirror's, not the book's) gets the haze of the
 /// selected atmosphere while there is one, and a depth buffer the pass can read.
-fn sync(mut commands: Commands, state: Option<Res<crate::PlayState>>, mut cameras: Query<(Entity, &mut Camera3d, Option<&DepthHaze>), Without<crate::book_view::BookCamera>>) {
+/// None while a picture for AIs is taken (part 69, ai_pics.rs): its views are from high above, where the haze would
+/// cover everything.
+fn sync(
+    mut commands: Commands,
+    state: Option<Res<crate::PlayState>>,
+    ai: Option<Res<crate::ai_pics::AiShot>>,
+    mut cameras: Query<(Entity, &mut Camera3d, Option<&DepthHaze>), Without<crate::book_view::BookCamera>>,
+) {
     let want = state
+        .filter(|_| !ai.is_some_and(|a| a.clear_air()))
         .map(|s| {
             let h = haze_of(&s.play.atmos_out);
             // A disc world's sky over a user's world (part 52): its colour once that world is read.

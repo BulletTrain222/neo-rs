@@ -2212,6 +2212,27 @@ def names_checked(out):
         return f'names.txt ends as {text!r}'
     return None
 
+# Part 67 (changes as operations): the world the scenario's batches made, open in the editor; a batch written from
+# outside (`--level-op`, run by `level_ops_run` when the script says it is ready) and one by the script's own `op`
+# each make one undo step, and two undos take both back.
+EDITOR_SCRIPTS['level_ops'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+log ready for the batch
+wait 12
+history
+op [{"op": "add", "line": "point _ at 5 0 5"}, {"op": "set", "id": 1, "hide": true}]
+wait 2
+history
+undo
+wait 1
+history
+undo
+wait 1
+history
+'''
 
 # Part 75 (the player bot): `--level-playtest` on part 58's rebuild of Meridell Village (91000) finishes its quest
 # from a new game with a Squire's Sword and three Kauvara's Potions (with the Wooden Sword alone its playtest said the
@@ -3528,6 +3549,171 @@ def files_saved_and_opened(out):
     return None
 
 
+LEVEL_OPS_BATCH = [
+    {"op": "add", "kind": "character", "id": 1, "character": [910, 3], "at": [2, 0, 4], "name": "Lucy"},
+    {"op": "add", "kind": "item", "item": 50, "at": [0, 0, 3]},
+    {"op": "add", "line": "point _ at 0 0 -6"},
+    {"op": "add_event", "trigger": "talk 1", "once": True, "do": ['say "Lucy" "Hello."', "flag 300 on"]},
+    {"op": "add_action", "id": 4, "action": "give 50 1"},
+    {"op": "set", "id": 1, "own": True},
+    {"op": "set", "id": 1, "field": "stay", "value": 3},
+    {"op": "move", "id": 2, "to": [1, 0, 1]},
+    {"op": "turn", "id": 1, "yaw": 90},
+    {"op": "rename", "id": 2, "name": "Apple"},
+    {"op": "add_quest", "name": "Apples", "steps": ["Find the apple", {"text": "Bring it to Lucy", "marker": 1}]},
+    {"op": "delete", "id": 3},
+]
+# The third operation is refused (an event naming a character the world hasn't): none is kept.
+LEVEL_OPS_FAILING = {"ops": [
+    {"op": "add", "line": "point _ at 9 0 9"},
+    {"op": "move", "id": 2, "by": [1, 0, 0]},
+    {"op": "add_event", "trigger": "talk 77", "do": "heal"},
+    {"op": "rename", "id": 1, "name": "Not kept"},
+]}
+# Written from outside while the editor is open.
+LEVEL_OPS_OUTSIDE = [
+    {"op": "add", "kind": "solid box", "at": [0, 0, 8], "size": [4, 2, 6]},
+    {"op": "move", "id": 1, "by": [0, 0, 2]},
+    {"op": "rename", "id": 1, "name": "Lucy B"},
+]
+
+
+def level_ops_clean(d):
+    """The files the level operations' scenario makes, taken away by name."""
+    for f in ('91000.txt', '91000.land', '91000.optmp', 'batch1.json', 'batch3.json', 'editor.log', 'level-editor.txt'):
+        if os.path.exists(os.path.join(d, f)):
+            os.remove(os.path.join(d, f))
+    shutil.rmtree(os.path.join(d, 'versions'), ignore_errors=True)
+    if os.path.exists(LEVELS + os.sep + 'level_ops-script.txt'):
+        os.remove(LEVELS + os.sep + 'level_ops-script.txt')
+
+
+def level_ops_run(folder, env):
+    """Part 67: a world made with --level-new in the scenario's own folder, with a comment added to its file; a batch
+    of operations from a file (--level-op) and the file after it; a batch that fails, from standard input, and whether
+    the file is byte for byte as it was; then the editor open on the world (EDITOR_SCRIPTS['level_ops']) with a batch
+    written from outside while it is open, and the file at the end. Returns all of it, in marked sections; the folder's
+    files are taken away again when the check passes (`level_ops_checked`)."""
+    import json, time
+    d = os.path.join(LEVELS, folder)
+    os.makedirs(d, exist_ok=True)
+    level_ops_clean(d)
+    e = dict(env0, NEOPETS_NO_MOVIES='1', **env)
+    out = []
+
+    def tool(tag, args, stdin=None):
+        r = subprocess.run([exe] + args, env=e, capture_output=True, text=True, errors='replace', input=stdin, timeout=120)
+        out.append(f'[{tag} exit {r.returncode}]\n{r.stdout}{r.stderr}[/{tag}]')
+        return r
+
+    world = (tool('new', ['--level-new', 'Ops']).stdout.split() or ['?'])[0]
+    file = os.path.join(d, f'{world}.txt')
+    if not os.path.exists(file):
+        return '\n'.join(out)
+    with open(file, 'a', encoding='utf-8', newline='\n') as f:
+        f.write('# notes the operations keep\n')
+    batch1 = os.path.join(d, 'batch1.json')
+    with open(batch1, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(LEVEL_OPS_BATCH, f)
+    tool('batch1', ['--level-op', world, batch1])
+    out.append('[file1]\n' + open(file, encoding='utf-8').read() + '[/file1]')
+    before = open(file, 'rb').read()
+    tool('batch2', ['--level-op', world, '-'], stdin=json.dumps(LEVEL_OPS_FAILING))
+    out.append('[batch2 file ' + ('same' if open(file, 'rb').read() == before else 'changed') + ']')
+    # The editor, in a hidden window; the outside batch when its script says it is ready.
+    batch3 = os.path.join(d, 'batch3.json')
+    with open(batch3, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(LEVEL_OPS_OUTSIDE, f)
+    script = os.path.join(LEVELS, folder + '-script.txt')
+    with open(script, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(EDITOR_SCRIPTS[folder])
+    log = os.path.join(d, 'editor.log')
+    with open(log, 'w') as lf:
+        p = subprocess.Popen([exe, '--level-script', script], stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=e)
+    sent = False
+    end = time.time() + 300
+    while p.poll() is None and time.time() < end:
+        if not sent and 'script: ready for the batch' in open(log, encoding='utf-8', errors='replace').read():
+            tool('batch3', ['--level-op', world, batch3])
+            sent = True
+        time.sleep(0.5)
+    if p.poll() is None:
+        p.kill()
+        out.append('[editor timed out]')
+    time.sleep(2)
+    out.append('[editor]\n' + open(log, encoding='utf-8', errors='replace').read() + '[/editor]')
+    out.append('[file3]\n' + open(file, encoding='utf-8').read() + '[/file3]')
+    return '\n'.join(out)
+
+
+def level_ops_checked(out):
+    """Part 67: the first batch's twelve operations each answered ok (the action put at 2, the quest's id 5), its
+    summary ok and written with a version kept; the file has each change (Lucy with her name, turned and staying, the
+    item moved and named, the event's three actions, the quest's two steps, the point gone) and keeps its comment.
+    The failing batch answers ok-but-not-written, the error with its index and fix, not tried; exit 1, the file byte
+    for byte as it was. In the editor the outside batch and the script's `op` are one undo step each, and two undos
+    take the level back to what the first batch made."""
+    import json
+
+    def section(tag):
+        m = re.search(r'\[' + tag + r'(?: exit (\d+))?\]\n(.*?)\[/' + tag + r'\]', out, re.S)
+        return (m.group(1), m.group(2)) if m else (None, None)
+
+    def answers(text):
+        return [json.loads(l) for l in (text or '').splitlines() if l.startswith('{')]
+
+    code, text = section('batch1')
+    a = answers(text)
+    if code != '0' or len(a) != 13 or not all(x.get('ok') for x in a):
+        return f'the first batch (exit {code}): {a or text}'
+    if a[4].get('at') != 2 or a[10].get('id') != 5 or a[2].get('id') != 3 or a[1].get('id') != 2:
+        return f'the first batch\'s ids and the action\'s place: {a[1]}, {a[2]}, {a[4]}, {a[10]}'
+    s = a[-1]
+    if not (s.get('summary') and s.get('written') and s.get('version') and s.get('errors') == 0):
+        return f'the first batch\'s summary: {s}'
+    _, f1 = section('file1')
+    want = [r'^name "Ops"$', r'^# notes the operations keep$', r'^add 1 character 910 3 at 2 0 4 turn 90 0 0 .*\bown stay 3$', r'^name 1 "Lucy"$',
+            r'^add 2 item 50 at 1 0 1$', r'^name 2 "Apple"$', r'^event 4 talk 1 once do say "Lucy" "Hello\."; flag 300 on; give 50 1$',
+            r'^quest 5 "Apples"$', r'^step 5 1 "Find the apple"$', r'^step 5 2 "Bring it to Lucy" marker 1$']
+    missing = [w for w in want if not re.search(w, f1 or '', re.M)]
+    if missing or re.search(r'^point 3 ', f1 or '', re.M):
+        return f'the file after the first batch lacks {missing} (or has point 3): {f1}'
+    code, text = section('batch2')
+    a = answers(text)
+    if code != '1' or len(a) != 5:
+        return f'the failing batch (exit {code}): {a or text}'
+    if not (a[0].get('ok') and a[0].get('written') is False and a[1].get('written') is False):
+        return f'the failing batch\'s first two answers: {a[0]}, {a[1]}'
+    if not (a[2].get('op') == 2 and '77' in a[2].get('error', '') and a[2].get('fix') and a[3].get('op') == 3 and 'not tried' in a[3].get('error', '')):
+        return f'the failing batch\'s refusal: {a[2]}, {a[3]}'
+    if a[4].get('ok') is not False or a[4].get('written') is not False:
+        return f'the failing batch\'s summary: {a[4]}'
+    if '[batch2 file same]' not in out:
+        return 'the failing batch changed the file'
+    code, text = section('batch3')
+    a = answers(text)
+    if code != '0' or not a or not a[-1].get('written'):
+        return f'the batch written while the editor was open (exit {code}): {a or text}'
+    _, ed = section('editor')
+    hist = re.findall(r'script: history undo (\d+) redo (\d+) \| pieces ([\d ]*)', ed or '')
+    if len(hist) != 5:
+        return f'{len(hist)} history lines, not 5: {hist}'
+    undo = [int(h[0]) for h in hist]
+    pieces = [h[2].split() for h in hist]
+    if undo != [0, 1, 2, 1, 0]:
+        return f'the undo steps: {undo}, not 0 1 2 1 0 (each batch one step, each undo taking one back)'
+    if pieces[0] != ['1', '2', '4', '5'] or pieces[1] != pieces[0] + ['6'] or pieces[2] != pieces[1] + ['7'] or pieces[3] != pieces[1] or pieces[4] != pieces[0]:
+        return f'the pieces as the batches came and went: {pieces}'
+    ops = re.findall(r'script: op (\{[^\n]*\})', ed or '')
+    if len(ops) != 3 or not json.loads(ops[-1]).get('written'):
+        return f'the script\'s op answers: {ops}'
+    _, f3 = section('file3')
+    if not f3 or re.search(r'^(solid|point) ', f3, re.M) or not re.search(r'^add 1 character 910 3 at 2 0 4 turn 90 0 0 .*own stay 3$', f3, re.M) or 'Lucy B' in f3 or 'hide' in f3:
+        return f'the file after the two undos isn\'t the first batch\'s world: {f3}'
+    level_ops_clean(os.path.join(LEVELS, 'level_ops'))
+    return None
+
+
 def favourites_and_copies(out):
     """Report 405: the level's own object and scenery piece each have a Model section (their name, world and size) and
     go into Favourites, kept in the settings file; a kit wall of the level's own is a kit piece and its duplicate is
@@ -4163,7 +4349,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 75's playtest stuck on that quest with why and its picture", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 75's playtest stuck on that quest with why and its picture", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
     ('rope gun from the farm plane', 'SPEC-0058 goal 354', 1500, 1217, ['--flag', '6', '--flag', '278', '--start', '5.5,45,-3'], {'NEOPETS_TRACE_PUSH': '5.5,52', 'NEOPETS_TRACE_GOD': '1'}, has(r'Held items at the end: .*\(36, 1\)')),
@@ -4455,6 +4641,7 @@ SCENARIOS = [
     ("names for things (roadmap part 71): the disc's things named and tagged from the command line, found by name and tag in the catalogue (and as JSON), the models not named yet with their contact sheet pages, and in the editor the Project's tiles showing the names, its search finding them, one renamed from its search box and a name set while it is open shown", "this build's own level editor and tools (docs/EDITOR-ROADMAP.md part 71; the names are the user's own, kept in names.txt; nothing of it is the game's)", 0, 909, ['--level-script', 'names'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'names'), 'NEOPETS_NO_MOVIES': '1'}, names_checked),
     ("player bot (roadmap part 75): --level-playtest finishes the quest of part 58's rebuild of Meridell Village headless (talks, the three pieces, the bandits' two waves), a copy whose step 1 nothing moves on reports being stuck with why and a picture from above, goals a world lacks refused, and the script's playtest reaching a point", "this build's own test tool (docs/EDITOR-ROADMAP.md part 75; the bot plays with the game's rules and buttons, its planning reads the level's file, nothing of it is the game's)", 0, 91002, ['--level-script', 'playbot'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'playbot'), 'NEOPETS_NO_MOVIES': '1'}, playbot_checked),
     ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
+    ("level operations (roadmap part 67): a world changed by a batch of typed operations (a character, an item, an event with its actions, a set field, a move, a turn, a name, a quest with its steps, a deletion) with the file's other lines and comment kept; a failing batch leaving the file byte for byte; and in the open editor a batch from outside and one from the script each one undo step", "this build's own level tools (docs/EDITOR-ROADMAP.md part 67, docs/LEVEL-AI.md; nothing of it is the game's)", 0, 91000, ['--level-op', 'level_ops'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'level_ops')}, level_ops_checked),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
@@ -4554,7 +4741,7 @@ def remove_world_files(folder, pack):
 
 def mcp_server(env):
     """Part 66: neopets-app --mcp, started from another folder, over its pipes: initialize, the tool list, a new
-    world, its check, a good and a bad world_write, a picture, and part 71's names (a model not named yet named, found
+    world, its check, a good and a bad world_write, part 67's world_change (a batch in, one refused), a picture, and part 71's names (a model not named yet named, found
     and its name taken away), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
@@ -4567,7 +4754,7 @@ def mcp_server(env):
     answers, said = queue.Queue(), []
     threading.Thread(target=lambda: [answers.put(l) for l in p.stdout], daemon=True).start()
     threading.Thread(target=lambda: [said.append(l.decode('utf-8', 'replace')) for l in p.stderr], daemon=True).start()
-    made = []
+    made, made_files = [], []
 
     def send(msg):
         p.stdin.write((json.dumps(msg) + '\n').encode('utf-8'))
@@ -4596,7 +4783,8 @@ def mcp_server(env):
             return f'initialize: {r}'
         send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
-        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve', 'playtest'):
+        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
+                  'picture_grid', 'picture_piece', 'contact_sheet', 'playtest'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -4624,6 +4812,25 @@ def mcp_server(env):
         with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
             if f.read() != good:
                 return 'the bad level was written over the good one'
+        # Part 67's world_change: a batch that goes in (a point added, the solid moved, the event given an action, a
+        # name), then one refused at its second operation that leaves the file as it was.
+        ops = [{'op': 'add', 'line': 'point _ at 4 0 4'}, {'op': 'move', 'id': 1, 'by': [2, 0, 0]},
+               {'op': 'add_action', 'id': 3, 'action': 'heal'}, {'op': 'rename', 'id': 2, 'name': 'Way in'}]
+        bad, lines, _ = tool(50, 'world_change', {'world': world, 'ops': ops})
+        last = lines[-1] if lines else {}
+        if bad or len(lines) != 5 or not all(l.get('ok') for l in lines[:4]) or lines[0].get('id') != 4 or lines[2].get('at') != 1 or not (last.get('summary') and last.get('written') and last.get('version')):
+            return f'world_change: {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            changed = f.read()
+        want = ['solid 1 box at 2 0 10 size 6 2 6', 'name 2 "Way in"', 'event 3 enter once do text "Hello"; heal', 'point 4 at 4 0 4']
+        if any(w + '\n' not in changed for w in want) or not changed.startswith('neo-rs level 1\nname "MCP scenario"\n'):
+            return f'the file after world_change: {changed}'
+        bad, lines, _ = tool(51, 'world_change', {'world': world, 'ops': [{'op': 'move', 'id': 1, 'to': [0, 0, 0]}, {'op': 'delete', 'id': 99}]})
+        if not bad or len(lines) != 3 or lines[1].get('op') != 1 or 'error' not in lines[1] or lines[2].get('written') is not False:
+            return f'world_change refused: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != changed:
+                return 'the refused world_change changed the file'
         bad, lines, images = tool(7, 'picture', {'world': world}, 400)
         if bad or len(images) != 1 or images[0]['mimeType'] != 'image/png':
             return f'picture: {lines}'
@@ -4677,9 +4884,43 @@ def mcp_server(env):
         a = ask(16, 'tools/call', {'name': 'solve', 'arguments': {}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'solve with no world: {a}'
+        # Part 69's pictures for AIs on the quest's world: the grid (kept, with its mapping, the knight (piece 1) among
+        # its pieces and every piece on it), the knight from four sides, the grid again beside the first, and the
+        # contact sheet page names_unnamed sent the model to, that model on the tile it said.
+        grid_file = os.path.abspath(os.path.join(folder, 'mcp-grid.png'))
+        made_files.append(grid_file)
+        bad, lines, images = tool(17, 'picture_grid', {'world': world, 'file': grid_file}, 400)
+        line = lines[-1] if lines else {}
+        g = line.get('grid', {})
+        if bad or len(images) != 1 or line.get('kind') != 'grid' or g.get('step') not in (10, 25, 50, 100) or not g.get('units_per_pixel') or len(g.get('origin_px', [])) != 2:
+            return f'picture_grid: {lines}'
+        if 1 not in [q['id'] for q in line.get('pieces', [])] or not all(q.get('px') for q in line['pieces']) or not os.path.exists(grid_file):
+            return f"picture_grid's pieces: {line.get('pieces')}"
+        problem = png_problem(base64.b64decode(images[0]['data']), line.get('width'), line.get('height'))
+        if problem:
+            return f'picture_grid: {problem}'
+        bad, lines, images = tool(18, 'picture_piece', {'world': world, 'piece': 1}, 400)
+        line = lines[-1] if lines else {}
+        if bad or len(images) != 1 or line.get('kind') != 'piece' or line.get('piece') != 1 or [v['side'] for v in line.get('views', [])] != ['front', 'right', 'back', 'left']:
+            return f'picture_piece: {lines}'
+        bad, lines, images = tool(19, 'picture_grid', {'world': world, 'before': grid_file}, 400)
+        line = lines[-1] if lines else {}
+        if bad or len(images) != 1 or line.get('kind') != 'pair' or [q['label'] for q in line.get('panels', [])] != ['before', 'after'] or 'after_grid' not in line:
+            return f'picture_grid with before: {lines}'
+        problem = png_problem(base64.b64decode(images[0]['data']), line.get('width'), line.get('height'))
+        if problem:
+            return f'the pair: {problem}'
+        bad, lines, images = tool(20, 'contact_sheet', {'kind': 'model', 'pack': numbers[0], 'page': first['page']}, 400)
+        line = lines[-1] if lines else {}
+        tiles = line.get('sheet', {}).get('tiles', [])
+        if bad or len(images) != 1 or line.get('kind') != 'sheet' or first['sheet'] != f'model {numbers[0]}' or len(tiles) < first['tile']:
+            return f'contact_sheet: {str(lines)[:400]}'
+        on = tiles[first['tile'] - 1]
+        if on.get('key') != first['key'] or on.get('tile') != first['tile'] or on.get('numbers') != numbers:
+            return f"names_unnamed put {first['key']} on tile {first['tile']} of page {first['page']}; the sheet has {on}"
         # Part 75: the player bot on the same quest. Its start moves it to step 1, then nothing it can do moves it on
         # (flag 7): stuck with nothing to do, why naming step 1, and a picture of the place as an image.
-        bad, lines, images = tool(17, 'playtest', {'world': world, 'goals': ['quest Bandits'], 'ticks': 3000}, 600)
+        bad, lines, images = tool(21, 'playtest', {'world': world, 'goals': ['quest Bandits'], 'ticks': 3000}, 600)
         stuck = [l for l in lines if 'stuck' in l]
         if bad or not lines or lines[-1].get('ended') != 'stuck' or lines[-1].get('world') != world or not stuck:
             return f'playtest: {lines}'
@@ -4703,6 +4944,9 @@ def mcp_server(env):
             p.kill()
         for w in made:
             remove_world_files(folder, w)
+        for f in made_files:
+            if os.path.exists(f):
+                os.remove(f)
         if os.path.exists(os.path.join(folder, 'names.txt')):
             os.remove(os.path.join(folder, 'names.txt'))
 
@@ -4763,6 +5007,258 @@ def level_tools_json(env):
 
 PY_DRIVERS = {'mcp': mcp_server, 'json': level_tools_json}
 
+# Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
+# from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
+# characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line
+# (alone on standard output with --json) are checked, and the grid's lines read from its pixels; the pictures are
+# then deleted.
+AIPICS = os.path.join(LEVELS, 'aipics')
+TEST_LEVELS['aipics'] = {91000: ('name "Pictures"\nstart at 0 0 0\nadd 1 character 914 0 at 4 0 8 turn 180 0 0\nname 1 "Lucy"\n'
+                                 'solid 2 box at -6 0 10 size 3 2 3\nadd 3 item 135 at 0 0 5\npoint 4 at 10 0 -8 turn 90 0 0\n'
+                                 'event 5 box at -10 0 -10 size 6 3 6 do heal\n')}
+EDITOR_SCRIPTS['aipics'] = f'''world open 91000
+gridshot {AIPICS}/s_grid.png -30 -30 30 30
+pair {AIPICS}/s_grid.png {AIPICS}/s_grid.png {AIPICS}/s_pair.png
+'''.replace('\\', '/')
+AIPICS_FILES = ['grid.png', 'piece.png', 'after.png', 'sheet.png', 'items.png', 'models.png', 's_grid.png', 's_pair.png']
+
+
+def png_rows(path):
+    """A PNG's width, height, bytes a pixel and rows (8-bit RGB or RGBA, not interlaced: the app's own pictures)."""
+    import zlib
+    data = open(path, 'rb').read()
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError(f'{path} is not a PNG')
+    pos, idat = 8, b''
+    w = h = ctype = 0
+    while pos < len(data):
+        n, kind = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        pos += 12 + n
+        if kind == b'IHDR':
+            w, h, _, ctype = struct.unpack('>IIBB', body[:10])
+        elif kind == b'IDAT':
+            idat += body
+    bpp = {2: 3, 6: 4}[ctype]
+    raw = zlib.decompress(idat)
+    stride = w * bpp
+    rows, prev, i = [], bytearray(stride), 0
+    for _ in range(h):
+        f = raw[i]
+        line = bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        if f == 2:
+            line = bytearray((x + y) & 255 for x, y in zip(line, prev))
+        elif f != 0:
+            for x in range(stride):
+                a = line[x - bpp] if x >= bpp else 0
+                b = prev[x]
+                if f == 1:
+                    line[x] = (line[x] + a) & 255
+                elif f == 3:
+                    line[x] = (line[x] + (a + b) // 2) & 255
+                else:
+                    c = prev[x - bpp] if x >= bpp else 0
+                    p = a + b - c
+                    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                    line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return w, h, bpp, rows
+
+
+def ai_pictures(env):
+    """Part 69's commands one after another, each one's exit code, standard output and standard error under a heading."""
+    import json
+    for f in AIPICS_FILES:
+        if os.path.exists(os.path.join(AIPICS, f)):
+            os.remove(os.path.join(AIPICS, f))
+    pic = lambda f: os.path.join(AIPICS, f).replace('\\', '/')
+    script = os.path.join(LEVELS, 'aipics-script.txt')
+    with open(script, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(EDITOR_SCRIPTS['aipics'])
+    runs = [
+        ('grid', [exe, '--level-shot', '91000', 'grid', pic('grid.png'), '--json']),
+        ('piece', [exe, '--level-shot', '91000', 'piece', '1', pic('piece.png'), '--json']),
+        ('box', None),
+        ('pair', [exe, '--level-shot', '91000', 'grid', pic('after.png'), '--before', pic('grid.png'), '--json']),
+        ('sheet', [exe, '--level-sheet', 'characters', '914', pic('sheet.png'), '--json']),
+        ('items', [exe, '--level-sheet', 'item', 'all', pic('items.png'), '--page', '1', '--json']),
+        ('nopage', [exe, '--level-sheet', 'item', pic('nopage.png'), '--page', '99', '--json']),
+        ('models', [exe, '--level-sheet', 'model', '909', pic('models.png'), '--json']),
+        ('unnamed', [exe, '--level-catalog', 'model', '909', '--unnamed', '--json']),
+        ('itemlist', [exe, '--level-catalog', 'item', '--json']),
+        ('script', [exe, '--level-script', script]),
+    ]
+    out = ''
+    for name, cmd in runs:
+        if cmd is None:
+            # A box beside Lucy: the change the pair shows.
+            with open(os.path.join(AIPICS, '91000.txt'), 'a', encoding='utf-8', newline='\n') as f:
+                f.write('solid 6 box at 14 0 4 size 4 3 4\n')
+            continue
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        out += f'=== {name} exit {r.returncode}\n--- stdout\n{r.stdout}--- stderr\n{r.stderr}\n=== end\n'
+    return out
+
+
+def grid_lines_drawn(path, g):
+    """None when the grid's lines are where its JSON says: each x line's tick in the top margin white, and down the
+    scene each line lighter than the scene 4 pixels to either side in most rows; else what is wrong."""
+    w, h, bpp, rows = png_rows(path)
+    sx, sy, sw, sh = g['scene_box']
+    step, upp, ox, oy = g['step'], g['units_per_pixel'], g['origin_px'][0], g['origin_px'][1]
+    x0, z0, x1, z1 = g['shows']
+    lit = lambda x, y: sum(rows[y][x * bpp:x * bpp + 3]) / 3
+    white = lambda x, y: tuple(rows[y][x * bpp:x * bpp + 3]) == (255, 255, 255)
+    # Each line's pixel as the JSON's rounded numbers put it, give or take one.
+    xs = [math.floor(ox + k * step / upp) for k in range(math.ceil(x0 / step), math.floor(x1 / step) + 1)]
+    xs = [x for x in xs if sx + 1 <= x < sx + sw - 1]
+    if len(xs) < 2:
+        return f'{len(xs)} x lines in {path}'
+    for x in xs:
+        if not any(white(x + d, sy - 3) for d in (-1, 0, 1)):
+            return f'no white tick in the top margin at pixel {x} of {path}'
+        if x - 5 < sx or x + 5 >= sx + sw:
+            continue
+        ys = range(sy + 2, sy + sh - 2, 7)
+        lighter = sum(1 for y in ys if max(lit(x + d, y) for d in (-1, 0, 1)) > max(lit(x - 5, y), lit(x + 5, y)) + 15)
+        if lighter < 0.6 * len(ys):
+            return f'the line at pixel {x} of {path} is lighter than beside it in only {lighter} of {len(ys)} rows'
+    zs = [math.floor(oy + k * step / upp) for k in range(math.ceil(z0 / step), math.floor(z1 / step) + 1)]
+    zs = [y for y in zs if sy + 1 <= y < sy + sh - 1]
+    if len(zs) < 2:
+        return f'{len(zs)} z lines in {path}'
+    for y in zs:
+        if not any(white(sx - 3, y + d) for d in (-1, 0, 1)):
+            return f'no white tick in the left margin at row {y} of {path}'
+    # Between two lines, the margin has no tick.
+    if white(xs[0] + (xs[1] - xs[0]) // 2, sy - 3):
+        return f'a white tick between the lines at {xs[0]} and {xs[1]} of {path}'
+    return None
+
+
+def ai_pictures_checked(out):
+    """Part 69: every picture made at the size its JSON line says, each JSON line alone on standard output; the grid's
+    step, mapping and pieces, its lines in its pixels; four views of piece 1; the pair's panels and the after's grid;
+    the sheets' tiles with their numbers; a page past the last refused as JSON; the script's gridshot and pair."""
+    import json
+    runs = {n: (int(c), so, se) for n, c, so, se in re.findall(r'=== (\w+) exit (-?\d+)\n--- stdout\n(.*?)--- stderr\n(.*?)\n=== end\n', out, re.S)}
+    answers = {}
+    for name in ('grid', 'piece', 'pair', 'sheet', 'items', 'nopage'):
+        if name not in runs:
+            return f'{name} did not run'
+        code, so, se = runs[name]
+        lines = [l for l in so.splitlines() if l.strip()]
+        if len(lines) != 1:
+            return f'{name}: {len(lines)} lines on standard output, not one JSON line: {so[:300]} {se[-300:]}'
+        try:
+            v = json.loads(lines[0])
+        except ValueError:
+            return f'{name}: not JSON: {lines[0][:200]}'
+        if (code != 0) != ('error' in v):
+            return f'{name}: exit {code} with {lines[0][:200]}'
+        answers[name] = v
+    nopage = answers.pop('nopage')
+    if 'fix' not in nopage or '--page 1 to' not in nopage['fix']:
+        return f'page 99 of the items: {nopage}'
+    for name, v in answers.items():
+        if 'error' in v:
+            return f'{name}: {v}'
+        size = png_size(v['file']) if os.path.exists(v['file']) else None
+        if size != (v['width'], v['height']):
+            return f"{name}: {v['file']} is {size}, its JSON says {v['width']} x {v['height']}"
+    g, p, pr, sh, it = (answers[k] for k in ('grid', 'piece', 'pair', 'sheet', 'items'))
+    if g['kind'] != 'grid' or g['grid']['step'] not in (10, 25, 50, 100) or g['grid']['north'] != 'up (-z)':
+        return f'the grid answer: {g}'
+    ids = sorted(q['id'] for q in g['pieces'])
+    if ids != [1, 2, 3, 4, 5] or not all(q['px'] for q in g['pieces']) or not g['start']:
+        return f"the grid's pieces: {g['pieces']}, start {g['start']}"
+    # Lucy's dot where the mapping puts x 4, z 8.
+    lucy = next(q for q in g['pieces'] if q['id'] == 1)
+    gm = g['grid']
+    want = [gm['origin_px'][0] + 4 / gm['units_per_pixel'], gm['origin_px'][1] + 8 / gm['units_per_pixel']]
+    if abs(lucy['px'][0] - want[0]) > 1 or abs(lucy['px'][1] - want[1]) > 1 or lucy['name'] != 'Lucy':
+        return f'Lucy: {lucy}, not at {want}'
+    problem = grid_lines_drawn(g['file'], g['grid'])
+    if problem:
+        return problem
+    if p['kind'] != 'piece' or p['piece'] != 1 or [s['side'] for s in p['views']] != ['front', 'right', 'back', 'left']:
+        return f'the close-up: {p}'
+    # Lucy turned 180 faces -z: her front is seen from the north.
+    if 'from -z (north)' not in p['views'][0]['seen'] or 'from +z (south)' not in p['views'][2]['seen']:
+        return f"the close-up's sides: {[s['seen'] for s in p['views']]}"
+    if pr['kind'] != 'pair' or [q['label'] for q in pr['panels']] != ['before', 'after'] or 'after_grid' not in pr:
+        return f'the pair: {pr}'
+    b = pr['panels'][1]['box']
+    ag = pr['after_grid']
+    if not (b[0] <= ag['origin_px'][0] <= b[0] + b[2]) or abs(ag['units_per_pixel'] - gm['units_per_pixel'] / pr['panels'][1]['scale']) > 0.05:
+        return f"the after's grid in the pair: {ag}, its box {b}"
+    tiles = sh['sheet']['tiles']
+    if sh['kind'] != 'sheet' or sh['sheet']['of'] != 'character' or not tiles or not all(t['numbers'][0] == 914 for t in tiles):
+        return f'the characters sheet: {sh}'
+    if not any(t['picture'] for t in tiles):
+        return f'no character of region 914 has a picture: {tiles}'
+    if it['sheet']['of'] != 'item' or len(it['sheet']['tiles']) != 48 or it['sheet']['page'] != 1 or it['sheet']['pages'] < 2:
+        return f"the items' sheet: {it['sheet']['of']}, {len(it['sheet']['tiles'])} tiles, page {it['sheet']['page']} of {it['sheet']['pages']}"
+    if sum(t['picture'] for t in it['sheet']['tiles']) < 20:
+        return f"only {sum(t['picture'] for t in it['sheet']['tiles'])} of the items' 48 tiles have pictures"
+    # Every item line has its tile, one with no model too, in the catalogue's order (part 71 counts so).
+    listed = [json.loads(l) for l in runs['itemlist'][1].splitlines() if l.startswith('{')]
+    items = [int(v['line'].split()[1]) for v in listed if v.get('kind') == 'item']
+    if [t['numbers'] for t in it['sheet']['tiles']] != [[i] for i in items[:48]] or [t['tile'] for t in it['sheet']['tiles']] != list(range(1, 49)):
+        return f"the items' tiles aren't the catalogue's first 48 items in order: {[t['numbers'] for t in it['sheet']['tiles']][:10]} against {items[:10]}"
+    # Each of world 909's unnamed models is on the tile of its sheet that part 71 says.
+    ms = json.loads(([l for l in runs['models'][1].splitlines() if l.strip()] or ['{}'])[0]).get('sheet')
+    if not ms or ms['of'] != 'model' or ms['pack'] != 909:
+        return f"world 909's models' sheet: {runs['models'][1][:300]} {runs['models'][2][-300:]}"
+    # (--level-catalog model 909 finds lines with the word 909: world 909's are on its sheet, its first page here.)
+    unnamed = [json.loads(l) for l in runs['unnamed'][1].splitlines() if l.startswith('{') and '"sheet"' in l]
+    unnamed = [u for u in unnamed if u['sheet'] == 'model 909' and u['page'] == 1]
+    if not unnamed:
+        return f"--unnamed gave no models on world 909's first page: {runs['unnamed'][1][:300]}"
+    for u in unnamed:
+        tile = ms['tiles'][u['tile'] - 1]
+        if tile['numbers'] != [int(n) for n in u['key'].split()[1:]] or tile['tile'] != u['tile'] or tile.get('key') != u['key']:
+            return f"part 71 puts {u['key']} on tile {u['tile']}, the sheet has {tile}"
+    code, so, se = runs['script']
+    said = [json.loads(l[len('aipic '):]) for l in so.splitlines() if l.startswith('aipic ')]
+    if [s.get('kind') for s in said] != ['grid', 'pair']:
+        return f"the script's pictures: {said} {so[-400:]}"
+    if said[0]['grid']['shows'][0] > -30 or said[0]['grid']['shows'][2] < 30:
+        return f"the script's grid doesn't show x -30 to 30: {said[0]['grid']}"
+    for s in said:
+        if png_size(s['file']) != (s['width'], s['height']):
+            return f"{s['file']} isn't {s['width']} x {s['height']}"
+    problem = grid_lines_drawn(said[0]['file'], said[0]['grid'])
+    if problem:
+        return problem
+    ai_pictures_gone()
+    return None
+
+
+def ai_pictures_gone():
+    """The pictures, the test world, the catalogue the sheets made and the versions opening it kept, deleted."""
+    for f in AIPICS_FILES + ['91000.txt', 'catalog.txt']:
+        if os.path.exists(os.path.join(AIPICS, f)):
+            os.remove(os.path.join(AIPICS, f))
+    shutil.rmtree(os.path.join(AIPICS, 'versions'), ignore_errors=True)
+
+
+def png_size(path):
+    with open(path, 'rb') as f:
+        head = f.read(24)
+    return struct.unpack('>II', head[16:24]) if head[:8] == b'\x89PNG\r\n\x1a\n' else None
+
+
+PY_DRIVERS['aipics'] = lambda env: ai_pictures_checked(ai_pictures(env))
+SCENARIOS.append(("pictures for AIs: a world from straight above with a grid, a north arrow, a scale bar and its pieces' ids and names, a piece from four sides, "
+                  "a before-and-after pair, contact sheets of a region's characters and of the items, and a script's gridshot and pair; their sizes, "
+                  "their JSON lines alone on standard output, and the grid's lines read from the pixels (roadmap part 69)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 69: pictures for AI tools; not the game's)", 0, 91000, ['--py', 'aipics'],
+                  {'NEOPETS_LEVELS_DIR': AIPICS, 'NEOPETS_NO_MOVIES': '1'}, ai_pictures_checked))
+
+
 def main():
     words = sys.argv[1:]
     failed = 0
@@ -4822,6 +5318,15 @@ def main():
             failed += problem is not None
             continue
         pre = ''
+        if args[:1] == ['--level-op']:
+            # Part 67: the level tools' batches, and the editor open while one is written (`level_ops_run`).
+            try:
+                problem = test(level_ops_run(args[1], env))
+            except subprocess.TimeoutExpired:
+                problem = 'timed out'
+            print(('PASS' if problem is None else 'FAIL'), name, f'({spec})', '' if problem is None else '- ' + problem)
+            failed += problem is not None
+            continue
         if '--window' in args:
             # A window bug (several ticks a frame): the game in a hidden window, which ends itself
             # 2 s after its --screenshot-at.
