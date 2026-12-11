@@ -1303,6 +1303,9 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
     Verified: neopets-sim names tests (round trip, each kind of bad line, search) and app tests; scripts/scenarios.py "names for things": names set through `--level-name` (one as JSON) and a missing thing refused, a name cleared, found by tag and across kinds as JSON, the unnamed models of 909 with their pages, and in the editor the search, a rename from the search box and a name set by a script showing within a second, with names.txt's contents checked at the end; pictures looked at.
     Not verified: with the real mouse; the pages against part 69's sheets; scenery piece numbers against the disc (only their world is checked).
 
+73. **Can it be finished** (roadmap part 73, built 2026-12-10; this build's own). A solver (neopets-sim level_solve.rs) plays a world's or a campaign's events, talks and quests through every order the hero could do them in, within a bound, and answers with a way through or the first step that can't be reached and why, with a fix. `--level-solve WORLD|FILE|campaign [--json] [--most N]`; its findings also come out of `--level-check` as warnings; script command `solve`; MCP tool `solve`. Places all count as reachable until part 74.
+    Verified: unit tests on synthetic quest sets; scenario "can it be finished" (the part 58 rebuild finished; a broken copy reported at the right event with the right fix); the "mcp server" scenario's solve rows.
+
 ## Toward the whole game
 
 The user's goal (2026-12-08): "I want everything to work like the original game ... If I wanted to I would want to be
