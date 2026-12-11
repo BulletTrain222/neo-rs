@@ -126,6 +126,25 @@ pub(crate) fn arg_bool(args: &Value, name: &str) -> Result<bool, Fail> {
     }
 }
 
+/// An argument that is a list of whole numbers, if given.
+pub(crate) fn arg_u32s(args: &Value, name: &str) -> Result<Option<Vec<u32>>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => a.iter().map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok())).collect::<Option<Vec<u32>>>().map(Some).ok_or_else(|| Fail::Params(format!("{name} is a list of whole numbers, not {}", Value::Array(a.clone())))),
+        Some(v) => Err(Fail::Params(format!("{name} is a list of whole numbers, not {v}"))),
+    }
+}
+
+/// An argument that is a list of strings (or one string, a list of one), if given.
+pub(crate) fn arg_strs(args: &Value, name: &str) -> Result<Option<Vec<String>>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(vec![s.clone()])),
+        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<Vec<String>>>().map(Some).ok_or_else(|| Fail::Params(format!("{name} is a list of strings, not {}", Value::Array(a.clone())))),
+        Some(v) => Err(Fail::Params(format!("{name} is a list of strings, not {v}"))),
+    }
+}
+
 /// An argument that must be given.
 pub(crate) fn need<T>(v: Option<T>, name: &str) -> Result<T, Fail> {
     v.ok_or_else(|| Fail::Params(format!("{name} is needed")))
@@ -259,7 +278,49 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[("world", world_prop("the world's number (91000 to 91999)")), ("file", json!({"type": "string", "description": "the .world file (left out: the levels folder's worlds folder, by its name)"}))], &["world"]),
         run: export,
     },
+    // Part 71: the user's names and tags for the disc's things (thing_names.rs), for an AI with vision to name what it
+    // sees on a contact sheet (part 69) and then find things by name.
+    Tool {
+        name: "names_find",
+        description: "The disc's things the user (or you) named, found by their names and tags: each a catalogue entry (as the catalog tool gives it) with its key (the kind and numbers name_set takes, as model 909 3), name and tags, then {shown, of}. kind narrows it to one kind (model, scenery, character, effect, chest, breakable, dig, foliage, texture, world, music, movie; left out: every kind); words are what the names and tags must hold (any case; left out: every named thing). Use it to find a thing to put in a level by what it is (a well, a fence, a cart) instead of by its numbers.",
+        schema: || object(&[("kind", names_kind("the kind (left out: every kind)")), ("words", json!({"type": "string", "description": "words the names and tags must all hold, parted by spaces or commas"})), ("limit", json!({"type": "integer", "minimum": 1, "description": "the most things (default 100)"}))], &[]),
+        run: names_find,
+    },
+    Tool {
+        name: "names_unnamed",
+        description: "The disc's things not named yet (the disc names few: a model is only object 12 of world 909), each a catalogue entry with its key and the contact sheet tile it is on: sheet (its world's sheet, as model 909, for the kinds whose first number is a world; else its whole kind's, as character all), page and tile (48 tiles a page in catalogue order, both counted from 1), and sheet_all, page_all and tile_all on its whole kind's sheet; then {shown, of}. To name them: look at that page of the contact sheet (a picture of the tiles, each with its number), and call name_set for each tile with what you see. kind and words (words its catalogue line must hold, as a world's number) narrow it; left out, every kind.",
+        schema: || object(&[("kind", names_kind("the kind (left out: every kind)")), ("words", json!({"type": "string", "description": "words each thing's catalogue line must hold, parted by spaces (a world's number, an area)"})), ("limit", json!({"type": "integer", "minimum": 1, "description": "the most things (default 100)"}))], &[]),
+        run: names_unnamed,
+    },
+    Tool {
+        name: "name_set",
+        description: "Name one of the disc's things, or rename it, by what it is (\"stone well\", \"wooden cart\"), with tags to find it by (well, stone, village): kept in names.txt beside the levels, shown in the editor's Project panel within a second and searched by the catalog and names_find. kind and numbers say which thing (as names_unnamed's key: model 909 3 is kind model, numbers [909, 3]; scenery takes WORLD TREE LEAF PIECE, character REGION RECORD, model, chest, breakable, dig, foliage and texture WORLD and one more, effect, world, music and movie one). name left out keeps the name it has; tags left out keep the tags it has, an empty list takes them away. The thing must be in the catalogue. Returns {key, kind, numbers, name, tags, line, file}.",
+        schema: || {
+            object(
+                &[
+                    ("kind", names_kind("the thing's kind")),
+                    ("numbers", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "its numbers, as its key has them"})),
+                    ("name", json!({"type": "string", "description": "what it is, a few words"})),
+                    ("tags", json!({"type": "array", "items": {"type": "string"}, "description": "words to find it by (lower case; at most a few)"})),
+                ],
+                &["kind", "numbers"],
+            )
+        },
+        run: name_set,
+    },
+    Tool {
+        name: "name_clear",
+        description: "Take a thing's name and tags away (kind and numbers as name_set takes them). Returns {key, kind, numbers, cleared (whether it had a name), file}.",
+        schema: || object(&[("kind", names_kind("the thing's kind")), ("numbers", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "its numbers, as its key has them"}))], &["kind", "numbers"]),
+        run: name_clear,
+    },
 ];
+
+/// The kind of thing names are kept for, as a tool's argument.
+fn names_kind(about: &str) -> Value {
+    let kinds: Vec<&str> = neopets_sim::names::KINDS.iter().map(|k| k.word).collect();
+    json!({"type": "string", "enum": kinds, "description": about})
+}
 
 fn world_new(_: &mut Server, args: &Value) -> Done {
     let name = arg_str(args, "name")?.unwrap_or("");
@@ -430,6 +491,50 @@ fn export(_: &mut Server, args: &Value) -> Done {
     }
     std::fs::write(&file, text).map_err(|e| fail(format!("{}: {e}", lt::shown(&file)), "give a file in a folder that can be written"))?;
     Ok(vec![lines([json!({"world": world, "file": lt::shown(&file)})])])
+}
+
+/// Part 71's things found (`names_find`, `names_unnamed`): each a catalogue entry in the catalog tool's shape
+/// (`level_tools::named_entry`), at most `limit`, then `{shown, of}`; none, a failure saying what to do.
+fn names_listed(found: Result<Vec<Value>, Value>, limit: usize, none: (&str, &str)) -> Done {
+    let found = found.map_err(Fail::Tool)?;
+    if found.is_empty() {
+        return Err(fail(none.0, none.1));
+    }
+    let (names, _) = crate::thing_names::load();
+    let shown: Vec<Value> = found.iter().take(limit).map(|v| lt::named_entry(v, &names)).collect();
+    let tail = json!({"shown": shown.len(), "of": found.len()});
+    Ok(vec![lines(shown.into_iter().chain([tail]))])
+}
+
+/// A names tool's `kind`, `words` (split at spaces) and `limit` (100 when not given), read before anything else is.
+fn names_args(args: &Value) -> Result<(Option<&str>, Vec<String>, usize), Fail> {
+    let words = arg_str(args, "words")?.unwrap_or("").split_whitespace().map(str::to_string).collect();
+    Ok((arg_str(args, "kind")?, words, arg_u32(args, "limit")?.unwrap_or(100).max(1) as usize))
+}
+
+fn names_find(_: &mut Server, args: &Value) -> Done {
+    let (kind, words, limit) = names_args(args)?;
+    names_listed(crate::thing_names::find(kind, &words), limit, ("nothing named so", "names_unnamed lists the things not named yet; name_set names one"))
+}
+
+fn names_unnamed(_: &mut Server, args: &Value) -> Done {
+    let (kind, words, limit) = names_args(args)?;
+    names_listed(crate::thing_names::unnamed(kind, &words), limit, ("nothing found that isn't named", "names_find lists the named ones; call it with fewer words"))
+}
+
+fn name_set(_: &mut Server, args: &Value) -> Done {
+    let kind = need(arg_str(args, "kind")?, "kind")?;
+    let numbers = need(arg_u32s(args, "numbers")?, "numbers")?;
+    let (name, tags) = (arg_str(args, "name")?, arg_strs(args, "tags")?);
+    let v = crate::thing_names::set_name(kind, &numbers, name, tags.as_deref()).map_err(Fail::Tool)?;
+    Ok(vec![lines([v])])
+}
+
+fn name_clear(_: &mut Server, args: &Value) -> Done {
+    let kind = need(arg_str(args, "kind")?, "kind")?;
+    let numbers = need(arg_u32s(args, "numbers")?, "numbers")?;
+    let v = crate::thing_names::clear_name(kind, &numbers).map_err(Fail::Tool)?;
+    Ok(vec![lines([v])])
 }
 
 /// A JSON-RPC error answer.
@@ -615,7 +720,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear"] {
             assert!(names.contains(&n), "{n}");
         }
         for t in tools {
@@ -657,6 +762,12 @@ mod tests {
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_read","arguments":{}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"picture","arguments":{"world":91000,"view":"sideways"}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{}}"#)), Some(-32602));
+        // Part 71's tools: their kind and numbers checked before the catalogue or the names file is read.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model"}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model","numbers":[909,"x"]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model","numbers":[909,3],"tags":[1]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_clear","arguments":{"numbers":[1]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"names_find","arguments":{"limit":"all"}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"neopets://nothing"}}"#)), Some(-32002));
         // A tool that fails says why and what to do, as a result.
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"schema","arguments":{"table":"spells"}}}"#);

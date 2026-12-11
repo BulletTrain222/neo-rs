@@ -24,6 +24,9 @@
 //! - `--json` (part 65) on `--level-catalog`, `--level-check`, `--level-script` and `--level-shot`: their answers as JSON
 //!   Lines, one object a line (a failure is `{"error": ..., "fix": ...}`).
 //! - `--mcp [--root DIR]` (part 66): these tools as an MCP server on standard input and output (`crate::mcp`).
+//! - `--level-name KIND NUMBERS... NAME [tags A, B]` (part 71, thing_names.rs): the user's own name and tags for one of
+//!   the disc's things, kept in names.txt beside the levels; the catalogue searches them (`--find`, `find`, and its
+//!   own words) and lists the things not named yet (`--unnamed`).
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -76,6 +79,7 @@ pub fn run() -> Option<i32> {
             }
         }
         "--mcp" => crate::mcp::serve(rest),
+        "--level-name" => crate::thing_names::command(rest),
         _ => return None,
     })
 }
@@ -314,6 +318,12 @@ fn summary(edits: &Edits, pack: u32) -> String {
     // "plants" is its own plural.
     let list: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}{}", if *n == 1 || k.ends_with('s') { "" } else { "s" })).collect();
     format!("World {pack}{name}: {}{}", if list.is_empty() { "nothing placed".to_string() } else { list.join(", ") }, if actions > 0 { format!(" ({actions} event actions)") } else { String::new() })
+}
+
+/// The catalogue's lines (catalog.txt, read from the disc the first time; the user's worlds as they are now), for the
+/// tools that answer from it (part 71's names, the MCP server).
+pub(crate) fn catalog_lines() -> Result<Vec<String>, String> {
+    Catalog::get(false).map(|c| c.lines)
 }
 
 /// What the disc has to put in a level, one entry a line (`KIND NUMBERS... NAME`), as `--level-catalog` lists it.
@@ -975,31 +985,40 @@ fn build() -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `--level-catalog [KIND] [WORDS...]`: the entries of a kind (all with `all`) holding every word; none, the kinds.
+/// `--level-catalog [KIND] [WORDS...]`: the entries of a kind (all with `all`) holding every word (in their line, or in
+/// the user's name and tags for them: part 71's names.txt); none, the kinds. Part 71: `--find WORDS` keeps those whose
+/// names and tags hold the words (`find` as the kind: every kind), `--unnamed` those not named yet with their contact
+/// sheet pages (`thing_names`); `--json` gives one JSON object a line (`named_entry`: part 65's entry with part 71's
+/// `key`, `name` and `tags`).
 fn catalog(rest: &[String]) -> i32 {
-    let json = rest.iter().any(|a| a == "--json");
-    let rest: Vec<String> = rest.iter().filter(|a| *a != "--json").cloned().collect();
-    let rebuild = rest.first().is_some_and(|w| w == "rebuild");
+    use crate::thing_names as tn;
+    let json = rest.iter().any(|w| w == "--json");
+    let unnamed = rest.iter().any(|w| w == "--unnamed");
+    let find_at = rest.iter().position(|w| w == "--find");
+    let plain: Vec<String> = rest[..find_at.unwrap_or(rest.len())].iter().filter(|w| !w.starts_with("--")).cloned().collect();
+    let find_words: Vec<String> = find_at.map_or(Vec::new(), |at| rest[at + 1..].iter().filter(|w| !w.starts_with("--")).cloned().collect());
+    let fail = |what: String, fix: &str| {
+        if json {
+            out!("{}", json!({"error": what, "fix": fix}));
+        } else {
+            eprintln!("{what} ({fix})");
+        }
+        1
+    };
+    let rebuild = plain.first().is_some_and(|w| w == "rebuild");
     let cat = match Catalog::get(rebuild) {
         Ok(c) => c,
-        Err(e) => {
-            if json {
-                out!("{}", json!({"error": format!("The disc couldn't be read: {e}"), "fix": "set the game's ISO (private/iso-path.txt, or the game's Setup screen)"}));
-            } else {
-                eprintln!("The disc couldn't be read: {e}");
-            }
-            return 1;
-        }
+        Err(e) => return fail(format!("The disc couldn't be read: {e}"), "check that private/iso-path.txt names the game's disc"),
     };
-    if json {
-        let words: Vec<&str> = rest.iter().map(String::as_str).filter(|w| *w != "rebuild").collect();
-        let (found, _) = catalog_find(&cat, words.first().copied(), &words[words.len().min(1)..], usize::MAX);
-        for v in &found {
-            out!("{v}");
+    let (names, problems) = tn::load();
+    tn::warn(&problems);
+    let Some(kind) = plain.first().filter(|_| !rebuild) else {
+        if json {
+            for v in catalog_kinds(&cat, &names) {
+                out!("{v}");
+            }
+            return 0;
         }
-        return i32::from(found.is_empty());
-    }
-    let Some(kind) = rest.first().filter(|_| !rebuild) else {
         let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
         for l in &cat.lines {
             *kinds.entry(l.split_whitespace().next().unwrap_or("")).or_default() += 1;
@@ -1008,49 +1027,93 @@ fn catalog(rest: &[String]) -> i32 {
         for (k, n) in kinds {
             out!("  {k} ({n})");
         }
+        out!("  find ({} named by you in {}: --level-catalog find WORDS searches their names and tags)", names.things.len(), tn::shown_path());
         return 0;
     };
-    let kind = kind.trim_end_matches('s').to_lowercase();
-    let words: Vec<String> = rest[1..].iter().map(|w| w.to_lowercase()).collect();
-    let mut shown = 0;
-    for l in &cat.lines {
-        let low = l.to_lowercase();
-        if (kind == "all" || low.split_whitespace().next() == Some(kind.as_str())) && words.iter().all(|w| low.split_whitespace().skip(1).any(|x| x == w) || low.contains(w.as_str())) {
-            out!("{l}");
-            shown += 1;
-        }
+    let found = catalog_select(&cat.lines, &names, kind, &plain[1..], find_at.map(|_| find_words.as_slice()), unnamed);
+    if found.is_empty() {
+        let kind = kind.trim_end_matches('s').to_lowercase();
+        return match (kind.as_str(), find_at.is_some(), unnamed) {
+            ("find", _, _) | (_, true, _) => fail("Nothing named so".to_string(), "--level-catalog KIND --unnamed lists the things not named yet; --level-name KIND NUMBERS NAME [tags A, B] names one"),
+            (_, _, true) => fail("Nothing found that isn't named".to_string(), "--level-catalog KIND --find WORDS lists the named ones"),
+            _ => fail("Nothing found".to_string(), "--level-catalog alone lists the kinds"),
+        };
     }
-    if shown == 0 {
-        eprintln!("Nothing found (--level-catalog alone lists the kinds)");
-        return 1;
+    for v in &found {
+        if json {
+            out!("{}", named_entry(v, &names));
+        } else {
+            out!("{}", tn::said(v));
+        }
     }
     0
 }
 
-/// The catalogue as JSON: with no kind, `{kind, count}` for each kind; with one (`all` for every kind), the entries of
-/// that kind whose line has each word (as `--level-catalog` finds them), as `catalog_entry` reads them, at most `most`
-/// of them; and how many there were in all.
-pub(crate) fn catalog_find(cat: &Catalog, kind: Option<&str>, words: &[&str], most: usize) -> (Vec<Value>, usize) {
-    let Some(kind) = kind else {
-        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
-        for l in &cat.lines {
-            *kinds.entry(l.split_whitespace().next().unwrap_or("")).or_default() += 1;
+/// The catalogue's kinds as JSON: `{kind, count}` for each, then `find` with how many things the user has named.
+fn catalog_kinds(cat: &Catalog, names: &neopets_sim::names::Names) -> Vec<Value> {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for l in &cat.lines {
+        *kinds.entry(l.split_whitespace().next().unwrap_or("")).or_default() += 1;
+    }
+    kinds.iter().map(|(k, n)| json!({"kind": k, "count": n})).chain([json!({"kind": "find", "count": names.things.len()})]).collect()
+}
+
+/// The catalogue's entries of a kind (`all` for every kind; a plural's `s` and the case don't matter) whose line, or
+/// the user's name and tags for its thing, holds every word, as part 71's answers (`thing_names::entry_json`: `text`
+/// the line). `find` as the kind, or `find` words (`--find`): the named things whose names and tags hold them (the
+/// kind's words still search its lines); `unnamed`: those not named yet, with their contact sheet pages.
+pub(crate) fn catalog_select(lines: &[String], names: &neopets_sim::names::Names, kind: &str, words: &[String], find: Option<&[String]>, unnamed: bool) -> Vec<Value> {
+    use crate::thing_names as tn;
+    let kind = kind.trim_end_matches('s').to_lowercase();
+    let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    if kind == "find" || find.is_some() {
+        // Part 71: by the user's names and tags (a kind's words, after the kind, still search its lines).
+        let every = matches!(kind.as_str(), "find" | "all");
+        let mut by = neopets_sim::names::search_words(find.unwrap_or(&[]));
+        if kind == "find" {
+            by.extend(neopets_sim::names::search_words(&words));
         }
-        let v: Vec<Value> = kinds.iter().map(|(k, n)| json!({"kind": k, "count": n})).collect();
+        let mut found = tn::find_in(lines, names, (!every).then_some(kind.as_str()), &by);
+        if kind != "find" {
+            found.retain(|e| words.iter().all(|w| e["text"].as_str().unwrap_or("").to_lowercase().contains(w.as_str())));
+        }
+        found
+    } else if unnamed {
+        tn::unnamed_in(lines, names, (kind != "all").then_some(kind.as_str()), &words)
+    } else {
+        lines.iter().filter(|l| (kind == "all" || l.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case(&kind))) && tn::line_has(l, names, &words)).map(|l| tn::entry_json(l, names)).collect()
+    }
+}
+
+/// A catalogue entry as `--level-catalog --json` and the MCP's `catalog` give it: part 65's `catalog_entry` of its line,
+/// with part 71's `key`, the user's `name` and `tags` for it (`thing_names::add_name_fields`; a name the user gave
+/// stands in for the disc's, which stays in `line`), and the contact sheet page `--unnamed` found (`sheet`, `page`,
+/// `tile`, `sheet_all`, `page_all`, `tile_all`).
+pub(crate) fn named_entry(v: &Value, names: &neopets_sim::names::Names) -> Value {
+    let line = v["text"].as_str().unwrap_or("");
+    let mut e = catalog_entry(line);
+    crate::thing_names::add_name_fields(&mut e, line, names);
+    for k in ["sheet", "page", "tile", "sheet_all", "page_all", "tile_all"] {
+        if let Some(x) = v.get(k) {
+            e[k] = x.clone();
+        }
+    }
+    e
+}
+
+/// The catalogue as JSON (the MCP's `catalog`): with no kind, `{kind, count}` for each kind (`catalog_kinds`); with one
+/// (`all` for every kind, `find` the things the user named), the entries `--level-catalog` lists for it, as
+/// `named_entry` gives them, at most `most` of them; and how many there were in all.
+pub(crate) fn catalog_find(cat: &Catalog, kind: Option<&str>, words: &[&str], most: usize) -> (Vec<Value>, usize) {
+    let (names, _) = crate::thing_names::load();
+    let Some(kind) = kind else {
+        let v = catalog_kinds(cat, &names);
         let n = v.len();
         return (v, n);
     };
-    let kind = kind.trim_end_matches('s').to_lowercase();
-    let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
-    let all: Vec<&String> = cat
-        .lines
-        .iter()
-        .filter(|l| {
-            let low = l.to_lowercase();
-            (kind == "all" || low.split_whitespace().next() == Some(kind.as_str())) && words.iter().all(|w| low.split_whitespace().skip(1).any(|x| x == w) || low.contains(w.as_str()))
-        })
-        .collect();
-    (all.iter().take(most).map(|l| catalog_entry(l)).collect(), all.len())
+    let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+    let found = catalog_select(&cat.lines, &names, kind, &words, None, false);
+    (found.iter().take(most).map(|v| named_entry(v, &names)).collect(), found.len())
 }
 
 /// The numbers a catalogue line of a kind starts with, named by the level file's words for them.
@@ -1059,6 +1122,7 @@ const CATALOG_NUMBERS: &[(&str, &[&str])] = &[
     ("userworld", &["world"]),
     ("model", &["world", "object"]),
     ("kit", &["world"]),
+    ("scenery", &["world", "tree", "leaf", "piece"]),
     ("chest", &["world", "group"]),
     ("door", &["world", "door"]),
     ("entry", &["world", "entry"]),

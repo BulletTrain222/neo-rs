@@ -13,8 +13,8 @@ gui = []
 bevy.workspace = true
 neopets-data = { path = "../neopets-data" }
 neopets-sim = { path = "../neopets-sim" }
-# JSON for the level tools' answers and the MCP server (docs/EDITOR-ROADMAP.md parts 65 and 66); already in
-# Cargo.lock through the workspace's other crates.
+# JSON for the level tools' answers, the MCP server and the names file's answers (docs/EDITOR-ROADMAP.md parts 65,
+# 66 and 71); already in Cargo.lock through the workspace's other crates.
 serde_json = "1.0.151"
 
 # The player setup's file window, shortcuts and window icon (docs/RELEASE.md): Microsoft's
