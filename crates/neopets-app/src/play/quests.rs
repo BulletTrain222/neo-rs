@@ -1178,7 +1178,12 @@ impl Play {
             }
             Do::Go { pack, point } => {
                 if pack == self.edit_pack() {
-                    self.arrive_point(point);
+                    // Point 0 is this world's start, as it is for a trip from another world.
+                    if point == 0 {
+                        self.arrive_start();
+                    } else {
+                        self.arrive_point(point);
+                    }
                 } else {
                     if self.trip_loads(pack) {
                         self.start_load_trip(Do::Go { pack, point });
@@ -1835,6 +1840,20 @@ impl Play {
     pub fn arrive_entry(&mut self, entry: usize) {
         let Some(&(l, g)) = self.world.entries.get(entry) else { return };
         self.arrive_at(l, g);
+    }
+
+    /// The hero put at the current user world's start (a `go` to point 0 of the world he is in): its entry 0, where
+    /// its start line is put, or, on a land that keeps its script (part 102, whose entries are the land's), its start
+    /// line itself.
+    pub(super) fn arrive_start(&mut self) {
+        if self.world.land_script {
+            if let Some(start) = crate::level_editor::stored(self.edit_pack()).start {
+                let f = start.axes()[2];
+                self.arrive_at(start.at, [f[0], 0.0, f[2]]);
+                return;
+            }
+        }
+        self.arrive_entry(0);
     }
 
     /// The hero put on an entry point the user placed in the current world (a `go` action). Returns whether there is

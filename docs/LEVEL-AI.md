@@ -2362,7 +2362,10 @@ What runs, and what wins:
   on`), so a quest of yours can wait for the game's scene or start one.
 - A door of the game opens where it opens in the game: into a house and back out into your copy, or out to the
   game's world next door (from there the way back is the game's own village, not your copy). A door of yours put
-  where one of the game's is takes it over (`door ID ...` or `door ID land N`, below).
+  where one of the game's is takes it over (`door ID ...` or `door ID land N`, below). A door of yours into an
+  interior of yours (Houses you can enter, above) takes the hero in and its door out brings him back in front of it
+  in the copy; one going to point 0 of the copy itself puts him at its start. (Checked by the scenario "the doors of
+  an editable copy".)
 - `object N hide` hides a placed object whatever the script does with it (your hide wins); `object N at ...` puts
   it there to start with, but the script's moves take it from there.
 - `talk ID town "NAME"` (below) gives one of the land's characters a talk of yours in place of the script's (yours

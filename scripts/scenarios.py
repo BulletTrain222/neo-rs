@@ -9597,6 +9597,83 @@ SCENARIOS.append(("an editable copy of a game world (the level editor's roadmap 
                   0, 91000, ['--py', 'copy'], {'NEOPETS_LEVELS_DIR': COPY_LEVELS, 'NEOPETS_NO_MOVIES': '1'}, None))
 
 
+# Part 102 with part 104: the doors of an editable copy of Meridell Village (base 1023 script; story flag 136 opens
+# the game's doors). The game's inn door (the land's door 1, run by the land's own door script) takes the hero into
+# the inn and its way out brings him back to that door in the copy; a door piece going to the copy's own start
+# (point 0 of the world he is in) puts him there; a door piece going into an interior of the user's (part 104) takes
+# him in, and its door out brings him back in front of that door in the copy.
+TEST_LEVELS['copy_doors'] = {
+    91000: 'name "Copy doors"\nbase 1023 script\nstart at -118 27.6 490 turn -133 0 0\n'
+           'door 1 go 91000 0 at -100 27.6 470 size 3 4 1\n'
+           'door 2 go 91001 1 at -110 27.6 520 size 3 4 1',
+    91001: 'name "Copy room"\ninterior\npoint 1 at 0 0 6\nname 1 "Entry"\ndoor 2 go 91000 0 exit at 0 0 0 size 3 4 1',
+}
+EDITOR_SCRIPTS['copy_doors'] = """world open 91000
+wait 4
+play
+wait 6
+hero
+hero to -124.5 25 483.5
+wait 1
+pad SQUARE
+wait 10
+hero
+hero to 5.5 0.2 8.3
+wait 1
+pad SQUARE
+wait 10
+hero
+hero to -100 28 472
+wait 1
+pad SQUARE
+wait 6
+hero
+hero to -110 28 522
+wait 1
+pad SQUARE
+wait 6
+hero
+hero to 0 0.2 2
+wait 1
+pad SQUARE
+wait 6
+hero
+"""
+
+
+def copy_doors_taken(out):
+    """Part 102 with 104: in the copy (91000 on Meridell Village's land, keeping its script) the land's inn door takes
+    the hero into the inn (1150) and its way out back to that door in the copy; a door piece going to point 0 of the
+    copy puts him at its start; a door piece into the user's interior 91001 takes him in, and its door out back in
+    front of that door in the copy."""
+    heroes = re.findall(r'script: hero at (\S+) \S+ (\S+) in world (\d+)( \(the land of user world 91000\))?', out)
+    if len(heroes) != 6:
+        return f'{len(heroes)} hero reports, not 6: {heroes}'
+    copy = lambda h: h[2] == '1023' and h[3] != ''
+    near = lambda h, x, z, r: math.hypot(float(h[0]) - x, float(h[1]) - z) < r
+    if not (copy(heroes[0]) and near(heroes[0], -118, 490, 3)):
+        return f"the hero didn't start at the copy's start: {heroes[0]}"
+    if heroes[1][2] != '1150':
+        return f"the land's inn door didn't take the hero into the inn (1150) from the copy: {heroes[1]}"
+    if not (copy(heroes[2]) and near(heroes[2], -125.99, 482.04, 7)):
+        return f"leaving the inn didn't bring the hero back to its door in the copy: {heroes[2]}"
+    if not (copy(heroes[3]) and near(heroes[3], -118, 490, 3)):
+        return f"the door going to point 0 of the copy didn't put the hero at its start: {heroes[3]}"
+    if heroes[4][2] != '91001' or not near(heroes[4], 0, 6, 3):
+        return f"the door piece didn't take the hero into the interior 91001 at its Entry: {heroes[4]}"
+    if not (copy(heroes[5]) and near(heroes[5], -110, 520, 7)):
+        return f"the interior's door out didn't bring the hero back to its door in the copy: {heroes[5]}"
+    return None
+
+
+SCENARIOS.append(("the doors of an editable copy (the level editor's roadmap parts 102 and 104): in a copy of Meridell Village that keeps its script, "
+                  "the game's inn door takes the hero in and out by the land's own door script, a door going to the copy's own start puts him there, "
+                  "and a door piece into an interior of the user's takes him in and back out in front of it",
+                  "the game's doors (SPEC-0006 Doors; Interior entry and leaving) run by this build's own level script in a world of the user's, and "
+                  "this build's own interiors (docs/EDITOR-ROADMAP.md parts 102 and 104)",
+                  0, 91000, ['--level-script', 'copy_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'copy_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, copy_doors_taken))
+
+
 def main():
     words = sys.argv[1:]
     failed = 0
