@@ -31,6 +31,8 @@
 //! - `--level-name KIND NUMBERS... NAME [tags A, B]` (part 71, thing_names.rs): the user's own name and tags for one of
 //!   the disc's things, kept in names.txt beside the levels; the catalogue searches them (`--find`, `find`, and its
 //!   own words) and lists the things not named yet (`--unnamed`).
+//! - `--level-solve WORLD|FILE|campaign [FILE] [--json] [--most N]`: can it be finished (docs/EDITOR-ROADMAP.md part
+//!   73; `neopets_sim::level_solve`): a way through its quests, or the first step that can't be reached and why.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -85,6 +87,7 @@ pub fn run() -> Option<i32> {
         }
         "--mcp" => crate::mcp::serve(rest),
         "--level-name" => crate::thing_names::command(rest),
+        "--level-solve" => solve(rest),
         _ => return None,
     })
 }
@@ -151,7 +154,7 @@ fn check(rest: &[String]) -> i32 {
     let checked = check_level(&text, pack, &file.with_extension("land"), cat.as_ref().map_err(String::as_str), &mut land_meshes);
     if json {
         for p in &checked.problems {
-            out!("{}", problem_json(&shown(&file), &text, p));
+            out!("{}", checked.problem_json(&shown(&file), &text, p));
         }
         out!("{}", checked.totals());
     } else {
@@ -160,6 +163,10 @@ fn check(rest: &[String]) -> i32 {
         }
         for p in &checked.problems {
             out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
+            // A fix kept apart from its message (the solver's, part 73) on the next line.
+            if let Some(fix) = checked.fixes.get(&(p.line, p.message.clone())) {
+                out!("    fix: {fix}");
+            }
         }
         let errors = checked.errors();
         out!("{errors} errors, {} warnings. {}", checked.problems.len() - errors, checked.summary);
@@ -170,6 +177,9 @@ fn check(rest: &[String]) -> i32 {
 /// What `--level-check` finds in a level's text: its problems by line, what couldn't be checked, and what it has.
 pub(crate) struct Checked {
     pub(crate) problems: Vec<le::Problem>,
+    /// The fixes that come apart from their problems' messages (the solver's, part 73), by the problem's line and
+    /// message.
+    pub(crate) fixes: BTreeMap<(usize, String), String>,
     pub(crate) notes: Vec<String>,
     pub(crate) summary: String,
 }
@@ -177,6 +187,19 @@ pub(crate) struct Checked {
 impl Checked {
     pub(crate) fn errors(&self) -> usize {
         self.problems.iter().filter(|p| p.error).count()
+    }
+
+    /// What to write instead for problem `p`: its own fix (the solver's), else the one its message holds
+    /// (`problem_fix`).
+    pub(crate) fn fix(&self, text: &str, p: &le::Problem) -> Option<String> {
+        self.fixes.get(&(p.line, p.message.clone())).cloned().or_else(|| problem_fix(text, p))
+    }
+
+    /// Problem `p` as JSON (`problem_json`), with its own fix when it has one.
+    pub(crate) fn problem_json(&self, file: &str, text: &str, p: &le::Problem) -> Value {
+        let mut v = problem_json(file, text, p);
+        v["fix"] = json!(self.fix(text, p));
+        v
     }
 
     /// The last line of the JSON answer: `{errors, warnings, summary, notes}`.
@@ -221,6 +244,18 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
             Err(e) => notes.push(format!("the walks and spawners weren't checked against world {land}'s walking mesh: {e}")),
         }
     }
+    // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere
+    // and the quests nothing starts are said above already).
+    let mut fixes = BTreeMap::new();
+    if edits.pieces.values().any(|p| matches!(p, Piece::Quest(_) | Piece::Event(_) | Piece::Talk(_))) {
+        let answers = neopets_sim::level_solve::solve_world(pack, &edits, &SolveAtlas::of(cat.ok()), neopets_sim::level_solve::MOST_CHECK);
+        let lines = le::piece_lines(text);
+        for f in answers.findings.iter().filter(|f| f.world == pack && !matches!(f.kind, "way" | "start")) {
+            let line = f.id.and_then(|i| lines.get(&i).copied()).unwrap_or(0);
+            fixes.insert((line, f.message.clone()), f.fix.clone());
+            problems.push(le::Problem { line, error: false, message: f.message.clone() });
+        }
+    }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {
         if let Some(n) = p.message.strip_prefix("layer ").and_then(|r| r.split_whitespace().next()) {
@@ -228,7 +263,7 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
         }
     }
     problems.sort_by_key(|p| (p.line, !p.error));
-    Checked { summary: summary(&edits, pack), problems, notes }
+    Checked { summary: summary(&edits, pack), problems, fixes, notes }
 }
 
 /// A problem as `--level-check --json` gives it: `{file, line, level, message, fix}`.
@@ -253,6 +288,184 @@ fn problem_fix(text: &str, p: &le::Problem) -> Option<String> {
     let w = text.lines().nth(p.line.checked_sub(1)?)?.split_whitespace().next()?;
     let forms: Vec<&str> = le::forms_with(le::LINE_FORMS, w).map(|f| f.syntax).collect();
     Some(if forms.is_empty() { format!("a line starts with one of: {}", le::form_words(le::LINE_FORMS)) } else { format!("write the line as {}", forms.join(", or as ")) })
+}
+
+/// What the solver (part 73) asks of the disc and of the other worlds: the catalogue's worlds, entries, land doors and
+/// enemies, the level files, and the game's story flags (the quest rows' start and done flags, read from the disc the
+/// first time a level tests a flag).
+pub(crate) struct SolveAtlas {
+    worlds: BTreeSet<u32>,
+    entries: BTreeMap<u32, BTreeSet<u32>>,
+    doors: BTreeSet<(u32, u32)>,
+    enemies: BTreeMap<(u32, u32), bool>,
+    names: BTreeMap<(u32, u32), String>,
+    story: std::cell::OnceCell<Vec<neopets_sim::mappage::Quest>>,
+}
+
+impl SolveAtlas {
+    /// With the catalogue (read from the disc the first time, as `--level-catalog` reads it).
+    pub(crate) fn new() -> SolveAtlas {
+        SolveAtlas::of(Catalog::get(false).ok().as_ref())
+    }
+
+    /// With this catalogue (none: nothing known of the disc).
+    pub(crate) fn of(cat: Option<&Catalog>) -> SolveAtlas {
+        let mut a = SolveAtlas { worlds: BTreeSet::new(), entries: BTreeMap::new(), doors: BTreeSet::new(), enemies: BTreeMap::new(), names: BTreeMap::new(), story: std::cell::OnceCell::new() };
+        let Some(cat) = cat else { return a };
+        a.worlds = cat.numbers("world", 1).into_iter().map(|v| v[0]).collect();
+        for v in cat.numbers("entry", 2) {
+            a.entries.entry(v[0]).or_default().insert(v[1]);
+        }
+        a.doors = cat.numbers("door", 2).into_iter().map(|v| (v[0], v[1])).collect();
+        for l in &cat.lines {
+            let mut w = l.split_whitespace();
+            if w.next() != Some("character") {
+                continue;
+            }
+            if let (Some(Ok(r)), Some(Ok(o))) = (w.next().map(str::parse::<u32>), w.next().map(str::parse::<u32>)) {
+                a.enemies.insert((r, o), l.ends_with("(Enemy)"));
+                // `character REGION RECORD NAME (GROUP)`
+                let name = w.collect::<Vec<_>>().join(" ");
+                let name = name.rsplit_once(" (").map_or(name.as_str(), |(n, _)| n).trim();
+                if !name.is_empty() {
+                    a.names.insert((r, o), name.to_string());
+                }
+            }
+        }
+        a
+    }
+}
+
+impl neopets_sim::level_solve::Atlas for SolveAtlas {
+    fn level(&self, pack: u32) -> Option<String> {
+        std::fs::read_to_string(path(pack)).ok()
+    }
+    fn world(&self, pack: u32) -> Option<bool> {
+        (!self.worlds.is_empty()).then(|| self.worlds.contains(&pack))
+    }
+    fn entries(&self, pack: u32) -> Option<BTreeSet<u32>> {
+        self.entries.get(&pack).cloned()
+    }
+    fn land_door(&self, pack: u32, door: u32) -> Option<bool> {
+        self.worlds.contains(&pack).then(|| self.doors.contains(&(pack, door)))
+    }
+    fn enemy(&self, region: u32, record: u32) -> Option<bool> {
+        self.enemies.get(&(region, record)).copied()
+    }
+    fn character(&self, region: u32, record: u32) -> Option<String> {
+        self.names.get(&(region, record)).cloned()
+    }
+    fn story_flag(&self, flag: u32) -> Option<String> {
+        let quests = self.story.get_or_init(|| story_quests().unwrap_or_default());
+        neopets_sim::mappage::flag_gloss(quests, flag as i32)
+    }
+}
+
+/// The game's quest rows (SPEC-0049 Quest rows: their titles and start and done flags), read from the disc.
+fn story_quests() -> Result<Vec<neopets_sim::mappage::Quest>, String> {
+    let root = std::env::current_dir().map_err(|e| e.to_string())?;
+    let iso = neopets_data::iso_path(&root, None)?;
+    let mut disc = neopets_data::Disc::open(&iso)?;
+    disc.verify_neopets()?;
+    let index = neopets_data::archive::ArchiveIndex::from_disc(&mut disc)?;
+    let design = neopets_data::design::DesignTables::parse(&index.read(&mut disc, neopets_data::design::RESOURCE)?)?;
+    let Some(t) = design.tables.get(1) else { return Ok(Vec::new()) };
+    let text = |p: u32| t.string(p).map(<[u8]>::to_vec).unwrap_or_default();
+    Ok((0..t.count).filter_map(|i| t.record(i)).filter_map(|r| neopets_sim::mappage::Quest::read(r, &text)).collect())
+}
+
+/// `--level-solve WORLD|FILE|campaign [FILE] [--json] [--most N]` (part 73): whether the world's quests (or the
+/// campaign's, its worlds together) can be finished from the start: a way through, step by step, or the first step
+/// that can't be reached and why, with the fix; and the orders of doing things that lock a quest for good. With `--json`
+/// the answers are JSON lines (`solve_json`), and nothing else is on standard output. The exit code is 1 while it
+/// can't be finished (or wasn't within the bound), 2 when there was nothing to solve.
+fn solve(rest: &[String]) -> i32 {
+    use neopets_sim::level_solve as ls;
+    let json = rest.iter().any(|a| a == "--json");
+    let mut most = ls::MOST;
+    let mut words: Vec<&str> = Vec::new();
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => {}
+            "--most" => match it.next().and_then(|n| n.parse::<usize>().ok()) {
+                Some(n) if n > 0 => most = n,
+                _ => return solve_fail(json, "--most needs a number of states above 0".into(), "--level-solve WORLD --most 500000"),
+            },
+            w => words.push(w),
+        }
+    }
+    let usage = "--level-solve WORLD (a number), FILE, or campaign [FILE]; add --json for JSON lines";
+    let Some(&target) = words.first() else { return solve_fail(json, "--level-solve needs a world".into(), usage) };
+    let atlas = SolveAtlas::new();
+    let answers = if target == "campaign" {
+        let file = words.get(1).map_or_else(crate::play::campaign::path, std::path::PathBuf::from);
+        let text = match std::fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(e) => return solve_fail(json, format!("{}: {e}", shown(&file)), "write the campaign first (docs/LEVEL-AI.md, A campaign), or name its file"),
+        };
+        match ls::solve_campaign(&neopets_sim::campaign::Campaign::parse(&text).0, &atlas, most) {
+            Ok(a) => a,
+            Err(e) => return solve_fail(json, e, "check the campaign (--campaign-check)"),
+        }
+    } else {
+        let (file, pack) = match target.parse::<u32>() {
+            Ok(n) => (path(n), n),
+            Err(_) => {
+                let f = std::path::PathBuf::from(target);
+                let n = f.file_stem().and_then(|s| s.to_str()?.parse().ok()).unwrap_or(0);
+                (f, n)
+            }
+        };
+        let text = match std::fs::read_to_string(&file) {
+            Ok(t) => t,
+            Err(e) => return solve_fail(json, format!("{}: {e}", shown(&file)), "name one of the user's worlds (--level-catalog userworld) or a level file"),
+        };
+        ls::solve_text(pack, &text, &atlas, most)
+    };
+    if json {
+        for v in solve_json(&answers) {
+            out!("{v}");
+        }
+    } else {
+        for l in answers.lines() {
+            out!("{l}");
+        }
+    }
+    i32::from(!answers.finished && !answers.goals.is_empty())
+}
+
+fn solve_fail(json: bool, error: String, fix: &str) -> i32 {
+    if json {
+        out!("{}", serde_json::json!({ "error": error, "fix": fix }));
+    } else {
+        eprintln!("{error} ({fix})");
+    }
+    2
+}
+
+/// The solver's answers as JSON lines (part 73, for `--level-solve --json` and the MCP server): first
+/// `{"solve": [WORLDS], "start", "finished", "goals", "states", "most", "bound"}`, then the way through, a step a line
+/// (`{"step": N, "world", "id", "text"}`), each quest (`{"quest": NAME, "world", "id", "steps", "reached", "started",
+/// "done", "way": [TEXTS]}`), each finding (`{"finding": KIND, "world", "id", "message", "fix"}`) and each note
+/// (`{"note": TEXT, "world", "id"}`).
+pub(crate) fn solve_json(a: &neopets_sim::level_solve::Answers) -> Vec<serde_json::Value> {
+    use serde_json::json;
+    let mut out = vec![json!({ "solve": a.worlds, "start": a.start, "finished": a.finished, "goals": a.goals, "states": a.states, "most": a.most, "bound": a.bounded })];
+    for (i, s) in a.way.iter().enumerate() {
+        out.push(json!({ "step": i + 1, "world": s.world, "id": s.id, "text": s.text }));
+    }
+    for q in &a.quests {
+        let way: Vec<&str> = q.way.iter().map(|s| s.text.as_str()).collect();
+        out.push(json!({ "quest": q.name, "world": q.world, "id": q.id, "steps": q.steps, "reached": q.reached, "started": q.started, "done": q.done, "way": way }));
+    }
+    for f in &a.findings {
+        out.push(json!({ "finding": f.kind, "world": f.world, "id": f.id, "message": f.message, "fix": f.fix }));
+    }
+    for n in &a.notes {
+        out.push(json!({ "note": n.message, "world": n.world, "id": n.id }));
+    }
+    out
 }
 
 /// A disc world's walking meshes, read from the disc as the game reads them when the world loads.
