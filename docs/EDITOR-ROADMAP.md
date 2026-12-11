@@ -516,6 +516,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     All of them use the game's own ground probe, walking meshes and route search.
     Checked by: unit tests on a synthetic world; a scenario on a land world where a house wall blocks the line and
     the route goes round it.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 68: `--level-query`, script `query`, MCP `world_query`).
 69. **Pictures for AIs (AI).** Level pictures with a coordinate grid, a north arrow, a scale and the pieces' ids and
     names. A close-up of one piece from four sides. Before and after pictures of a change. Numbered contact sheets of
     a catalogue kind (models, characters, items, effects), so a model can choose by looks.
