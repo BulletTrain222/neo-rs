@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far.
@@ -164,7 +164,7 @@ fn world_prop(about: &str) -> Value {
 pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "world_new",
-        description: "Make a new world of the user's: a flat floor 1200 by 1200 round 0 0, a start at 0 0 0 and a name. Returns {world, file}: its number (91000 to 91999) and its level file. Then write its whole file with world_write.",
+        description: "Make a new world of the user's: a flat floor 1200 by 1200 round 0 0, a start at 0 0 0 and a name. Returns {world, file}: its number (91000 to 91999) and its level file. Then build it with world_change's operations, or write its whole file with world_write.",
         schema: || object(&[("name", json!({"type": "string", "description": "the world's name (left out: World N)"}))], &[]),
         run: world_new,
     },
@@ -219,6 +219,22 @@ pub(crate) const TOOLS: &[Tool] = &[
             )
         },
         run: world_write,
+    },
+    // Part 67: changes as operations (level_op.rs).
+    Tool {
+        name: "world_change",
+        description: "The preferred way to change a world: typed operations instead of writing its whole file again. ops is one operation or a list of them, a batch that goes in all or none: each is checked as it comes (its line read back, and the level checked as the check tool checks it, but not the walks), and when one is refused nothing is written. The file is written once, its other lines and comments kept as they were; a version of it as it was is kept first (the editor's File > Saved versions brings it back), and an editor open on the world takes the whole batch as one undo step (Ctrl+Z). An operation is {\"op\": NAME, ...}; field names are the level file's own keywords, values as the file writes them after the keyword (at, turn and size as [x, y, z]; true or false for a word that stands alone; null takes a field away). The operations: add (line: a piece's line as the file writes it, _ for the next free id; or kind with its fields, and name), set (id, field, value; with step or node, a quest's step or a talk's node; with no id, the world's settings), move (id, to or by), turn (id, yaw, pitch, roll, or by), delete (id; strict refuses while anything names it), add_event (trigger, at, size, once, if, do; or line), add_action (id, action, at, node), add_quest (name, side, about, reward, steps), add_step (id, text, marker, reward), add_node (id, speaker, text, then, ask, do), rename (id, name). Read the guide's section \"Changing a world by operations\" (resources/read neopets://guide) for each operation's fields. Only the user's worlds (91000 to 91999), unless allow_disc. Returns one JSON object a line for each operation, {ok, op, id, line (the piece's lines as the file now has them), warnings} or {error, fix, op (its index)}, then {summary, ok, written, file, version, errors, warnings}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("ops", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "one operation ({\"op\": \"add\", \"line\": \"point _ at 3 0 3\"}), or a list of them done in order, all or none"})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                ],
+                &["world", "ops"],
+            )
+        },
+        run: world_change,
     },
     Tool {
         name: "check",
@@ -446,6 +462,22 @@ fn world_write(server: &mut Server, args: &Value) -> Done {
     totals["written"] = json!(file);
     totals["version"] = json!(version.map(|v| lt::shown(&v)));
     Ok(vec![lines(problems.into_iter().chain([totals]))])
+}
+
+/// Part 67: a batch of operations on a world (`level_op::apply_ops`); a batch that didn't go in is the tool's failure,
+/// with every answer.
+fn world_change(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let ops = match args.get("ops") {
+        Some(Value::Array(a)) => Value::Array(a.clone()),
+        Some(Value::Object(o)) if o.contains_key("ops") => o.get("ops").cloned().unwrap_or(Value::Null),
+        Some(o @ Value::Object(_)) => json!([o]),
+        None | Some(Value::Null) => return Err(Fail::Params("ops is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("ops is an operation or a list of them, not {v}"))),
+    };
+    let answers = crate::level_op::apply_ops(pack, &json!({"ops": ops, "allow_disc": arg_bool(args, "allow_disc")?}));
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
 fn check(server: &mut Server, args: &Value) -> Done {
@@ -798,7 +830,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "text_fit", "fonts"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "text_fit", "fonts"] {
             assert!(names.contains(&n), "{n}");
         }
         for t in tools {
@@ -852,6 +884,13 @@ mod tests {
         assert_eq!(a["result"]["isError"], true);
         let e: Value = serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert!(e["error"].is_string() && e["fix"].is_string(), "{e}");
+        // Part 67: world_change needs its ops, and refuses a world of the disc (before any file is read), with the
+        // summary after the error.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_change","arguments":{"world":91000}}}"#)), Some(-32602));
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"world_change","arguments":{"world":1023,"ops":{"op":"delete","id":1}}}}"#);
+        assert_eq!(a["result"]["isError"], true);
+        let said: Vec<Value> = a["result"]["content"][0]["text"].as_str().unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(said[0]["error"].as_str().unwrap().contains("isn't one of the user's") && said[1]["summary"] == true && said[1]["written"] == false, "{said:?}");
         // A batch is answered as one, its notifications left out.
         let a = ask(&mut s, r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#);
         assert_eq!(a.as_array().map(Vec::len), Some(1));

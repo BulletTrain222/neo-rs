@@ -73,6 +73,7 @@ mod race_view;
 mod level_tools;
 mod mcp;
 mod thing_names;
+mod level_op;
 mod text_fit;
 mod map_shot;
 
