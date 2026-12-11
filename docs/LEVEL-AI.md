@@ -148,7 +148,10 @@ below): `talk_read` (`world`, `character`: a character's talks as outlines, with
 plots from a sketch, paths between places and things scattered by rules, all or none); and changes to look at first
 (part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
 proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
-`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`). Its resources:
+`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and dressed like the game (part
+126, below): `world_style` (`world`, `again`: how a disc world is dressed, measured), `world_dress` (`world`, `like`,
+`area`, `seed`, `density`, `most`, `dry`, `propose`, `about`: one of your worlds dressed the same way, all or none)
+and `world_looks` (`world`, `like`, `area`, `picture`, `file`: what looks wrong, and the picture marked). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -1267,6 +1270,10 @@ worlds together (its start world first; the levels folder's campaign.txt when no
   he has to get to but can't and each place that traps him, with their fixes, and its picture (green where he gets
   to, red where he doesn't, orange where he can't get back out) as `WORLD-reach.png`. The check and the solver are
   given the same map, as `--level-check` and `--level-solve` are.
+- **How it looks** (part 126, a world of yours): `--level-looks`'s findings (below, Dressed like the game) from the
+  world loaded for the map: bare patches, pieces floating or sunken, pieces inside each other, things in grid rows,
+  dark spots, each with where and a fix (not judged against a disc world's style: `--level-looks WORLD like PACK`
+  does that).
 - **A picture**: the grid view from above (part 69's `picture_grid`), as `WORLD-grid.png` (`--no-picture`: neither
   picture).
 - **The tests the world keeps** (below): each, and with `--tests` each run and answered.
@@ -1283,7 +1290,7 @@ it prints the report's head, then each section, one JSON object a line, and noth
 - the head `{"report": [WORLDS], "of": "world"|"campaign", "name", "summary": {"pieces", "quests", "errors",
   "warnings", "text_warnings", "finished" (null: no quests), "solver_findings", "fights": {VERDICT: N},
   "balance_warnings", "unreached", "traps" (the pieces out of reach and the places that trap him, null when no map
-  was made), "tests", "tests_passed", "tests_failed"}, "markdown", "json", "pictures": [FILES]}`;
+  was made), "looks" (how many looks findings, null when not checked), "tests", "tests_passed", "tests_failed"}, "markdown", "json", "pictures": [FILES]}`;
 - for each world `{"section": "world", "world", "name", "file", "base", "start", "summary"}`, `{"section":
   "pieces", "world", "count", "kinds": {KIND: N}, "pieces": [{"id", "kind", "name", "at"}]}`, `{"section":
   "quests", "world", "quests": [{"id", "name", "side", "about", "reward", "steps": [{"step", "text", "marker",
@@ -1294,6 +1301,9 @@ it prints the report's head, then each section, one JSON object a line, and noth
   `{"section": "reach", "world", "checked": true, "from", "places", "area", "ways", "pieces", "reached",
   "unreached", "traps", "problems": [...], "picture"}` (`--level-reach --json`'s head and its `unreached` and `trap`
   lines, and its picture's line; `"checked": false` and `why` when the world couldn't be loaded), `{"section":
+  "looks", "world", "checked": true, "findings": [...], "counts": {FINDING: N}}` (each finding as `--level-looks
+  --json` has it; `"checked": false` and `why` when the world wasn't loaded here: the MCP server's and the editor's
+  reports, whose maps were made already), `{"section":
   "picture", "world", "file", "width",
   "height", "grid", "pieces"}` (as `--level-shot WORLD grid` has them) and `{"section": "tests", "world", "file",
   "kept", "tests", "unreadable", "ran"}` (with `--tests` also `passed`, `failed` and `results`, each as
@@ -2119,6 +2129,127 @@ What the level's words don't have yet (built round, for parts 93 and 94 to look 
   bot is started in a script after the press (`playtest reach X Y Z`); it doesn't stop at an end screen it didn't
   aim for, and ways under about 7 wide aren't in its walking mesh (the maze is walked with cells of 7 in the
   scenario).
+
+### Dressed like the game
+
+Dressed like the game (roadmap part 126; this build's own tool for AIs, not something of the original game) helps a
+place you make look like the game's own places instead of bare or randomly scattered. It measures how a world of the
+disc is dressed, at run time from your disc (nothing of it is written in this build's source: the measurement is kept
+beside your levels, in `styles/PACK.txt`, with the pack's hash, and measured again when that changes); it dresses one
+of your worlds the same way; and it checks how a world looks. The numbers that say what "near", "bare" and "too even"
+are are this build's own judgement.
+
+- `neopets-app --level-style PACK [again] [--json]` (the MCP's `world_style`: `world`, `again`): how disc world PACK
+  is dressed. What it measures: its foliage (each plant where its record puts it), its placed objects that stand still
+  and aren't buildings, the pieces of its scene that stand on the ground (cut as the editor cuts scenery, each copy of
+  an instanced one counted) and its character lights' point lights; each thing where it stands against the world as
+  `--level-query` loads it (its ground, walls and solids, water), and the area's path list as its paths. The first
+  time takes a few seconds; after, it answers at once (`again` measures it again).
+- `neopets-app --level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N] [--density D] [--most N] [--dry]
+  [--propose] [--again] [--json]` (or `--level-dress FILE.json|-` with the same keys as JSON; the MCP's
+  `world_dress`: `world`, `like`, `area`, `seed`, `density`, `most`, `dry`, `propose`, `about`, `again`; in a script:
+  `dress like PACK ...`, the world being edited unless a number is given, each answer printed as `dress {...}`): one
+  of your worlds dressed in PACK's style.
+- `neopets-app --level-looks WORLD [like PACK] [area X0 Z0 X1 Z1] [--picture OUT.png] [--json]` (the MCP's
+  `world_looks`: `world`, `like`, `area`, `picture`, `file`; in a script: `looks [WORLD] [like PACK] [picture
+  OUT.png]`, each answer printed as `looks {...}`; a section of the level report): what looks wrong in one of your
+  worlds, each finding with where it is and how to put it right.
+
+Each prints JSON lines as the other tools do (with `--json` only those on standard output; without it, each in words
+on standard error too); a failure is `{"error": ..., "fix": ...}`. Exit code 0 when it went (or would go) in, 1 when
+it didn't, 2 when the words can't be read.
+
+**A style.** The first line is the world's: `{"style": PACK, "world": NAME, "area", "box", "paths", "path_length",
+"dressing_apart", "left_out", "thickest"}`: the square units of open ground its densities are of (dry ground a thing
+could stand on within 10 of its dressing things: its dressed part, not the empty fields round it), its paths and how
+long they are, the distances between its dressing things of any kind, what was left out, and where its dressing is
+thickest (the 40 by 40 square with the most kinds of things, then the most; `[X, Y, Z]` on the ground: where to look
+at it, `--level-shot PACK EX EY EZ X Y Z`). Then a line for each class (`tree`, `plant`, `grass`, `light`, `fence`,
+`rock`, `prop`) with all of its things, and a line for each kind kept (the six of each class there are most of, each
+with two or more):
+
+```json
+{"thing": {"kind": "plants", "world": PACK, "key": KEY}, "name": "trees (foliage PACK key KEY)", "class": "tree",
+ "count": N, "per_1000": D, "size": S, "apart": {"least", "quarter", "middle", "three_quarters", "most", "mean", "even"},
+ "spread": R, "spread_words": "in clumps", "clumps": {"count", "mean", "radius", "alone"},
+ "stands": {"path", "wall", "water", "open"}, "slope": [MIDDLE, MOST], "turn": null, "turned": null, "lift": H}
+```
+
+- `thing`: the add operation's keys that put one in (`plants` with its world and key, `model` `[PACK, OBJECT]`,
+  `scenery` `[PACK, TREE, LEAF, PIECE]` with `"solid": "box"` when it is one to bump into, `lamp` with the middle
+  colour, strength and radius of the world's lights).
+- `per_1000`: how many on each 1000 square units of open ground. `apart`: each one's distance to the nearest of its
+  kind, in a few numbers (`even` is their spread over their mean: near 0 when they are evenly spaced). `spread`: their
+  mean nearest distance over a random scatter's (under 0.7 in clumps, over 1.4 evenly spaced, between: scattered);
+  `clumps`: the groups of two or more within twice the middle distance of each other, their mean size, how far their
+  things stand from their middles, and the share standing alone.
+- `stands`: the share within 5 of a path's middle, else within 4 of a wall or a solid, else within 8 of water, else
+  on open ground (each thing counted once, in that order). `slope`: the ground under them in degrees.
+- `turn`: for things with a facing of their own (placed objects), the share turned along the path they stand by,
+  square to the wall they stand by, square to the world, or none of those (random); `turned` the way most are.
+  `lift`: how high over the ground they stand (a light's height).
+- The summary: `{"summary": true, "ok", "style", "classes", "kinds", "kept", "file"}` (`kept`: read from the file
+  beside the levels, not measured now).
+
+**Dressing.** For each kind the style keeps (grass left out), as many as its density gives on the open ground of the
+area (the kinds kept of a class standing in for all of the class: a class whose kept kinds are half its things has
+each of them twice) (the box round the world's pieces when no `area` is given; open ground is dry and level enough,
+not on a path, not in a room or a plot), times `density`, at most 80 of a kind and `most` (400) in all. They are
+shared out as the style's things stand: beside your paths (by their length), round your houses and plots (the rooms
+and plots a layout's sketch made: "Room N" walls, "Plot N" ground), by your water, and on the open ground, in clumps
+where the style's stand in clumps (what your world has none of goes to the open ground). Each is put by the layout's
+scatter rules (Laying out a place, above): on ground it stands on (part 79's test), off paths, rooms and plots, at
+least the quarter of the style's distances apart (and its footprint; a solid-trunked tree's trunk keeps the paths
+walkable; what goes on the open ground, not in clumps, at least half the side of the square of open ground each would
+have, so that it spreads over all of it), kept from what the other kinds put down, on slopes no steeper than the
+style's; turned as most of the style's are (along the path, facing out from the house, square, or at random; a fence
+whose turn wasn't measured, a scenery piece's, squared to the world), a model and a light as high over the ground as
+the style's. Then each bare patch left (open ground farther than 10 from everything, as the looks check finds it,
+below) gets a plant of the style's commonest kind at its middle, until none is left (at most 40; the answers' last
+order, "in the bare patches left"). The same seed, style and world give the same places. All of it goes in as one
+batch of operations, all or none (`--dry` tries it; `--propose` keeps it as a proposal for you to accept in the
+editor, "Changes to look at first" above).
+
+```json
+{"order": K, "thing": {"kind": "lamp", ...}, "name": "...", "class": "light", "where": "beside path ID", "asked": N, "placed": N, "apart": D, "turned": "random", "ops": [OP, ...], "ids": [ID, ...]}
+{"summary": true, "ok": true, "world": WORLD, "ops": N, "written": true, "file": "...", "errors": 0, "warnings": 0, "like": PACK, "dressed": N, "orders": N, "area": [X0, Z0, X1, Z1], "open": A}
+```
+
+An order that found room for fewer than asked says so in `short`, with the rules that turned places away. Look at
+the result: `--level-looks`, and a picture from above and from the side (Pictures for AIs, above).
+
+**Looks.** Each finding is `{"finding", "at", "ids", "about", "fix", "box", "op"}`:
+
+- `bare`: open ground farther than a gap from everything (the pieces that stand, the plants, the edges of the rooms
+  and plots; not the paths: beside a bare road is bare), joined, at least 200 square units (and one and a half gaps
+  squared). The gap is 12, or with `like` 10 (the reach its densities were measured within: farther is bare in its
+  terms). `square_units`: how big it is. `fix`: the `--level-dress` with its box.
+- `floating`, `sunken`: a piece that stands (a model, scenery, a character, an item, a chest, a save point, a
+  breakable, a book, a dig site, a sign, a boss, a door; not a lamp, a point or a solid) more than 0.3 over the ground
+  under it (the highest floor up to 3 over its foot, its own top left out) or more than 0.6 into it; a model's foot is
+  the bottom of its mesh's box. `op`: the move that sets it on the ground.
+- `inside`: two solids (the file's solids and the added things that are solid by a box, upright and taller than 0.6)
+  going more than 0.3 into each other, with more than a fifth of the smaller one's footprint in the other (two walls
+  meeting at a corner aren't). `op`: a move that puts one beside the other.
+- `too_even`: five or more of one thing (a model, a scenery piece, a character, an item, the lamps, one plants
+  piece's plants) each as far from its nearest as the others (within 8 percent), lined up on one or two square axes,
+  in two rows or more: a grid placed by a program. A single row (lamps along a street) is how streets are lit, and
+  the pieces a layout names "Room" and "Plot" are left out.
+- `dark`: when the world has lights (its lamps that are on; on a disc world's land, the land's lights too), ground
+  where the hero walks (within 10 of a path, a room or a plot; all of it in a world with none) beyond 0.9 of every
+  light's radius, at least 150 square units together. `op`: a lamp there.
+
+Then `{"summary": true, "ok", "world", "findings", "counts": {"bare", "floating", "sunken", "inside", "too_even",
+"dark"}, "bare_area", "box", "like", "picture", "file", "grid"}` (`bare_area`: the bare patches' square units). With
+`--picture OUT.png` (or `"picture": true`) the findings are marked on the grid picture from above (Pictures for AIs,
+above; its `grid` mapping in the summary): bare patches framed in orange, dark ones in blue, grid rows in violet,
+floating, sunken and overlapping pieces ringed in red.
+
+What it doesn't know: which of a disc world's scene pieces are props and which are bits of its buildings (a piece is
+taken as a thing standing about when its bottom is on the ground, is no wider than 3 and isn't a kit's wall, floor,
+roof or stairs; a fence or a rock up to 12; a placed object that stands still up to 12), where a disc world's streets
+are (its area path list stands in for them: a world without one has no things "by a path"), what the game's own
+scripts add at run time, and how good a place looks to a person: look at the pictures.
 
 ## The world
 

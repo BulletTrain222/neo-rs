@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout. Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout; dressed like a place of the game with world_dress (world_style measures how a disc world is dressed), and checked for how it looks with world_looks. Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, the world `world_query` (or a placement, part 79) last loaded, and the map of where the hero
@@ -831,7 +831,146 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
         run: proposal_clear,
     },
+    // Part 126: dressed like the game (play/style.rs, neopets_sim::level_style, `--level-style`, `--level-dress`,
+    // `--level-looks`).
+    Tool {
+        name: "world_style",
+        description: "How a world of the disc is dressed, measured from the user's disc (this build's own measure, not the game's): the things it stands about its ground (its foliage, placed objects and the pieces of its scene that stand on the ground, and its point lights), each kind with how many there are on each 1000 square units of open ground within 10 of its things (its dressed part), how far each stands from the next of its kind (least, quarter, middle, three_quarters, most, mean; even: their spread over their mean), spread (the mean nearest distance over a random scatter's: under 0.7 in clumps, over 1.4 evenly spaced) and its clumps, what they stand by (shares: path, wall, water, open), the slope under them, how they are turned (along a path, square to a wall, square to the world, random; for placed objects) and how high they stand over the ground (lift: a light's height). Kept beside the levels once measured (styles/PACK.txt); again: true measures it again. Read the guide's section Dressed like the game. Returns one JSON object a line: {style: PACK, world (its name), area, box, paths, path_length, dressing_apart, left_out}, a line for each class {class: tree, plant, grass, light, fence, rock or prop, count, kinds, per_1000, apart, spread, spread_words, clumps, stands}, a line for each kind kept (the six of each class there are most of) {thing: its add operation's keys, name, class, count, per_1000, size, apart, spread, spread_words, clumps {count, mean, radius, alone}, stands {path, wall, water, open}, slope [middle, most], turn, turned, lift}, then {summary, ok, style, classes, kinds, kept, file}. A few seconds the first time (the world is loaded and read); at once after.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("a disc world's pack (Meridell Village is 1023; catalog kind world lists them)")),
+                    ("again", json!({"type": "boolean", "description": "measure it again instead of using the kept measurement"})),
+                ],
+                &["world"],
+            )
+        },
+        run: world_style,
+    },
+    Tool {
+        name: "world_dress",
+        description: "Dress one of the user's worlds in the style of a world of the disc (world_style's measure of it): for each kind the style keeps (grass left out), as many as its density gives on the open ground of the area (left out: the box round the world's pieces), shared out as the style's stand: beside the world's paths (by their length), round its houses and plots (rooms and plots a layout made), by its water, and on its open ground, in clumps where the style's stand in clumps; each put by part 83's scatter rules (on ground it stands on, off paths, rooms and plots, kept apart as the style's are, and from what the other kinds put down), turned as the style's are (along the path, facing out from the house, square, or random), a light as high over the ground as the style's; then each bare patch left (farther than 10 from everything) gets a plant of the style's commonest kind. All of it goes in through world_change's operations, all or none (dry: tried without writing; propose: kept as a proposal for the user to accept, as world_propose). Then look at it with world_looks or picture. Read the guide's section Dressed like the game. Returns one JSON object a line: each order {order, thing, name, class, where, asked, placed, apart, turned, ops, ids, short (when fewer found room)}, an operation's {error, fix, op} when one failed, then the batch's summary {summary, ok, world, ops, written, file, version, errors, warnings, like, dressed, orders, area, open} (proposed, proposal, changes with propose).",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("one of the user's worlds (91000 to 91999)")),
+                    ("like", json!({"type": "integer", "description": "the disc world whose style it takes (Meridell Village is 1023)"})),
+                    ("area", json!({"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, z0, x1, z1]: the part of the world to dress (left out: round its pieces)"})),
+                    ("seed", json!({"type": "integer", "description": "the same seed, style and world give the same places (1)"})),
+                    ("density", json!({"type": "number", "description": "times the style's density (1; 0.05 to 4)"})),
+                    ("most", json!({"type": "integer", "description": "the most things it puts down (400)"})),
+                    ("dry", json!({"type": "boolean", "description": "try it without writing anything"})),
+                    ("propose", json!({"type": "boolean", "description": "keep it as a proposal for the user to look at first (world_propose)"})),
+                    ("about", json!({"type": "string", "description": "a proposal's words (\"dressed like world PACK\")"})),
+                    ("again", json!({"type": "boolean", "description": "measure the style again first"})),
+                ],
+                &["world", "like"],
+            )
+        },
+        run: world_dress,
+    },
+    Tool {
+        name: "world_looks",
+        description: "How one of the user's worlds looks (this build's own rules): bare patches (open ground farther than a gap from everything: 12 units, or with like 10, the reach the style's densities were measured within), pieces floating over the ground or sunk into it (by the ground under them as part 68's height reads it), solids inside each other (their boxes going into each other more than a corner's), things of one kind in grid rows (too evenly spaced: placed by a program), and dark patches where the hero walks (within 10 of a path, a house or a plot, beyond 0.9 of every light's radius; only when the world has lights). Each finding says where and how to put it right (an operation to send when there is one). picture: true (or file) marks them on the grid picture from above (bare orange, dark blue, rows violet, floating, sunken and inside ringed red; the game runs hidden, about 15 to 30 seconds), which comes back as an image. Read the guide's section Dressed like the game. Returns one JSON object a line: each finding {finding: bare, floating, sunken, inside, too_even or dark, at, ids, about, fix, box, op; a bare patch's square_units}, then {summary, ok, world, findings, counts, bare_area, box, like, picture, file, grid}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("one of the user's worlds (91000 to 91999)")),
+                    ("like", json!({"type": "integer", "description": "a disc world whose style the bare patches are judged by"})),
+                    ("area", json!({"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, z0, x1, z1]: the part to look at (left out: round its pieces)"})),
+                    ("picture", json!({"type": "boolean", "description": "mark the findings on the grid picture and return it"})),
+                    ("file", json!({"type": "string", "description": "a .png to keep the marked picture in"})),
+                ],
+                &["world"],
+            )
+        },
+        run: world_looks,
+    },
 ];
+
+/// Part 126: `world_style`.
+fn world_style(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let answers = crate::play::style::style(pack, arg_bool(args, "again")?);
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// An argument that is a box [x0, z0, x1, z1], if given.
+fn arg_box(args: &Value, name: &str) -> Result<Option<Value>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) if a.len() == 4 && a.iter().all(Value::is_number) => Ok(Some(Value::Array(a.clone()))),
+        Some(v) => Err(Fail::Params(format!("{name} is [x0, z0, x1, z1], not {v}"))),
+    }
+}
+
+/// Part 126: `world_dress`.
+fn world_dress(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let like = need(arg_u32(args, "like")?, "like")?;
+    let mut input = json!({"world": pack, "like": like});
+    if let Some(a) = arg_box(args, "area")? {
+        input["area"] = a;
+    }
+    for k in ["seed", "most"] {
+        if let Some(v) = args.get(k).filter(|v| !v.is_null()) {
+            input[k] = json!(v.as_u64().ok_or_else(|| Fail::Params(format!("{k} is a whole number, not {v}")))?);
+        }
+    }
+    if let Some(v) = args.get("density").filter(|v| !v.is_null()) {
+        input["density"] = json!(v.as_f64().ok_or_else(|| Fail::Params(format!("density is a number, not {v}")))?);
+    }
+    for k in ["dry", "propose", "again"] {
+        if arg_bool(args, k)? {
+            input[k] = json!(true);
+        }
+    }
+    if let Some(a) = arg_str(args, "about")? {
+        input["about"] = json!(a);
+    }
+    server.reached = None;
+    let answers = crate::play::style::dress(&input);
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// Part 126: `world_looks`, with the marked picture as an image when asked.
+fn world_looks(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let like = arg_u32(args, "like")?;
+    let area = match arg_box(args, "area")? {
+        Some(Value::Array(a)) => {
+            let v: Vec<f32> = a.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+            Some([v[0].min(v[2]), v[1].min(v[3]), v[0].max(v[2]), v[1].max(v[3])])
+        }
+        _ => None,
+    };
+    let keep = arg_str(args, "file")?;
+    if keep.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("file ends with .png".into()));
+    }
+    let file = (arg_bool(args, "picture")? || keep.is_some()).then(|| {
+        let f = keep.map_or_else(|| temp_picture(server), PathBuf::from);
+        std::path::absolute(&f).unwrap_or(f)
+    });
+    let answers = crate::play::style::looks(pack, like, area, file.as_ref().map(|f| f.display().to_string()).as_deref());
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if !ok {
+        return Err(Fail::Tool(json!({"content": [lines(answers)]})));
+    }
+    let mut content = Vec::new();
+    if let Some(f) = &file {
+        if let Ok(bytes) = std::fs::read(f) {
+            content.push(image(&bytes));
+            if keep.is_none() {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    }
+    content.push(lines(answers));
+    Ok(content)
+}
 
 /// A picture tool's `before`: an earlier picture's file.
 fn before_prop() -> Value {
@@ -1830,7 +1969,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear", "world_style", "world_dress", "world_looks"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

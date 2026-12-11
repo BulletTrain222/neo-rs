@@ -71,11 +71,14 @@ type Lands<'a> = &'a mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>
 pub(crate) struct Reach {
     pub(crate) answers: Vec<Value>,
     pub(crate) unreached: crate::play::reach::Unreached,
+    /// Part 126's looks findings (`play::style::looks_of`), when the world was loaded for the map here (None for a map
+    /// made already: the MCP server's, the editor's).
+    pub(crate) looks: Option<Vec<Value>>,
 }
 
 impl Reach {
     pub(crate) fn of(map: &crate::play::reach::Map) -> Reach {
-        Reach { answers: map.answers(), unreached: map.unreached() }
+        Reach { answers: map.answers(), unreached: map.unreached(), looks: None }
     }
 
     /// The pieces he has to get to and gets to.
@@ -93,7 +96,12 @@ impl Reach {
 /// why it couldn't be.
 pub(crate) fn reach(world: u32) -> Result<Reach, String> {
     let scene = crate::play::query::load(world).map_err(|e| e["error"].as_str().unwrap_or("the world couldn't be loaded").to_string())?;
-    Ok(Reach::of(&crate::play::reach::of_scene(&scene)))
+    let mut r = Reach::of(&crate::play::reach::of_scene(&scene));
+    // Part 126: how it looks, from the same loaded world (one of the user's).
+    if crate::play::quests::is_user_world(world) {
+        r.looks = Some(crate::play::style::looks_of(&scene, None, None).0);
+    }
+    Ok(r)
 }
 
 /// Where the hero can go in a world, as the report's maker is given it (`reach`, or a map already made).
@@ -202,6 +210,7 @@ fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalo
     let text_warnings: Vec<&Value> = problems.iter().filter(|p| p["from"] == "text").collect();
     out.push(json!({"section": "text", "world": pack, "warnings": text_warnings}));
     out.push(reach_section(pack, reach, shots.reach));
+    out.push(looks_section(pack, reach));
     if let Some(p) = shots.grid {
         out.push(picture_section(pack, p));
     }
@@ -322,6 +331,16 @@ fn reach_section(pack: u32, reach: &Result<Reach, String>, picture: Option<&Path
     v
 }
 
+/// How the world looks (part 126, `play::style::looks_of`): `{section, world, checked: true, findings, counts}` (each
+/// finding as `--level-looks` gives it), or `{section, world, checked: false, why}`.
+fn looks_section(pack: u32, reach: &Result<Reach, String>) -> Value {
+    match reach {
+        Ok(Reach { looks: Some(found), .. }) => json!({"section": "looks", "world": pack, "checked": true, "findings": found, "counts": crate::play::style::counts(found)}),
+        Ok(_) => json!({"section": "looks", "world": pack, "checked": false, "why": "the world wasn't loaded here (its map was made already): --level-looks or world_looks checks it"}),
+        Err(e) => json!({"section": "looks", "world": pack, "checked": false, "why": e}),
+    }
+}
+
 /// A picture for the report (part 69's grid, part 74's reach: `level_tools::take_shot`) into `file`: its JSON line with
 /// `file`, or `{error, fix}`.
 fn shot(pack: u32, view: &str, file: &Path) -> Value {
@@ -411,6 +430,7 @@ fn summary(sections: &[Value]) -> Value {
     let tests_ran = of("tests").any(|t| t["ran"] == true);
     let mapped = of("reach").any(|r| r["checked"] == true);
     let reach = |f: &dyn Fn(&Value) -> u64| if mapped { json!(of("reach").filter(|r| r["checked"] == true).map(f).sum::<u64>()) } else { Value::Null };
+    let looked = of("looks").any(|r| r["checked"] == true);
     json!({
         "pieces": sum("pieces", &|s| s["count"].as_u64().unwrap_or(0)),
         "quests": sum("quests", &|s| len(&s["quests"])),
@@ -423,6 +443,7 @@ fn summary(sections: &[Value]) -> Value {
         "balance_warnings": len(&balance["findings"]),
         "unreached": reach(&|r| len(&r["unreached"])),
         "traps": reach(&|r| r["traps"].as_u64().unwrap_or(0)),
+        "looks": if looked { json!(of("looks").filter(|r| r["checked"] == true).map(|r| len(&r["findings"])).sum::<u64>()) } else { Value::Null },
         "tests": sum("tests", &|s| s["kept"].as_u64().unwrap_or(0)),
         "tests_passed": if tests_ran { json!(sum("tests", &|s| s["passed"].as_u64().unwrap_or(0))) } else { Value::Null },
         "tests_failed": if tests_ran { json!(sum("tests", &|s| s["failed"].as_u64().unwrap_or(0))) } else { Value::Null },
@@ -481,6 +502,9 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
         _ => "not worked out (see below)".to_string(),
     };
     let _ = writeln!(s, "- Where the hero can go: {reach}");
+    if let Some(n) = sm["looks"].as_u64() {
+        let _ = writeln!(s, "- How it looks: {n} finding{} (bare, floating, sunken, inside another, grid rows, dark)", if n == 1 { "" } else { "s" });
+    }
     let _ = writeln!(s, "- Tests kept: {}{}\n", sm["tests"], if sm["tests_passed"].is_null() { " (not run: --level-test, or --tests here)".to_string() } else { format!(", {} passed, {} failed", sm["tests_passed"], sm["tests_failed"]) });
     for v in &r.sections {
         match v["section"].as_str().unwrap_or("") {
@@ -594,6 +618,21 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
                     }
                     _ => {}
                 }
+            }
+            "looks" => {
+                let _ = writeln!(s, "### How it looks\n");
+                if v["checked"] != true {
+                    let _ = writeln!(s, "Not checked: {}.\n", md(&v["why"]));
+                    continue;
+                }
+                if len(&v["findings"]) == 0 {
+                    let _ = writeln!(s, "Nothing bare, floating, sunken, inside another, in grid rows or dark.\n");
+                    continue;
+                }
+                for f in v["findings"].as_array().into_iter().flatten() {
+                    let _ = writeln!(s, "- **{}** at {}: {} **Fix:** {}", md(&f["finding"]).replace('_', " "), md(&f["at"]), md(&f["about"]), md(&f["fix"]));
+                }
+                s.push('\n');
             }
             "picture" => {
                 let _ = writeln!(s, "### Picture\n");
@@ -859,6 +898,7 @@ mod tests {
                 json!({"problem": "trap", "at": [1, 0, 1], "message": "a pit", "fix": "add steps"}),
             ],
             unreached: [(2, ("too high".to_string(), "lower it".to_string()))].into(),
+            looks: Some(vec![json!({"finding": "bare", "at": [1, 0, 1], "ids": [], "about": "nothing there", "fix": "dress it"})]),
         }
     }
 
@@ -869,6 +909,12 @@ mod tests {
         let v = reach_section(91000, &Ok(r), None);
         assert_eq!((v["section"].as_str(), v["world"].as_u64(), v["checked"].as_bool(), v.get("reach")), (Some("reach"), Some(91000), Some(true), None));
         assert_eq!((v["unreached"].clone(), v["problems"].as_array().map(Vec::len)), (json!([2]), Some(2)));
+        // Part 126: its looks.
+        let l = looks_section(91000, &Ok(reach()));
+        assert_eq!((l["checked"].as_bool(), l["counts"]["bare"].as_u64(), l["findings"].as_array().map(Vec::len)), (Some(true), Some(1), Some(1)));
+        let lr = Report { head: json!({"report": [91000], "of": "world", "name": "", "summary": summary(std::slice::from_ref(&l))}), sections: vec![l], pictures: vec![] };
+        assert!(markdown(&lr, Path::new("out")).contains("- **bare** at 1, 0, 1: nothing there **Fix:** dress it"));
+        assert_eq!(looks_section(91000, &Err("no disc".into()))["checked"], json!(false));
         let e = reach_section(91000, &Err("it couldn't be loaded".into()), None);
         assert_eq!(e, json!({"section": "reach", "world": 91000, "checked": false, "why": "it couldn't be loaded"}));
         let sm = summary(std::slice::from_ref(&e));

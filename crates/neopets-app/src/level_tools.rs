@@ -74,6 +74,9 @@
 //!   all or none.
 //! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
+//! - `--level-style PACK [again]`, `--level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N] [--dry] [--propose]`
+//!   and `--level-looks WORLD [like PACK] [--picture OUT.png]` (part 126, play/style.rs): how a disc world is dressed,
+//!   measured at run time; a world of the user's dressed the same way; how a world looks.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -146,6 +149,9 @@ pub fn run() -> Option<i32> {
         "--level-talk" => crate::talk_outline::run(rest),
         "--level-layout" => crate::play::layout::cli(rest),
         "--level-proposal" => crate::proposal::command(rest),
+        "--level-style" => crate::play::style::style_cli(rest),
+        "--level-dress" => crate::play::style::dress_cli(rest),
+        "--level-looks" => crate::play::style::looks_cli(rest),
         _ => return None,
     })
 }

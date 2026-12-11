@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 126's world_style (Meridell Village measured, then read back), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5064,7 +5064,8 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear',
+                  'world_style', 'world_dress', 'world_looks'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5391,7 +5392,7 @@ def mcp_server(env):
         head = lines[0] if lines else {}
         sections = [l.get('section') for l in lines[1:]]
         sm = head.get('summary', {})
-        if bad or head.get('report') != [world] or head.get('of') != 'world' or sections != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'picture', 'tests', 'solve', 'balance']:
+        if bad or head.get('report') != [world] or head.get('of') != 'world' or sections != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'looks', 'picture', 'tests', 'solve', 'balance']:
             return f'report: {bad} {head} {sections}'
         if sm.get('pieces') != 2 or sm.get('errors') != 0 or sm.get('balance_warnings', 0) < 1 or sm.get('fights', {}).get('too strong') != 1 or sm.get('tests') != 4 or sm.get('tests_passed') != 3 or sm.get('tests_failed') != 1 or sm.get('unreached') != 0:
             return f'report summary: {sm}'
@@ -5550,6 +5551,46 @@ def mcp_server(env):
         bad, lines, _ = tool(165, 'world_propose', {'world': world, 'ops': [{'op': 'move', 'id': 99999, 'to': [0, 0, 0]}]})
         if not bad or 'error' not in lines[0] or lines[-1].get('ok') is not False or lines[-1].get('proposed') is not False or os.path.exists(proposal_file):
             return f'world_propose of a move of a piece there isn\'t: {bad} {lines}'
+        # Part 126: dressed like the game. Meridell Village's style measured (kept beside the levels, read back the
+        # second time); the laid-out world (part 83's, above) dressed like it as a dry run and as a proposal (nothing
+        # written, the proposal kept, then cleared); its looks with the findings marked on the grid picture (an image);
+        # a disc world refused for dressing, and a user's world for a style.
+        made_files.append(os.path.join(folder, 'styles', '1023.txt'))
+        bad, lines, _ = tool(190, 'world_style', {'world': 1023}, 900)
+        kinds = [l for l in lines if 'thing' in l]
+        if bad or not lines or lines[0].get('style') != 1023 or lines[-1].get('ok') is not True or len(kinds) < 3 or not all(k.get('per_1000', 0) > 0 for k in kinds):
+            return f'world_style: {bad} {lines[:3]} {lines[-1:]}'
+        bad, lines, _ = tool(191, 'world_style', {'world': 1023})
+        if bad or lines[-1].get('kept') is not True or [l for l in lines if 'thing' in l] != kinds:
+            return f'world_style the second time: {bad} {lines[-1:]}'
+        with open(place_file, encoding='utf-8') as f:
+            laid = f.read()
+        bad, lines, _ = tool(192, 'world_dress', {'world': place, 'like': 1023, 'seed': 2, 'dry': True}, 900)
+        last = lines[-1] if lines else {}
+        if bad or last.get('ok') is not True or last.get('dry') is not True or last.get('written') is not False or last.get('dressed', 0) < 1 or not any('order' in l for l in lines):
+            return f'world_dress dry: {bad} {lines}'
+        place_proposal = os.path.join(folder, f'{place}.proposal.json')
+        made_files.append(place_proposal)
+        bad, lines, _ = tool(193, 'world_dress', {'world': place, 'like': 1023, 'seed': 2, 'propose': True, 'about': 'MCP dressing'}, 900)
+        last = lines[-1] if lines else {}
+        if bad or last.get('proposed') is not True or last.get('written') is not False or last.get('changes', 0) < 1 or not os.path.exists(place_proposal):
+            return f'world_dress as a proposal: {bad} {lines}'
+        with open(place_file, encoding='utf-8') as f:
+            if f.read() != laid:
+                return 'a dry or proposed world_dress wrote into the level'
+        bad, lines, _ = tool(194, 'proposal_clear', {'world': place})
+        if bad or os.path.exists(place_proposal):
+            return f'proposal_clear of the dressing: {bad} {lines}'
+        bad, lines, images = tool(195, 'world_looks', {'world': place, 'like': 1023, 'picture': True}, 600)
+        last = lines[-1] if lines else {}
+        if bad or last.get('ok') is not True or not isinstance(last.get('counts'), dict) or len(images) != 1 or not last.get('grid'):
+            return f'world_looks: {bad} {lines} {len(images)} images'
+        bad, lines, _ = tool(196, 'world_dress', {'world': 1023, 'like': 1023})
+        if not bad or not lines or 'error' not in lines[0] or not lines[0].get('fix'):
+            return f'world_dress on a disc world: {bad} {lines}'
+        bad, lines, _ = tool(197, 'world_style', {'world': place})
+        if not bad or not lines or 'error' not in lines[0] or not lines[0].get('fix'):
+            return f'world_style of a user\'s world: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -5568,6 +5609,8 @@ def mcp_server(env):
             os.remove(os.path.join(folder, 'names.txt'))
         if os.path.isdir(report_dir) and not os.listdir(report_dir):
             os.rmdir(report_dir)
+        if os.path.isdir(os.path.join(folder, 'styles')) and not os.listdir(os.path.join(folder, 'styles')):
+            os.rmdir(os.path.join(folder, 'styles'))
 
 
 def level_tools_json(env):
@@ -6653,7 +6696,7 @@ def level_report(env):
             return f'--level-report: {code} {out[:300]} {err[-400:]}'
         head, by = lines[0], {l.get('section'): l for l in lines[1:]}
         names = [l.get('section') for l in lines[1:]]
-        if head.get('report') != [91000] or head.get('of') != 'world' or head.get('name') != 'World 1 (Meridell Village)' or names != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'picture', 'tests', 'solve', 'balance']:
+        if head.get('report') != [91000] or head.get('of') != 'world' or head.get('name') != 'World 1 (Meridell Village)' or names != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'looks', 'picture', 'tests', 'solve', 'balance']:
             return f'the report\'s head and sections: {head} {names}'
         sm = head.get('summary', {})
         if sm.get('pieces') != 33 or sm.get('quests') != 1 or sm.get('errors') != 0 or sm.get('finished') is not True or sm.get('tests') != 0 or sm.get('tests_passed') is not None:
@@ -8591,6 +8634,183 @@ SCENARIOS.append(("changes to look at first in the editor (roadmap part 85): a p
                   "file gone, one Undo taking them all back; a script's proposal shown at once and cleared",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 85, docs/LEVEL-AI.md Changes to look at first; not in the original game)",
                   0, 91000, ['--py', 'proposal'], {'NEOPETS_LEVELS_DIR': os.path.abspath(PROPOSAL)}, None))
+
+
+
+# Part 126 (dressed like the game): a village laid out by part 83 in a fresh world (gentle ground, two streets crossing
+# with a hall of Market Town's kit and plots along them, two paths) and nothing else; the looks check finds it bare.
+# Meridell Village's style measured from the disc (and the second time read back from the file kept beside the
+# levels); a dry dressing writes nothing; the village dressed like Meridell Village; the looks check after: fewer
+# findings, fewer bare patches, nothing floating or sunken, nothing inside each other. The pictures (the findings marked
+# on the grid before and after, the dressed village from above and in 3D, and Meridell Village itself) are taken to be
+# looked at. In the editor, a script's looks and a dressing it can't read.
+DRESS = os.path.join(LEVELS, 'dress')
+TEST_LEVELS['dress'] = {91000: 'name "Dressed"\nground grass\nstart at -6 0 -24 turn 0 0 0',
+                        91001: 'name "Dress editor"\nground grass\nstart at 0 0 -10 turn 0 0 0\nsolid 1 box at 6 0 6 size 2 2 2\nsolid 2 box at 7 0 6 size 2 2 2'}
+EDITOR_SCRIPTS['dress'] = '''world open 91001
+wait 3
+looks
+dress like 1023 colour 3
+'''
+DRESS_LIKE = 1023
+DRESS_STEPS = [
+    {'step': 'ground', 'describe': 'hill northeast low', 'cell': 4},
+    {'step': 'sketch', 'at': [-6, 0], 'cell': 4, 'street': {'look': 'cobbles', 'width': 4},
+     'grid': ['........|........'] * 4 + ['--------+--------'] + ['........|........'] * 4,
+     'rooms': [{'rect': [2, 6, 18, 18]}], 'kit': LAYOUT_KIT, 'roof': True,
+     'plots': {'size': [10, 10], 'gap': 2, 'every': 13}},
+    {'step': 'path', 'from': 'Plot 2', 'to': 'Plot 4', 'via': [[-26, 24]], 'look': 'dirt', 'width': 2},
+    {'step': 'path', 'from': 'Room 1', 'to': [40, 30], 'look': 'gravel', 'width': 2.5},
+]
+
+
+def dressed_like_the_game(env):
+    """Part 126: the village laid out (DRESS_STEPS), looked at, dressed like Meridell Village and looked at again; the
+    pictures taken. Its files are taken away after (the pictures kept with NEOPETS_SCEN_KEEP_PICTURES)."""
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    made = [os.path.join(folder, f) for f in ('dress-layout.json', 'dress-looks-before.png', 'dress-looks-after.png', 'dress-grid.png', 'dress-view.png', 'dress-meridell.png')]
+    styles = os.path.join(folder, 'styles')
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe] + list(args), env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+        return r.returncode, lines, r.stdout + r.stderr
+
+    def read(f):
+        with open(f, encoding='utf-8') as h:
+            return h.read()
+
+    def picture(f, width=None, height=None):
+        if not os.path.exists(f):
+            return f'no {f}'
+        with open(f, 'rb') as h:
+            return png_problem(h.read(), width, height)
+
+    try:
+        with open(made[0], 'w', encoding='utf-8', newline='\n') as h:
+            json.dump({'steps': DRESS_STEPS, 'reach': False}, h)
+        code, lines, text = run('--level-layout', '91000', made[0])
+        if code != 0 or len(lines) != len(DRESS_STEPS) + 1 or not all(l.get('ok') for l in lines):
+            return f'the layout: exit {code}: {text[-2000:]}'
+        # The style: kinds of things with their numbers; kept beside the levels and read back the second time.
+        code, style, text = run('--level-style', str(DRESS_LIKE), '--json')
+        head, done = (style[0], style[-1]) if style else ({}, {})
+        kinds = [l for l in style if 'thing' in l]
+        classes = [l for l in style if 'class' in l and 'thing' not in l]
+        if code != 0 or done.get('ok') is not True or done.get('kept') is not False or head.get('style') != DRESS_LIKE or head.get('area', 0) <= 0 or len(kinds) < 3 or len(head.get('thickest') or []) != 3:
+            return f'--level-style: exit {code}: {text[-2000:]}'
+        if not os.path.exists(os.path.join(styles, f'{DRESS_LIKE}.txt')):
+            return f'the style wasn\'t kept beside the levels: {done}'
+        for k in kinds:
+            if k.get('count', 0) < 2 or k.get('per_1000', 0) <= 0 or not isinstance(k.get('apart'), dict) or set(k.get('stands', {})) != {'path', 'wall', 'water', 'open'} or not k['thing'].get('kind'):
+                return f'a kind of the style: {k}'
+            if abs(sum(k['stands'].values()) - 1) > 0.02:
+                return f'a kind\'s shares don\'t add up: {k}'
+        if not any(c.get('class') in ('tree', 'plant') for c in classes):
+            return f'the style has no trees or plants: {classes}'
+        code, again, text = run('--level-style', str(DRESS_LIKE), '--json')
+        if code != 0 or not again or again[-1].get('kept') is not True or [l for l in again if 'thing' in l] != kinds:
+            return f'--level-style the second time: exit {code}: {text[-800:]}'
+        # The looks before: bare (judged by the style).
+        code, before, text = run('--level-looks', '91000', 'like', str(DRESS_LIKE), '--picture', made[1], '--json')
+        b = before[-1] if before else {}
+        if code != 0 or b.get('ok') is not True or b.get('counts', {}).get('bare', 0) < 1 or b.get('bare_area', 0) <= 0 or not b.get('grid'):
+            return f'the looks before: exit {code}: {text[-2000:]}'
+        for f in before[:-1]:
+            if not f.get('finding') or not f.get('fix') or len(f.get('at', [])) != 3:
+                return f'a finding: {f}'
+        problem = picture(made[1])
+        if problem:
+            return f'the looks picture before: {problem}'
+        # A dry dressing writes nothing.
+        laid = read(level)
+        code, dry, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--dry', '--json')
+        d = dry[-1] if dry else {}
+        if code != 0 or d.get('ok') is not True or d.get('dry') is not True or d.get('written') is not False or d.get('dressed', 0) < 1 or read(level) != laid:
+            return f'the dry dressing: exit {code}: {text[-2000:]}'
+        # The dressing.
+        code, dressed, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--json')
+        s = dressed[-1] if dressed else {}
+        orders = [l for l in dressed if 'order' in l and 'placed' in l]
+        if code != 0 or s.get('ok') is not True or s.get('written') is not True or s.get('errors') != 0 or s.get('dressed', 0) < 20 or s.get('like') != DRESS_LIKE:
+            return f'the dressing: exit {code}: {text[-2500:]}'
+        if not orders or sum(len(o.get('ids', [])) for o in orders) < 1 or any(o['placed'] > o['asked'] for o in orders):
+            return f'the dressing\'s orders: {orders}'
+        # The same seed, the same places: the dry run's orders placed as many.
+        if [o.get('placed') for o in dry if 'order' in o and 'placed' in o] != [o['placed'] for o in orders]:
+            return f'the dry run and the dressing differ: {dry} {orders}'
+        file = read(level)
+        if file == laid or file.count('\n') <= laid.count('\n'):
+            return 'the dressing wrote nothing'
+        # The looks after, of the same box: fewer findings and less bare ground; nothing floating, sunken or inside
+        # another.
+        code, after, text = run('--level-looks', '91000', 'like', str(DRESS_LIKE), 'area', *[str(v) for v in b['box']], '--picture', made[2], '--json')
+        a = after[-1] if after else {}
+        ca, cb = a.get('counts', {}), b.get('counts', {})
+        if code != 0 or a.get('ok') is not True or a.get('findings', 99) >= b.get('findings', 0) or a.get('bare_area', 1e9) >= b.get('bare_area', 0) or b['box'] != a.get('box'):
+            return f'the looks after aren\'t better: before {b} after {a}: {text[-1500:]}'
+        if ca.get('floating') or ca.get('sunken') or ca.get('inside'):
+            return f'the dressed village has things floating, sunken or inside each other: {[f for f in after if f.get("finding") in ("floating", "sunken", "inside")]}'
+        problem = picture(made[2])
+        if problem:
+            return f'the looks picture after: {problem}'
+        # The pictures: the dressed village from above (the grid) and in 3D, and Meridell Village itself.
+        box = a.get('box', [-50, -30, 50, 40])
+        code, shot, text = run('--level-shot', '91000', 'grid', *[str(v) for v in box], made[3], '--json')
+        line = shot[-1] if shot else {}
+        problem = picture(made[3], line.get('width'), line.get('height'))
+        if code != 0 or problem:
+            return f'the grid picture: exit {code}: {problem} {text[-800:]}'
+        code, _, text = run('--level-shot', '91000', '-6', '32', '62', '-6', '0', '0', made[4])
+        problem = picture(made[4])
+        if code != 0 or problem:
+            return f'the picture of the dressed village: exit {code}: {problem} {text[-800:]}'
+        # Meridell Village where its dressing is thickest, from the south, above, as the dressed village is shot.
+        tx, ty, tz = head.get('thickest') or [0, 0, 0]
+        code, _, text = run('--level-shot', str(DRESS_LIKE), *[str(round(v, 1)) for v in (tx, ty + 36, tz + 48, tx, ty, tz)], made[5])
+        problem = picture(made[5])
+        if code != 0 or problem:
+            return f'the picture of Meridell Village: exit {code}: {problem} {text[-800:]}'
+        return None
+    finally:
+        keep = os.environ.get('NEOPETS_SCEN_KEEP_PICTURES')
+        for f in made:
+            if os.path.exists(f) and not (keep and f.endswith('.png')):
+                os.remove(f)
+        for f in ('91000.land', '91000.proposal.json'):
+            if os.path.exists(os.path.join(folder, f)):
+                os.remove(os.path.join(folder, f))
+        if os.path.isdir(styles):
+            for f in os.listdir(styles):
+                os.remove(os.path.join(styles, f))
+            os.rmdir(styles)
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['dress'] = dressed_like_the_game
+SCENARIOS.append(("dressed like the game (roadmap part 126): a village laid out in a fresh world (gentle ground, two streets with a hall of Market Town's kit "
+                  "and plots, two paths) found bare by the looks check; Meridell Village's style measured from the disc and read back from the file kept "
+                  "beside the levels; a dry dressing writing nothing; the village dressed like Meridell Village (the same places as the dry run); the looks "
+                  "after with fewer findings and fewer bare patches, nothing floating, sunken or inside each other; the findings marked on the grid before and "
+                  "after, the dressed village from above and in 3D and Meridell Village itself pictured",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 126, docs/LEVEL-AI.md Dressed like the game; not in the original game): the style "
+                  "is measured at run time from the disc's foliage (SPEC-0060), placed objects, scene and lights",
+                  0, 91000, ['--py', 'dress'], {'NEOPETS_LEVELS_DIR': os.path.abspath(DRESS)}, None))
+SCENARIOS.append(("dressed like the game (roadmap part 126) in the editor: a script's looks on the open world (its two solids inside each other found, "
+                  "with a move to put it right, and the summary) and a dressing with a word it doesn't take refused",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 126; not in the original game)", 0, 91001, ['--level-script', 'dress'],
+                  {'NEOPETS_LEVELS_DIR': os.path.abspath(DRESS)},
+                  lambda out: (has(r'script: looks \{"about":"piece 1 \(box\) and piece 2 \(box\) go [^\n]*"finding":"inside"[^\n]*"ids":\[1,2\][^\n]*"op":\{"id":2,"op":"move"')(out)
+                               or has(r'script: looks \{[^\n]*"summary":true,"world":91001\}')(out)
+                               or has(r'script: dress \{"error":"\\"colour\\" isn\'t a word a dressing takes","fix":"WORLD like PACK')(out))))
 
 
 # Part 92 (minigame templates): the eight minigames that come with the game as templates (whack-a-mole, catching what

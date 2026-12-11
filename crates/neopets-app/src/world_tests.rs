@@ -897,6 +897,7 @@ mod tests {
                 json!({"problem": "trap", "message": "a pit", "fix": "add steps"}),
             ],
             unreached: [(2, ("too high".to_string(), "lower it".to_string()))].into(),
+            looks: None,
         });
         let (pass, got, more) = reach(&r, &Reaches::Everything);
         assert!(!pass && got.contains("can't get to 1 of the 2") && got.contains("out of reach: too high"), "{got}");
@@ -908,7 +909,7 @@ mod tests {
         assert!(!pass && got.contains("isn't one he has to get to"), "{got}");
         let (pass, got, _) = reach(&r, &Reaches::NoTraps);
         assert!(!pass && got.contains("a pit"), "{got}");
-        let none = Ok(Reach { answers: vec![json!({"reached": [3], "unreached": [], "traps": 0})], unreached: BTreeMap::new() });
+        let none = Ok(Reach { answers: vec![json!({"reached": [3], "unreached": [], "traps": 0})], unreached: BTreeMap::new(), looks: None });
         let (pass, got, _) = reach(&none, &Reaches::Everything);
         assert!(pass && got == "he gets to every piece he has to get to (1); nothing traps him", "{got}");
         assert!(reach(&none, &Reaches::NoTraps).0);

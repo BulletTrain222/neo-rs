@@ -10342,6 +10342,18 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 126: the world being edited (or the one named) dressed like a world of the game, and how it looks.
+        ["dress", ..] => {
+            for a in crate::play::style::dress_script(line["dress".len()..].trim(), play.edit_pack()) {
+                println!("script: dress {a}");
+            }
+            ed.file_check = 0.0;
+        }
+        ["looks", ..] => {
+            for a in crate::play::style::looks_script(line["looks".len()..].trim(), play.edit_pack()) {
+                println!("script: looks {a}");
+            }
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).
