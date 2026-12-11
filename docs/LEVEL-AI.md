@@ -127,7 +127,9 @@ below): `world_query` (`world`, `queries`: a list of queries, each answered as `
 changes); and for the game the user has open, through its live link (below): `live_state`, `live_picture`,
 `live_select`, `live_play`, `live_stop` and `live_read`; and for the words a level shows (part 76, Text that fits
 below): `text_fit` (`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what
-each of the game's fonts draws); and where the hero can go (part 74, below): `world_reach` (`world`, and `picture`,
+each of the game's fonts draws); and the player bot (part 75, below): `playtest` (`world`, `goals`, `ticks`,
+`give`, `solve`: what the bot did, the goals it reached, and where it got stuck and why, with a picture of each
+place it got stuck as an image); and where the hero can go (part 74, below): `world_reach` (`world`, and `picture`,
 `box`, `file` and `show` for its picture: the answers of `--level-reach --json`, and with a picture the image and its
 JSON line). Its resources: `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above:
 make, look, check, play, fix.
@@ -531,6 +533,60 @@ the words); in `--level-check --json` and the MCP server's `check` it is the pro
 In a script, `textbox` prints the open dialogue box's lines as it draws them now (`script: textbox N lines`, then
 `script: textbox line K: WORDS`, or `script: textbox closed`), and `textfit WHERE [BUTTON] WORDS` prints the same
 answer as `--level-text-fit` (`script: textfit {...}`).
+
+### Playtests: the player bot (part 75)
+
+`neopets-app --level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--solve] [--json]` plays one of your worlds
+with nobody at the pad: a bot (the autopilot, given goals) plays it headless at full speed and answers with what it
+did, which goals it reached and when, how long it took in game time, and where it got stuck and why, with a picture
+from above each place it got stuck. Use it after writing a quest (and after `--level-solve` says it can be
+finished), to see that a player can walk to its places and win its fights.
+
+- **Goals** (one or more, worked in order, the next while one has nothing to go for or everything it wants is out
+  of reach for now; a name with spaces in quotes): `quest NAME` or `quest ID` (the quest done: the bot works toward
+  its step, reading the world's events and conversations for the ones that move it on and what they need first: the
+  step's talk, the area to walk into, the item a `value` or `item` test wants, the spawner whose `cleared` event
+  moves it on; with nothing else to go for, the step's `marker`), `reach ID` (a point, a character or any piece's
+  place) or `reach X Y Z` (within 2.5 across and 4 up or down), `fight ID` (a spawner's waves all cleared, or an
+  added character defeated), `chests` (every chest opened), `items` (every added item not for sale picked up),
+  `talks` (every added character that isn't an enemy talked to, and the townsfolk a `talk town` names).
+- **`--solve`**: part 73's solver (`--level-solve`) works out the way through first, and for its quest goals the
+  bot follows the way's steps in order instead of its own plan: each talk, pickup, chest, breakable, defeat,
+  spawner's waves and area to walk into, press in or hit. The steps it doesn't do itself (buying, digging, doors,
+  games, using an item, what happens by itself) are left out and named. When the solver has no way the bot can
+  follow, the answer is an error with the solver's finding and fix.
+- **How it plays**: from a new game's kit (the clothes and six Juppies) and the items `--give` adds (`--give 98`, a
+  Wooden Sword, to fight; `--give 58` a Kauvara's Potion), in the world at its start (on its land for a `base`
+  world). It walks the routes a player can walk, talks with Square, answers a question with its first choice,
+  presses Square in a `press` area and at a chest, hits a `hit` area or a breakable, drinks a potion when low, and
+  fights enemies that come within 12 when armed. It doesn't buy or play minigames, and doesn't go looking for doors
+  (a `door` line says when it went into another world all the same). `--ticks N` is the most time it has (60 ticks
+  a second; 36000, ten minutes, when not given).
+- **Stuck**: `no route` (no way to walk there), `blocked` (it couldn't get on along its route), `same spot` (30 s
+  within 3 of one place with nothing moving on), `nothing to do` (nothing in the world moves the quest on from its
+  step, with which step and what waits for what), `dead` (each fall; the game-over page or a third fall ends the
+  run: give it a better weapon or potions with `--give`), `no progress` (three minutes with nothing moving on) and
+  `out of time`. The picture of each place (up to three places) is `LEVELS/playtest/WORLD-stuck-K.png`, from 40
+  above it, with each piece's id written on it: open it and look.
+- **The answer** with `--json`, one JSON object a line, in this order: with `--solve` first the way handed on,
+  `{"way": [KEYS], "left": [TEXTS], "finished", "steps"}` (each key one step, as `talk 6`, `pickup 10`, `clear 20`,
+  `area 31`, `town NAME`); what it did, `{"did": "target", "want", "to"}` (something it went for, with why),
+  `{"did": "fight", "enemy"}`, `{"did": "talk", "talk", "with", "character"}`, `{"did": "pickup", "item", "name",
+  "count"}`, `{"did": "door", "from", "to"}`, `{"did": "quest", "quest", "step", "done"}`, `{"did": "chest",
+  "chest"}`, `{"did": "died"}`, `{"did": "way", "step", "need"}` (a step of the way given done), `{"did": "goal",
+  "goal"}` (each with `tick`, `seconds` and `at`, the hero's `[x, y, z]`; after 400 of them `{"did": "more",
+  "count"}`); where it got stuck, `{"stuck", "why", "at", "to", "tick", "seconds", "goal", "picture"}` (`to`: where
+  it was going, for `no route` and `blocked`, which come once for each thing it gave up on; it tries that thing
+  again later); each goal, `{"goal", "reached", "tick", "seconds"}`; and last `{"world", "goals", "reached",
+  "ended", "ticks", "seconds", "deaths", "fights", "talks", "pickups"}` (`ended` is `all goals reached`, `stuck`,
+  `dead` or `out of time`). A failure is `{"error", "fix"}` and the exit code 1. Only JSON lines go to standard
+  output. Without `--json` the same in words.
+- **The MCP server's `playtest` tool** takes `world`, `goals` (a list, each goal one string, as `quest The broken
+  sword` or `reach 22`), `ticks`, `give` (a list of item numbers) and `solve`, and answers with the JSON lines above
+  and each stuck place's picture as an image.
+- **In a script**: `playtest GOAL...` turns the bot on in the game as it is (in play, in the world the hero is in,
+  in real time: `wait` while it plays); `playtest` prints its answer so far as `script: playtest {...}` lines;
+  `playtest off` stops it. No pictures there.
 
 ### Where the hero can go
 

@@ -7507,6 +7507,31 @@ fn play_trace(
             play.activate_pet(ty, t, t);
         }
     }
+    // `--level-playtest` (docs/EDITOR-ROADMAP.md part 75): the player bot plays one of the user's worlds toward its
+    // goals (NEOPETS_PLAYTEST, set by the tool's run of this program), from a new game's kit; its answer is the
+    // `PLAYTEST` lines at the end.
+    let playtest = std::env::var("NEOPETS_PLAYTEST").ok();
+    if let Some(spec) = &playtest {
+        let world = match play.playtest_start(spec) {
+            Ok(w) => w,
+            Err(e) => {
+                println!("PLAYTEST {}", serde_json::json!({"error": e, "fix": format!("give goals the world has: {}", neopets_sim::playbot::GOAL_WORDS)}));
+                return;
+            }
+        };
+        play.enter_user_world(world, None);
+        if let Some(trip) = play.land_trip.take() {
+            let pilot = play.autopilot.take();
+            match land(disc, index, &play, trip) {
+                Ok(new) => play = new,
+                Err(e) => {
+                    println!("PLAYTEST {}", serde_json::json!({"error": format!("world {world} on the land of world {} didn't load: {e}", trip.base), "fix": "check the world's base line with --level-check"}));
+                    return;
+                }
+            }
+            play.autopilot = pilot;
+        }
+    }
     let mut streamer = match disc.reopen() {
         Ok(second) => Streamer::start(second, index.clone(), play.boot.clone()),
         Err(e) => {
@@ -7965,6 +7990,10 @@ fn play_trace(
     // The added things' models and scenery copies read so far (`read_added_solids`).
     let mut added_store = added_view::AddedModels::default();
     for _ in 0..ticks {
+        // A playtest ends once the bot's run is over.
+        if playtest.is_some() && play.playbot_over() {
+            break;
+        }
         // The duel trace ends once every enemy it found has been fought (after a 600-tick
         // grace for regions to load).
         if play.ticks > 600 && play.fight_duel.as_ref().is_some_and(|d| d.done) {
@@ -9512,12 +9541,22 @@ fn play_trace(
             }
         }
         if let Some(trip) = play.land_trip.take() {
+            // (A playtest's bot goes on in the new world.)
+            let pilot = playtest.as_ref().and_then(|_| play.autopilot.take());
             match land(&mut archive.disc, &archive.index, &play, trip) {
                 Ok(new) => {
                     play = new;
+                    if pilot.is_some() {
+                        play.autopilot = pilot;
+                    }
                     println!("      the user's world {} on the land of world {}, on tick {}", trip.user, trip.base, play.ticks);
                 }
-                Err(e) => println!("      the user's world {} on the land of {} failed: {e}", trip.user, trip.base),
+                Err(e) => {
+                    if pilot.is_some() {
+                        play.autopilot = pilot;
+                    }
+                    println!("      the user's world {} on the land of {} failed: {e}", trip.user, trip.base)
+                }
             }
         }
         // A boss piece's fight (part 21; part 55 in the trace): the developer menu's fight in the boss's own arena,
@@ -10078,6 +10117,12 @@ fn play_trace(
         }
         if std::mem::take(&mut play.save_open) {
             println!("      save screen opened on tick {}; restart point {:?}", play.ticks, play.restart);
+        }
+    }
+    if playtest.is_some() {
+        play.playbot_finish();
+        for line in play.playbot_lines() {
+            println!("PLAYTEST {line}");
         }
     }
     let mut held: Vec<(u16, u32)> = play.state.items.iter().map(|(k, v)| (*k, *v)).collect();
