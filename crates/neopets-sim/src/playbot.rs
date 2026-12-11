@@ -532,6 +532,8 @@ fn trigger_words(t: &Trigger) -> String {
         Trigger::Button { button, .. } => format!("button {}", crate::level_edit::button_word(*button)),
         // Part 88: a value run out.
         Trigger::Out(n) => format!("out {n}"),
+        // Part 89: a copy's time run out (the bot doesn't wait for spawned things).
+        Trigger::Gone(id) => format!("gone {id}"),
     }
 }
 

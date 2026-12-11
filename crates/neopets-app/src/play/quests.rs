@@ -283,6 +283,8 @@ impl Play {
                     None => self.progress.value(name) > best,
                 }
             }
+            // Part 89: the copies standing.
+            Test::Spawned { id, op, n } => op.holds(self.spawned_count(*id), *n),
         }
     }
 
@@ -395,7 +397,12 @@ impl Play {
     /// Part 88: the action with each list it names put as the piece the list has picked (a `pick` keeps its list).
     fn with_picks(&self, mut a: Do) -> Do {
         if !self.world.user_lists.is_empty() && !matches!(a, Do::Pick(_)) {
+            // (Part 89: the list a spawn's copy joins is the list itself.)
+            let list = if let Do::SpawnCopy(x) = &a { x.list } else { None };
             neopets_sim::prefab::action_ids(&mut a, &mut |x| *x = self.picked(*x));
+            if let Do::SpawnCopy(x) = &mut a {
+                x.list = list;
+            }
         }
         a
     }
@@ -521,6 +528,10 @@ impl Play {
     /// trip). Nothing runs while a world loads or the hero is down.
     pub(super) fn events_step(&mut self) {
         let mut happened = std::mem::take(&mut self.happened);
+        // Part 89: a copy's pickup or defeat is told as its piece's, the copy kept for the event's actions.
+        if !self.world.spawned.things.is_empty() || !self.world.spawn_by.is_empty() {
+            self.spawn_happenings(&mut happened);
+        }
         // Part 87: the buttons pressed since the last tick and held now (bindings::TRIGGER_INPUTS), and the mode on.
         let (pressed, held_now) = (std::mem::take(&mut self.button_latch), self.buttons_held);
         self.mode_step();
@@ -639,7 +650,9 @@ impl Play {
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }
-                    self.event_queue.extend(le::closed(&e.actions));
+                    // Part 89: a gone, pickup or defeat of a copy: the piece's id in its actions means the copy.
+                    let actions = self.by_copy(&e.trigger, le::closed(&e.actions));
+                    self.event_queue.extend(actions);
                     if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         // (Who walked in or out, for the walk's triggers: part 57.)
                         let who = if matches!(e.trigger, Trigger::Area | Trigger::Leave) { format!(" by player {}", by + 1) } else { String::new() };
@@ -648,6 +661,8 @@ impl Play {
                     let line = if by > 0 { format!("event {id} ran ({}, player {})", le::trigger_text(&e.trigger), by + 1) } else { format!("event {id} ran ({})", le::trigger_text(&e.trigger)) };
                     self.test_note(line);
                 }
+                // Part 89: the copies this tick's events were by are let go.
+                self.world.spawn_by.clear();
             }
         }
         self.lanes_step();
@@ -986,6 +1001,8 @@ impl Play {
         self.event_wait = 0;
         self.arrive(s.feet);
         self.stand_up();
+        // Part 89: what was spawned goes (no gone event runs).
+        self.spawns_reset();
         self.test_note(format!("mode {} retried", s.mode));
         match s.start.and_then(|k| self.world.user_events.get(&k)).map(|e| le::closed(&e.actions)) {
             Some(actions) => self.event_queue.extend(actions),
@@ -1151,8 +1168,14 @@ impl Play {
                 if self.world.user_spawners.contains_key(&id) {
                     let run = self.world.spawn_runs.entry(id).or_default();
                     run.on = on && !run.done;
+                } else if on {
+                    // Part 89: an added thing or effect copied where it stands, for good.
+                    self.spawn_copy(le::SpawnCopy { id, at: None, seconds: None, list: None, moves: None });
                 }
             }
+            // Part 89: things that come and go (play/spawns.rs).
+            Do::SpawnCopy(x) => self.spawn_copy(x),
+            Do::Despawn(t) => self.despawn(t),
             // A shop opened or shut (docs/EDITOR-ROADMAP.md part 30).
             Do::Shop { id, on } => {
                 if on {
@@ -3101,6 +3124,8 @@ impl Play {
         // Part 45: the movers a tick further (after the moves: a mover wins), and the added models' own clips.
         self.movers_step();
         self.added_anims_step();
+        // Part 89: the things spawned, their lives and their movers (play/spawns.rs).
+        self.spawns_step();
         // The added models a mover or a move moves: this build's rigid carry rides them, even with a clip of their own.
         let moved: std::collections::BTreeSet<u32> = self.world.user_movers.values().flat_map(|m| m.things.iter().copied()).chain(self.world.added_moves.iter().map(|m| m.id)).collect();
         let mut models = Vec::new();

@@ -6582,6 +6582,168 @@ SCENARIOS.append(("winning and losing: the best kept across a save and load (the
                   0, 91000, ['--level-script', 'endload'], END_ENV, best_loaded))
 
 
+# Part 89 (things that come and go): a hidden model, item, character and effect copied by events. Coming into the
+# world turns mode 2 on (its score the value gone). Jump drops a copy of model 3 from 12 up (5 seconds, falling at 6 a
+# second at most), brings a copy of character 5 that chases the hero (20 seconds) and a copy of item 4 that runs from
+# him; when the model's copy goes, its gone event scores and puts a copy of effect 6 where it went (4 seconds). Square, while fewer than 4 copies of
+# 3 stand, spawns one bouncing at the hero and one following points 7 and 8. The attack takes the item's copies away
+# and wins the mode; the end screen's retry takes every copy away.
+TEST_LEVELS['spawns'] = {91000: 'name "Falling things"\nground grass\nstart at 0 0 0\n'
+                                'mode 2 camera fixed controls none score gone at 0 6 -14 turn 0 12 0\n'
+                                'add 3 model 909 14 at 0 -50 0 hide\n'
+                                'add 4 item 50 at 0 -50 0 hide\n'
+                                'add 5 character 1026 3 at 0 -50 0 hide\n'
+                                'effect 6 113 off at 0 -50 0\n'
+                                'point 7 at -6 0 12\npoint 8 at 6 0 12\n'
+                                'event 1 enter do set gone 0; counter gone "Gone" score; mode 2 on\n'
+                                'event 10 button jump mode 2 do spawn 3 at -5 12 10 for 5 fall speed 6; spawn 5 at 12 0 20 for 20 chase speed 3; spawn 4 at 3 0 5 flee speed 4\n'
+                                'event 11 gone 3 do add gone 1; spawn 6 at 3 for 4\n'
+                                'event 12 button talk mode 2 if spawned 3 < 4 do spawn 3 at hero for 5 bounce; spawn 3 at 7 follow 7 8 speed 2\n'
+                                'event 13 button attack mode 2 do despawn 4; mode 2 win'}
+EDITOR_SCRIPTS['spawns'] = """world open 91000
+wait 4
+play
+wait 3
+test panel off
+log STEP start
+spawned
+mode
+pad JUMP
+wait 0.5
+log STEP falling
+spawned
+shot private/shots/p89_falling.png
+wait 1.7
+log STEP landed
+spawned
+characters
+shot private/shots/p89_landed.png
+wait 1.5
+log STEP gone
+spawned
+score
+wait 3
+log STEP later
+spawned
+hero
+pad TALK
+wait 0.4
+log STEP more
+spawned
+shot private/shots/p89_more.png
+pad ATTACK
+wait 1.5
+log STEP won
+spawned
+end
+pad CIRCLE
+wait 1
+log STEP retry
+spawned
+end
+mode
+score
+"""
+
+SPAWN_RE = re.compile(r'(\d+) of (\d+) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (for good|[\d.]+s left)(?: (fall|bounce|follow|chase|flee)( landed)?)?(?: in (\d+))?')
+
+
+def spawned_things(step):
+    """The copies a script's `spawned` printed in a step: (id, source, [x, y, z], left, mover, landed), or None when
+    it printed none."""
+    m = re.search(r'script: (spawned none|spawned (\d+): (.*))', step)
+    if not m:
+        return None
+    if m.group(1) == 'spawned none':
+        return []
+    out = []
+    for part in m.group(3).split('; '):
+        s = SPAWN_RE.fullmatch(part.strip())
+        if not s:
+            return None
+        out.append({'id': int(s.group(1)), 'source': int(s.group(2)), 'at': [float(s.group(k)) for k in (3, 4, 5)], 'left': s.group(6),
+                    'mover': s.group(7), 'landed': bool(s.group(8))})
+    return out
+
+
+def things_come_and_go(out):
+    """Part 89: copies spawned by an event (a falling model, a chasing character, a running item), the model's landing
+    and its going after its lifetime (its gone event scoring and putting an effect where it went, that effect gone
+    after its second), a bouncer and a follower, the attack's despawn, and the retry taking every copy away."""
+    steps = end_steps(out)
+    names = ['start', 'falling', 'landed', 'gone', 'later', 'more', 'won', 'retry']
+    if not set(names) <= set(steps):
+        return f'the steps printed: {sorted(steps)}'
+    s = {k: spawned_things(steps[k]) for k in names}
+    if any(v is None for v in s.values()):
+        return f'a spawned line is missing or unread: {[k for k, v in s.items() if v is None]} {re.findall(r"script: spawned.*", out)[:4]}'
+    if s['start'] != [] or not re.search(r'script: mode 2 on', steps['start']):
+        return f'things before the jump, or the mode off: {s["start"]}'
+    of = lambda k, src: [t for t in s[k] if t['source'] == src]
+    fall, chase, flee = of('falling', 3), of('falling', 5), of('falling', 4)
+    if len(fall) != 1 or len(chase) != 1 or len(flee) != 1 or len(s['falling']) != 3:
+        return f'the jump didn\'t spawn one of each: {s["falling"]}'
+    f = fall[0]
+    if f['id'] < 3000000000 or f['mover'] != 'fall' or f['landed'] or not (0.5 < f['at'][1] < 11) or abs(f['at'][0] + 5) > 0.01 or abs(f['at'][2] - 10) > 0.01:
+        return f'the model\'s copy isn\'t falling from 12 at -5 10: {f}'
+    lf = of('landed', 3)
+    if len(lf) != 1 or not lf[0]['landed'] or abs(lf[0]['at'][1]) > 0.05:
+        return f'the model\'s copy didn\'t land on the ground: {lf}'
+    ch0, ch1 = chase[0], of('landed', 5)
+    d = lambda t: math.hypot(t['at'][0], t['at'][2])
+    # (At 3 a second for the time between: the seconds it has left say how long that was.)
+    went = lambda a, b: 3 * (float(a['left'][:-6]) - float(b['left'][:-6]))
+    if ch0['mover'] != 'chase' or len(ch1) != 1 or abs((d(ch0) - d(ch1[0])) - went(ch0, ch1[0])) > 0.5:
+        return f'the character\'s copy didn\'t chase the hero at 3 a second: {ch0} then {ch1}'
+    # The character itself, brought in and put where its copy is.
+    near = [c for c in re.findall(r'script: character ".*?" at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) \(added\)', steps['landed'])
+            if math.dist([float(c[0]), float(c[2])], [ch1[0]['at'][0], ch1[0]['at'][2]]) < 1.5]
+    if not near:
+        return f'no added character where the chasing copy is: {re.findall(r"script: character.*", steps["landed"])} {ch1}'
+    fl = of('landed', 4)
+    if flee[0]['mover'] != 'flee' or len(fl) != 1 or not (11.5 < d(fl[0]) < 12.5):
+        return f'the item\'s copy didn\'t run from the hero until 12 off: {flee} then {fl}'
+    if of('gone', 3):
+        return f'the model\'s copy didn\'t go after its 5 seconds: {s["gone"]}'
+    puff = of('gone', 6)
+    if len(puff) != 1 or math.dist(puff[0]['at'], [-5, 0, 10]) > 0.05 or not puff[0]['left'].endswith('s left'):
+        return f'the gone event put no effect where the copy went: {s["gone"]}'
+    if not re.search(rf'GONE copy {f["id"]} of 3 on tick', out) or not re.search(r'script: score Gone 1 ', steps['gone']):
+        return f'no GONE trace, or the gone event didn\'t score: {re.findall(r"script: score.*", steps["gone"])}'
+    if of('later', 6) or len(of('later', 5)) != 1 or len(of('later', 4)) != 1:
+        return f'the effect\'s copy didn\'t go after its second, or the others went: {s["later"]}'
+    more = of('more', 3)
+    bounce = [t for t in more if t['mover'] == 'bounce']
+    follow = [t for t in more if t['mover'] == 'follow']
+    # (At the hero's feet as he stood: the chaser may have pushed him from where he started.)
+    h = re.findall(r'script: hero at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', steps['later'])
+    if not h or len(bounce) != 1 or not (0 <= bounce[0]['at'][1] <= 2.1) or math.dist([bounce[0]['at'][0], bounce[0]['at'][2]], [float(h[-1][0]), float(h[-1][2])]) > 2.0:
+        return f'no copy bouncing at the hero: {more} {h}'
+    # The follower came with the bouncer: the bouncer's seconds left say how long it has gone at 2 a second.
+    gone_by = 5 - float(bounce[0]['left'][:-6])
+    if len(follow) != 1 or abs(follow[0]['at'][0] - (-6 + 2 * gone_by)) > 0.3 or abs(follow[0]['at'][2] - 12) > 0.05:
+        return f'no copy following from point 7 toward 8 at 2 a second: {more}'
+    if of('won', 4) or not of('won', 3) or not re.search(r'script: end mode 2 won', steps['won']):
+        return f'the attack didn\'t take the item\'s copies away and win: {s["won"]} {re.findall(r"script: end.*", steps["won"])}'
+    if s['retry'] != [] or not re.search(r'script: end none', steps['retry']) or not re.search(r'script: mode 2 on', steps['retry']):
+        return f'the retry didn\'t take every copy away: {s["retry"]} {re.findall(r"script: (?:end|mode).*", steps["retry"])}'
+    if not re.search(r'script: score Gone 0 ', steps['retry']):
+        return f'the retry didn\'t run the mode\'s event again: {re.findall(r"script: score.*", steps["retry"])}'
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in ('p89_falling.png', 'p89_landed.png', 'p89_more.png')):
+        return 'no pictures of the things spawned'
+    return None
+
+
+SCENARIOS.append(("things that come and go: copies spawned by an event (a falling model landing and going after its lifetime, its "
+                  "gone event scoring and putting an effect where it went, a character chasing the hero, an item running from "
+                  "him, a bouncer and a follower), a despawn, and every copy taken away by the end screen's retry (the level "
+                  "editor's roadmap part 89)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 89: minigames anyone can make; the game's "
+                  "minigames are fixed code, nothing here is the game's)",
+                  0, 91000, ['--level-script', 'spawns'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'spawns'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
+                  things_come_and_go))
+
+
 def main():
     words = sys.argv[1:]
     failed = 0

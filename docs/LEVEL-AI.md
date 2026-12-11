@@ -1031,6 +1031,75 @@ event 7 timer round do mode 2 win
 - **MCP**: no tool of its own: `world_change` and `world_write` make the mode's words and the action, `check` checks
   them, `schema` has their forms.
 
+### Things that come and go (part 89)
+
+Things an event brings into the world for a while: copies of the level's added models, characters, items, scenery
+and effects, each with a lifetime, moving by a simple rule. Like all of this phase it is this build's own (the game's
+own minigames are fixed code with nothing like it); nothing in it is the original's.
+
+- **A copy**: `spawn ID [at X Y Z|at PIECE|at hero] [for SECONDS] [as LIST] [MOVER] [speed SPEED]` (the words after
+  ID in any order) makes a copy of added thing or effect ID: a new piece of the world with an id of its own (from
+  3000000000 up), drawn and played as ID is: a model or scenery drawn, an item to pick up, a character that stands
+  (or fights, as ID would), an effect running (a `once` effect plays once). It comes `at X Y Z`, `at hero` (his
+  feet) or `at PIECE` (where a point, an added thing, a copy or an effect stands now; in a `gone` event, where the
+  copy that went stood), else where ID stands. A hidden piece is the usual one to copy (`add 3 model 909 14 at 0 -50
+  0 hide`): the copy is never hidden. `for SECONDS` (0.1 to 600) is its lifetime; left out, it stays until a
+  `despawn`. A bare `spawn ID` of an added thing or effect is a copy where ID stands, for good.
+- **Movers**: `fall` drops it with gravity (25 units a second each second) no faster than SPEED (15 if left out),
+  landing on the ground or a solid under it and staying; `bounce` falls the same way and leaves the ground again at
+  SPEED (10) each time it lands, rising SPEED squared over 50; `chase` goes straight at the hero along the ground at
+  SPEED (4), keeping its height over the ground, facing him, and stops 1.5 from him (a character where its body meets
+  his, so as not to shove him along); `flee` runs straight away from him at SPEED (5) while he is within 12, and
+  stands once he is further; `follow WAY` goes through a path's points (`follow 9` with 9 a `path`: round again if
+  the path loops) or through points (`follow 7 8 10`, stopping at the last) at SPEED (3), facing the way it goes. A chaser or runner doesn't go where there is no ground. A character
+  copy is put on the ground where its mover takes it (it doesn't fall or bounce) and slides there with no walk of its
+  own; a copy with a mover has no walls.
+- **Lists**: `as LIST` puts the copy in list LIST while it stands and makes it the list's pick, so the actions and
+  tests that name the list mean the newest copy (`hide 20`, `near 20 2`, `despawn 20`). When it goes the list picks
+  the newest copy left in it, else picks again at random.
+- **Going**: a copy goes when its time runs out (then the trigger `gone ID` runs, ID being the piece copied, and in
+  its actions ID means the copy that went), when `despawn ID|all` takes it (`despawn ID` of a copy takes it; of a
+  piece, all of its copies; `despawn all` every thing spawned; no `gone` runs), when it is picked up or defeated
+  (ID's `pickup` and `defeat` events run, ID meaning the copy), when more than 64 stand (the oldest goes first; and
+  more than 16 characters), when the mode on is retried from its end screen (part 91), and when the hero leaves the world. None is
+  kept in the saved game, nor a pickup or defeat of one. The test `spawned ID OP N` counts the copies of ID standing
+  (`spawned all OP N` every thing spawned).
+- **Checks** (`--level-check`): an error for a spawn of a piece that isn't an added model, character, item, scenery
+  or effect, an `at` naming something else, an `as` naming no list, a `follow` that isn't one path or points, a
+  `spawn ID off` of a non-spawner, a `despawn`, `gone` or `spawned` naming no added thing or effect, a `gone` of a
+  list, and a piece whose id is 3000000000 or more; a warning for a `gone` of a piece no spawn gives a time.
+- **Things to dodge** (the scenario "things that come and go" plays this one): Jump drops a model from 12 up that
+  lands and goes after 5 seconds (a puff of effect 6 where it went, for 4), brings a character that chases the hero
+  for 20 seconds and an item that runs from him; Square bounces one at the hero and sends one along points 7 and 8;
+  the attack takes the item away and wins the mode, and the end screen's retry takes them all away.
+
+```
+mode 2 camera fixed controls none score gone at 0 6 -14 turn 0 12 0
+add 3 model 909 14 at 0 -50 0 hide
+add 4 item 50 at 0 -50 0 hide
+add 5 character 1026 3 at 0 -50 0 hide
+effect 6 113 off at 0 -50 0
+point 7 at -6 0 12
+point 8 at 6 0 12
+event 1 enter do set gone 0; counter gone "Gone" score; mode 2 on
+event 10 button jump mode 2 do spawn 3 at -5 12 10 for 5 fall speed 6; spawn 5 at 12 0 20 for 20 chase speed 3; spawn 4 at 3 0 5 flee speed 4
+event 11 gone 3 do add gone 1; spawn 6 at 3 for 4
+event 12 button talk mode 2 if spawned 3 < 4 do spawn 3 at hero for 5 bounce; spawn 3 at 7 follow 7 8 speed 2
+event 13 button attack mode 2 do despawn 4; mode 2 win
+```
+
+- **In a script**: `spawned` prints the copies standing, oldest first, as `spawned 2: 3000000000 of 3 at 0.0 0.0 10.0
+  1.2s left fall landed; 3000000001 of 5 at 9.6 0.0 16.0 6.8s left chase` (`for good` with no lifetime, `in LIST` for
+  a list's), or `spawned none`. With NEOPETS_TRACE_EVENTS the game prints `SPAWN copy`, `GONE copy` and `DESPAWN`
+  lines. `--level-schema` has the forms: the actions `spawn copy` and `despawn`, the trigger `gone` and the test
+  `spawned`.
+- **In the editor**: the Inspector's action "Spawn a copy" (the piece, then the words after it: `at 0 12 10 for 3
+  fall`), "Despawn" (a copy, a piece or `all`); the trigger "Spawned thing gone" (the piece); the test "Spawned" (the
+  piece or `all`, then a comparison and a number).
+- **Online** (part 57): the things spawned are the host's; a joiner doesn't see them (not built).
+- **MCP**: no tool of its own: `world_change` and `world_write` make the actions, trigger and test, `check` checks
+  them, `schema` has their forms.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
@@ -1761,7 +1830,9 @@ Actions (in order):
 - `shop ID`, `shop ID off`: shop ID opens, or shuts (its items stay on show, but there is no Buy prompt).
 - `spawn ID`, `spawn ID off`: spawner ID starts (as when the hero walks in; one stopped carries on where it was), or
   stops bringing more (those standing stay; its wave isn't counted cleared until it is started again). One whose
-  waves are cleared doesn't start again.
+  waves are cleared doesn't start again. `spawn ID` of an added thing or effect copies it where it stands (part 89).
+- `spawn ID [at X Y Z|at PIECE|at hero] [for SECONDS] [as LIST] [fall|bounce|chase|flee|follow WAY ...] [speed SPEED]`,
+  `despawn ID|all` (part 89): things that come and go; see "Things that come and go".
 - `ride PATH SECONDS [up H] [look [ID]]`: the camera rides along path PATH from its first point to its last (round
   a loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look` (`look ID`:
   at added model or character ID); the next actions wait until it ends. `camera off` gives the hero's camera back.
