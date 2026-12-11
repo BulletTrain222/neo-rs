@@ -157,6 +157,12 @@ pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &st
     }
     sections.push(solve_section(&solved));
     sections.push(balance_section(&balanced));
+    // Part 86: a campaign's quest map, with its picture.
+    if let Some(c) = &campaign {
+        let file = opts.picture.then(|| out.join("quest-map.png"));
+        sections.push(crate::quest_map::report_section(c, &all, &solved, &atlas, story.map(|(n, _)| n), file.as_deref()));
+        pictures.extend(file.filter(|p| p.exists()));
+    }
     let head = json!({
         "report": worlds.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
         "of": if matches!(of, Of::World(_)) { "world" } else { "campaign" },
@@ -705,6 +711,17 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
                 // (A note the solver gave too is said once, under it.)
                 for n in v["notes"].as_array().into_iter().flatten().filter(|n| !solver_notes.contains(&&n["note"])) {
                     let _ = writeln!(s, "- note: {}", md(&n["note"]));
+                }
+                s.push('\n');
+            }
+            // Part 86: the campaign's quest map (quest_map.rs): its picture, the map in words, its problems.
+            "quest map" => {
+                let _ = writeln!(s, "## Quest map\n\n{} nodes, {} edges, {} problems ({} errors). `--level-graph campaign` gives it alone (`--quest`, `--flag` narrow it).\n", len(&v["nodes"]), len(&v["edges"]), len(&v["problems"]), v["errors"]);
+                if let Some(f) = v["picture"].as_str() {
+                    let _ = writeln!(s, "![The campaign's quest map]({})\n", relative(f, out));
+                }
+                for l in v["lines"].as_array().into_iter().flatten() {
+                    let _ = writeln!(s, "- {}", md(l));
                 }
                 s.push('\n');
             }

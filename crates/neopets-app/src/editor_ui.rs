@@ -365,6 +365,8 @@ const FILE_MENU: &[(&str, Hit)] = &[
     ("AI live link", Hit::FileLiveLink),
     // Part 78: its words say how the last run went (`Txt::WorldTests`).
     ("Run this world's tests", Hit::FileTests),
+    // Part 86: the campaign's quest map (quest_map_view.rs).
+    ("Quest map", Hit::FileQuestMap),
 ];
 
 /// Whether a hit is an entry of the + menu.
@@ -389,6 +391,7 @@ pub(crate) enum Hit {
     FileLiveLink,
     /// Part 78: the world's tests run in the background (`world_tests::start`).
     FileTests,
+    FileQuestMap,
     /// A panel's border (0 the Hierarchy's, 1 the Inspector's, 2 the Project's), dragged to size it (report 379).
     Border(usize),
     Tool(Tool),
@@ -4351,6 +4354,10 @@ pub fn ui_input(
         Hit::FileTests => {
             let said = crate::world_tests::start(ed.pack);
             ed.say(said);
+        }
+        Hit::FileQuestMap => {
+            super::quest_map_view::open(&mut ed);
+            ui.file_menu = false;
         }
         Hit::FileImport => {
             ed.folder_ask = Some("World files");

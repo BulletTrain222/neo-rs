@@ -80,6 +80,8 @@
 //! - `--level-copy PACK [WORLD] [--import] [--show] [--json]` and `--level-script-info WORLD [--json]` (part 102,
 //!   script_info.rs): an editable copy of a world of the disc that keeps its own level script (`base PACK script`),
 //!   and that script listed (its triggers, characters, placed objects, story flags and doors).
+//! - `--level-graph campaign|W1,W2|W [--quest NAME] [--flag N|VALUE] [--json] [--markdown [FILE]] [--picture OUT.png]`
+//!   (part 86, quest_map.rs): the quest map of a campaign or of worlds, its problems each with a fix.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -155,6 +157,7 @@ pub fn run() -> Option<i32> {
         "--level-proposal" => crate::proposal::command(rest),
         "--level-script-info" => crate::script_info::command(rest),
         "--level-copy" => crate::script_info::copy_command(rest),
+        "--level-graph" => crate::quest_map::command(rest),
         _ => return None,
     })
 }
