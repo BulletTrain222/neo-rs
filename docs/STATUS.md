@@ -534,6 +534,34 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 75 (2026-12-10): a player bot.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 75; docs/LEVEL-AI.md "Playtests").
+  - **What it does.** The autopilot is given goals and plays a world headless at full speed, then answers with:
+    - what it did: targets, fights, talks, pickups, doors, quest steps, deaths;
+    - where it got stuck and why: no route, blocked, same spot, nothing to do, dead, no progress, out of time;
+    - a picture of each stuck place.
+  - **Goals:** `quest NAME|ID`, `reach ID|X Y Z`, `fight ID`, `chests`, `items` and `talks`.
+  - **How it plans** (neopets-sim playbot.rs): it reads the events and conversations that move a quest's current step on, and the tests they wait for.
+  - **With `--solve`,** it follows part 73's solver's way through step by step.
+  - **Where it runs:**
+    - `--level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--solve] [--json]`;
+    - script commands `playtest GOAL...`, `playtest` and `playtest off`;
+    - the MCP tool `playtest`, which returns the stuck pictures as images.
+  - **A bug fixed on the way:** an added character's id and an added item's token can be the same number, and the bot sometimes took a talk for an item. The bot now matches only characters.
+    - Four other places in the game's code find an added piece by number the same way and are not fixed yet: the wild petpet that eats an item and the monster bar may pick the wrong one.
+  - **What it found in the part 58 rebuild of the village.** The scenario's copy gives the hero better gear and lowers the swords; with that the bot finishes in about 2 minutes of game time.
+    - The three sword pieces sit 9 to 18 units up, where no ground reaches.
+    - The six bandits beat a new hero who has only the Wooden Sword.
+  - **Checked:**
+    - unit tests on synthetic levels;
+    - scenario "player bot": the quest finished through steps 1 to 4, and with `--solve` following the solver's way;
+    - a world made impossible ends "nothing to do" with pictures;
+    - the "mcp server" row;
+    - all 25 editor scenarios on the merged build.
+  - **Not done:**
+    - the bot answers questions with the first choice only;
+    - it doesn't buy, play minigames or look for doors;
+    - it doesn't follow quests across worlds;
+    - a boss fight drops it.
 - **Editor part 76 (2026-12-10): text that fits.** Roadmap 2, phase 2. This build's own check, measured with the game's own fonts and boxes (docs/LEVEL-EDITOR.md part 76; docs/LEVEL-AI.md "Text that fits").
   - **The check.** Text is measured with the disc's fonts against the place the game shows it: dialogue, prompt, choice, sign, message, journal, title, counter and name. The measures the views already use are now plain functions in hud_view.rs, play.rs, quests.rs, menus.rs, quest_view.rs and sign_text.rs (text_fit.rs).
   - **What it reports:**

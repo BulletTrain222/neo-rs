@@ -568,6 +568,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     did, how long it took, where it got stuck, and pictures of that place.
     Checked by: the bot finishes the quest of the part 58 rebuild, and reports being stuck in a world made
     impossible.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 75: `--level-playtest`, `--solve`, MCP `playtest`; it found
+    the rebuild's swords out of reach and its bandits too strong for a new hero).
 76. **Text that fits (AI, story).** Every line is measured with the game's font against the game's text box. Long
     lines are split or flagged. Speakers must exist, choices must lead somewhere, and no line is left empty.
     Checked by: unit tests with long and short lines.
