@@ -6417,9 +6417,10 @@ fn sync_haze(state: Option<Res<PlayState>>, mut layers: Query<(&HazeLayer, &mut 
     }
 }
 
-/// One pooled model particle's drawn root: (resource-9 model, pool slot) and its materials.
+/// One pooled model particle's drawn root: (resource-9 model, pool slot) and its materials: the
+/// standard ones and the display-space adds (`pass1::effect_add`).
 #[derive(Component)]
-struct EffectModelRoot(u16, usize, Vec<Handle<StandardMaterial>>);
+struct EffectModelRoot(u16, usize, Vec<Handle<StandardMaterial>>, Vec<Handle<pass1::Pass1Material>>);
 
 /// SPEC-0034 4.7: each live model particle draws its node's child model with the particle's draw
 /// frame, unlit, with colour channel 1 as its colour. A root is made per model the first time
@@ -6432,6 +6433,7 @@ fn sync_effect_models(
     mut roots: Query<(&EffectModelRoot, &mut Transform, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pass1_materials: ResMut<Assets<pass1::Pass1Material>>,
     mut images: ResMut<Assets<Image>>,
     mut built: Local<std::collections::HashMap<u16, Option<neopets_data::model::ModelData>>>,
     mut made: Local<std::collections::HashSet<(u16, usize)>>,
@@ -6486,16 +6488,29 @@ fn sync_effect_models(
                     (t.image.width, t.image.height, a, rgb)
                 });
                 println!(
-                    "  part {i}: x {:.2?} y {:.2?} z {:.2?} vertices {} rgb {:.2?} {:.2?} {:.2?} a {:.2?} program {:?} alpha {:#x?} blend {:?} texture {:?}",
-                    span(0), span(1), span(2), p.positions.len(), colour(0), colour(1), colour(2), colour(3), p.program, p.alpha, crate::pass1::blend_of(p.alpha), tex
+                    "  part {i}: x {:.2?} y {:.2?} z {:.2?} vertices {} rgb {:.2?} {:.2?} {:.2?} a {:.2?} program {:?} alpha {:?} blend {:?} texture {:?} display-space add {}",
+                    span(0), span(1), span(2), p.positions.len(), colour(0), colour(1), colour(2), colour(3), p.program, p.alpha.map(|a| format!("{a:#x}")), crate::pass1::blend_of(p.alpha), tex, p.flipbook.is_none() && crate::pass1::effect_part_adds(p.texture.is_some(), p.alpha)
                 );
             }
         }
         let Some(m) = data.as_ref() else { continue };
         let parts = part_assets(m, &mut meshes, &mut materials, &mut images);
         let mut handles = Vec::new();
+        let mut adds = Vec::new();
         let mut children = Vec::new();
+        let mut added = Vec::new();
         for (i, mesh, material) in parts {
+            // SPEC-0034 4.7: a textured part with the add by source alpha (0x48) adds in display
+            // space by the particle's clamped colour scale (`pass1::effect_add`; user reports 413
+            // and 414). A flipbook part keeps the standard material, which runs its frames.
+            let image = materials.get(&material).and_then(|mat| mat.base_color_texture.clone());
+            if let Some(image) = image.filter(|_| m.parts[i].flipbook.is_none() && pass1::effect_part_adds(m.parts[i].texture.is_some(), m.parts[i].alpha)) {
+                let scroll = m.parts[i].scroll;
+                let h = pass1_materials.add(pass1::effect_add(image, scroll));
+                adds.push(h.clone());
+                added.push((mesh, h, scroll));
+                continue;
+            }
             let mut own = materials.get(&material).cloned().unwrap_or_default();
             own.unlit = true;
             own.cull_mode = None;
@@ -6516,7 +6531,13 @@ fn sync_effect_models(
             let anim = (m.parts[i].scroll.filter(|_| m.parts[i].texture.is_some()), m.parts[i].flipbook);
             children.push((mesh, h, anim));
         }
-        commands.spawn((EffectModelRoot(model, slot, handles), Transform::IDENTITY, Visibility::Hidden)).with_children(|c| {
+        commands.spawn((EffectModelRoot(model, slot, handles, adds), Transform::IDENTITY, Visibility::Hidden)).with_children(|c| {
+            for (mesh, h, scroll) in added {
+                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(h), Transform::IDENTITY, bevy::light::NotShadowCaster));
+                if let Some(s) = scroll {
+                    e.insert(pass1::Pass1Scroll(s));
+                }
+            }
             for (mesh, h, (scroll, flip)) in children {
                 let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(h), Transform::IDENTITY, bevy::light::NotShadowCaster));
                 if let Some(s) = scroll {
@@ -6537,20 +6558,21 @@ fn sync_effect_models(
         };
         set_if(&mut t, Transform::from_matrix(m));
         set_if(&mut vis, Visibility::Visible);
-        // SPEC-0034 4.7 (SPEC-0046 draw colour scale): with r, g and b all within 0.49 to 0.51 no
-        // colour command is sent and the scale is (1, 1, 1, a'), a' = 0.008 + 0.992 x round(256 x
-        // clamp(a, 0.008, 1)) / 256; otherwise (2r, 2g, 2b, a), so 0.5 is neutral. The scale is
-        // in the GS's gamma space, so the RGB goes to linear like the vertex colours. (Before the
-        // child-chunk models were drawn, the wrong save point models glared and this build used
-        // c^2.2; reports 66, 69 and 94.)
-        let neutral = c[..3].iter().all(|v| (0.49..=0.51).contains(v));
-        let colour = if neutral {
-            let a = 0.008 + 0.992 * (256.0 * c[3].clamp(0.008, 1.0)).round() / 256.0;
-            Color::linear_rgba(1.0, 1.0, 1.0, a)
-        } else {
-            let g = |v: f32| (2.0 * v.clamp(0.0, 2.0)).powf(2.2);
-            Color::linear_rgba(g(c[0]), g(c[1]), g(c[2]), c[3])
-        };
+        // SPEC-0034 4.7 (SPEC-0046 draw colour scale; `pass1::colour_scale`). The scale is in the
+        // GS's gamma space, so for a standard material the RGB goes to linear like the vertex
+        // colours; a display-space add takes it as it is. (Before the child-chunk models were
+        // drawn, the wrong save point models glared and this build used c^2.2; reports 66, 69
+        // and 94.)
+        let scale = pass1::colour_scale(c);
+        let tint = Vec4::from_array(scale);
+        for h in &root.3 {
+            if pass1_materials.get(h).is_some_and(|mat| mat.params.tint != tint) {
+                if let Some(mut mat) = pass1_materials.get_mut(h) {
+                    mat.params.tint = tint;
+                }
+            }
+        }
+        let colour = Color::linear_rgba(scale[0].powf(2.2), scale[1].powf(2.2), scale[2].powf(2.2), scale[3]);
         for h in &root.2 {
             if materials.get(h).is_some_and(|mat| mat.base_color != colour) {
                 if let Some(mut mat) = materials.get_mut(h) {
@@ -7140,7 +7162,7 @@ pub(crate) fn pass1_assets(
         // two-pass leaf writes 12 to 19 of 128 there, which the last pool pass then adds by).
         let dst_alpha = pass1::dest_alpha(p1.alpha);
         let material = materials.add(pass1::Pass1Material {
-            params: pass1::Pass1Params { mode: Vec4::new(if p1.uv_mode == 1 { 1.0 } else { 0.0 }, kind as f32, fix, if dst_alpha { 1.0 } else { 0.0 }), offset: pass1::scroll_speeds((p1.uv_mode == 2).then_some(p1.scroll)) },
+            params: pass1::Pass1Params { mode: Vec4::new(if p1.uv_mode == 1 { 1.0 } else { 0.0 }, kind as f32, fix, if dst_alpha { 1.0 } else { 0.0 }), offset: pass1::scroll_speeds((p1.uv_mode == 2).then_some(p1.scroll)), tint: Vec4::ONE },
             texture: image,
             blend: kind == 2,
             mask: false,

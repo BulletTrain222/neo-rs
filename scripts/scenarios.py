@@ -450,6 +450,72 @@ def keeps_705_through_990s_door(out):
     return None if cur == '986' and other == '705' else f'last: current {cur}, other {other}'
 
 
+def fyora_waits_for_the_scene(out):
+    # Report 410: with flag 322 the 1428 filter never streams record 1, the Darkest Faerie, in
+    # (SPEC-0041 1428 Init), so Queen Fyora's controller waits and no orb flies until the
+    # boss-room return activates her after movie 55; then the duel starts.
+    m = re.search(r'movie 55 played \(trace\) on tick (\d+)', out)
+    if not m:
+        return 'movie 55 never played'
+    first = re.search(r'entities of region 1428 in slot 255: (\[[^\n]*\])', out)
+    if not first or 'Darkest Faerie' in first.group(1):
+        return f'the first 1428 stream: {first.group(1) if first else "none"}'
+    before = out[:m.start()]
+    if re.search(r'orb flight effect \d+|Queen Fyora state 0 -> 3|Darkest Faerie code', before):
+        return 'the duel ran before movie 55'
+    return None if re.search(r'orb flight effect \d+ \(duel slot \d\)', out[m.end():]) else 'no orb after the return'
+
+
+def duel_runs_free(out):
+    # Report 411: the boss-room return's two MoveEntity calls pass CTL 1 (SPEC-0041 1428; SPEC-0030
+    # row 112), so neither is held after it: both controllers run (Queen Fyora's states and the
+    # Darkest Faerie's codes change) and orbs fly.
+    m = re.search(r'movie 55 played \(trace\) on tick (\d+)', out)
+    if not m:
+        return 'movie 55 never played'
+    after = out[m.end():]
+    chars = [l for l in re.findall(r'CHARACTERS [^\n]*', after) if 'Darkest Faerie [' in l]
+    if not chars:
+        return 'no CHARACTERS line with the Darkest Faerie after the return'
+    held = [l for l in chars if 'held]' in l]
+    if held:
+        return f'{len(held)} of {len(chars)} lines show a held character'
+    fyora = len(re.findall(r'Queen Fyora state \d+ -> \d+', after))
+    faerie = len(re.findall(r'Darkest Faerie code \d+ -> \d+', after))
+    orbs = len(re.findall(r'orb flight effect \d+ \(duel slot \d\)', after))
+    return None if fyora >= 3 and faerie >= 3 and orbs >= 3 else f'after the return: {fyora} Fyora states, {faerie} Faerie codes, {orbs} orbs'
+
+
+def switch_columns_add_faintly(out):
+    # Reports 413 and 414: the switch columns' effect models (1701 to 1703: the glow column, model 1,
+    # the bolt, model 2, and the sparkles, model 4, all ALPHA 0x48) take the display-space add with
+    # the clamped colour scale (pass1::effect_add), and the glow runs at scale alpha 0.17.
+    for model in (1, 2, 4):
+        if not re.search(r'effect model %d slot \d+: Some\(1\) parts\n  part 0: [^\n]*alpha Some\("0x48"\) [^\n]*display-space add true' % model, out):
+            return f'effect model {model} is not drawn with the display-space add'
+    fx = re.findall(r'fx models on tick \d+: [^\n]*', out)
+    if not fx:
+        return 'no fx models line'
+    glows = re.findall(r'1:\d+ \[[\d.]+, [\d.]+, [\d.]+, 0\.17\] at \[-49\.0, 16\.5, -3(?:20\.3|25\.4|30\.5)\]', fx[-1])
+    return None if len(glows) >= 3 else f'{len(glows)} switch glows at scale alpha 0.17 in the last fx models line'
+
+
+def fyora_rig_whole(out):
+    # Report 412: Queen Fyora's record names sub-part skeleton 0 with table -1; the family is still
+    # bound (SPEC-0005 Lookup miss: no table gives clip 0), so main, sub-part and face fill her
+    # 56-bone mesh skeleton and her face joints are skin bones 42 to 55. Every rig of the chamber
+    # (Fyora, the Darkest Faerie, the Minion Warriors) adds up to its bone table.
+    rigs = re.findall(r'rig ([^:\n]*): scale set -?\d+, bones (\d+), families \(role, skeleton, joints\) (\[[^\n]*?\]), tree roles', out)
+    if not any(name == '' for name, _, _ in rigs) or not any(name == 'Darkest Faerie' for name, _, _ in rigs):
+        return f'rigs seen: {sorted({n for n, _, _ in rigs})}'
+    for name, bones, fams in rigs:
+        joints = [int(j) for j in re.findall(r'\(\d+, -?\d+, (\d+)\)', fams)]
+        if sum(joints) != int(bones):
+            return f'{name or "Queen Fyora"}: families {fams} for {bones} bones'
+    fyora = next(f for n, _, f in rigs if n == '')
+    return None if fyora.startswith('[(0, 0, 33), (1, 0, ') else f'Queen Fyora: families {fyora}'
+
+
 def spin_glow_ends(out):
     # Reports 275 and 310: Roberta's spin glow 242 is a continuous emitter; it is stopped when the
     # spin ends (SPEC-0034 3.17, like the leap glow of SPEC-0036 Timed glow), so no 242 spawner is
@@ -4706,7 +4772,10 @@ SCENARIOS = [
     ('986: Roberta' + "'" + 's spin glow ends with the spin (reports 275 and 310)', 'SPEC-0034 3.17 (the spin glow 242 at T on every pass of sub-states 6 and 7); SPEC-0036 Timed glow (the same driver stops its leap glow when the sub-state ends)', 600, 986, [], {'NEOPETS_TRACE_GIVE': '10:111:1', 'NEOPETS_TRACE_USE': '20:111', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_SPAWNERS': '1', 'NEOPETS_TRACE_STICK': '200:0.7,-0.7;204:0.7,0.7;208:-0.7,0.7;212:-0.7,-0.7;216:0.7,-0.7;222:0,0', 'NEOPETS_TRACE_ATTACK': '219,232,248,264,280'}, spin_glow_ends),
     ('986: back from the Black Knight' + "'" + 's arena, 705 (the keep gate' + "'" + 's transition) is still resident (report 314)', 'SPEC-0006 Exterior replacement (the script calls release E only; T stays); SPEC-0012 Exit (705 streamed into T in the arena)', 1500, 989, [], {'NEOPETS_TRACE_BOSS': '4', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_back_in_986),
     ('1122: a landed thorn shot leaves a drawn thorn hazard (effect 467)', 'SPEC-0011 Thorn hits (G-021)', 600, 1122, [], {'NEOPETS_TRACE_BOSS': '10', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BOSSHP': '200:100'}, has(r'thorn hazard \d: effect 467 at .*definition found')),
-    ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193)', 200, 1428, [], {'NEOPETS_TRACE_GOD': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
+    ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193); SPEC-0041 1428 Init (flag 322; the duel starts at the boss-room return)', 200, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
+    ("bug report 410: in Queen Fyora's chamber nothing fights before movie 55; the Darkest Faerie comes in with the boss-room return", 'SPEC-0041 1428 Init (with flag 322 the activation filter admits every ordinal but 1; with it clear none) and the boss-room return (ActivateEntity 1 after movie 55)', 300, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, fyora_waits_for_the_scene),
+    ("bug report 412: Queen Fyora's sub-part family (skeleton 0, no table) is bound, so her face and dress joints skin the right bones", 'SPEC-0005 Lookup miss (no table: clip 0 of that family) and Families (skin bone order main, sub-part, face; the rig check: the three counts fill the mesh skeleton)', 120, 1428, ['--flag', '322'], {'NEOPETS_TRACE_RIG': '1', 'NEOPETS_TRACE_MOVIES': '1', 'NEOPETS_TRACE_GOD': '1'}, fyora_rig_whole),
+    ("bug report 411: after the boss-room return Queen Fyora and the Darkest Faerie are free and duel", 'SPEC-0041 1428 steps 7 and 8 (both MoveEntity calls pass CTL 1); SPEC-0030 row 112 (CTL 1: base state 1, free)', 700, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, duel_runs_free),
     ('990: its door 0 back to 986 after the Black Knight; 986' + "'" + 's cells stream 705 back in (reports 326 and 327)', 'SPEC-0006 Exterior replacement, Doors and Pending step (R-0315: the cell value is one byte, so 986' + "'" + 's cells name world 17, pack 705)', 250, 990, ['--flag', '298', '--trace-to', 'door'], {'NEOPETS_TRACE_OTHER': '705', 'NEOPETS_TRACE_DOOR': '0', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_through_990s_door),
     ('1171: a hit on the ladder drops the hero to the floor (reports 322 to 324)', 'SPEC-0036 Taking a hit and A knock in a hold state (the hero update clears the no-gravity word every tick)', 160, 1171, ['--start', '-374.98,3.12,-9.79'], {'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_HURT': '120:5'}, both(has(r'  120 pos \( -374\.\d+\s+-4\.\d+.* state 41'), has(r'  140 pos \( -374\.\d+\s+-9\.\d+.* state 17'))),
     ('880: the key-20 bushes by the bridge are cut by the sword (report 321)', 'SPEC-0060 Placement step 1 (the snapped centre gates the bush logic); Behavior 6 Weapon', 200, 880, ['--start', '1343.25,-654.51,84.57', '--look', '1344.5,-650'], {'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120'}, has(r'bush cut at 134\d\.\d,-64\d\.\d')),
@@ -4747,6 +4816,7 @@ SCENARIOS = [
     ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1184: a Purple Juppie used from the quick panel plays one blue ribbon round the hero, not three colours (report 401)", "SPEC-0021 Use-request gate 1a (the use effect); key 2019 from the user's pictures of the original (reports 388 and 401) until R-0357", 120, 1184, ['--give', '149'], {'NEOPETS_TRACE_MP': '20', 'NEOPETS_TRACE_USE': '60:149', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2019 of item 149 at')),
+    ("bug reports 413 and 414: Fyora's Tower's switch columns add their glow, bolt and sparkles in display space, faint as in the original, not as bright solid columns", 'SPEC-0034 4.7 (the colour scale (2r, 2g, 2b, a), As = texel x vertex x scale alpha, the blend of each leaf: here Cs x As + Cd) and SPEC-0003 Effect model particles; the GS adds on display-space bytes and clamps the modulated colour (public GS documentation); the dark reference standing in for the destination is this build\'s', 0, 1428, ['--window', '--pack', '1428', '--flag', '322', '--flag', '328', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_414.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_FXMODELS': '1', 'NEOPETS_FREECAM': '-28.58,11.21,-326.62,-1.497,0.033'}, switch_columns_add_faintly),
     ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
