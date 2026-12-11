@@ -336,7 +336,7 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
     let graphics = adapter.map_or("unknown".to_string(), |a| format!("{} ({:?}; driver {} {})", a.name, a.backend, a.driver, a.driver_info));
     let installed = mods.installed.iter().filter(|m| m.on).count();
     format!(
-        "neo-rs {}\n{} {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, readable signs {}, Whinny riding {}, Whinny races {}, stacked health bars {}, installed mods switched on {}\n\nDisplay settings:\n{}",
+        "neo-rs {}\n{} {}\nGraphics {}\nPlaying {}\nWorld {} at tick {}\nMods: input display {}, speedrun timer {}, extra save slots {}, readable signs {}, Whinny riding {}, Whinny races {}, stacked health bars {}, play as {}, installed mods switched on {}\n\nDisplay settings:\n{}",
         crate::report_send::build_id(),
         if cfg!(windows) { "Windows" } else { "Linux" },
         system_version(),
@@ -351,6 +351,7 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
         on(mods.whinny_riding),
         on(mods.whinny_races),
         on(mods.stacked_bars),
+        crate::mod_manager::PLAY_AS.get(mods.play_as).map_or("Tor", |c| c.0),
         installed,
         settings.text()
     )

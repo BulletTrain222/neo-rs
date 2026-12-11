@@ -6215,7 +6215,7 @@ fn sync_hero_items(
     // Player 1's held items by their display resource, then each other player's (local co-op,
     // coop.rs) under its own key (the resource with the player's number in the top byte), so
     // that the same sword in two hands is two models.
-    let mut items: Vec<(u32, u32, neopets_data::anim::Affine, play::HeroItemScale)> = state.play.hero_items().into_iter().map(|(r, f, s)| (r, r, f, s)).collect();
+    let mut items: Vec<(u32, u32, neopets_data::anim::Affine, play::HeroItemScale)> = state.play.hero_items_drawn().into_iter().map(|(r, f, s)| (r, r, f, s)).collect();
     for (k, o) in state.play.others.iter().enumerate() {
         items.extend(o.items_drawn.iter().map(|&(r, f, s)| (r | ((k as u32 + 1) << 24), r, f, s)));
     }
@@ -10589,9 +10589,28 @@ fn play_frame(
         state.play.whinny_riding = m.whinny_riding_on();
         state.play.whinny_races = m.whinny_races_on();
         state.play.stacked_bars = m.stacked_bars_on();
+        state.play.play_as = m.play_as_on() as u8;
     }
     // Whinny races (play/race.rs): the way in to the racetrack comes and goes with the switch.
     state.play.race_sync();
+    // Play as (play/play_as.rs): the chosen stand-in is loaded, or dropped.
+    state.play.play_as_sync();
+    // NEOPETS_DEV_SPAWN="tick:region,ordinal" (diagnostic): the developer menu's Spawn a character of that record once
+    // the play reaches that tick (the Play as mod's pictures beside the character as its own world draws it).
+    {
+        static SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let wanted = std::env::var("NEOPETS_DEV_SPAWN").ok().and_then(|v| {
+            let (tick, rest) = v.split_once(':')?;
+            let (r, o) = rest.split_once(',')?;
+            Some((tick.trim().parse::<u64>().ok()?, r.trim().parse::<u32>().ok()?, o.trim().parse::<usize>().ok()?))
+        });
+        if let Some((tick, r, o)) = wanted.filter(|w| state.play.ticks >= w.0) {
+            if !SPAWNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                info!("NEOPETS_DEV_SPAWN: record {o} of region {r} on tick {} (asked for {tick})", state.play.ticks);
+                state.play.dev_spawn(r, o);
+            }
+        }
+    }
     // The main menu with nothing behind it (the user's request of 2026-12-07): the hero is not
     // built before a game is under the pages; a quit game's goes.
     if menu.as_deref().is_some_and(|m| !m.flow.game_on) {
@@ -10617,9 +10636,15 @@ fn play_frame(
         state.play.p1_colour = colour;
         state.play.spawned = false;
     }
+    // Play as (play/play_as.rs): the stand-in coming or going (or a hero switch) builds the model again.
+    let stand_in = state.play.stand_in_drawn().is_some();
+    if stand_in != state.play.stand_in_shown {
+        state.play.stand_in_shown = stand_in;
+        state.play.spawned = false;
+    }
     if !state.play.spawned {
         state.play.spawned = true;
-        info!("hero model built: hero {} ({} parts), colour {colour}", state.play.hero_index, state.play.player.model.parts.len());
+        info!("hero model built: hero {} ({} parts), colour {colour}{}", state.play.hero_index, state.play.drawn_hero_model().parts.len(), if stand_in { ", as the Play as stand-in" } else { "" });
         // A hero switch re-spawns the hero with the incoming model.
         for e in &hero_roots {
             commands.entity(e).despawn();
@@ -10629,7 +10654,7 @@ fn play_frame(
         // is drawn solid (Roberta's head dome among them, whose base alpha is 0). The additive
         // highlight is drawn by the highlight material (`highlight_materials`).
         {
-            for part in state.play.player.model.parts.iter_mut().filter(|p| p.program == Some(6) || (!p.colors.is_empty() && p.colors.iter().all(|c| c[3] < 0.5))) {
+            for part in state.play.drawn_hero_model_mut().parts.iter_mut().filter(|p| p.program == Some(6) || (!p.colors.is_empty() && p.colors.iter().all(|c| c[3] < 0.5))) {
                 for c in &mut part.colors {
                     c[3] = 1.0;
                 }
@@ -10659,15 +10684,15 @@ fn play_frame(
                 info!("hero part {i}: texture {:?}, {} vertices, from {:?} to {:?}, mean colour {avg:?}, {blue} blue vertices", p.texture, p.positions.len(), lo.map(|v| (v * 10.0).round() / 10.0), hi.map(|v| (v * 10.0).round() / 10.0));
             }
         }
-        state.coloured = (colour != 0).then(|| hero_colour::recoloured(&state.play.player.model, colour));
+        state.coloured = (colour != 0).then(|| hero_colour::recoloured(state.play.drawn_hero_model(), colour));
         let coloured = state.coloured.clone();
-        let drawn = coloured.as_ref().unwrap_or(&state.play.player.model);
+        let drawn = coloured.as_ref().unwrap_or(state.play.drawn_hero_model());
         let parts = part_assets(drawn, &mut meshes, &mut materials, &mut images);
         // SPEC-0003 How a pass is drawn: two-pass parts' second layer, skinned with pass 0.
         let second = pass1_assets(drawn, &mut meshes, &mut pass1_materials, &mut images);
         let mut skinned = Vec::new();
         // GPU skinning (gpu_skin.rs), as for the world's characters.
-        let bones = state.play.player.hero.skin_matrices().len();
+        let bones = state.play.drawn_hero_skin().len();
         let gpu = gpu_skin::enabled() && gpu_skin::fits(bones);
         if gpu {
             for (i, mesh) in second.iter().map(|(i, m, _, _)| (*i, m)).chain(parts.iter().map(|(i, m, _)| (*i, m))) {
@@ -10694,7 +10719,7 @@ fn play_frame(
                 }
                 let skin_of = |joints: &Vec<Entity>| skin.clone().map(|h| (bevy::mesh::skinning::SkinnedMesh { inverse_bindposes: h, joints: joints.clone() }, bevy::camera::visibility::NoFrustumCulling));
                 for (i, mesh, material, scroll) in second {
-                    let skinned_part = !state.play.player.model.parts[i].weights.is_empty();
+                    let skinned_part = !state.play.drawn_hero_model().parts[i].weights.is_empty();
                     if skinned_part && !gpu {
                         skinned.push((mesh.clone(), i));
                     }
@@ -10707,7 +10732,7 @@ fn play_frame(
                     }
                 }
                 for (i, mesh, material) in parts {
-                    let skinned_part = !state.play.player.model.parts[i].weights.is_empty();
+                    let skinned_part = !state.play.drawn_hero_model().parts[i].weights.is_empty();
                     if skinned_part && !gpu {
                         skinned.push((mesh.clone(), i));
                     }
@@ -10742,11 +10767,11 @@ fn play_frame(
     // changes), not on every drawn frame.
     let stamp = (state.play.ticks + state.play.posed, state.play.player.hero_flash > 0, state.play.hero_index, state.skinned.len());
     let fresh = std::mem::replace(&mut *hero_stamp, Some(stamp)) != Some(stamp);
-    let matrices = if fresh { state.play.player.hero.skin_matrices() } else { Vec::new() };
+    let matrices = if fresh { state.play.drawn_hero_skin() } else { Vec::new() };
     let tint = state.play.draw_tint(None, p);
     let lights = state.play.lights(None, p);
     if fresh && !hero_joints.is_empty() {
-        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0, at: p };
+        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }, ghost: 1.0, at: p };
         let root = Transform::from_translation(Vec3::from(p)).with_rotation(rotation).compute_affine();
         for (e, m) in hero_joints.iter().zip(gpu_skin::joint_matrices(&root, &matrices, &look)) {
             if let Ok(mut g) = joint_query.get_mut(*e) {
@@ -10756,9 +10781,10 @@ fn play_frame(
     }
     let camera = state.play.view().0;
     for (handle, i) in state.skinned.iter().filter(|_| fresh) {
-        let part = &state.coloured.as_ref().unwrap_or(&state.play.player.model).parts[*i];
+        let part = &state.coloured.as_ref().unwrap_or(state.play.drawn_hero_model()).parts[*i];
         let (pos, nrm) = character::skin_part(&matrices, &part.positions, &part.normals, &part.weights, &part.bones);
-        let flash = (state.play.player.hero_flash > 0).then_some(&play::FLASH_COLOUR);
+        // (The Play as stand-in keeps its record's colour slots, as in its own world.)
+        let flash = Some(if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }).filter(|s| state.play.player.hero_flash > 0 || state.play.stand_in_drawn().is_some() && **s != [[1.0; 3]; 15]);
         let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, flash);
         if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, p, camera, &lights), colours.as_mut()) {
             col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);

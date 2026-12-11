@@ -491,6 +491,47 @@ impl HeroAnim {
         self.scale_set = sel;
     }
 
+    /// Whether `src` poses the same main skeleton as this character: the same joint count and the same parents
+    /// (the Play as mod's check, play/play_as.rs).
+    pub fn same_main_skeleton(&self, src: &HeroAnim) -> bool {
+        match (self.families.first(), src.families.first()) {
+            (Some(a), Some(b)) => !a.data.def.is_empty() && a.data.def.parents == b.data.def.parents,
+            _ => false,
+        }
+    }
+
+    /// The Play as mod (play/play_as.rs; this build's own, not in the original game): pose this character's main family
+    /// as `src`'s is posed this tick. Each joint takes `src`'s turn, and its translation is moved from `src`'s scale set
+    /// to this character's own (SPEC-0005 Per-bone translation scale), so the body keeps its own proportions on the
+    /// shared skeleton. The head look, the neck turns and the Whinny seat are `src`'s too. The other families (hair,
+    /// clothes, face) step their own clip of action 0, the character's standing one. Nothing changes when the main
+    /// skeletons differ.
+    pub fn follow_main(&mut self, src: &HeroAnim) {
+        if !self.same_main_skeleton(src) {
+            return;
+        }
+        if self.action != 0 {
+            self.play(0);
+        }
+        self.look = src.look;
+        self.neck = src.neck.clone();
+        self.seat = src.seat;
+        let _ = self.tick();
+        let (sel, from_sel) = (self.scale_set, src.scale_set);
+        let from = &src.families[0];
+        let ratios: Vec<f32> = (0..from.joints.len())
+            .map(|j| {
+                let a = from.data.def.translation_scale(j, from_sel);
+                let b = self.families[0].data.def.translation_scale(j, sel);
+                if a.abs() > 1e-6 { b / a } else { 1.0 }
+            })
+            .collect();
+        let dst = &mut self.families[0];
+        for ((d, s), k) in dst.joints.iter_mut().zip(&from.joints).zip(ratios) {
+            *d = s.map(|(q, t)| (q, t.map(|v| v * k)));
+        }
+    }
+
     /// Set the chain mode's chains. A link whose joint does not hang from its link joint in the
     /// sub-part skeleton is left out; returns how many were left out.
     pub fn set_chains(&mut self, chains: Vec<neopets_sim::chain::Chain>) -> usize {
@@ -557,6 +598,11 @@ impl HeroAnim {
     /// The bone table the animation poses.
     pub fn bones(&self) -> &BoneTable {
         &self.bones
+    }
+
+    /// The main family's joint count (its joints are skin bones 0 to n - 1).
+    pub fn main_joints(&self) -> usize {
+        self.families.first().map_or(0, |f| f.data.def.len())
     }
 
     /// The face-id setter: writes only the override (its clip starts on the next step).

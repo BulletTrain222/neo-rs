@@ -32,6 +32,7 @@ pub(crate) mod reach;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
+pub mod play_as;
 mod shops;
 pub mod spawns;
 pub mod touches;
@@ -3159,6 +3160,13 @@ pub struct Play {
     /// Stacked health bars (mod_manager.rs sets it each frame): every monster's bar stacks, not only the Faerie
     /// Sisters' (user report 399).
     pub stacked_bars: bool,
+    /// Play as (mod_manager.rs sets it each frame; play/play_as.rs): 0 Tor himself, else the stand-in Tor is drawn as.
+    pub play_as: u8,
+    /// The loaded stand-in, the choice whose region was asked for, and whether the hero's model was last built from
+    /// the stand-in (a change builds it again).
+    pub stand_in: Option<play_as::StandIn>,
+    stand_in_asked: Option<u8>,
+    pub stand_in_shown: bool,
     /// The stacked monster bars above the current one (user report 399; hud_view.rs draws them).
     pub bar_stack: neopets_sim::hud::BarStack,
     /// The racetrack's state (play/race.rs).
@@ -4530,6 +4538,10 @@ impl Play {
             whinny_riding: std::env::var_os("NEOPETS_WHINNY_RIDING").is_some(),
             whinny_races: std::env::var_os("NEOPETS_WHINNY_RACES").is_some(),
             stacked_bars: std::env::var_os("NEOPETS_STACKED_BARS").is_some(),
+            play_as: 0,
+            stand_in: None,
+            stand_in_asked: None,
+            stand_in_shown: false,
             bar_stack: Default::default(),
             race: Default::default(),
             mounted: None,
@@ -11190,6 +11202,11 @@ impl Play {
     }
 
     pub fn hero_items(&self) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
+        self.hero_items_with(&|k| self.hero_attach(k))
+    }
+
+    /// `hero_items` with the attach points taken from `attach` (Tor's own bones, or the Play as mod's stand-in's).
+    pub(crate) fn hero_items_with(&self, attach: &dyn Fn(usize) -> Option<neopets_data::anim::Affine>) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
         let mut out = Vec::new();
         // (Nor while a mode hides the hero: part 87.)
         if self.player.loco.state == hero_states::DEAD || self.mode_hides_hero() {
@@ -11201,11 +11218,11 @@ impl Play {
             let s = id as i32 - 106;
             if (0..=4).contains(&s) {
                 let frame = if self.player.shield_raised {
-                    self.hero_attach(5).map(|w| (w, HeroItemScale::None))
+                    attach(5).map(|w| (w, HeroItemScale::None))
                 } else if cloak {
                     None
                 } else {
-                    self.hero_attach(8).map(|w| (neopets_data::anim::Affine { cols: [neg(w.cols[0]), w.cols[2], w.cols[1]], t: w.t }, HeroItemScale::Shield))
+                    attach(8).map(|w| (neopets_data::anim::Affine { cols: [neg(w.cols[0]), w.cols[2], w.cols[1]], t: w.t }, HeroItemScale::Shield))
                 };
                 if let Some((w, scale)) = frame {
                     out.push((560 + s as u32, w, scale));
@@ -11216,11 +11233,11 @@ impl Play {
             let w = if id <= 110 { id as i32 - 98 } else { id as i32 - 103 };
             if (0..=15).contains(&w) {
                 let frame = if self.player.weapon_drawn {
-                    self.hero_attach(0).map(|a| (a, HeroItemScale::None))
+                    attach(0).map(|a| (a, HeroItemScale::None))
                 } else if cloak {
                     None
                 } else {
-                    self.hero_attach(6).map(|a| (neopets_data::anim::Affine { cols: [a.cols[1], a.cols[2], a.cols[0]], t: a.t }, HeroItemScale::Weapon))
+                    attach(6).map(|a| (neopets_data::anim::Affine { cols: [a.cols[1], a.cols[2], a.cols[0]], t: a.t }, HeroItemScale::Weapon))
                 };
                 if let Some((a, scale)) = frame {
                     out.push((544 + w as u32, a, scale));
@@ -11232,7 +11249,7 @@ impl Play {
         // at Q, with the axes (Z0, Y0, -X0) and the origin T0 of attach point 0 (the hand). It
         // was not drawn, only the rope (user's reports 286 and 287).
         if self.player.loco.state == neopets_sim::rope::STATE && !self.player.weapon_drawn && self.state.has_item(neopets_sim::rope::ITEM) {
-            if let Some(a) = self.hero_attach(0) {
+            if let Some(a) = attach(0) {
                 out.push((ROPE_GUN_MODEL, neopets_data::anim::Affine { cols: [a.cols[2], a.cols[1], neg(a.cols[0])], t: a.t }, HeroItemScale::None));
             }
         }
@@ -13606,6 +13623,10 @@ impl Play {
     ) {
         if slot == DEV_SPAWN_SLOT {
             self.dev_spawn_loaded(region, loaded);
+            return;
+        }
+        if slot == play_as::STAND_IN_SLOT {
+            self.stand_in_loaded(region, loaded);
             return;
         }
         if slot == EDIT_SLOT {
@@ -16990,6 +17011,8 @@ impl Play {
         }
         self.prompt_shown = self.door_prompt.take();
         self.player.root_step = self.player.hero.tick();
+        // The Play as mod's stand-in takes the pose (play/play_as.rs).
+        self.stand_in_follow();
         if self.player.loco.state == hero_states::HELD {
             self.player.root_step = [0.0; 3];
         }

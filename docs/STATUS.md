@@ -544,6 +544,37 @@
     - saves from and to PCSX2's memory card;
     - the level editor (opened with Dev mode on), with editor roadmap parts 1 to 71, 73 to 92, 102, 104, 124 and 125.
   - **Left out, paused on their own branches:** parts 126 and 86, and the Linux build.
+- **Play as (the user's request of 2026-12-11: model swaps with the sword and shield still working, Lucy and Tor's father as playable models, made into a mod; this build's own feature, a built-in mod, not in the original game).**
+  - **The switch:** the Mods page's Built-in tab, under its own heading Play as (row 97, `AS_ROW`): Tor, Lucy or Papa Hubert, Tor by default. `play as = tor|lucy|hubert` in private/mods.txt; Tor in a `--no-mods` run (the row shows "(Tor this run)"); NEOPETS_PLAY_AS=lucy or hubert for one run. The bug report's Mods line lists it.
+  - **How it works** (`play/play_as.rs`):
+    - Lucy (region 914) and Papa Hubert (record Hubert of region 926) are kind-3 records whose main family is the global set -7. That is Tor's own main skeleton (header 492, clips 526), with a scale set of their own: 11 and 12 (SPEC-0006 Character regions, SPEC-0005 families).
+    - The chosen region is read from the disc into character slot 246.
+    - Each tick `HeroAnim::follow_main` gives the stand-in Tor's main-family pose. The turns are kept as they are; each joint's move is scaled by the two scale sets' ratio. Its own other families (face, sub-parts) play their first action.
+    - It is drawn with its record's colour slots, as in its own world.
+    - Only the look changes: Tor's skeleton still plays the game (moves, hits, reach, sounds).
+  - **Sword and shield:** drawn at Tor's attach points on the stand-in's bones (`stand_in_attach`), each offset scaled by the bone's length.
+    - The sheath and the shield on the back hang from Tor's bone 33, which the shared skeleton doesn't have. They are carried from its nearest shared bone (3) with Tor's live frame between the two.
+  - **Left out:**
+    - Tor's armour and the Tattered Cloak are not drawn on a stand-in (they are Tor's own models).
+    - Roberta is never swapped (another skeleton).
+    - Only player 1 is swapped.
+    - Cutscenes show the stand-in where Tor stands.
+  - **Diagnostic:** NEOPETS_DEV_SPAWN="TICK:REGION,ORDINAL" is the developer menu's Spawn of that record in the window, used to stand the real Lucy beside the stand-in. NEOPETS_TRACE_PLAY_AS prints the record loaded.
+  - **Checked:**
+    - Hidden-window pictures of both, at the farm's opening talk and in the reed field with the first sword and shield given:
+      - sheathed: the shield, with the sword behind it, on the back;
+      - a swing: the sword in the right hand and the shield on the left arm;
+      - L1: the shield raised on the arm.
+    - Their colours are their own (Lucy's yellow fur and pink dress, Hubert's checked shirt).
+    - Lucy's face from the front matches the real Lucy's. The dark arc seen from the side is her eyelashes.
+    - scripts/scenarios.py "Play as Lucy" and "Play as Papa Hubert": the record is loaded, and the hero model is built as the stand-in.
+    - mod_manager tests: the choice is read and written by name, stepping wraps both ways, and an unknown name gives Tor.
+  - **Not verified:**
+    - a long play as either;
+    - riding, climbing, the Rope Gun and other held items in their hands;
+    - effects placed at Tor's bones (weapon trails, sparks) on a smaller Lucy or a larger Hubert: they follow Tor's own skeleton;
+    - what other players see online (the swap isn't sent);
+    - Hubert's bigger frame against walls (Tor's capsules are used).
 - **Editor part 125 (2026-12-11): how the game's own quests are shaped.** Part of the plan from 2026-12-11 (docs/LEVEL-EDITOR.md part 125; docs/LEVEL-AI.md "How the game's quests are shaped" and "Quest templates across worlds"). The survey reads the game's quest rows from the disc at run time; the templates and their words are this build's own.
   - **The survey.**
     - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` reads every quest of the game off the disc as the game runs: 117 quests (77 story, 40 side) with 238 steps. For each it gives the kinds of step, how the steps move between areas, who hands the hero on to whom, and what they give.
