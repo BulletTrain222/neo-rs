@@ -1287,6 +1287,13 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    The groups, asset browser, prefabs, kits, rocks and favourites scenarios still pass.
    Not verified: by hand with the mouse and keys; Save as and versions of a world with sculpted ground (the land is kept and put back by the same code as Undo's, but no scenario sculpts and then reverts).
 
+65. **Answers as data** (roadmap part 65, built 2026-12-10; this build's own).
+    - `--json` on `--level-catalog`, `--level-check`, `--level-script` and `--level-shot`: one JSON object a line, nothing else on standard output. A catalogue entry gives its numbers by the file's words; a problem is `{file, line, level, message, fix}` and ends with `{errors, warnings, summary}`; a script step is `{step, line, result, pictures}`.
+    - `--level-schema [TABLE [WORD]]`: the level format as JSON, from the tables the parser reads (LINE_FORMS, TRIGGER_FORMS, TEST_FORMS, ACTION_FORMS, CAMPAIGN_FORMS in level_edit.rs). The parser refuses a word not in them, and `the_schema_has_every_kind_the_parser_reads` fails if a kind has no form or a form's example doesn't read. A new line kind, trigger, test or action needs its form.
+    Verified: unit tests; scenario "level tools json"; every scenario level and the user's own levels read with the stricter parser.
+66. **The MCP server** (roadmap part 66, built 2026-12-10; this build's own). `neopets-app --mcp [--root DIR]` answers the Model Context Protocol on standard input and output (newline-separated JSON-RPC 2.0), finding the game's folder from the exe when started elsewhere. Tools (one `Tool` entry each in mcp.rs): world_new, catalog, schema, world_read, world_write, check, picture, run_script, import, export, names_find, names_unnamed, name_set, name_clear. Resources neopets://guide and neopets://schema. Pictures come back as images. Tools that need the renderer run the same exe hidden as a child.
+    Verified: protocol unit tests; scenario "mcp server" (initialize, the tool list, a world made, checked, written good and bad, a picture decoded as PNG, names set, found and cleared). Not verified: with a real AI client; on Linux.
+
 71. **Names for the disc's things** (roadmap part 71, built 2026-12-10, roadmap 2 approved by the user the same day; this build's own).
     - **names.txt** in the levels folder holds the user's names and tags for things the disc doesn't name: `model 909 3 "stone well" tags well, stone, village`. Kinds: model, scenery, character, effect, chest, breakable, dig, foliage, texture, world, music, movie. `#` notes and lines it can't read are kept when it is written again.
     - **`--level-name`** sets, changes (`tags` alone takes the tags away) or clears (`--clear`) a name, only for a thing the catalogue has; `--level-name check` lists the file's problems.
@@ -1295,6 +1302,9 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
     - Level script commands: `names find [WORDS]`, `names set KIND NUMBERS NAME [tags A, B]`, `names clear KIND NUMBERS`; `add name WORDS` and `add enter` name the picked tile, and `add print` shows its name.
     Verified: neopets-sim names tests (round trip, each kind of bad line, search) and app tests; scripts/scenarios.py "names for things": names set through `--level-name` (one as JSON) and a missing thing refused, a name cleared, found by tag and across kinds as JSON, the unnamed models of 909 with their pages, and in the editor the search, a rename from the search box and a name set by a script showing within a second, with names.txt's contents checked at the end; pictures looked at.
     Not verified: with the real mouse; the pages against part 69's sheets; scenery piece numbers against the disc (only their world is checked).
+
+73. **Can it be finished** (roadmap part 73, built 2026-12-10; this build's own). A solver (neopets-sim level_solve.rs) plays a world's or a campaign's events, talks and quests through every order the hero could do them in, within a bound, and answers with a way through or the first step that can't be reached and why, with a fix. `--level-solve WORLD|FILE|campaign [--json] [--most N]`; its findings also come out of `--level-check` as warnings; script command `solve`; MCP tool `solve`. Places all count as reachable until part 74.
+    Verified: unit tests on synthetic quest sets; scenario "can it be finished" (the part 58 rebuild finished; a broken copy reported at the right event with the right fix); the "mcp server" scenario's solve rows.
 
 ## Toward the whole game
 

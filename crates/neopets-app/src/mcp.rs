@@ -331,6 +331,22 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[("kind", names_kind("the thing's kind")), ("numbers", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "its numbers, as its key has them"}))], &["kind", "numbers"]),
         run: name_clear,
     },
+    // Part 73: can it be finished (`neopets_sim::level_solve`, `--level-solve`).
+    Tool {
+        name: "solve",
+        description: "Can a world's quests be finished from its start, and how: a search over every order the hero could do things in (talk to someone and pick each answer, pick up, open, break, dig, buy, defeat, clear a wave, win or lose a game, go through a door) as the game runs them. Run it after any change to a world's quests, steps, talks or events (after world_write), and fix what it finds before playing. Every place counts as reachable for now (part 74 will check that a place can be walked to), so a quest it finishes may still need its places checked by playing. Give world (one of the user's worlds, its file as it is), or campaign: true for the user's campaign's worlds together from its start. Returns one JSON object a line: first {solve (the worlds), start, finished, goals, states, most, bound (true: it stopped at most states, and what it didn't reach may still be reachable)}; then the way through, one {step, world, id, text} a step (who to talk to and which answer, what to pick up, and what each does to the quests); each quest {quest, world, id, steps, reached, started, done, way}; each finding {finding (step, start, lock, flag, item, shop, way or bound), world, id (the piece to change), message (what can't be done and why), fix (what to write)}; and each note {note, world, id} (what it took for granted).",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("campaign", json!({"type": "boolean", "description": "solve the user's campaign (the levels folder's campaign.txt) instead of one world"})),
+                    ("most", json!({"type": "integer", "minimum": 1, "description": "the most states to look at before it stops (default 100000)"})),
+                ],
+                &[],
+            )
+        },
+        run: solve,
+    },
     // Part 68: where things are (play/query.rs), for an AI that can't see the world it builds in.
     Tool {
         name: "world_query",
@@ -404,7 +420,7 @@ fn world_write(server: &mut Server, args: &Value) -> Done {
     let text = if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") };
     let checked = server.check(&text, pack);
     let file = lt::shown(&path(pack));
-    let problems: Vec<Value> = checked.problems.iter().map(|p| lt::problem_json(&file, &text, p)).collect();
+    let problems: Vec<Value> = checked.problems.iter().map(|p| checked.problem_json(&file, &text, p)).collect();
     if checked.errors() > 0 && !arg_bool(args, "force")? {
         let refused = json!({"error": format!("the text has {} errors, so it wasn't written", checked.errors()), "fix": "fix the errors above (each has its line and a fix) and write it again, or give force to write it anyway"});
         return Err(Fail::Tool(json!({"content": [lines(problems.into_iter().chain([checked.totals(), refused]))]})));
@@ -430,7 +446,7 @@ fn check(server: &mut Server, args: &Value) -> Done {
     };
     let checked = server.check(&text, pack);
     let file = lt::shown(&path(pack));
-    Ok(vec![lines(checked.problems.iter().map(|p| lt::problem_json(&file, &text, p)).chain([checked.totals()]))])
+    Ok(vec![lines(checked.problems.iter().map(|p| checked.problem_json(&file, &text, p)).chain([checked.totals()]))])
 }
 
 /// A script run for a tool: its steps, or a failure.
@@ -596,6 +612,26 @@ fn world_query(server: &mut Server, args: &Value) -> Done {
 }
 
 /// A JSON-RPC error answer.
+fn solve(server: &mut Server, args: &Value) -> Done {
+    use neopets_sim::level_solve as ls;
+    let most = arg_u32(args, "most")?.map_or(ls::MOST, |n| n.max(1) as usize);
+    let campaign = arg_bool(args, "campaign")?;
+    let world = arg_u32(args, "world")?;
+    if !campaign && world.is_none() {
+        return Err(Fail::Params("world is needed (or campaign: true)".into()));
+    }
+    let atlas = lt::SolveAtlas::of(server.catalog().ok().map(|c| &*c));
+    let answers = match world.filter(|_| !campaign) {
+        Some(pack) => ls::solve_text(pack, &read_world(pack)?, &atlas, most),
+        None => {
+            let file = crate::play::campaign::path();
+            let text = std::fs::read_to_string(&file).map_err(|e| fail(format!("{}: {e}", lt::shown(&file)), "write the campaign first (the guide's A campaign), or solve one world"))?;
+            ls::solve_campaign(&neopets_sim::campaign::Campaign::parse(&text).0, &atlas, most).map_err(|e| fail(e, "check the campaign (--campaign-check)"))?
+        }
+    };
+    Ok(vec![lines(lt::solve_json(&answers))])
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -778,7 +814,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "world_query"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_query"] {
             assert!(names.contains(&n), "{n}");
         }
         for t in tools {
