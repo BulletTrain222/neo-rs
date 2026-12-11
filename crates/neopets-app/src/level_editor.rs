@@ -5103,6 +5103,63 @@ pub(crate) fn land_world_edits(play: &crate::play::Play, pack: u32, base: u32, p
     Edits { level: Some(level), start: Some(start), pieces: (1u32..).zip(pieces.into_iter().map(|(p, _)| p)).collect(), names, ..Edits::default() }
 }
 
+/// Part 102: a land world's file (`land_world_edits`) made a copy of the land: named "Copy of AREA", the land's script
+/// kept (`base PACK script`), its music the land's own (none written: the land's record's plays, as in the game).
+pub(crate) fn make_copy(edits: &mut Edits, play: &crate::play::Play, base: u32) {
+    let area = play.world.map_area.and_then(|m| play.area_name(m)).unwrap_or_else(|| format!("world {base}"));
+    if let Some(level) = edits.level.as_mut() {
+        level.name = format!("Copy of {area}");
+        level.keep_script = true;
+        level.music = None;
+    }
+}
+
+/// Part 102: a new world of the user's that is an editable copy of the current world of the disc: its land with the
+/// land's own level script kept (`base PACK script`; its characters, their talk, its doors, events and story flags
+/// run as in the game), named "Copy of AREA", its start where the hero stands. With `import`, the land's own
+/// characters standing here come in as pieces that stand in for them (`Play::copy_pieces`: moved, renamed or taken
+/// out by the user, the script still drives them by their entity) and its entries as points. `pack`: the number to
+/// give it (None: the first free). The hero goes there and the editor opens on it. Returns the new world.
+pub(crate) fn new_copy_world(ed: &mut Editor, play: &mut crate::play::Play, pack: Option<u32>, import: bool) -> Option<u32> {
+    use crate::play::quests::{is_user_world, USER_WORLDS, USER_WORLD_COUNT};
+    let base = play.world.pack;
+    if is_user_world(base) || play.world.land_of.is_some() {
+        ed.say("Only a world of the game can be copied: open the editor in one of them");
+        return None;
+    }
+    let pack = match pack {
+        Some(p) if !is_user_world(p) => {
+            ed.say(format!("{p} isn't one of the user's worlds ({USER_WORLDS} to {})", USER_WORLDS + USER_WORLD_COUNT - 1));
+            return None;
+        }
+        Some(p) if path(p).exists() => {
+            ed.say(format!("World {p} is made already"));
+            return None;
+        }
+        Some(p) => p,
+        None => match (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()) {
+            Some(p) => p,
+            None => {
+                ed.say("There are a thousand worlds already");
+                return None;
+            }
+        },
+    };
+    let pieces = if import { play.copy_pieces() } else { Vec::new() };
+    let mut edits = land_world_edits(play, pack, base, pieces);
+    make_copy(&mut edits, play, base);
+    if let Err(e) = save(pack, &edits) {
+        ed.say(format!("The copy couldn't be saved: {e}"));
+        return None;
+    }
+    let n = edits.pieces.len();
+    play.enter_user_world(pack, None);
+    ed.reopen = true;
+    ed.say(format!("World {pack} is an editable copy of world {base}, its script kept, with {n} of its characters and entries as pieces"));
+    info!("New world {pack}, a copy of world {base} with its script, {n} pieces brought in");
+    Some(pack)
+}
+
 /// The user's worlds that have files, with their names.
 pub(crate) fn user_worlds() -> Vec<(u32, String)> {
     use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
@@ -8125,6 +8182,15 @@ pub fn editor_mouse(
                     println!("script: world {p} is built on the land of world {}", play.world.pack);
                 }
             }
+            // Part 102: an editable copy of this world of the disc (`world copy [WORLD] [import]`).
+            ["world", "copy", rest @ ..] => {
+                let base = play.world.pack;
+                let import = rest.contains(&"import");
+                let pack = rest.iter().find_map(|w| w.parse::<u32>().ok());
+                if let Some(p) = new_copy_world(&mut ed, play, pack, import) {
+                    println!("script: world {p} is a copy of world {base} with its script{}", if import { ", its characters brought in" } else { "" });
+                }
+            }
         ["world", "ground", k] => {
             if let Ok(k) = k.parse::<u32>() {
                 world_change(&mut ed, play, |l, _| l.ground = k % neopets_sim::level_edit::GROUNDS.len() as u32);
@@ -10923,6 +10989,31 @@ pub fn editor_script(
             println!("script: {} characters in world {} ({})", all.len(), play.world.pack, play.added_states());
             for (name, p, added) in all {
                 println!("script: character \"{name}\" at {:.1} {:.1} {:.1}{}", p[0], p[1], p[2], if added { " (added)" } else { "" });
+            }
+        }
+        // Part 102: the hero put beside the character of that name here (its own or an added one), facing it, for a
+        // talk (`hero by "NAME"`).
+        ["hero", "by", ..] => {
+            let name = line.trim_start()["hero".len()..].trim_start()["by".len()..].trim().trim_matches('"').to_lowercase();
+            let pos = play.player.loco.position();
+            let d2 = |p: [f32; 3]| (p[0] - pos[0]).powi(2) + (p[2] - pos[2]).powi(2);
+            let found = play.characters_here().into_iter().filter(|(n, _, _)| n.trim().to_lowercase() == name).min_by(|a, b| d2(a.1).total_cmp(&d2(b.1)));
+            match found {
+                Some((n, p, _)) => {
+                    let (dx, dz) = (pos[0] - p[0], pos[2] - p[2]);
+                    let len = dx.hypot(dz);
+                    let (ux, uz) = if len > 0.01 { (dx / len, dz / len) } else { (0.0, -1.0) };
+                    play.player.loco.teleport([p[0] + ux * 1.8, p[1], p[2] + uz * 1.8], [-ux, 0.0, -uz]);
+                    println!("script: hero by \"{n}\" at {:.1} {:.1} {:.1}", p[0], p[1], p[2]);
+                }
+                None => println!("script: no character \"{name}\" here (characters lists them)"),
+            }
+        }
+        // Part 102: the current world's land's script (`--level-script-info`), a line each.
+        ["scriptinfo"] => {
+            let world = play.world.land_of.unwrap_or(play.world.pack);
+            for v in crate::script_info::info(world) {
+                println!("script: scriptinfo {}", crate::script_info::said(&v));
             }
         }
         ["townsfolk"] => {

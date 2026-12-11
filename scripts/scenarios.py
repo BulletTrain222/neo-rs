@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5019,7 +5019,9 @@ def mcp_server(env):
     dry run, then the ground, a sketch with a hall of the catalogue's kit and plots, a path and lamps; a step it
     doesn't take and a disc world refused), and part 85's world_propose, proposal_read, world_change with propose
     and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into the level; one that
-    wouldn't go in refused), each answer checked; it ends when its input ends. The files it made are taken away."""
+    wouldn't go in refused), and part 102's world_copy and script_info (an editable copy of Meridell Village and its
+    script listed; a copy of a world of the user's and the script of a flat world refused), each answer checked; it
+    ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5550,6 +5552,29 @@ def mcp_server(env):
         bad, lines, _ = tool(165, 'world_propose', {'world': world, 'ops': [{'op': 'move', 'id': 99999, 'to': [0, 0, 0]}]})
         if not bad or 'error' not in lines[0] or lines[-1].get('ok') is not False or lines[-1].get('proposed') is not False or os.path.exists(proposal_file):
             return f'world_propose of a move of a piece there isn\'t: {bad} {lines}'
+        # Part 102: an editable copy of Meridell Village (its land and script; no window), its script listed, and a copy
+        # of one of the user's worlds and the script of a world with none refused.
+        bad, lines, _ = tool(220, 'world_copy', {'land': 1023}, 300)
+        head = lines[0] if lines else {}
+        if bad or head.get('land') != 1023 or head.get('kept') is not True or head.get('name') != 'Copy of Meridell Village' or not isinstance(head.get('world'), int):
+            return f'world_copy: {bad} {lines}'
+        copy = head['world']
+        made.append(copy)
+        with open(os.path.join(folder, f'{copy}.txt'), encoding='utf-8') as f:
+            if 'base 1023 script\n' not in f.read():
+                return 'world_copy wrote no base 1023 script'
+        bad, lines, _ = tool(221, 'script_info', {'world': copy}, 300)
+        chase = next((l for l in lines if l.get('trigger') == 17), {})
+        if bad or not lines or lines[0].get('land') != 1023 or lines[0].get('kept') is not True or lines[0].get('triggers', 0) < 20 or 127 not in chase.get('reads', []) or 7 not in chase.get('sets', []) or chase.get('off') is not False:
+            return f'script_info: {bad} {lines[:2]} {chase}'
+        if not any(l.get('character') == 1 and l.get('name') == 'Heermedjet' and any(u.get('by') == 'trigger 17' for u in l.get('used_by') or []) for l in lines):
+            return f'script_info lists no Heermedjet used by trigger 17: {[l for l in lines if l.get("character") in (0, 1)]}'
+        bad, lines, _ = tool(222, 'world_copy', {'land': copy})
+        if not bad or 'error' not in lines[0] or 'one of the user\'s' not in lines[0]['error']:
+            return f'world_copy of a world of the user\'s: {bad} {lines}'
+        bad, lines, _ = tool(223, 'script_info', {'world': world})
+        if not bad or 'error' not in lines[0] or 'isn\'t built on a world of the game' not in lines[0]['error']:
+            return f'script_info of a flat world: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -8706,6 +8731,200 @@ SCENARIOS.append(("minigame templates (roadmap part 92): whack-a-mole, catching 
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 92: minigames anyone can make; the game's minigames "
                   "are fixed code, nothing here is the game's)",
                   0, 91000, ['--py', 'minigame_templates'], {'NEOPETS_LEVELS_DIR': MINIGAME_LEVELS, 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'}, None))
+
+
+# Part 102 (an editable copy of a game world): Meridell Village (1023) copied in one step with its characters
+# (`--level-copy 1023 91000 --import`: the game runs hidden), its script listed (`--level-script-info`), a character
+# and a talk and quest of the user's added (Oscar from Bogshot, who asks only once the game's chase scene has set flag
+# 127), one of the game's triggers switched off (the sign at trigger 15), one of the game's characters taken over (the
+# copy's Guardsman Darol moved), one of its placed objects hidden (object 0, which the script's start shows: the
+# check's warning) and a clash made for the check (Heermedjet stood in for far from where the chase walks him). Then
+# played by a script beside the game's own village: the chase start (SPEC-0045 1023 trigger 17) runs its scene in
+# the copy with the same lines as in the game and sets flags 7 and 127, the sign is dark in the copy and lit in the
+# game, Sir Aldwin (in the copy the user's, standing in for the land's) says in the copy what he says in the game,
+# Darol (the copy's) stands where the user put him, Oscar's talk and quest run;
+# a picture from the same place in each.
+COPY_LEVELS = os.path.abspath(os.path.join(LEVELS, 'editable_copy'))
+COPY_ADDED = (
+    'add 30 character 724 0 at -15 27.5 545 turn 180 0 0\n'
+    'talk 31 30 if flag 127 on\n'
+    'node 31 1 "Oscar" "The thief ran right past me! Help me find my bucket?" ask "I\'ll look" 2 "Not now" 0\n'
+    'node 31 2 hero "Leave it to me." do step "The Lost Bucket" 1\n'
+    'quest 32 "The Lost Bucket" side about "Oscar\'s bucket was taken in the chase." reward money 50\n'
+    'step 32 1 "Find the bucket"\n'
+    'event 33 box at -30 26 560 size 4 6 4 if step "The Lost Bucket" = 1 do done "The Lost Bucket"\n'
+    'script trigger 15 off\n'
+    'object 0 hide\n'
+)
+COPY_CLASH = 'add 40 character 1025 0 at 100 27.5 500 own\n'
+# The chase start: the hero into trigger 17, its scene's text boxes read and pressed through.
+CHASE_PRESSES = 32
+COPY_CHASE = 'hero to -218.7 21.8 609.5\nwait 12\n' + 'textbox\npad SQUARE 0.1\nwait 1.5\n' * CHASE_PRESSES +'wait 2\nholds flag 7 on and flag 127 on\ncharacters\n'
+# Sir Aldwin after the chase, where its scene leaves him in both: in the copy one of the user's (brought in by the
+# import), standing in for the land's. (The game's guards are gone for a while after the chase, and which walkers the
+# zones bring in varies from run to run.)
+COPY_TALK = 'hero by "Sir Aldwin"\npad SQUARE 0.1\nwait 2\ntextbox\n'
+COPY_SIGNS = 'hero to 2.5 28 366.5\nwait 1\nstory\nhero to -11.3 28 391.5\nwait 1\nstory\n'
+COPY_PLAY = ('world open 91000\nwait 4\nplay\nwait 6\ncharacters\nholds flag 127 off\nshot private/shots/p102_copy.png\n' + COPY_SIGNS + COPY_CHASE
+             + 'hero by "Oscar"\npad SQUARE 0.1\nwait 2\ntextbox\npad CIRCLE 0.1\nwait 2\ntextbox\npad SQUARE 0.1\nwait 2\nholds step "The Lost Bucket" = 1\n'
+             'hero to -30 28 560\nwait 2\nholds quest "The Lost Bucket" done\n' + COPY_TALK)
+GAME_PLAY = 'world warp 1023\nwait 10\nhero to -23.155369 27.524612 533.1708\nwait 6\nshot private/shots/p102_game.png\n' + COPY_SIGNS + COPY_CHASE + COPY_TALK
+
+
+def textboxes(out):
+    """Each `textbox` of a script's answer: its lines joined (None when the box was closed)."""
+    boxes = []
+    lines = out.split('\n')
+    for k, l in enumerate(lines):
+        if l == 'script: textbox closed':
+            boxes.append(None)
+        else:
+            m = re.fullmatch(r'script: textbox (\d+) lines', l)
+            if m:
+                n = int(m.group(1))
+                boxes.append(' '.join(re.sub(r'^script: textbox line \d+: ', '', x) for x in lines[k + 1:k + 1 + n]))
+    return boxes
+
+
+def captions(out):
+    """Each `story` of a script's answer: the Square caption it shows (None without one)."""
+    found, before = [], ''
+    for l in out.splitlines():
+        if l.startswith('script: story books'):
+            m = re.fullmatch(r'script: story square caption "(\w+)"', before)
+            found.append(m.group(1) if m else None)
+        if l.startswith('script: '):
+            before = l
+    return found
+
+
+def scene_lines(boxes):
+    """The distinct boxes of a scene in order (one read twice counts once)."""
+    out = []
+    for b in boxes:
+        if b and (not out or out[-1] != b):
+            out.append(b)
+    return out
+
+
+def editable_copy(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    remove_world_files(folder, 91000)
+    level = os.path.join(folder, '91000.txt')
+    scripts = [os.path.join(folder, 'copy-script.txt'), os.path.join(folder, 'game-script.txt')]
+
+    def run(*args, wait=600, more=None):
+        r = subprocess.run([exe, *args], env=dict(env, **(more or {})), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def holds(out):
+        return [json.loads(l[len('script: holds '):]) for l in out.splitlines() if l.startswith('script: holds {')]
+
+    for pic in ('p102_copy.png', 'p102_game.png'):
+        if os.path.exists(os.path.join('private', 'shots', pic)):
+            os.remove(os.path.join('private', 'shots', pic))
+    try:
+        # Made in one step, with its characters.
+        code, out, err = run('--level-copy', '1023', '91000', '--import', '--json')
+        made = (jl(out) or [{}])[0]
+        if code != 0 or made.get('world') != 91000 or made.get('land') != 1023 or made.get('kept') is not True or made.get('name') != 'Copy of Meridell Village' or made.get('characters', 0) < 3 or made.get('points', 0) < 1:
+            return f'--level-copy 1023 91000 --import: {code} {out[-400:]} {err[-300:]}'
+        with open(level, encoding='utf-8') as f:
+            text = f.read()
+        darol = re.search(r'^add (\d+) character 1026 0 at \S+ \S+ \S+', text, re.M)
+        if 'base 1023 script\n' not in text or not darol:
+            return f'the copy has no base 1023 script, or no Guardsman Darol (1026 0) brought in: {text[:600]}'
+        darol_id = int(darol.group(1))
+        text = text.replace(darol.group(0), f'add {darol_id} character 1026 0 at 22 27.6 597')
+        with open(level, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text + COPY_ADDED)
+        # Its script listed, with what the user switched off, stands in for and hid.
+        code, out, err = run('--level-script-info', '91000', '--json')
+        info = jl(out)
+        head = info[0] if info else {}
+        find = lambda **kv: next((l for l in info if all(l.get(k) == v for k, v in kv.items())), {})
+        chase, sign, darol_line, obj0, flag127 = find(trigger=17), find(trigger=15), find(region=1026, record=0), find(object=0), find(flag=127)
+        if code != 0 or head.get('land') != 1023 or head.get('kept') is not True or head.get('triggers', 0) < 20 or head.get('characters', 0) < 20:
+            return f'--level-script-info 91000: {code} {head} {err[-300:]}'
+        if 127 not in chase.get('reads', []) or 7 not in chase.get('sets', []) or chase.get('scene') is not True or chase.get('off') is not False:
+            return f'the chase start as listed: {chase}'
+        if sign.get('off') is not True or darol_line.get('taken_by') != darol_id or darol_line.get('talk') is None or obj0.get('hidden') is not True or 'trigger 17' not in flag127.get('set_by', []):
+            return f'what the user changed as listed: trigger 15 {sign}, Darol {darol_line}, object 0 {obj0}, flag 127 {flag127}'
+        # Checked: the hidden object warned of; a clash made (Heermedjet stood in for far from where the chase walks
+        # him) warned of, then taken out again.
+        code, out, err = run('--level-check', '91000', '--json')
+        checked = jl(out)
+        if code != 0 or (checked or [{}])[-1].get('errors') != 0 or not any('object 0' in p.get('message', '') and 'your hide wins' in p.get('message', '') for p in checked):
+            return f'--level-check 91000: {code} {out[-800:]}'
+        with open(level, 'a', encoding='utf-8', newline='\n') as f:
+            f.write(COPY_CLASH)
+        code, out, err = run('--level-check', '91000', '--json')
+        clash = [p for p in jl(out) if 'Heermedjet' in p.get('message', '') and 'the script wins' in p.get('message', '')]
+        if not clash or 'script trigger 17 off' not in (clash[0].get('fix') or ''):
+            return f'--level-check of a clash: {out[-800:]}'
+        with open(level, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text + COPY_ADDED)
+        # Played: the copy, then the game's own village.
+        with open(scripts[0], 'w', encoding='utf-8', newline='\n') as f:
+            f.write(COPY_PLAY)
+        with open(scripts[1], 'w', encoding='utf-8', newline='\n') as f:
+            f.write(GAME_PLAY)
+        code, copy_out, err = run('--level-script', scripts[0], wait=600, more={'NEOPETS_TRACE_EVENTS': '1'})
+        code2, game_out, err2 = run('--level-script', scripts[1], wait=600)
+        lists = [re.findall(r'script: character "([^"]+)" at (\S+) \S+ (\S+)( \(added\))?', part) for part in re.split(r'script: \d+ characters in world', copy_out)[1:]]
+        if len(lists) != 2:
+            return f'the copy listed its characters {len(lists)} times, not 2: {copy_out[-600:]} {err[-300:]}'
+        darols = [c for c in lists[0] if c[0] == 'Guardsman Darol']
+        if len(darols) != 1 or not darols[0][3] or math.hypot(float(darols[0][1]) - 22, float(darols[0][2]) - 597) > 1.0 or sum(1 for c in lists[0] if c[3]) < 4:
+            return f'the copy\'s characters at the start (Darol taken over: once, where the user put him): {lists[0]}'
+        # After the scene Heermedjet has run off and Meerouladen stays where the scene left her, as in the game.
+        game_lists = [re.findall(r'script: character "([^"]+)" at (\S+) \S+ (\S+)( \(added\))?', part) for part in re.split(r'script: \d+ characters in world', game_out)[1:]]
+        ends = [next(((float(c[1]), float(c[2])) for c in l[-1] if c[0] == 'Meerouladen'), None) for l in (lists, game_lists) if l]
+        if len(ends) != 2 or None in ends or math.hypot(ends[0][0] - ends[1][0], ends[0][1] - ends[1][1]) > 1.5:
+            return f'where the chase scene left Meerouladen: the copy {lists[1]}, the game {game_lists[-1:]}'
+        h, hg = holds(copy_out), holds(game_out)
+        if [x.get('holds') for x in h] != [True] * 5 or [x.get('holds') for x in hg] != [True, True]:
+            return f'the story flags, the quest step and its end: the copy {h}, the game {hg}'
+        lit = [captions(copy_out)[:2], captions(game_out)[:2]]
+        if lit != [[None, 'Examine'], ['Examine', 'Examine']]:
+            return f'the signs\' Square captions (trigger 15 switched off in the copy, 8 kept; both lit in the game): {lit}'
+        n = CHASE_PRESSES
+        copy_boxes, game_boxes = textboxes(copy_out), textboxes(game_out)
+        copy_scene, game_scene = scene_lines(copy_boxes[:n]), scene_lines(game_boxes[:n])
+        if len(game_scene) < 5 or copy_scene[:5] != game_scene[:5]:
+            return f'the chase scene\'s lines: the copy {copy_scene[:6]}, the game {game_scene[:6]}'
+        if len(copy_boxes) != n + 3 or 'The thief ran right past me!' not in (copy_boxes[n] or '') or 'Leave it to me.' not in (copy_boxes[n + 1] or ''):
+            return f'Oscar\'s talk: {copy_boxes[n:]}'
+        if len(game_boxes) != n + 1 or not copy_boxes[n + 2] or copy_boxes[n + 2] != game_boxes[n]:
+            return f'Sir Aldwin\'s talk: the copy\'s {copy_boxes[n + 2:]}, the game\'s {game_boxes[n:]} ({len(copy_boxes)} and {len(game_boxes)} boxes)'
+        for pic in ('p102_copy.png', 'p102_game.png'):
+            if not os.path.exists(os.path.join('private', 'shots', pic)):
+                return f'no picture {pic}'
+        return None
+    finally:
+        remove_world_files(folder, 91000)
+        for f in scripts:
+            if os.path.exists(f):
+                os.remove(f)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['copy'] = editable_copy
+SCENARIOS.append(("an editable copy of a game world (the level editor's roadmap part 102): Meridell Village copied in one step with its characters, its "
+                  "script listed, a character, talk and quest of the user's added, a sign switched off, a guard taken over and moved, an object hidden "
+                  "and a clash made (both warned of by the check); played beside the game's own village: the chase start's scene runs in the copy "
+                  "with the game's lines and sets flags 7 and 127, a knight stood in for says what he says in the game, the sign is dark only in the copy, and the "
+                  "user's talk and quest run",
+                  "SPEC-0045 1023 trigger 17 (the chase start), SPEC-0022 (talk) and SPEC-0006 (zones, doors) run by this build's own level script "
+                  "in a world of the user's (docs/EDITOR-ROADMAP.md part 102, docs/LEVEL-AI.md An editable copy of a game world; the copy, the listing "
+                  "and the switches are this build's own)",
+                  0, 91000, ['--py', 'copy'], {'NEOPETS_LEVELS_DIR': COPY_LEVELS, 'NEOPETS_NO_MOVIES': '1'}, None))
 
 
 def main():

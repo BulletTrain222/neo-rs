@@ -831,6 +831,29 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
         run: proposal_clear,
     },
+    // Part 102: an editable copy of a world of the game (script_info.rs, `--level-copy`, `--level-script-info`).
+    Tool {
+        name: "world_copy",
+        description: "Make a new world of the user's that is an editable copy of a world of the disc: the world's land with its own level script kept (base PACK script), so its characters talk, its doors open and its story events and flags run as in the game, and the user's pieces and events run beside them. land: the world of the disc (catalog world; 1023 is Meridell Village). world: the new world's number (left out: the first free). import: bring the land's own characters standing there in as pieces that stand in for them (moved, renamed or taken out by the user, the script still drives them by their entity, as own) and its entries as points; the game runs hidden for about 20 seconds. Without import it is written at once (no window). Then script_info lists the script, its file's script trigger N off and script character REGION RECORD off lines switch parts of it off, and check warns where the user's changes and the script clash. Returns {world, land, name, file, kept, pieces, characters, points}.",
+        schema: || {
+            object(
+                &[
+                    ("land", world_prop("the world of the disc to copy (catalog world)")),
+                    ("world", world_prop("the new world's number (91000 and up; left out: the first free)")),
+                    ("import", json!({"type": "boolean", "description": "bring the land's characters in as pieces that stand in for them (the game runs hidden)"})),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs (with import)"})),
+                ],
+                &["land"],
+            )
+        },
+        run: world_copy,
+    },
+    Tool {
+        name: "script_info",
+        description: "What a world of the game's own level script does, for an editable copy of it (world_copy) or a world of the disc itself: found by running the script with many sets of story flags (what a flag set only in a state those don't make isn't listed). world: one of the user's worlds on a disc world's land (what of the script it keeps, switches off and stands in for is said) or a world of the disc. Takes a few seconds; no window. Returns one JSON object a line: {world, land, area, kept, samples, triggers, characters, objects, flags, doors, found}, then each trigger {trigger, routine, at, shape, size, does (in words), reads, sets, clears (story flags), characters (entity ids), objects, lines [{line, speaker, text}], scene, hero_to, off}, each door and other hook {door|hook, does, reads, sets, clears, characters, objects, lines, scene}, each character {character (its entity), region, record, name, at, talk (its talk routine), says (lines), used_by [{by, how}], off, taken_by (the piece that stands in for it)}, each placed object it acts on {object, at, used_by, hidden, moved}, each story flag {flag, read_by, set_by, cleared_by}.",
+        schema: || object(&[("world", world_prop("one of the user's worlds on a disc world's land, or a world of the disc"))], &["world"]),
+        run: script_info,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -1183,6 +1206,24 @@ fn import(_: &mut Server, args: &Value) -> Done {
         return Err(fail(format!("world {world}'s land couldn't be made into a world (the run ended with {})", done.exit), "see that it is a world of the disc with a land (catalog world)"));
     }
     Ok(vec![lines([made(pack, 0)])])
+}
+
+fn world_copy(_: &mut Server, args: &Value) -> Done {
+    let land = need(arg_u32(args, "land")?, "land")?;
+    let v = crate::script_info::copy(land, arg_u32(args, "world")?, arg_bool(args, "import")?, arg_bool(args, "show")?);
+    if v.get("error").is_some() {
+        return Err(Fail::Tool(v));
+    }
+    Ok(vec![lines([v])])
+}
+
+fn script_info(_: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let out = crate::script_info::info(world);
+    if let Some(e) = out.first().filter(|v| v.get("error").is_some()) {
+        return Err(Fail::Tool(e.clone()));
+    }
+    Ok(vec![lines(out)])
 }
 
 fn export(_: &mut Server, args: &Value) -> Done {
@@ -1830,7 +1871,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear", "world_copy", "script_info"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

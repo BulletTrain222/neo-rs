@@ -63,6 +63,7 @@ pub mod werelupe;
 pub mod memcard;
 pub mod miamouse;
 pub mod level;
+pub mod land_script;
 pub mod level_edit;
 pub mod level_balance;
 pub mod level_solve;

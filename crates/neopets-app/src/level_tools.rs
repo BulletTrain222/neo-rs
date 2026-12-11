@@ -74,6 +74,9 @@
 //!   all or none.
 //! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
+//! - `--level-copy PACK [WORLD] [--import] [--show] [--json]` and `--level-script-info WORLD [--json]` (part 102,
+//!   script_info.rs): an editable copy of a world of the disc that keeps its own level script (`base PACK script`),
+//!   and that script listed (its triggers, characters, placed objects, story flags and doors).
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -146,6 +149,8 @@ pub fn run() -> Option<i32> {
         "--level-talk" => crate::talk_outline::run(rest),
         "--level-layout" => crate::play::layout::cli(rest),
         "--level-proposal" => crate::proposal::command(rest),
+        "--level-script-info" => crate::script_info::command(rest),
+        "--level-copy" => crate::script_info::copy_command(rest),
         _ => return None,
     })
 }
@@ -382,6 +387,22 @@ pub(crate) fn check_level_with(
                 }
             }
             Err(e) => notes.push(format!("the walks and spawners weren't checked against world {land}'s walking mesh: {e}")),
+        }
+    }
+    // Part 102: a copy that keeps its land's script, against that script: what it switches off, the characters that
+    // stand in for the land's, and where the user's changes and the script clash, each on its line with its fix.
+    if let Some(land) = edits.level.as_ref().filter(|l| l.keep_script && user).and_then(|l| l.base) {
+        match crate::script_info::read(land) {
+            Ok(s) => {
+                for (line, message, fix) in crate::script_info::problems(&s, &edits, text, pack) {
+                    if let Some(f) = fix {
+                        fixes.insert((line, message.clone()), f);
+                    }
+                    from.insert((line, message.clone()), "script");
+                    problems.push(le::Problem { line, error: false, message });
+                }
+            }
+            Err(e) => notes.push(format!("the land's script wasn't checked: {e}")),
         }
     }
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere

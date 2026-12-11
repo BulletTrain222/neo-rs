@@ -1205,7 +1205,7 @@ impl Scene {
 
 /// A region's character records (a world pack's own: its embedded type-32 region), as the game's region load reads
 /// them (main.rs `load_region`).
-fn region_placements(archive: &mut crate::Archive, region: u32) -> Result<Vec<neopets_data::region::Placement>, String> {
+pub(crate) fn region_placements(archive: &mut crate::Archive, region: u32) -> Result<Vec<neopets_data::region::Placement>, String> {
     let file = archive.index.read(&mut archive.disc, region)?;
     let chain = neopets_data::resource::walk_chunks(&file, None)?;
     let first_is_world = chain.chunks.first().is_some_and(|f| f.kind == 31);

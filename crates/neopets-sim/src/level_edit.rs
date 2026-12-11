@@ -87,7 +87,7 @@
 //! that can't be read are kept as errors with their line numbers and skipped, so one bad line
 //! doesn't lose the rest of the level.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::terrain::{GroundTexture, Layer, Terrain};
@@ -5712,6 +5712,11 @@ pub struct NewLevel {
     /// scenery, floors and walls, navigation mesh, placed objects, foliage, sky, lights and music, with none of its
     /// level script, characters or doors. None: the flat floor of `ground` and `sky`.
     pub base: Option<u32>,
+    /// Part 102: the world on `base` keeps that land's own level script (`base PACK script`): its script runs as in
+    /// the game, with its characters, their talk, its doors, events and story flags, and the user's pieces and events
+    /// run beside it. `script_off` is what of it the user switched off.
+    pub keep_script: bool,
+    pub script_off: ScriptOff,
     /// The world's sun and ambient light (docs/EDITOR-ROADMAP.md part 52): they light the characters (slots 1 and 0)
     /// and the ground and the models (`Lighting`); None for the game's own lights and the colours as made.
     pub sun: Option<Sun>,
@@ -5720,7 +5725,24 @@ pub struct NewLevel {
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None, sun: None, ambient: None }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None, keep_script: false, script_off: ScriptOff::default(), sun: None, ambient: None }
+    }
+}
+
+/// The parts of a land's own level script the user switched off (docs/EDITOR-ROADMAP.md part 102; `script trigger N
+/// off` and `script character REGION RECORD off` lines, in a world with `base PACK script`): the script's trigger
+/// volumes by their index (its routine doesn't run when the hero walks in, so an event of the user's can take its
+/// place) and the land's characters by their region and record (not brought in, so a character of the user's can
+/// stand in their place). A placed object is switched off with `object N hide`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptOff {
+    pub triggers: BTreeSet<u32>,
+    pub characters: BTreeSet<(u32, u32)>,
+}
+
+impl ScriptOff {
+    pub fn is_empty(&self) -> bool {
+        self.triggers.is_empty() && self.characters.is_empty()
     }
 }
 
@@ -6048,7 +6070,13 @@ impl Edits {
             let _ = writeln!(s, "ground {}", GROUNDS.get(level.ground as usize).copied().unwrap_or(GROUNDS[0]));
             let _ = writeln!(s, "sky {}", level.sky);
             if let Some(b) = level.base {
-                let _ = writeln!(s, "base {b}");
+                let _ = writeln!(s, "base {b}{}", if level.keep_script { " script" } else { "" });
+            }
+            for n in &level.script_off.triggers {
+                let _ = writeln!(s, "script trigger {n} off");
+            }
+            for (r, o) in &level.script_off.characters {
+                let _ = writeln!(s, "script character {r} {o} off");
             }
             if let Some(sun) = &level.sun {
                 let _ = writeln!(s, "sun {}", sun.text());
@@ -7024,6 +7052,13 @@ impl Cursor {
     fn done(&self) -> bool {
         self.at >= self.words.len()
     }
+    /// The word `w` next, or what was found instead.
+    fn expect(&mut self, w: &str) -> Result<(), String> {
+        match self.bare(w)? {
+            x if x == w => Ok(()),
+            x => Err(format!("expected {w}, not \"{x}\"")),
+        }
+    }
     /// Reads the `at`, `turn` and `size` parts that follow, if any.
     fn place(&mut self) -> Result<Place, String> {
         let mut p = Place::default();
@@ -7146,8 +7181,42 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
         }
         "base" => {
             let pack: u32 = c.number("the disc world whose land it is built on")?;
+            // Part 102: `script` keeps the land's own level script.
+            let keep = c.peek_bare() == Some("script");
+            if keep {
+                c.at += 1;
+            }
             c.end()?;
-            edits.level.get_or_insert_with(NewLevel::default).base = Some(pack);
+            let level = edits.level.get_or_insert_with(NewLevel::default);
+            level.base = Some(pack);
+            level.keep_script = keep;
+        }
+        // Part 102: a part of the land's own script switched off (`script trigger N off`, `script character REGION
+        // RECORD off`).
+        "script" => {
+            let off = &mut edits.level.get_or_insert_with(NewLevel::default).script_off;
+            match c.peek_bare() {
+                Some("trigger") => {
+                    c.at += 1;
+                    let n: u32 = c.number("the land's trigger (--level-script-info lists them)")?;
+                    c.expect("off")?;
+                    c.end()?;
+                    if !off.triggers.insert(n) {
+                        return Err(format!("the land's trigger {n} is switched off twice"));
+                    }
+                }
+                Some("character") => {
+                    c.at += 1;
+                    let region: u32 = c.number("the character's region")?;
+                    let record: u32 = c.number("its record")?;
+                    c.expect("off")?;
+                    c.end()?;
+                    if !off.characters.insert((region, record)) {
+                        return Err(format!("the land's character {region} {record} is switched off twice"));
+                    }
+                }
+                _ => return Err("script is followed by trigger N off or character REGION RECORD off".into()),
+            }
         }
         "terrain" => {
             let cell: f32 = c.number("how far apart the terrain's points are")?;
@@ -10877,7 +10946,11 @@ pub const LINE_FORMS: &[Form] = &[
     fm("haze", "world", "haze PACK", &[fd("PACK", "world", "the disc world whose haze it takes (--level-catalog haze)")], "haze 1023", "a disc world's haze"),
     fm("haze own", "world", "haze R G B STRENGTH [depth DEPTH] [tint R G B STRENGTH]", &[], "haze 120 130 140 0.5 depth 40000", "the world's own haze"),
     fm("start", "world", "start at X Y Z [turn YAW PITCH ROLL]", &[], "start at 0 0 -20 turn 180 0 0", "where the hero arrives (left out: 0 0 0 facing +z)"),
-    fm("base", "world", "base PACK", &[fd("PACK", "world", "the disc world whose land, buildings, scenery and doors the world is built on")], "base 1023", "the world is built on disc world PACK's land instead of a flat floor"),
+    fm("base", "world", "base PACK [script]", &[fd("PACK", "world", "the disc world whose land, buildings, scenery and doors the world is built on")], "base 1023 script", "the world is built on disc world PACK's land instead of a flat floor; script: it keeps that world's own level script, characters and doors (an editable copy)"),
+    fm("script trigger", "world", "script trigger N off", &[fd("N", "whole", "the land's script trigger (--level-script-info PACK)")], "base 1023 script
+script trigger 17 off", "the land's trigger N doesn't run (an event of yours can take its place; a world with base PACK script)"),
+    fm("script character", "world", "script character REGION RECORD off", &[fd("REGION", "whole", "the character's region (--level-script-info PACK)"), fd("RECORD", "whole", "its record")], "base 1023 script
+script character 1023 4 off", "the land's character isn't brought in (a character of yours can take its place; a world with base PACK script)"),
     fm("terrain", "world", "terrain CELL", &[fd("CELL", "number", "how far apart its points are: 1, 2, 4 or 8").range(1.0, 8.0)], "terrain 2", "the world's ground is a terrain the editor's brushes raise and paint"),
     fm("layer", "world", "layer N LOOK|texture PACK TEXTURE [repeat S]", &[fd("N", "whole", "the layer").range(1.0, crate::terrain::LAYERS as f64), fd("TEXTURE", "whole", "a ground texture of disc world PACK (--level-catalog texture)"), REPEAT_FIELD], "terrain 2\nlayer 1 grass repeat 4", "a look painted on the terrain (after the terrain line)"),
     // A disc world's own things.
@@ -11325,6 +11398,15 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
         }
     }
     group_problems(text, &edits, &mut out);
+    // Part 102: the land's script switched off in parts only where it is kept.
+    if let Some(level) = edits.level.as_ref().filter(|l| !l.keep_script && !l.script_off.is_empty()) {
+        let line = text.lines().position(|l| l.trim_start().starts_with("script ")).map_or(1, |k| k + 1);
+        let fix = match level.base {
+            Some(b) => format!("write base {b} script to keep the land's script"),
+            None => "a world built on a disc world's land and keeping its script (base PACK script) has a script to switch off".to_string(),
+        };
+        out.push(Problem { line, error: true, message: format!("this world doesn't keep its land's script, so it has none of it to switch off: {fix}") });
+    }
     // A world built on a disc world's land (`base PACK`).
     if let Some(b) = edits.level.as_ref().and_then(|l| l.base) {
         if !user_world {
@@ -12646,6 +12728,67 @@ talk 5 1
         // Wrong words.
         for bad in ["node 2 1 \"A\" \"b\"", "talk 1\nnode 1 0 \"A\" \"b\"", "add 1 character 1 1\ntalk 2 1\nnode 2 1 \"A\" \"b\" ask \"x\" 1", "add 1 character 1 1\ntalk 2 1\nnode 2 1 Bob \"b\"", "add 1 character 1 1\ntalk 2 1\nnode 2 1 \"A\" \"b\" ask \"a\" 1 \"b\" 1 \"c\" 1 \"d\" 1 \"e\" 1", "add 1 character 1 1\ntalk 2 1\nnode 2 1 \"A\" \"b\"\nnode 2 1 \"A\" \"c\""] {
             let (_, errors) = Edits::parse(&format!("neo-rs level 1\n{bad}\n"));
+            assert!(!errors.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_disc_world_keeps_its_script_reads_writes_and_checks() {
+        // Part 102: `base PACK script` and the parts of the land's script switched off.
+        let text = "neo-rs level 1
+name \"Copy of the village\"
+base 1023 script
+script trigger 17 off
+script trigger 3 off
+script character 1023 4 off
+script character 1026 2 off
+add 1 character 1023 5 at 0 0 0 own
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let level = edits.level.as_ref().unwrap();
+        assert_eq!((level.base, level.keep_script), (Some(1023), true));
+        assert_eq!(level.script_off.triggers.iter().copied().collect::<Vec<_>>(), vec![3, 17]);
+        assert_eq!(level.script_off.characters.iter().copied().collect::<Vec<_>>(), vec![(1023, 4), (1026, 2)]);
+        let w = edits.write();
+        assert!(w.contains("base 1023 script
+script trigger 3 off
+script trigger 17 off
+script character 1023 4 off
+script character 1026 2 off
+"), "{w}");
+        assert_eq!(Edits::parse(&w).0, edits);
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.iter().all(|p| !p.error), "{problems:?}");
+        // A plain base keeps no script (and writes none); its parts can't be switched off.
+        let (plain, errors) = Edits::parse("neo-rs level 1
+base 1023
+");
+        assert!(errors.is_empty() && !plain.level.as_ref().unwrap().keep_script);
+        assert!(plain.write().contains("base 1023
+"));
+        let (_, problems) = check("neo-rs level 1
+base 1023
+script trigger 17 off
+", 91000, true);
+        assert!(problems.iter().any(|p| p.error && p.line == 3 && p.message.contains("write base 1023 script")), "{problems:?}");
+        let (_, problems) = check("neo-rs level 1
+name \"Flat\"
+script character 1023 4 off
+", 91000, true);
+        assert!(problems.iter().any(|p| p.error && p.message.contains("doesn't keep its land's script")), "{problems:?}");
+        // Only a user's world keeps a land's script.
+        let (_, problems) = check("neo-rs level 1
+base 1023 script
+", 1023, false);
+        assert!(problems.iter().any(|p| p.error && p.message.contains("this is a world of the disc")), "{problems:?}");
+        // Wrong words.
+        for bad in ["base 1023 scripts", "script trigger 17", "script trigger x off", "script character 1023 off", "script object 4 off", "script trigger 17 on", "script trigger 17 off
+script trigger 17 off", "script character 1023 4 off now"] {
+            let (_, errors) = Edits::parse(&format!("neo-rs level 1
+base 1023 script
+{bad}
+"));
             assert!(!errors.is_empty(), "{bad}");
         }
     }

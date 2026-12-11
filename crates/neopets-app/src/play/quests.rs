@@ -2404,6 +2404,30 @@ impl Play {
         out
     }
 
+    /// Part 102: what an editable copy of the current disc world brings in as pieces (`--level-copy --import`): of
+    /// `import_pieces`, the characters standing here that the world's script knows (its entity table has them), each
+    /// with `own`, so that it stands in for the land's own of its record (which then isn't brought in) and the land's
+    /// script drives it and talks through it by its entity, and the entry points. The items, the shops and the doors
+    /// aren't: the land's script and the land bring them as the game does (a piece of them would be there twice).
+    pub fn copy_pieces(&self) -> Vec<(le::Piece, Option<String>)> {
+        let mut pieces: Vec<(le::Piece, Option<String>)> = self
+            .import_pieces()
+            .into_iter()
+            .filter(|(p, _)| match p {
+                le::Piece::Added(a) => matches!(a.thing, le::Thing::Character { region, ordinal } if self.world.script_knows(region, ordinal)),
+                le::Piece::Point(_) => true,
+                _ => false,
+            })
+            .collect();
+        // One piece for each of the land's characters (a record bound twice, a rebind, comes once).
+        let mut seen = std::collections::BTreeSet::new();
+        pieces.retain(|(p, _)| match p {
+            le::Piece::Added(le::Added { thing: le::Thing::Character { region, ordinal }, .. }) => seen.insert((*region, *ordinal)),
+            _ => true,
+        });
+        pieces
+    }
+
     /// The added pieces of the current world by state (the script's `characters`): wanted, waiting for their region,
     /// here, gone.
     pub fn added_states(&self) -> String {
@@ -2435,7 +2459,10 @@ impl Play {
         self.world.land_of = Some(user);
         self.world.apply_edits(&edits);
         self.quest_book_read();
-        if let Some(start) = edits.start {
+        // Part 102: a world that keeps the land's script keeps the land's entry records, which the script names (it
+        // moves the hero and its characters to them); its start is where the hero arrives.
+        let scripted = self.world.land_script;
+        if let Some(start) = edits.start.filter(|_| !scripted) {
             let f = start.axes()[2];
             self.world.entries.insert(0, (start.at, [f[0], 0.0, f[2]]));
             self.world.entries.truncate(1);
@@ -2443,8 +2470,11 @@ impl Play {
         if let Some(key) = edits.level.as_ref().and_then(|l| l.music) {
             self.world.music = Some((key, 0));
         }
-        self.threads.clear();
-        self.characters.clear();
+        // The land's own threads and characters, which its Init started and brought, stay when it keeps its script.
+        if !scripted {
+            self.threads.clear();
+            self.characters.clear();
+        }
         self.added_here.clear();
         self.pet_away.clear();
         self.pet_back.clear();
@@ -2457,7 +2487,13 @@ impl Play {
                 self.arrive_at(p, [r.sin(), 0.0, r.cos()]);
             }
             (Some(p), None) if self.arrive_point(p) => {}
-            _ => self.arrive_entry(0),
+            _ => match edits.start.filter(|_| scripted) {
+                Some(start) => {
+                    let f = start.axes()[2];
+                    self.arrive_at(start.at, [f[0], 0.0, f[2]]);
+                }
+                None => self.arrive_entry(0),
+            },
         }
     }
 

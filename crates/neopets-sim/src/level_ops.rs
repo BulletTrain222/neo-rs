@@ -704,7 +704,12 @@ fn set_world(e: &mut Edits, field: &str, value: &Value) -> Result<Done, Failed> 
                 "music" => level.music = None,
                 "light" => level.light = None,
                 "haze" => level.haze = None,
-                "base" => level.base = None,
+                "base" => {
+                    // Part 102: with the land go its script and what of it was switched off.
+                    level.base = None;
+                    level.keep_script = false;
+                    level.script_off = Default::default();
+                }
                 "start" => e.start = None,
                 "terrain" => e.terrain = None,
                 _ => return Err(fail(format!("a world always has a {field}"), format!("set {field} to another value instead"))),
