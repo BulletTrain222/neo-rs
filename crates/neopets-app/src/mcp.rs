@@ -1,0 +1,841 @@
+//! `neopets-app --mcp [--root DIR]`: the level tools as an MCP server (docs/EDITOR-ROADMAP.md part 66), so that an
+//! AI's client can make, look at, check, play and fix the user's worlds (Claude Code: `claude mcp add neopets --
+//! "<full path to neopets-app.exe>" --mcp`; docs/LEVEL-AI.md).
+//!
+//! It speaks MCP's stdio transport: JSON-RPC 2.0, one message a line on standard input and standard output, and
+//! nothing else ever on standard output (its notes go to standard error; on Windows anything else printed is turned
+//! to standard error too). It answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
+//! `resources/read`; a notification gets no answer. It reads the catalogue once and keeps it, and a land's walking
+//! meshes once each; the game itself never starts here (no window): a picture or a script runs this program again as
+//! a child, as `--level-shot` and `--level-script` do, its output taken. It ends when standard input ends.
+//!
+//! A tool is one entry of `TOOLS`: its name, what it does (written for an AI), its arguments as a JSON Schema, and
+//! the function that runs it, which gives back content (`lines` of JSON, `image`s) or a `Fail`.
+
+use crate::level_editor::path;
+use crate::level_tools::{self as lt, Catalog};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+/// The protocol version answered when the client names none.
+const PROTOCOL: &str = "2025-06-18";
+
+/// What the server tells the client's AI at the start.
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+
+/// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
+/// pictures taken so far.
+#[derive(Default)]
+pub(crate) struct Server {
+    catalog: Option<Result<Catalog, String>>,
+    lands: BTreeMap<u32, Result<Vec<neopets_sim::nav::NavMesh>, String>>,
+    pictures: u32,
+}
+
+impl Server {
+    /// The catalogue, read the first time (again if the disc couldn't be read before), with the user's worlds as
+    /// they are now.
+    fn catalog(&mut self) -> Result<&mut Catalog, String> {
+        if !matches!(self.catalog, Some(Ok(_))) {
+            self.catalog = Some(Catalog::get(false));
+        }
+        match self.catalog.as_mut() {
+            Some(Ok(c)) => {
+                c.user_worlds();
+                Ok(c)
+            }
+            Some(Err(e)) => Err(e.clone()),
+            None => Err("no catalogue".into()),
+        }
+    }
+
+    /// A level's text checked as world `pack`'s (`level_tools::check_level`).
+    fn check(&mut self, text: &str, pack: u32) -> lt::Checked {
+        let _ = self.catalog();
+        let cat = match &self.catalog {
+            Some(Ok(c)) => Ok(c),
+            Some(Err(e)) => Err(e.as_str()),
+            None => Err("no catalogue"),
+        };
+        let lands = &mut self.lands;
+        let mut read = |land: u32| lands.entry(land).or_insert_with(|| lt::land_meshes(land)).clone();
+        lt::check_level(text, pack, &path(pack).with_extension("land"), cat, &mut read)
+    }
+}
+
+/// Why a call didn't do what it was asked: its arguments are wrong (a JSON-RPC error -32602), or the tool failed (a
+/// result with `isError`, its text `{"error": ..., "fix": ...}`).
+#[derive(Debug)]
+pub(crate) enum Fail {
+    Params(String),
+    Tool(Value),
+}
+
+/// What a tool hands back: its content, or why not.
+pub(crate) type Done = Result<Vec<Value>, Fail>;
+
+/// One tool: its name, what it does (for the AI), its arguments as a JSON Schema, and what runs it.
+pub(crate) struct Tool {
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) schema: fn() -> Value,
+    pub(crate) run: fn(&mut Server, &Value) -> Done,
+}
+
+/// Text content: one JSON object a line.
+pub(crate) fn lines(items: impl IntoIterator<Item = Value>) -> Value {
+    let text: Vec<String> = items.into_iter().map(|v| v.to_string()).collect();
+    json!({"type": "text", "text": text.join("\n")})
+}
+
+/// Image content: a PNG in base64 (the world files' own encoder, `prefab::base64`).
+pub(crate) fn image(png: &[u8]) -> Value {
+    json!({"type": "image", "data": neopets_sim::prefab::base64(png), "mimeType": "image/png"})
+}
+
+/// A tool's failure: what went wrong and what to do.
+pub(crate) fn fail(error: impl Into<String>, fix: impl Into<String>) -> Fail {
+    Fail::Tool(json!({"error": error.into(), "fix": fix.into()}))
+}
+
+/// An argument that is a whole number, if given.
+pub(crate) fn arg_u32(args: &Value, name: &str) -> Result<Option<u32>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().and_then(|n| u32::try_from(n).ok()).map(Some).ok_or_else(|| Fail::Params(format!("{name} is a whole number, not {v}"))),
+    }
+}
+
+/// An argument that is a string, if given.
+pub(crate) fn arg_str<'a>(args: &'a Value, name: &str) -> Result<Option<&'a str>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(v) => Err(Fail::Params(format!("{name} is a string, not {v}"))),
+    }
+}
+
+/// An argument that is true or false (false if not given).
+pub(crate) fn arg_bool(args: &Value, name: &str) -> Result<bool, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(v) => Err(Fail::Params(format!("{name} is true or false, not {v}"))),
+    }
+}
+
+/// An argument that is a list of whole numbers, if given.
+pub(crate) fn arg_u32s(args: &Value, name: &str) -> Result<Option<Vec<u32>>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => a.iter().map(|v| v.as_u64().and_then(|n| u32::try_from(n).ok())).collect::<Option<Vec<u32>>>().map(Some).ok_or_else(|| Fail::Params(format!("{name} is a list of whole numbers, not {}", Value::Array(a.clone())))),
+        Some(v) => Err(Fail::Params(format!("{name} is a list of whole numbers, not {v}"))),
+    }
+}
+
+/// An argument that is a list of strings (or one string, a list of one), if given.
+pub(crate) fn arg_strs(args: &Value, name: &str) -> Result<Option<Vec<String>>, Fail> {
+    match args.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(vec![s.clone()])),
+        Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string)).collect::<Option<Vec<String>>>().map(Some).ok_or_else(|| Fail::Params(format!("{name} is a list of strings, not {}", Value::Array(a.clone())))),
+        Some(v) => Err(Fail::Params(format!("{name} is a list of strings, not {v}"))),
+    }
+}
+
+/// An argument that must be given.
+pub(crate) fn need<T>(v: Option<T>, name: &str) -> Result<T, Fail> {
+    v.ok_or_else(|| Fail::Params(format!("{name} is needed")))
+}
+
+/// A JSON Schema of an object with these properties (`(name, schema)`), these needed.
+fn object(props: &[(&str, Value)], required: &[&str]) -> Value {
+    let p: serde_json::Map<String, Value> = props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+    json!({"type": "object", "properties": p, "required": required, "additionalProperties": false})
+}
+
+fn world_prop(about: &str) -> Value {
+    json!({"type": "integer", "minimum": 0, "description": about})
+}
+
+/// The tools, in the order `tools/list` gives them. Another tool is one more entry here.
+pub(crate) const TOOLS: &[Tool] = &[
+    Tool {
+        name: "world_new",
+        description: "Make a new world of the user's: a flat floor 1200 by 1200 round 0 0, a start at 0 0 0 and a name. Returns {world, file}: its number (91000 to 91999) and its level file. Then write its whole file with world_write.",
+        schema: || object(&[("name", json!({"type": "string", "description": "the world's name (left out: World N)"}))], &[]),
+        run: world_new,
+    },
+    Tool {
+        name: "catalog",
+        description: "What the disc has to put in a level, with the numbers a level file uses: worlds, models, scenery kits, characters, items, music, sounds and banks, effects, chests, doors, entries, digs, foliage, textures, lights, hazes, skies, townsfolk, breakables, lines of text, books, movies, grounds and path looks. With no kind: each kind and how many it has. With a kind (one of those; all for every kind) and words: its entries whose line has every word, one JSON object a line ({kind, its numbers by the file's words (world, object, region, record, item, ...), name or about, area, line}), at most limit of them, then {shown, of}.",
+        schema: || {
+            object(
+                &[
+                    ("kind", json!({"type": "string", "description": "model, character, item, music, world, sound, bank, effect, ... or all"})),
+                    ("words", json!({"type": "string", "description": "words each entry's line must have, parted by spaces (a name, a world's number, an area)"})),
+                    ("limit", json!({"type": "integer", "minimum": 1, "description": "the most entries (default 100)"})),
+                    ("rebuild", json!({"type": "boolean", "description": "read the disc again instead of the kept catalogue (slow)"})),
+                ],
+                &[],
+            )
+        },
+        run: catalog,
+    },
+    Tool {
+        name: "schema",
+        description: "The level file's format as data, from the tables the game's parser reads by: every kind of line, trigger, test and action, each with its syntax, fields (type, range, default, words, optional), keywords and an example. All of it is large: give table (lines, triggers, tests, actions or campaign) and word (a line's, trigger's, test's or action's first word) to get less.",
+        schema: || {
+            object(
+                &[
+                    ("table", json!({"type": "string", "enum": ["lines", "triggers", "tests", "actions", "campaign"], "description": "one table"})),
+                    ("word", json!({"type": "string", "description": "only the forms starting with this word (with table)"})),
+                ],
+                &[],
+            )
+        },
+        run: schema,
+    },
+    Tool {
+        name: "world_read",
+        description: "A level's file as it is now. Returns {world, file, lines}, then the file's text.",
+        schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
+        run: world_read,
+    },
+    Tool {
+        name: "world_write",
+        description: "Write a level's whole file: text replaces it. It is checked first; with errors it is not written and its problems come back (unless force). The file as it was is kept as a version first (the editor's File > Saved versions brings it back). Only the user's worlds (91000 to 91999), unless allow_disc (a file for a world of the disc changes that world when it is played). Returns each problem left (warnings), then {written, version, errors, warnings, summary}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("text", json!({"type": "string", "description": "the whole level file, its first line neo-rs level 1"})),
+                    ("force", json!({"type": "boolean", "description": "write it even with errors"})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file"})),
+                ],
+                &["world", "text"],
+            )
+        },
+        run: world_write,
+    },
+    Tool {
+        name: "check",
+        description: "Check a level's file: each problem one JSON object a line, {file, line, level (error or warning), message, fix}, then {errors, warnings, summary, notes}. Give world (its file as it is), or world and text (the text checked as that world's file, not written).",
+        schema: || object(&[("world", world_prop("the world's number")), ("text", json!({"type": "string", "description": "a level file's text to check instead of the world's file"}))], &["world"]),
+        run: check,
+    },
+    Tool {
+        name: "picture",
+        description: "A picture of a world in the editor, each piece's id written on it: the game runs hidden and takes it (about 15 to 40 seconds). view: top (the default: the whole world from above), all, camera ID (a camera piece's view), or X Y Z X Y Z (an eye, then the point it looks at). Returns the image and {world, view, picture, width, height}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("view", json!({"type": "string", "description": "top, all, camera ID, or X Y Z X Y Z"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                ],
+                &["world"],
+            )
+        },
+        run: picture,
+    },
+    Tool {
+        name: "run_script",
+        description: "Run the game with a script, hidden: the guide's Scripts section has its commands (world open N, play, hero, walk and key presses, wait S, log, shot FILE.png, and the editor's commands). Returns one JSON object a line of the script, {step (its line number), line, result (what it printed), pictures}, then {exit, steps, pictures}, and each picture it took.",
+        schema: || {
+            object(
+                &[
+                    ("script", json!({"type": "string", "description": "the script, one command a line"})),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                    ("timeout", json!({"type": "integer", "minimum": 10, "description": "seconds before it is stopped (default 600)"})),
+                ],
+                &["script"],
+            )
+        },
+        run: run_script,
+    },
+    Tool {
+        name: "import",
+        description: "Bring a world in as a new world of the user's: file, a .world file (one export wrote), or world, a world of the disc (its land, with the characters and items the game puts there as pieces; the game runs hidden for about 20 seconds). Returns {world, file, pieces}.",
+        schema: || {
+            object(
+                &[
+                    ("file", json!({"type": "string", "description": "a .world file"})),
+                    ("world", world_prop("a world of the disc (--level-catalog world)")),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                ],
+                &[],
+            )
+        },
+        run: import,
+    },
+    Tool {
+        name: "export",
+        description: "Write one of the user's worlds as one .world file (its level file and its sculpted ground), to share or keep. Returns {world, file}.",
+        schema: || object(&[("world", world_prop("the world's number (91000 to 91999)")), ("file", json!({"type": "string", "description": "the .world file (left out: the levels folder's worlds folder, by its name)"}))], &["world"]),
+        run: export,
+    },
+    // Part 71: the user's names and tags for the disc's things (thing_names.rs), for an AI with vision to name what it
+    // sees on a contact sheet (part 69) and then find things by name.
+    Tool {
+        name: "names_find",
+        description: "The disc's things the user (or you) named, found by their names and tags: each a catalogue entry (as the catalog tool gives it) with its key (the kind and numbers name_set takes, as model 909 3), name and tags, then {shown, of}. kind narrows it to one kind (model, scenery, character, effect, chest, breakable, dig, foliage, texture, world, music, movie; left out: every kind); words are what the names and tags must hold (any case; left out: every named thing). Use it to find a thing to put in a level by what it is (a well, a fence, a cart) instead of by its numbers.",
+        schema: || object(&[("kind", names_kind("the kind (left out: every kind)")), ("words", json!({"type": "string", "description": "words the names and tags must all hold, parted by spaces or commas"})), ("limit", json!({"type": "integer", "minimum": 1, "description": "the most things (default 100)"}))], &[]),
+        run: names_find,
+    },
+    Tool {
+        name: "names_unnamed",
+        description: "The disc's things not named yet (the disc names few: a model is only object 12 of world 909), each a catalogue entry with its key and the contact sheet tile it is on: sheet (its world's sheet, as model 909, for the kinds whose first number is a world; else its whole kind's, as character all), page and tile (48 tiles a page in catalogue order, both counted from 1), and sheet_all, page_all and tile_all on its whole kind's sheet; then {shown, of}. To name them: look at that page of the contact sheet (a picture of the tiles, each with its number), and call name_set for each tile with what you see. kind and words (words its catalogue line must hold, as a world's number) narrow it; left out, every kind.",
+        schema: || object(&[("kind", names_kind("the kind (left out: every kind)")), ("words", json!({"type": "string", "description": "words each thing's catalogue line must hold, parted by spaces (a world's number, an area)"})), ("limit", json!({"type": "integer", "minimum": 1, "description": "the most things (default 100)"}))], &[]),
+        run: names_unnamed,
+    },
+    Tool {
+        name: "name_set",
+        description: "Name one of the disc's things, or rename it, by what it is (\"stone well\", \"wooden cart\"), with tags to find it by (well, stone, village): kept in names.txt beside the levels, shown in the editor's Project panel within a second and searched by the catalog and names_find. kind and numbers say which thing (as names_unnamed's key: model 909 3 is kind model, numbers [909, 3]; scenery takes WORLD TREE LEAF PIECE, character REGION RECORD, model, chest, breakable, dig, foliage and texture WORLD and one more, effect, world, music and movie one). name left out keeps the name it has; tags left out keep the tags it has, an empty list takes them away. The thing must be in the catalogue. Returns {key, kind, numbers, name, tags, line, file}.",
+        schema: || {
+            object(
+                &[
+                    ("kind", names_kind("the thing's kind")),
+                    ("numbers", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "its numbers, as its key has them"})),
+                    ("name", json!({"type": "string", "description": "what it is, a few words"})),
+                    ("tags", json!({"type": "array", "items": {"type": "string"}, "description": "words to find it by (lower case; at most a few)"})),
+                ],
+                &["kind", "numbers"],
+            )
+        },
+        run: name_set,
+    },
+    Tool {
+        name: "name_clear",
+        description: "Take a thing's name and tags away (kind and numbers as name_set takes them). Returns {key, kind, numbers, cleared (whether it had a name), file}.",
+        schema: || object(&[("kind", names_kind("the thing's kind")), ("numbers", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "its numbers, as its key has them"}))], &["kind", "numbers"]),
+        run: name_clear,
+    },
+    // Part 76: words measured where the game shows them, with the disc's fonts and the app's own layout (text_fit.rs).
+    Tool {
+        name: "text_fit",
+        description: "Measure words before you write them into a level: they are laid out with the game's own fonts and boxes, as the game draws them, and the answer says whether they fit where they are shown. where (default dialogue): dialogue (a say, text or conversation node: the box wraps at 410 pixels and shows at most 7 lines; with more its bottom runs off the screen), sign (read in the same box, 7 lines; its board shrinks the letters to fit), message (wraps at 448 pixels; the first 3 lines show and the rest is cut), journal (a quest's words, or a step as the journal shows it with the quest's about and rewards: wraps at 316 pixels; at most 18 lines show, fewer lower down the page, the rest is cut), title (a quest's name: one line, 320 pixels), prompt (a button prompt: one line, 72 pixels for l1 and l2, 185 for r1, r2, square and cross; button picks it, default square), choice (one of a question's two choices: one line, 168 pixels for circle, the first, and 149 for triangle, the second; button picks it, default circle), name (a speaker's name over the box: one line, 406 pixels), counter (a counter's label as the quest list shows it, LABEL: 99 / 99: 29 letters a line). Write the words as the level file has them (\\n a new line; each {NAME} is measured as 999). The box, message, prompts and signs show plain ASCII only (anything else shows as ?). Returns one JSON object: {where, fits, lines (as the game breaks them), widths (pixels), line_count, room, most_lines, pages, what_happens, empty, missing ([{char, shows, write}]: characters the font doesn't draw as written, and what to write instead)}, and when it doesn't fit too_long and either split (the words cut into pieces that each fit, at sentence ends where it can: put each in its own say, node or message) or shorten (a one-line place's words cut back to what fits); with speaker, speaker (the name measured as name); for a sign, board ({lines, letter_height}).",
+        schema: || {
+            object(
+                &[
+                    ("text", json!({"type": "string", "description": "the words, as the level file has them"})),
+                    ("where", json!({"type": "string", "enum": ["dialogue", "prompt", "choice", "sign", "message", "journal", "title", "counter", "name"], "description": "where the game shows them (default dialogue)"})),
+                    ("button", json!({"type": "string", "enum": ["l1", "l2", "r1", "r2", "square", "cross", "circle", "triangle"], "description": "a prompt's button (l1 to cross) or a choice's (circle or triangle)"})),
+                    ("speaker", json!({"type": "string", "description": "the speaker's name, measured over the box too"})),
+                ],
+                &["text"],
+            )
+        },
+        run: text_fit,
+    },
+    Tool {
+        name: "fonts",
+        description: "What each of the game's three fonts can draw, read from the disc: one JSON object a font, {font, used_for, line_height, draws (the plain letters and marks it has), lacks (those it hasn't: they draw nothing), latin1 (letters and marks past ASCII it has a glyph for), composites (the accented vowels the game builds from a vowel and an accent; this build doesn't draw them yet), icons ([{char, draws}])}. Font 0 is the dialogue box's, the speaker's name's, the message's and the signs'; in it @ # ^ ~ _ = $ are the Triangle, Circle, Cross, Square, SELECT and START buttons' icons and NeoPoints'. Font 1 is the prompts' and choices' (it has no ( ) / & # @ and more); font 2 the journal's. Look here before writing marks other than letters, digits and . , ! ? ' \" - : ; (text_fit's missing says the same for one text).",
+        schema: || object(&[], &[]),
+        run: fonts,
+    },
+];
+
+/// The kind of thing names are kept for, as a tool's argument.
+fn names_kind(about: &str) -> Value {
+    let kinds: Vec<&str> = neopets_sim::names::KINDS.iter().map(|k| k.word).collect();
+    json!({"type": "string", "enum": kinds, "description": about})
+}
+
+/// The disc's fonts and box words (text_fit.rs, read once and kept), or why not.
+fn disc_text() -> Result<&'static crate::text_fit::DiscText, Fail> {
+    crate::text_fit::disc().map_err(|e| fail(format!("the game's fonts weren't read: {e}"), "set the game's ISO (Set-ISO.cmd, private/iso-path.txt)"))
+}
+
+fn text_fit(_: &mut Server, args: &Value) -> Done {
+    let text = need(arg_str(args, "text")?, "text")?;
+    let place = arg_str(args, "where")?.unwrap_or("dialogue");
+    let v = crate::text_fit::answer(&disc_text()?.measures(), text, place, arg_str(args, "button")?, arg_str(args, "speaker")?);
+    if v.get("error").is_some() {
+        return Err(Fail::Tool(v));
+    }
+    Ok(vec![lines([v])])
+}
+
+fn fonts(_: &mut Server, _: &Value) -> Done {
+    Ok(vec![lines(crate::text_fit::font_answers(&disc_text()?.measures()))])
+}
+
+fn world_new(_: &mut Server, args: &Value) -> Done {
+    let name = arg_str(args, "name")?.unwrap_or("");
+    let pack = lt::new_world(name).map_err(|e| fail(e, "remove a world you don't need from the levels folder"))?;
+    Ok(vec![lines([json!({"world": pack, "file": lt::shown(&path(pack))})])])
+}
+
+fn catalog(server: &mut Server, args: &Value) -> Done {
+    let kind = arg_str(args, "kind")?;
+    let words: Vec<&str> = arg_str(args, "words")?.unwrap_or("").split_whitespace().collect();
+    let limit = arg_u32(args, "limit")?.unwrap_or(100).max(1) as usize;
+    if arg_bool(args, "rebuild")? {
+        server.catalog = Some(Catalog::get(true));
+    }
+    let cat = server.catalog().map_err(|e| fail(format!("the disc couldn't be read: {e}"), "set the game's ISO (private/iso-path.txt, or the game's Setup screen)"))?;
+    let (found, of) = lt::catalog_find(cat, kind, &words, limit);
+    if found.is_empty() {
+        return Err(fail(format!("nothing in the catalogue is a {} with {}", kind.unwrap_or(""), words.join(" ")), "call catalog with no kind for the kinds, or with fewer words"));
+    }
+    let shown = found.len();
+    Ok(vec![lines(found.into_iter().chain([json!({"shown": shown, "of": of})]))])
+}
+
+fn schema(_: &mut Server, args: &Value) -> Done {
+    let (table, word) = (arg_str(args, "table")?, arg_str(args, "word")?);
+    match lt::schema_part(table, word) {
+        Ok(v) => Ok(vec![lines([v])]),
+        Err(e) => Err(Fail::Tool(e)),
+    }
+}
+
+/// A world's level file's text, or a failure that says how to make one.
+fn read_world(pack: u32) -> Result<String, Fail> {
+    std::fs::read_to_string(path(pack)).map_err(|e| fail(format!("{}: {e}", lt::shown(&path(pack))), "make a world with world_new (or catalog userworld lists the user's worlds)"))
+}
+
+fn world_read(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let text = read_world(pack)?;
+    Ok(vec![lines([json!({"world": pack, "file": lt::shown(&path(pack)), "lines": text.lines().count()})]), json!({"type": "text", "text": text})])
+}
+
+fn world_write(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let text = need(arg_str(args, "text")?, "text")?;
+    if !crate::play::quests::is_user_world(pack) && !arg_bool(args, "allow_disc")? {
+        return Err(fail(format!("world {pack} is a world of the disc, not one of the user's (91000 to 91999)"), "write one of the user's worlds (world_new makes one), or give allow_disc to change the disc world's level file"));
+    }
+    let text = if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") };
+    let checked = server.check(&text, pack);
+    let file = lt::shown(&path(pack));
+    let problems: Vec<Value> = checked.problems.iter().map(|p| lt::problem_json(&file, &text, p)).collect();
+    if checked.errors() > 0 && !arg_bool(args, "force")? {
+        let refused = json!({"error": format!("the text has {} errors, so it wasn't written", checked.errors()), "fix": "fix the errors above (each has its line and a fix) and write it again, or give force to write it anyway"});
+        return Err(Fail::Tool(json!({"content": [lines(problems.into_iter().chain([checked.totals(), refused]))]})));
+    }
+    // The file as it was, kept first (part 64's versions).
+    let version = match std::fs::read_to_string(path(pack)) {
+        Ok(old) => crate::level_editor::keep_version(pack, &(old, std::fs::read(path(pack).with_extension("land")).ok()), true).map_err(|e| fail(format!("the old file couldn't be kept as a version: {e}"), "see that the levels folder can be written"))?,
+        Err(_) => None,
+    };
+    let _ = std::fs::create_dir_all(crate::level_editor::folder());
+    std::fs::write(path(pack), &text).map_err(|e| fail(format!("{file}: {e}"), "see that the levels folder can be written"))?;
+    let mut totals = checked.totals();
+    totals["written"] = json!(file);
+    totals["version"] = json!(version.map(|v| lt::shown(&v)));
+    Ok(vec![lines(problems.into_iter().chain([totals]))])
+}
+
+fn check(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let text = match arg_str(args, "text")? {
+        Some(t) => t.to_string(),
+        None => read_world(pack)?,
+    };
+    let checked = server.check(&text, pack);
+    let file = lt::shown(&path(pack));
+    Ok(vec![lines(checked.problems.iter().map(|p| lt::problem_json(&file, &text, p)).chain([checked.totals()]))])
+}
+
+/// A script run for a tool: its steps, or a failure.
+fn run(text: &str, show: bool, seconds: u64) -> Result<lt::ScriptDone, Fail> {
+    lt::run_script_captured(text, show, Some(std::time::Duration::from_secs(seconds))).map_err(|e| fail(e, "see that the game runs here (its ISO set: private/iso-path.txt); try again with a longer timeout"))
+}
+
+/// The pictures a run took, as image content (read, and taken away unless `keep`).
+fn images(done: &lt::ScriptDone, keep: bool) -> Vec<Value> {
+    let mut out = Vec::new();
+    for p in done.steps.iter().flat_map(|s| &s.pictures) {
+        if let Ok(bytes) = std::fs::read(&p.file) {
+            out.push(image(&bytes));
+        }
+        if !keep {
+            let _ = std::fs::remove_file(&p.file);
+        }
+    }
+    out
+}
+
+/// A file for a picture no one asked to keep: in the system's temporary folder, taken away once read.
+fn temp_picture(server: &mut Server) -> PathBuf {
+    server.pictures += 1;
+    std::env::temp_dir().join(format!("neopets-mcp-{}-{}.png", std::process::id(), server.pictures))
+}
+
+fn picture(server: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let view = arg_str(args, "view")?.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("top").to_string();
+    let words: Vec<&str> = view.split_whitespace().collect();
+    let ok = matches!(words.as_slice(), ["top"] | ["all"]) || matches!(words.as_slice(), ["camera", n] if n.parse::<u32>().is_ok()) || (words.len() == 6 && words.iter().all(|w| w.parse::<f32>().is_ok()));
+    if !ok {
+        return Err(Fail::Params(format!("view is top, all, camera ID or X Y Z X Y Z, not \"{view}\"")));
+    }
+    let keep = arg_str(args, "file")?;
+    if keep.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("file ends with .png".into()));
+    }
+    let file = keep.map_or_else(|| temp_picture(server), PathBuf::from);
+    let file = std::path::absolute(&file).unwrap_or(file);
+    let done = run(&lt::shot_script(world, &view, &file.display().to_string()), arg_bool(args, "show")?, 180)?;
+    let line = lt::shot_json(world, &view, &done).map_err(|e| fail(e, "see that the world is there (catalog world, or catalog userworld)"))?;
+    let mut content = images(&done, keep.is_some());
+    content.push(lines([line]));
+    Ok(content)
+}
+
+fn run_script(_: &mut Server, args: &Value) -> Done {
+    let script = need(arg_str(args, "script")?, "script")?;
+    let seconds = arg_u32(args, "timeout")?.unwrap_or(600).max(10);
+    let done = run(script, arg_bool(args, "show")?, u64::from(seconds))?;
+    let mut content = vec![lines(done.steps.iter().map(lt::Step::json).chain([done.totals()]))];
+    content.extend(images(&done, true));
+    Ok(content)
+}
+
+fn import(_: &mut Server, args: &Value) -> Done {
+    let made = |pack: u32, bad: usize| {
+        let mut o = json!({"world": pack, "file": lt::shown(&path(pack)), "pieces": crate::level_editor::stored(pack).pieces.len()});
+        if bad > 0 {
+            o["left_out"] = json!(bad);
+        }
+        o
+    };
+    if let Some(f) = arg_str(args, "file")? {
+        let (pack, bad) = std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| crate::level_editor::world_import_text(&t)).map_err(|e| fail(format!("{f}: {e}"), "give a .world file that export (or the editor) wrote"))?;
+        return Ok(vec![lines([made(pack, bad)])]);
+    }
+    let Some(world) = arg_u32(args, "world")? else {
+        return Err(Fail::Params("give file (a .world file) or world (a world of the disc)".into()));
+    };
+    if crate::play::quests::is_user_world(world) {
+        return Err(Fail::Params(format!("world {world} is one of the user's; import brings in a world of the disc (catalog world)")));
+    }
+    let pack = lt::free_world().ok_or_else(|| fail("all the user's worlds are made", "remove a world you don't need"))?;
+    let done = run(&lt::land_script(world), arg_bool(args, "show")?, 180)?;
+    if !path(pack).exists() {
+        return Err(fail(format!("world {world}'s land couldn't be made into a world (the run ended with {})", done.exit), "see that it is a world of the disc with a land (catalog world)"));
+    }
+    Ok(vec![lines([made(pack, 0)])])
+}
+
+fn export(_: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let (name, text) = crate::level_editor::world_file(world).map_err(|e| fail(e, "give one of the user's worlds (catalog userworld)"))?;
+    let file = arg_str(args, "file")?.map_or_else(|| crate::level_editor::world_folder().join(format!("{name}.world")), PathBuf::from);
+    if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = std::fs::create_dir_all(d);
+    }
+    std::fs::write(&file, text).map_err(|e| fail(format!("{}: {e}", lt::shown(&file)), "give a file in a folder that can be written"))?;
+    Ok(vec![lines([json!({"world": world, "file": lt::shown(&file)})])])
+}
+
+/// Part 71's things found (`names_find`, `names_unnamed`): each a catalogue entry in the catalog tool's shape
+/// (`level_tools::named_entry`), at most `limit`, then `{shown, of}`; none, a failure saying what to do.
+fn names_listed(found: Result<Vec<Value>, Value>, limit: usize, none: (&str, &str)) -> Done {
+    let found = found.map_err(Fail::Tool)?;
+    if found.is_empty() {
+        return Err(fail(none.0, none.1));
+    }
+    let (names, _) = crate::thing_names::load();
+    let shown: Vec<Value> = found.iter().take(limit).map(|v| lt::named_entry(v, &names)).collect();
+    let tail = json!({"shown": shown.len(), "of": found.len()});
+    Ok(vec![lines(shown.into_iter().chain([tail]))])
+}
+
+/// A names tool's `kind`, `words` (split at spaces) and `limit` (100 when not given), read before anything else is.
+fn names_args(args: &Value) -> Result<(Option<&str>, Vec<String>, usize), Fail> {
+    let words = arg_str(args, "words")?.unwrap_or("").split_whitespace().map(str::to_string).collect();
+    Ok((arg_str(args, "kind")?, words, arg_u32(args, "limit")?.unwrap_or(100).max(1) as usize))
+}
+
+fn names_find(_: &mut Server, args: &Value) -> Done {
+    let (kind, words, limit) = names_args(args)?;
+    names_listed(crate::thing_names::find(kind, &words), limit, ("nothing named so", "names_unnamed lists the things not named yet; name_set names one"))
+}
+
+fn names_unnamed(_: &mut Server, args: &Value) -> Done {
+    let (kind, words, limit) = names_args(args)?;
+    names_listed(crate::thing_names::unnamed(kind, &words), limit, ("nothing found that isn't named", "names_find lists the named ones; call it with fewer words"))
+}
+
+fn name_set(_: &mut Server, args: &Value) -> Done {
+    let kind = need(arg_str(args, "kind")?, "kind")?;
+    let numbers = need(arg_u32s(args, "numbers")?, "numbers")?;
+    let (name, tags) = (arg_str(args, "name")?, arg_strs(args, "tags")?);
+    let v = crate::thing_names::set_name(kind, &numbers, name, tags.as_deref()).map_err(Fail::Tool)?;
+    Ok(vec![lines([v])])
+}
+
+fn name_clear(_: &mut Server, args: &Value) -> Done {
+    let kind = need(arg_str(args, "kind")?, "kind")?;
+    let numbers = need(arg_u32s(args, "numbers")?, "numbers")?;
+    let v = crate::thing_names::clear_name(kind, &numbers).map_err(Fail::Tool)?;
+    Ok(vec![lines([v])])
+}
+
+/// A JSON-RPC error answer.
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// The answer to one line from the client (None for a notification, or a line of responses to nothing).
+pub(crate) fn handle(server: &mut Server, line: &str) -> Option<String> {
+    let msg: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return Some(error(Value::Null, -32700, &format!("Parse error: {e}")).to_string()),
+    };
+    if let Value::Array(batch) = &msg {
+        let answers: Vec<Value> = batch.iter().filter_map(|m| answer(server, m)).collect();
+        return (!answers.is_empty()).then(|| Value::Array(answers).to_string());
+    }
+    answer(server, &msg).map(|v| v.to_string())
+}
+
+/// The answer to one message.
+fn answer(server: &mut Server, msg: &Value) -> Option<Value> {
+    let id = msg.get("id").cloned();
+    let Some(method) = msg.get("method").and_then(Value::as_str) else {
+        // A client's answer to a request of ours (there are none) needs nothing.
+        if msg.get("result").is_some() || msg.get("error").is_some() {
+            return None;
+        }
+        return Some(error(id.unwrap_or(Value::Null), -32600, "Invalid request: no method"));
+    };
+    if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return id.map(|id| error(id, -32600, "Invalid request: jsonrpc is \"2.0\""));
+    }
+    // A notification (notifications/initialized, notifications/cancelled, ...) gets no answer.
+    let id = id?;
+    let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
+    if !params.is_object() {
+        return Some(error(id, -32602, "Invalid params: params is an object"));
+    }
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}, "resources": {}},
+            "serverInfo": {"name": "neopets-editor", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": TOOLS.iter().map(|t| json!({"name": t.name, "description": t.description, "inputSchema": (t.schema)()})).collect::<Vec<_>>()})),
+        "tools/call" => call(server, &params),
+        "resources/list" => Ok(json!({"resources": [
+            {"uri": "neopets://guide", "name": "guide", "title": "Making levels: a guide for AIs", "description": "The level files, their lines, the tools and how to work (as --level-help prints it)", "mimeType": "text/markdown"},
+            {"uri": "neopets://schema", "name": "schema", "title": "The level format as data", "description": "Every line, trigger, test and action with its fields (as --level-schema prints it)", "mimeType": "application/json"},
+        ]})),
+        "resources/read" => match params.get("uri").and_then(Value::as_str) {
+            Some(uri @ "neopets://guide") => Ok(json!({"contents": [{"uri": uri, "mimeType": "text/markdown", "text": lt::GUIDE.trim_end()}]})),
+            Some(uri @ "neopets://schema") => Ok(json!({"contents": [{"uri": uri, "mimeType": "application/json", "text": lt::schema_part(None, None).unwrap_or_default().to_string()}]})),
+            Some(uri) => Err((-32002, format!("Resource not found: {uri} (resources/list lists them)"))),
+            None => Err((-32602, "Invalid params: resources/read needs the resource's uri".to_string())),
+        },
+        _ => Err((-32601, format!("Method not found: {method}"))),
+    };
+    Some(match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
+        Err((code, m)) => error(id, code, &m),
+    })
+}
+
+/// `tools/call`: the tool run with its arguments.
+fn call(server: &mut Server, params: &Value) -> Result<Value, (i64, String)> {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return Err((-32602, "Invalid params: tools/call needs the tool's name".into()));
+    };
+    let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+        return Err((-32602, format!("Unknown tool: {name} (tools/list lists them)")));
+    };
+    let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    if !args.is_object() {
+        return Err((-32602, "Invalid params: arguments is an object".into()));
+    }
+    match (tool.run)(server, &args) {
+        Ok(content) => Ok(json!({"content": content, "isError": false})),
+        Err(Fail::Params(m)) => Err((-32602, format!("Invalid params for {name}: {m}"))),
+        Err(Fail::Tool(e)) => Ok(json!({"content": e.get("content").cloned().unwrap_or_else(|| json!([lines([e.clone()])])), "isError": true})),
+    }
+}
+
+/// The game's folder for the server: `--root DIR`, else the one this program is in or above it (the packaged
+/// game's folder, or a build's project folder: one with private/iso-path.txt, a private folder or Cargo.toml), as
+/// the client may start it anywhere; else the folder it was started in, as `setup::find_game_folder` left it.
+fn enter_folder(rest: &[String]) -> Result<(), String> {
+    if let Some(i) = rest.iter().position(|a| a == "--root") {
+        let dir = rest.get(i + 1).ok_or("--root DIR: the game's folder")?;
+        return std::env::set_current_dir(dir).map_err(|e| format!("--root {dir}: {e}"));
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    if let Some(d) = exe.parent().and_then(|d| exe_folder(d, |d| d.join("private").is_dir() || d.join("Cargo.toml").is_file())) {
+        std::env::set_current_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    Ok(())
+}
+
+/// The game's folder from this program's: the nearest of it and the three above it that `marked` holds.
+pub(crate) fn exe_folder(exe_dir: &Path, marked: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    exe_dir.ancestors().take(4).find(|d| marked(d)).map(Path::to_path_buf)
+}
+
+/// Where the protocol's lines go: standard output as it was, with anything else this program prints turned to
+/// standard error (Windows), so that only the protocol is ever on standard output.
+fn protocol_out() -> Box<dyn Write> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle as _;
+        use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+        let _ = std::io::stdout().flush();
+        if let Ok(own) = std::io::stdout().as_handle().try_clone_to_owned() {
+            // SAFETY: the process's own standard handles, swapped before any other thread prints.
+            unsafe {
+                if let Ok(err) = GetStdHandle(STD_ERROR_HANDLE) {
+                    let _ = SetStdHandle(STD_OUTPUT_HANDLE, err);
+                }
+            }
+            return Box::new(std::fs::File::from(own));
+        }
+    }
+    Box::new(std::io::stdout())
+}
+
+/// `--mcp [--root DIR]`: serves until standard input ends.
+pub(crate) fn serve(rest: &[String]) -> i32 {
+    if let Err(e) = enter_folder(rest) {
+        eprintln!("{e}");
+        return 2;
+    }
+    let mut out = protocol_out();
+    eprintln!("neopets-editor {} (MCP on standard input and output) in {}", env!("CARGO_PKG_VERSION"), std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default());
+    let mut server = Server::default();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = handle(&mut server, &line) {
+            if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
+                break;
+            }
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neopets_sim::level_edit as le;
+
+    fn ask(server: &mut Server, line: &str) -> Value {
+        serde_json::from_str(&handle(server, line).expect("an answer")).expect("JSON")
+    }
+
+    #[test]
+    fn answers_initialize_ping_and_notifications() {
+        let mut s = Server::default();
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#);
+        assert_eq!(a["id"], 1);
+        assert_eq!(a["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(a["result"]["serverInfo"]["name"], "neopets-editor");
+        assert_eq!(a["result"]["capabilities"], json!({"tools": {}, "resources": {}}));
+        assert!(a["result"]["instructions"].as_str().unwrap().contains("neopets://guide"));
+        // No version asked: this server's.
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":"x","method":"initialize"}"#);
+        assert_eq!((a["id"].as_str(), a["result"]["protocolVersion"].as_str()), (Some("x"), Some(PROTOCOL)));
+        // A notification has no answer, a known one or not.
+        assert_eq!(handle(&mut s, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
+        assert_eq!(handle(&mut s, r#"{"jsonrpc":"2.0","method":"notifications/whatever","params":{}}"#), None);
+        assert_eq!(ask(&mut s, r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#), json!({"jsonrpc": "2.0", "id": 7, "result": {}}));
+        // A response to nothing needs nothing.
+        assert_eq!(handle(&mut s, r#"{"jsonrpc":"2.0","id":3,"result":{}}"#), None);
+    }
+
+    #[test]
+    fn lists_its_tools_and_resources() {
+        let mut s = Server::default();
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
+        let tools = a["result"]["tools"].as_array().unwrap();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "text_fit", "fonts"] {
+            assert!(names.contains(&n), "{n}");
+        }
+        for t in tools {
+            assert_eq!(t["inputSchema"]["type"], "object", "{t}");
+            assert!(t["description"].as_str().unwrap().len() > 40, "{t}");
+            for r in t["inputSchema"]["required"].as_array().unwrap() {
+                assert!(t["inputSchema"]["properties"].get(r.as_str().unwrap()).is_some(), "{t}");
+            }
+        }
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#);
+        assert_eq!(a["result"]["resources"][0]["uri"], "neopets://guide");
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"neopets://guide"}}"#);
+        assert_eq!(a["result"]["contents"][0]["mimeType"], "text/markdown");
+        assert!(a["result"]["contents"][0]["text"].as_str().unwrap().starts_with("# Making levels"));
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"neopets://schema"}}"#);
+        let schema: Value = serde_json::from_str(a["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(schema["format"], le::HEADER);
+        // The schema tool, one table and word: in process, no disc.
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"schema","arguments":{"table":"actions","word":"fade"}}}"#);
+        assert_eq!(a["result"]["isError"], false);
+        let v: Value = serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(v["forms"][0]["syntax"], "fade out|in [SECONDS] [white|black|rgb R G B] [wait]");
+        assert_eq!(v["forms"][0]["fields"][0]["default"], json!(0.5));
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_do() {
+        let mut s = Server::default();
+        let code = |a: &Value| a["error"]["code"].as_i64();
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/frobnicate"}"#)), Some(-32601));
+        assert_eq!(code(&ask(&mut s, "{not json")), Some(-32700));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1}"#)), Some(-32600));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)), Some(-32600));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":[1]}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nope"}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"schema","arguments":"x"}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_read","arguments":{"world":"big"}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_read","arguments":{}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"picture","arguments":{"world":91000,"view":"sideways"}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{}}"#)), Some(-32602));
+        // Part 71's tools: their kind and numbers checked before the catalogue or the names file is read.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model"}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model","numbers":[909,"x"]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_set","arguments":{"kind":"model","numbers":[909,3],"tags":[1]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"name_clear","arguments":{"numbers":[1]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"names_find","arguments":{"limit":"all"}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"neopets://nothing"}}"#)), Some(-32002));
+        // A tool that fails says why and what to do, as a result.
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"schema","arguments":{"table":"spells"}}}"#);
+        assert_eq!(a["result"]["isError"], true);
+        let e: Value = serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(e["error"].is_string() && e["fix"].is_string(), "{e}");
+        // A batch is answered as one, its notifications left out.
+        let a = ask(&mut s, r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/initialized"}]"#);
+        assert_eq!(a.as_array().map(Vec::len), Some(1));
+    }
+
+    #[test]
+    fn ends_at_the_end_of_its_input() {
+        // The serving loop reads lines until there are none; the same loop over a finished reader ends.
+        let mut s = Server::default();
+        let input = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\n";
+        let answers: Vec<String> = std::io::Cursor::new(input).lines().map_while(Result::ok).filter(|l| !l.trim().is_empty()).filter_map(|l| handle(&mut s, &l)).collect();
+        assert_eq!(answers.len(), 1);
+    }
+
+    #[test]
+    fn finds_the_game_folder_from_its_own() {
+        let root = Path::new("/games/neo");
+        let marked = |d: &Path| d == root;
+        assert_eq!(exe_folder(&root.join("target").join("release"), marked), Some(root.to_path_buf()));
+        assert_eq!(exe_folder(root, marked), Some(root.to_path_buf()));
+        assert_eq!(exe_folder(Path::new("/elsewhere/bin"), marked), None);
+    }
+}
