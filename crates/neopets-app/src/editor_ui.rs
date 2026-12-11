@@ -2426,6 +2426,14 @@ fn name_of(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWin
     }
 }
 
+/// Part 69 (pictures for AIs, ai_pics.rs): piece `id`'s name as the Hierarchy shows it, whether the user named it,
+/// and its kind's colour there (sRGB bytes).
+pub(crate) fn piece_label(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, id: u32) -> (String, bool, [u8; 3]) {
+    let (name, kind, _) = name_of(ed, play, win, Sel::Piece(id));
+    let c = kind.color().to_srgba();
+    (name, ed.edits.name(id).is_some(), [c.red, c.green, c.blue].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
 /// A thing's name before the user names it.
 fn default_name(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::AddWindow, sel: Sel) -> (String, Kind, bool) {
     match sel {

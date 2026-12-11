@@ -7,7 +7,8 @@
 //! to standard error too). It answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
 //! `resources/read`; a notification gets no answer. It reads the catalogue once and keeps it, and a land's walking
 //! meshes once each; the game itself never starts here (no window): a picture or a script runs this program again as
-//! a child, as `--level-shot` and `--level-script` do, its output taken. It ends when standard input ends.
+//! a child, as `--level-shot` and `--level-script` do, its output taken (part 69's contact sheets are drawn here, from
+//! the disc, as `--level-sheet` draws them). It ends when standard input ends.
 //!
 //! A tool is one entry of `TOOLS`: its name, what it does (written for an AI), its arguments as a JSON Schema, and
 //! the function that runs it, which gives back content (`lines` of JSON, `image`s) or a `Fail`.
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far.
@@ -164,7 +165,7 @@ fn world_prop(about: &str) -> Value {
 pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "world_new",
-        description: "Make a new world of the user's: a flat floor 1200 by 1200 round 0 0, a start at 0 0 0 and a name. Returns {world, file}: its number (91000 to 91999) and its level file. Then write its whole file with world_write.",
+        description: "Make a new world of the user's: a flat floor 1200 by 1200 round 0 0, a start at 0 0 0 and a name. Returns {world, file}: its number (91000 to 91999) and its level file. Then build it with world_change's operations, or write its whole file with world_write.",
         schema: || object(&[("name", json!({"type": "string", "description": "the world's name (left out: World N)"}))], &[]),
         run: world_new,
     },
@@ -220,6 +221,22 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: world_write,
     },
+    // Part 67: changes as operations (level_op.rs).
+    Tool {
+        name: "world_change",
+        description: "The preferred way to change a world: typed operations instead of writing its whole file again. ops is one operation or a list of them, a batch that goes in all or none: each is checked as it comes (its line read back, and the level checked as the check tool checks it, but not the walks), and when one is refused nothing is written. The file is written once, its other lines and comments kept as they were; a version of it as it was is kept first (the editor's File > Saved versions brings it back), and an editor open on the world takes the whole batch as one undo step (Ctrl+Z). An operation is {\"op\": NAME, ...}; field names are the level file's own keywords, values as the file writes them after the keyword (at, turn and size as [x, y, z]; true or false for a word that stands alone; null takes a field away). The operations: add (line: a piece's line as the file writes it, _ for the next free id; or kind with its fields, and name), set (id, field, value; with step or node, a quest's step or a talk's node; with no id, the world's settings), move (id, to or by), turn (id, yaw, pitch, roll, or by), delete (id; strict refuses while anything names it), add_event (trigger, at, size, once, if, do; or line), add_action (id, action, at, node), add_quest (name, side, about, reward, steps), add_step (id, text, marker, reward), add_node (id, speaker, text, then, ask, do), rename (id, name). Read the guide's section \"Changing a world by operations\" (resources/read neopets://guide) for each operation's fields. Only the user's worlds (91000 to 91999), unless allow_disc. Returns one JSON object a line for each operation, {ok, op, id, line (the piece's lines as the file now has them), warnings} or {error, fix, op (its index)}, then {summary, ok, written, file, version, errors, warnings}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("ops", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "one operation ({\"op\": \"add\", \"line\": \"point _ at 3 0 3\"}), or a list of them done in order, all or none"})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                ],
+                &["world", "ops"],
+            )
+        },
+        run: world_change,
+    },
     Tool {
         name: "check",
         description: "Check a level's file: each problem one JSON object a line, {file, line, level (error or warning), message, fix}, then {errors, warnings, summary, notes}. Give world (its file as it is), or world and text (the text checked as that world's file, not written).",
@@ -228,13 +245,14 @@ pub(crate) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "picture",
-        description: "A picture of a world in the editor, each piece's id written on it: the game runs hidden and takes it (about 15 to 40 seconds). view: top (the default: the whole world from above), all, camera ID (a camera piece's view), or X Y Z X Y Z (an eye, then the point it looks at). Returns the image and {world, view, picture, width, height}.",
+        description: "A picture of a world in the editor, each piece's id written on it: the game runs hidden and takes it (about 15 to 40 seconds). view: top (the default: the whole world from above), all, camera ID (a camera piece's view), or X Y Z X Y Z (an eye, then the point it looks at). With before (an earlier picture's .png file, kept with file), the two side by side, labelled before and after: to see what a change did. Returns the image and {world, view, picture, width, height, kind}. For places to read off a picture, picture_grid is better.",
         schema: || {
             object(
                 &[
                     ("world", world_prop("the world's number")),
                     ("view", json!({"type": "string", "description": "top, all, camera ID, or X Y Z X Y Z"})),
                     ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("before", before_prop()),
                     ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
                 ],
                 &["world"],
@@ -330,6 +348,57 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: solve,
     },
+    // Part 69: pictures for AIs (ai_pics.rs): places read off a grid, a piece seen from four sides, pairs, sheets.
+    Tool {
+        name: "picture_grid",
+        description: "A world from straight above with a coordinate grid, to read places off and to see where things are: lines every 10, 25, 50 or 100 units labelled x=... along the top and z=... down the left, a north arrow (north is up the picture, -z; east is right, +x), a scale bar, the start, area outlines, and each piece as a dot labelled with its id and name. The game runs hidden (about 15 to 30 seconds). box [x0, z0, x1, z1] shows that part of the world (left out: all the pieces). The JSON line has grid.origin_px and grid.units_per_pixel: pixel (px, py) is at x = (px - origin_px[0]) * units_per_pixel, z = (py - origin_px[1]) * units_per_pixel, and pieces lists each piece's id, name, at and px. With before (an earlier picture's .png, kept with file), the two side by side, labelled before and after, the after's grid as it lies in the pair in after_grid. Returns the image and its JSON line.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("box", json!({"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "x0, z0, x1, z1: the part of the world to show (left out: all its pieces)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("before", before_prop()),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                ],
+                &["world"],
+            )
+        },
+        run: picture_grid,
+    },
+    Tool {
+        name: "picture_piece",
+        description: "One piece of a world close up, to see what it looks like and which way it faces: four views in one picture, its front (the way its turn faces), right, back and left, each from 25 degrees above and as far off as frames it, each labelled with the side and the direction it is seen from. The game runs hidden (about 15 to 30 seconds). With before (an earlier picture's .png, kept with file), the two side by side. Returns the image and its JSON line {world, piece, name, views: [{side, seen, eye, looking_at, box}], width, height}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("piece", json!({"type": "integer", "minimum": 0, "description": "the piece's id (picture_grid or world_read gives them)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("before", before_prop()),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                ],
+                &["world", "piece"],
+            )
+        },
+        run: picture_piece,
+    },
+    Tool {
+        name: "contact_sheet",
+        description: "A page of the disc's things of one kind as numbered tiles, to choose a model, scenery piece, character, item, effect, ground texture or plant by its looks, or to name things (names_unnamed says which sheet, page and tile each unnamed thing is on; name_set names it). 48 tiles a page (8 by 6) in the catalogue's order; each tile has its tile number in its corner, its picture (as the editor's Project panel draws it, or no picture), the numbers a level file uses for it in yellow (909 4 is add ID model 909 4), and its words or the name it was given. kind: model, kit (or scenery), character, item, effect, texture, foliage (or plant), or another catalogue kind (chest, breakable, dig, world, music, movie: tiles of numbers and words). pack: a world (for model, kit, chest, breakable, dig, foliage and texture: that world's sheet) or a region (character); left out or all: every one. Takes a few seconds; no game window. Returns the image and {sheet: {of, pack, page, pages, entries, level_file, tiles: [{tile, numbers, name, key, box, picture}]}, width, height}.",
+        schema: || {
+            object(
+                &[
+                    ("kind", json!({"type": "string", "description": "model, kit, character, item, effect, texture, foliage, or another catalogue kind"})),
+                    ("pack", json!({"type": ["integer", "string"], "description": "a world's number (a region's for character), or all (the default)"})),
+                    ("page", json!({"type": "integer", "minimum": 1, "description": "the page, from 1 (the default)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                ],
+                &["kind"],
+            )
+        },
+        run: contact_sheet,
+    },
     // Part 70: the live link to the game the user has open (`level_editor::live_link`), off until the user turns it
     // on in the editor (File > AI live link). Each says so when the game isn't open or the link is off.
     Tool {
@@ -388,6 +457,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         run: live_read,
     },
 ];
+
+/// A picture tool's `before`: an earlier picture's file.
+fn before_prop() -> Value {
+    json!({"type": "string", "description": "an earlier picture's .png file (taken with file to keep it): the new picture is put beside it, labelled before and after"})
+}
 
 /// The kind of thing names are kept for, as a tool's argument.
 fn names_kind(about: &str) -> Value {
@@ -463,6 +537,22 @@ fn world_write(server: &mut Server, args: &Value) -> Done {
     Ok(vec![lines(problems.into_iter().chain([totals]))])
 }
 
+/// Part 67: a batch of operations on a world (`level_op::apply_ops`); a batch that didn't go in is the tool's failure,
+/// with every answer.
+fn world_change(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let ops = match args.get("ops") {
+        Some(Value::Array(a)) => Value::Array(a.clone()),
+        Some(Value::Object(o)) if o.contains_key("ops") => o.get("ops").cloned().unwrap_or(Value::Null),
+        Some(o @ Value::Object(_)) => json!([o]),
+        None | Some(Value::Null) => return Err(Fail::Params("ops is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("ops is an operation or a list of them, not {v}"))),
+    };
+    let answers = crate::level_op::apply_ops(pack, &json!({"ops": ops, "allow_disc": arg_bool(args, "allow_disc")?}));
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
 fn check(server: &mut Server, args: &Value) -> Done {
     let pack = need(arg_u32(args, "world")?, "world")?;
     let text = match arg_str(args, "text")? {
@@ -500,24 +590,78 @@ fn temp_picture(server: &mut Server) -> PathBuf {
 }
 
 fn picture(server: &mut Server, args: &Value) -> Done {
-    let world = need(arg_u32(args, "world")?, "world")?;
     let view = arg_str(args, "view")?.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("top").to_string();
-    let words: Vec<&str> = view.split_whitespace().collect();
-    let ok = matches!(words.as_slice(), ["top"] | ["all"]) || matches!(words.as_slice(), ["camera", n] if n.parse::<u32>().is_ok()) || (words.len() == 6 && words.iter().all(|w| w.parse::<f32>().is_ok()));
-    if !ok {
-        return Err(Fail::Params(format!("view is top, all, camera ID or X Y Z X Y Z, not \"{view}\"")));
+    if lt::shot_view(&view) != Ok(lt::ShotView::Plain) {
+        return Err(Fail::Params(format!("view is top, all, camera ID or X Y Z X Y Z, not \"{view}\" (picture_grid and picture_piece take the others)")));
     }
+    shoot(server, args, &view)
+}
+
+fn picture_grid(server: &mut Server, args: &Value) -> Done {
+    let view = match args.get("box") {
+        None | Some(Value::Null) => "grid".to_string(),
+        Some(Value::Array(a)) if a.len() == 4 && a.iter().all(Value::is_number) => {
+            let n: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            if (n[2] - n[0]).abs() < 1.0 || (n[3] - n[1]).abs() < 1.0 {
+                return Err(Fail::Params("box is at least 1 across each way".into()));
+            }
+            format!("grid {} {} {} {}", n[0], n[1], n[2], n[3])
+        }
+        Some(v) => return Err(Fail::Params(format!("box is [x0, z0, x1, z1], not {v}"))),
+    };
+    shoot(server, args, &view)
+}
+
+fn picture_piece(server: &mut Server, args: &Value) -> Done {
+    let piece = need(arg_u32(args, "piece")?, "piece")?;
+    shoot(server, args, &format!("piece {piece}"))
+}
+
+/// A picture of a world taken by the game run hidden (`level_tools::take_shot`), beside `before` when given: the
+/// image and its JSON line (the picture taken away unless `file` keeps it).
+fn shoot(server: &mut Server, args: &Value, view: &str) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let keep = arg_str(args, "file")?;
+    if keep.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("file ends with .png".into()));
+    }
+    let before = arg_str(args, "before")?;
+    if before.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("before is a .png file".into()));
+    }
+    let file = keep.map_or_else(|| temp_picture(server), PathBuf::from);
+    let file = std::path::absolute(&file).unwrap_or(file);
+    let line = lt::take_shot(world, view, &file.display().to_string(), before, arg_bool(args, "show")?, Some(std::time::Duration::from_secs(240))).map_err(Fail::Tool)?;
+    picture_answer(&file, keep.is_some(), line)
+}
+
+/// A picture made as an image with its JSON line, the file taken away unless kept.
+fn picture_answer(file: &Path, keep: bool, line: Value) -> Done {
+    let bytes = std::fs::read(file).map_err(|e| fail(format!("{}: {e}", lt::shown(file)), "try again; see that the folder can be written"))?;
+    if !keep {
+        let _ = std::fs::remove_file(file);
+    }
+    Ok(vec![image(&bytes), lines([line])])
+}
+
+fn contact_sheet(server: &mut Server, args: &Value) -> Done {
+    let kind = need(arg_str(args, "kind")?, "kind")?.to_string();
+    let pack = match args.get("pack") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("all") => None,
+        Some(Value::String(s)) => Some(s.trim().parse::<u32>().map_err(|_| Fail::Params(format!("pack is a world's number or all, not \"{s}\"")))?),
+        Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| Fail::Params(format!("pack is a world's number or all, not {v}")))?),
+    };
+    let page = arg_u32(args, "page")?.unwrap_or(1).max(1) as usize;
     let keep = arg_str(args, "file")?;
     if keep.is_some_and(|f| !f.ends_with(".png")) {
         return Err(Fail::Params("file ends with .png".into()));
     }
     let file = keep.map_or_else(|| temp_picture(server), PathBuf::from);
     let file = std::path::absolute(&file).unwrap_or(file);
-    let done = run(&lt::shot_script(world, &view, &file.display().to_string()), arg_bool(args, "show")?, 180)?;
-    let line = lt::shot_json(world, &view, &done).map_err(|e| fail(e, "see that the world is there (catalog world, or catalog userworld)"))?;
-    let mut content = images(&done, keep.is_some());
-    content.push(lines([line]));
-    Ok(content)
+    let cat = server.catalog().map_err(|e| fail(format!("the disc couldn't be read: {e}"), "set the game's ISO (private/iso-path.txt, or the game's Setup screen)"))?;
+    let line = crate::ai_pics::sheet(&cat.lines, &kind, pack, &file.display().to_string(), page).map_err(Fail::Tool)?;
+    picture_answer(&file, keep.is_some(), line)
 }
 
 fn run_script(_: &mut Server, args: &Value) -> Done {
@@ -882,7 +1026,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.
@@ -940,6 +1084,13 @@ mod tests {
         assert_eq!(a["result"]["isError"], true);
         let e: Value = serde_json::from_str(a["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert!(e["error"].is_string() && e["fix"].is_string(), "{e}");
+        // Part 67: world_change needs its ops, and refuses a world of the disc (before any file is read), with the
+        // summary after the error.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_change","arguments":{"world":91000}}}"#)), Some(-32602));
+        let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"world_change","arguments":{"world":1023,"ops":{"op":"delete","id":1}}}}"#);
+        assert_eq!(a["result"]["isError"], true);
+        let said: Vec<Value> = a["result"]["content"][0]["text"].as_str().unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(said[0]["error"].as_str().unwrap().contains("isn't one of the user's") && said[1]["summary"] == true && said[1]["written"] == false, "{said:?}");
         // Part 70: the live tools' arguments checked before the game is asked.
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_select","arguments":{}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"live_select","arguments":{"also":[2],"frame":true}}}"#)), Some(-32602));

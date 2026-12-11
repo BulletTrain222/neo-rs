@@ -110,16 +110,23 @@ Its tools (each answer is JSON Lines as above; a failure is `{"error": ..., "fix
 `world_new` (`name`), `catalog` (`kind`, `words`, `limit`), `schema` (`table`, `word`), `world_read` (`world`: the
 file's text), `world_write` (`world`, `text`: the whole file, checked first and refused with its problems while it
 has errors unless `force`; the file as it was kept as a version, as the editor's File > Save keeps them; only your
-worlds unless `allow_disc`), `check` (`world`, or `world` and `text` to check without writing), `picture` (`world`,
-`view`: the picture as an image, with its line), `run_script` (`script`: its steps and its pictures), `import`
-(`file` or `world`) and `export` (`world`, `file`); and for the names of the disc's things (part 71, below):
+worlds unless `allow_disc`), `world_change` (`world`, `ops`: one operation or a list, all or none, as "Changing a
+world by operations" below has them, and `allow_disc`; the way to change a world once it has its first lines: the
+file's other lines and comments stay, and an open editor takes the batch as one undo step), `check` (`world`, or
+`world` and `text` to check without writing), `picture` (`world`, `view`: the picture as an image, with its line),
+`run_script` (`script`: its steps and its pictures), `import` (`file` or `world`) and `export` (`world`, `file`);
+`solve` (`world`, or `campaign`, and `most`: can it be finished, below); and for the names of the disc's things (part 71, below):
 `names_find` (`kind`, `words`: the things named so, as catalogue entries with their names and tags),
 `names_unnamed` (`kind`, `words`: the things not named yet, with the contact sheet page and tile each is on),
-`name_set` (`kind`, `numbers`, `name`, `tags`) and `name_clear` (`kind`, `numbers`); and for the game the user has
+`name_set` (`kind`, `numbers`, `name`, `tags`) and `name_clear` (`kind`, `numbers`); and the pictures for AIs
+(part 69, below): `picture_grid` (`world`, `box`, `before`, `file`: the top view with the grid, and its mapping),
+`picture_piece` (`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair),
+and `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for the game the user has
 open, through its live link (below): `live_state`, `live_picture`, `live_select`, `live_play`, `live_stop` and
 `live_read`. Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play,
 fix.
+
 ### Names for the disc's things (part 71)
 
 The disc names few of its models, scenery pieces and characters (a model is "object 12 of world 909", many
@@ -210,6 +217,128 @@ is 1 while it can't be finished (or wasn't within the bound), 2 when the world o
 fix on the next line (`    fix: ...`; in `--level-check --json` and the MCP server's `check`, the problem's
 `fix`). The MCP server's `solve` tool takes `world` (or `campaign: true`) and `most`, and answers with the JSON lines
 above. In a script (below), `solve` prints the open world's answers as the editor has it now, a `script:` line each.
+
+### Changing a world by operations
+
+Instead of writing the file, you can change a world with operations (part 67): `neopets-app --level-op WORLD
+FILE.json` (or `-`, or nothing, for standard input) reads one operation, a JSON list of them, or `{"ops": [...]}`,
+and answers one JSON line for each operation, then a summary line; the MCP server's `world_change` tool takes the same
+operations (`ops`) and answers the same lines. Field names are the level file's own keywords
+(those after a line's kind and id, as in the lines below), and values are written as the file writes them after the
+keyword: a number, words (`"walks": 3`, `"character": [910, 3]`, `"do": "text \"Hi\"; heal"`), three numbers as a
+list (`"at": [1, 0, 2]`), `true` or `false` for a word that stands alone (`"hide": true`), `null` to take a field
+away, and a list of lists (or of several words each) for a keyword written once for each (`"reward": ["money 50",
+"item 12 2"]`). A `do` list is the actions (`;` between them) and an `if` list the tests (`and` between them). Text
+that isn't one word is quoted for you where the line needs it.
+
+- `{"op": "add", "line": "point _ at 3 0 3"}`: a piece from its line, as the file writes it, with its `node`, `step`
+  and `name` lines after it on new lines (`\n`). `_` (or no id) takes the next free id; `"id": N` asks for N.
+  `{"op": "add", "kind": "character", "character": [910, 3], "at": [2, 0, 4], "own": true, "name": "Lucy"}`: a piece
+  from its kind (`model`, `character`, `item`, `scenery`, or any line's first word: `point`, `solid box`, `door`,
+  ...), the kind's own words by its keyword (or `"what"`) and its fields by theirs, in any order: each goes where the
+  line takes it. `name` is its name in the editor's Hierarchy. Answers `{"ok": true, "op": "add", "id": N, "line":
+  "..."}`: the piece's lines as the file now has them.
+- `{"op": "set", "id": 1, "field": "walks", "value": 3}` (or `{"op": "set", "id": 1, "walks": 3}`): one field of a
+  piece's line set, written again or (with `null` or `false`) taken away; the line's own words too, by their
+  kind's keyword or name (`"character": [910, 5]`, an event's `"trigger"`). With `"step": N` it sets a quest's step
+  (`"text"`, `"marker"`, `"reward"`), with `"node": N` a talk's node (`"speaker"`, `"text"`, `"then"`, `"do"`, ...).
+  With no id it sets the world's: `name`, `ground`, `sky`, `sun`, `ambient`, `music`, `light`, `haze`, `base`,
+  `start` (`null` takes an optional one away).
+- `{"op": "move", "id": 2, "to": [1, 0, 1]}` or `"by": [0, 0, -2]`; `{"op": "turn", "id": 2, "yaw": 90}` (and
+  `"pitch"`, `"roll"`, or `"to": [yaw, pitch, roll]`), or `"by": 45` (added to its yaw; `[yaw, pitch, roll]` too).
+- `{"op": "delete", "id": 5}`: the piece (and its name) taken away; the answer's `"warnings"` name each piece that
+  names it (an event, a talk, a walk, a door's `go`, a step's marker), to change or delete too. With `"strict": true`
+  it is refused while anything names it. A group's id takes the group away, keeping what is in it.
+- `{"op": "add_event", "trigger": "talk 1", "once": true, "if": "flag 300 off", "do": ["text \"Hi\"", "flag 300
+  on"]}` (and `"at"`, `"turn"`, `"size"`, `"once": "ever"`), or `"line": "talk 1 once do heal"` (the words after
+  its id). Answers its id.
+- `{"op": "add_action", "id": 4, "action": "give 12 1", "at": 0}`: actions (several with `;`, or a list) put in an
+  event's actions before action `at` (from 0; the end without it); with `"node": N`, in a talk's node's. Answers
+  where they went (`"at"`).
+- `{"op": "add_quest", "name": "Apples", "side": true, "reward": "money 50", "steps": ["Find 3 apples", {"text":
+  "Bring them to Lucy", "marker": 1}]}`: a quest and its steps. `{"op": "add_step", "id": 6, "text": "...",
+  "marker": 1, "reward": "money 20"}` adds a step (the next number, or `"step": N`). `{"op": "add_node", "id": 8,
+  "speaker": "Lucy", "text": "Help me?", "ask": [["Yes", 2], ["No", 0]]}` adds a node to a talk (and `"emote"`,
+  `"hero"`, `"then"`, `"do"`, `"node": N`, or `"line"`: the words after `node TALK N`).
+- `{"op": "rename", "id": 2, "name": "Apple"}`: its name in the editor's Hierarchy (`null` takes it away), or a
+  group's.
+
+Each operation is checked as it comes: its line is read back, and the level is checked as `--level-check` checks it
+(the disc's things too, against `--level-catalog`'s list once it has been made; not the walks, which
+`--level-check` does). An error the world didn't have before refuses the operation (a deletion's only warns), and
+its answer is `{"error": "...", "fix": "...", "op": INDEX}`; warnings it brings come with its answer. A batch is all
+or none: when one operation is refused nothing is written, the operations before it answer `"written": false`, and
+those after it aren't tried; put the one refused right and send the whole batch again. The summary says
+`{"summary": true, "ok": ..., "written": ..., "file": ..., "version": ..., "errors": N, "warnings": N}` (the level's
+problems after the batch); the exit code is 0 when the batch went in, 1 when it didn't, 2 when it couldn't be read.
+
+A batch writes the file once, keeping its other lines as they were (their order and `#` comments): only the lines
+of what changed are written again (a new piece's at the end). Before it writes, a version of the file as it was is
+kept as the editor's File > Save keeps them (`versions/<world>/<seconds>-opened.txt`; the summary's `"version"`), so
+File > Revert to saved and the Project's Saved versions bring the world back. An open editor reads the file again,
+and the whole batch is one undo step (Ctrl+Z takes it all back). Only your worlds (91000 to 91999) are changed,
+unless the batch says `"allow_disc": true` (a disc world's file of changes). A script's `op {JSON}` does the same on
+the world being edited (or `"world": N`).
+
+### Pictures for AIs (part 69)
+
+Pictures a vision model can read places from and choose things by. With `--json` each of these prints one JSON
+line on standard output and nothing else (the game's own lines go to standard error); a failure is
+`{"error": "...", "fix": "..."}` with exit code 1. Every `--level-shot --json` answer has `world`, `view`,
+`picture` (its file), `file` (the same), `width`, `height` and `kind` (`top`, `all`, `camera`, `view` for an eye's,
+`grid`, `piece` or `pair`); the pictures below add their own fields.
+
+- **The grid**: `neopets-app --level-shot WORLD grid OUT.png` (or `grid X0 Z0 X1 Z1`: that box of x and z) is the
+  world from straight above with the editor's panels hidden, and on it: lines every N units (10, 25, 50 or 100: the
+  smallest that draws at most 14 lines across what it shows), labelled `x=...` along the top and `z=...` down the
+  left (the x axis, z=0, red; the z axis, x=0, blue); a north arrow (north is up the picture, -z; east is +x, to the
+  right); a scale bar; the start (a white dot with an arrow the way it faces); and each piece as a dot at its x and
+  z with a label `ID name` (the labels kept off each other and off the other dots where there is room, else further
+  out with a line to the dot, else the id alone). Areas (boxes, event areas, doors, water, cuts, paint, spawners)
+  are drawn as their outlines on the ground and paths as lines. Events with no area (`enter`, `timer`, ...) and
+  pieces hidden in the editor are left out. Without a box, it shows all the pieces and the start with a little room
+  round them (at least 20 across; a world with no pieces, round the hero). The depth haze and the screen's bars are
+  left off for it. Its JSON: `{"kind": "grid", "world", "grid": {"step", "origin_px": [PX, PY], "units_per_pixel":
+  U, "at_y": Y, "x": "right", "z": "down", "north": "up (-z)", "shows": [X0, Z0, X1, Z1], "scene_box": [X, Y, W,
+  H]}, "start": {"at", "turn", "px"}, "pieces": [{"id", "name", "at": [X, Y, Z], "px": [PX, PY]}], ...}`. Pixel PX
+  PY is at x = (PX - origin_px[0]) x units_per_pixel, z = (PY - origin_px[1]) x units_per_pixel; place x z is at
+  PX = origin_px[0] + x / units_per_pixel, PY = origin_px[1] + z / units_per_pixel. That holds at height at_y (the
+  start's); a thing higher up is drawn a little further from the picture's middle than its dot (seen from 100
+  above, a roof 5 up stands 5 in 100 out), so go by the dots. A piece's `"px": null`: it is outside the picture.
+- **A piece close up**: `--level-shot WORLD piece ID OUT.png` shows piece ID four times: its front (the way its
+  turn faces), its right, its back and its left, each from 25 degrees above and as far off as frames its box. JSON:
+  `"kind": "piece", "piece": ID, "name", "views": [{"side", "seen", "eye": [X, Y, Z], "looking_at": [X, Y, Z],
+  "box": [X, Y, W, H]}]` (`box`: where the view is in the picture).
+- **Before and after**: take a picture, change the level, then take another with `--before FIRST.png`
+  (`--level-shot 91003 grid private/shots/after.png --before private/shots/before.png`): OUT.png is then the two
+  side by side, "before" on the left and "after" on the right, at the same height (each at most 1280 by 960). Any
+  view can be paired. JSON: `"kind": "pair", "panels": [{"label": "before", "from", "box", "scale"}, {"label":
+  "after", "box", "scale"}]` (`box`: x y w h of each in the pair; `scale`: how much it was made smaller), and after a
+  grid picture `"after_grid"`: its `grid` as it lies in the pair (the pieces' pixels there are box x + px x scale,
+  box y + py x scale).
+- **Contact sheets**: `neopets-app --level-sheet KIND [PACK|all] OUT.png [--page N]` draws the catalogue's lines of
+  KIND as numbered tiles, 48 a page (8 by 6), in the catalogue's order, with the pictures the editor's Project panel
+  draws: `model`, `kit` (or `scenery`: the building kits' pieces), `character`, `item`, `effect`, `texture` and
+  `foliage` (or `plant`) have pictures; any other kind `--level-catalog` lists (`chest`, `breakable`, `dig`,
+  `world`, `music`, `movie`, ...) is drawn as tiles of its numbers and words. PACK: a world, for the kinds whose
+  first number is one (models, kits, chests, breakables, dig sites, plants, textures), or a region for characters;
+  `all` or nothing for every one. Every line of the kind has its tile, one with nothing to draw too (an item with no
+  model, an effect of no sprites: "no picture"), so the pages and tiles are the ones `--level-catalog ... --unnamed`
+  and `names_unnamed` give (part 71: `sheet model 909 page 1 tile 4` is `--level-sheet model 909 ... --page 1`, its
+  tile 4). Each tile has its tile number in its corner and under its picture the numbers the level file and
+  `--level-catalog` use, in yellow (`909 4` is `add ID model 909 4`; `914 0` is `add ID character 914 0`), then its
+  words (a name you gave it, part 71, in gold). It writes OUT.png and nothing else (the first time, the catalogue as
+  `--level-catalog` keeps it, which takes about a minute). A page past the last is refused, with the pages there
+  are. JSON: `"kind": "sheet", "sheet": {"of", "pack", "page", "pages", "entries", "level_file", "tiles": [{"tile",
+  "numbers", "name", "key", "box", "picture": true|false}]}` (`key`: what `--level-name` and `name_set` take, for a
+  thing names are kept for).
+- In a script: `gridshot FILE [X0 Z0 X1 Z1]` and `pieceshot ID FILE` (in the editor), and `pair BEFORE AFTER OUT`
+  (no spaces in the three names; it waits a moment for a picture just taken). Each prints `script: picture FILE`
+  and a line saying what it shows, then its JSON line as `aipic {...}`; `--level-script --json` gives those as the
+  step's `answers`. A script can so pair two pictures it took, before and after something it did (a press, a
+  `play`, `reset level`).
+- The MCP server's `picture_grid`, `picture_piece` and `contact_sheet`, and `before` on `picture`, are these (see
+  the MCP server above): each answers with the picture and its JSON line.
 
 ### The live link
 
@@ -1536,6 +1665,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `panels W W H`: the editor's panels sized as their borders dragged would: the Hierarchy's width, the Inspector's
   and the Project's height (a script's sizes aren't kept for the next run).
 - `shot FILE`: a picture now.
+- Pictures for AIs (part 69, see "Pictures for AIs" above): `gridshot FILE [X0 Z0 X1 Z1]` (in the editor: from
+  straight above with the grid and the pieces' ids and names), `pieceshot ID FILE` (in the editor: piece ID from its
+  front, right, back and left), `pair BEFORE AFTER OUT` (two pictures side by side). Each prints `script: picture
+  ...` and its JSON line as `aipic {...}`.
 - `pad BUTTON [SECONDS]`: a press of the game's pad, or held that long: `CROSS` (jump), `SQUARE` (talk, open, read
   on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
   `DOWN`, `LEFT` and `RIGHT` (the item ring and its picks), the left stick's `WALK_UP`, `WALK_DOWN`, `WALK_LEFT` and
@@ -1607,7 +1740,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `file revert` (the last save put back), `file open WORLD` (goes there with the editor open), `file versions`
   (prints `versions of W: N | unsaved yes|no`, then each `version K: saved|opened | FILE`, the newest first),
   `file version K` (the K-th newest put back), `filemenu [on|off]` (the menu shown, for a picture). A version is a
-  level file as written; `-opened` ones are the world as the editor first found it in a run.
+  level file as written; `-opened` ones are the world as the editor first found it in a run, or before a batch of
+  operations.
+- `op {JSON}` (part 67): a batch of operations (one operation, or a list, on the rest of the line) on the world being
+  edited, or on `"world": N`; prints each answer as `op {...}`, then the summary. An open editor reads the file
+  again at once (one undo step). `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
   the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is
