@@ -24,6 +24,9 @@ pub struct StandIn {
     pub model: ModelData,
     pub anim: HeroAnim,
     pub slots: [[f32; 3]; 15],
+    /// Its size against Tor's (its main skeleton's joints' distances from the root, summed, over his): the sword and
+    /// shield's size at Fit.
+    pub fit: f32,
 }
 
 /// The colour slots of a model drawn with no record (the hero's own).
@@ -73,12 +76,13 @@ impl Play {
             return;
         }
         anim.follow_main(&self.player.hero);
+        let fit = size_against(self.player.hero.bones(), anim.bones(), self.player.hero.main_joints());
         // NEOPETS_TRACE_PLAY_AS (diagnostic): the stand-in as it arrives.
         if std::env::var_os("NEOPETS_TRACE_PLAY_AS").is_some() {
-            println!("PLAY AS {label}: record {} of region {region}, scale set {}, {} bones, {} parts", pl.name, pl.scale_set, anim.bones().len(), model.parts.len());
+            println!("PLAY AS {label}: record {} of region {region}, scale set {}, {} bones, {} parts, size {fit:.3} of Tor's", pl.name, pl.scale_set, anim.bones().len(), model.parts.len());
         }
         let slots = slot_colours(&pl.colours);
-        self.stand_in = Some(StandIn { choice: want, model, anim, slots });
+        self.stand_in = Some(StandIn { choice: want, model, anim, slots, fit });
         self.spawned = false;
     }
 
@@ -161,7 +165,11 @@ impl Play {
         };
         let frames = s.anim.bone_frames();
         let (p, f) = (self.player.loco.position(), self.player.loco.facing);
-        Some(placement(p, f).mul(frames.get(anchor)?).mul(&local).mul(&attach_rotation(offset.map(|v| v * scale), angles)))
+        let mut at = placement(p, f).mul(frames.get(anchor)?).mul(&local).mul(&attach_rotation(offset.map(|v| v * scale), angles));
+        // The Mods page's Sword and shield size: the held thing grows or shrinks about its grip.
+        let size = if self.play_as_size > 0.0 { self.play_as_size } else { s.fit };
+        at.cols = at.cols.map(|c| c.map(|v| v * size));
+        Some(at)
     }
 
     /// Player 1's held items as drawn: in the stand-in's hands when there is one, else as `hero_items` places them.
@@ -180,4 +188,12 @@ fn rigid_inverse(a: &neopets_data::anim::Affine) -> neopets_data::anim::Affine {
     let cols = [[c[0][0], c[1][0], c[2][0]], [c[0][1], c[1][1], c[2][1]], [c[0][2], c[1][2], c[2][2]]];
     let dot = |u: &[f32; 3], v: &[f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
     neopets_data::anim::Affine { cols, t: [-dot(&c[0], &a.t), -dot(&c[1], &a.t), -dot(&c[2], &a.t)] }
+}
+
+/// How big one skeleton is against another: the summed distances of the first `joints` joints from the root at rest,
+/// the second's over the first's (1 when the first has none).
+fn size_against(a: &neopets_data::anim::BoneTable, b: &neopets_data::anim::BoneTable, joints: usize) -> f32 {
+    let sum = |t: &neopets_data::anim::BoneTable| t.rest_position.iter().take(joints).map(|v| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()).sum::<f32>();
+    let (a, b) = (sum(a), sum(b));
+    if a > 1e-4 { b / a } else { 1.0 }
 }

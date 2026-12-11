@@ -554,6 +554,7 @@
     - Only the look changes: Tor's skeleton still plays the game (moves, hits, reach, sounds).
   - **Sword and shield:** drawn at Tor's attach points on the stand-in's bones (`stand_in_attach`), each offset scaled by the bone's length.
     - The sheath and the shield on the back hang from Tor's bone 33, which the shared skeleton doesn't have. They are carried from its nearest shared bone (3) with Tor's live frame between the two.
+    - **Their size** (the user's request of 2026-12-11: the sword and shield were too large for Lucy): a second row, Sword and shield size (row 98, `AS_SIZE_ROW`; `play as item size = fit|50|...|150`; NEOPETS_PLAY_AS_SIZE for one run). Fit, the default, sizes them by the stand-in's skeleton against Tor's (its main joints' distances from the root, summed, over his: 0.577 for Lucy). 50% to 150% fix the size. Each held thing grows or shrinks about its grip. Tor's own are never changed.
   - **Left out:**
     - Tor's armour and the Tattered Cloak are not drawn on a stand-in (they are Tor's own models).
     - Roberta is never swapped (another skeleton).
@@ -566,9 +567,10 @@
       - a swing: the sword in the right hand and the shield on the left arm;
       - L1: the shield raised on the arm.
     - Their colours are their own (Lucy's yellow fur and pink dress, Hubert's checked shirt).
-    - Lucy's face from the front matches the real Lucy's. The dark arc seen from the side is her eyelashes.
+    - Lucy from the front on the Farm Road (934), with no text on screen: her face is her own. (Pictures at the farm's opening are covered by Lucy's talk box.)
+    - The sword and shield from behind with the sword drawn and the shield raised, at Fit and at 100%: at Fit they are clearly smaller and sit in her hands.
     - scripts/scenarios.py "Play as Lucy" and "Play as Papa Hubert": the record is loaded, and the hero model is built as the stand-in.
-    - mod_manager tests: the choice is read and written by name, stepping wraps both ways, and an unknown name gives Tor.
+    - mod_manager tests: the choice is read and written by name, stepping wraps both ways, and an unknown name gives Tor; the size starts at Fit, is read and written by its word, wraps, and an unknown word gives Fit.
   - **Not verified:**
     - a long play as either;
     - riding, climbing, the Rope Gun and other held items in their hands;

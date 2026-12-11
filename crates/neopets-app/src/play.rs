@@ -3162,6 +3162,9 @@ pub struct Play {
     pub stacked_bars: bool,
     /// Play as (mod_manager.rs sets it each frame; play/play_as.rs): 0 Tor himself, else the stand-in Tor is drawn as.
     pub play_as: u8,
+    /// Play as's sword and shield size (mod_manager.rs sets it each frame): 0 sized to fit the stand-in, else that
+    /// share of their own size.
+    pub play_as_size: f32,
     /// The loaded stand-in, the choice whose region was asked for, and whether the hero's model was last built from
     /// the stand-in (a change builds it again).
     pub stand_in: Option<play_as::StandIn>,
@@ -4539,6 +4542,7 @@ impl Play {
             whinny_races: std::env::var_os("NEOPETS_WHINNY_RACES").is_some(),
             stacked_bars: std::env::var_os("NEOPETS_STACKED_BARS").is_some(),
             play_as: 0,
+            play_as_size: 0.0,
             stand_in: None,
             stand_in_asked: None,
             stand_in_shown: false,
