@@ -76,6 +76,7 @@ mod thing_names;
 mod level_op;
 mod map_shot;
 mod ai_pics;
+mod quest_outline;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;

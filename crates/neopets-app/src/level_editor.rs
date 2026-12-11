@@ -9926,6 +9926,14 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 81: a quest of the world being edited read back as an outline, or an outline written into it (JSON on
+        // the rest of the line; an open editor reads the file again at once).
+        ["quest", "read" | "write", ..] => {
+            for a in crate::quest_outline::script_quest(line["quest".len()..].trim(), play.edit_pack()) {
+                println!("script: quest {a}");
+            }
+            ed.file_check = 0.0;
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).

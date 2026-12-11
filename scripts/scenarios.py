@@ -4231,7 +4231,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 81's quest_read, quest_write and a refused quest_write; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
     ('rope gun from the farm plane', 'SPEC-0058 goal 354', 1500, 1217, ['--flag', '6', '--flag', '278', '--start', '5.5,45,-3'], {'NEOPETS_TRACE_PUSH': '5.5,52', 'NEOPETS_TRACE_GOD': '1'}, has(r'Held items at the end: .*\(36, 1\)')),
@@ -4665,7 +4665,7 @@ def mcp_server(env):
         send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
-                  'picture_grid', 'picture_piece', 'contact_sheet'):
+                  'picture_grid', 'picture_piece', 'contact_sheet', 'quest_read', 'quest_write'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -4765,6 +4765,30 @@ def mcp_server(env):
         a = ask(16, 'tools/call', {'name': 'solve', 'arguments': {}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'solve with no world: {a}'
+        # Part 81: the quest read back as an outline (step 1 waits for flag 7, which nothing sets; event 3, which starts
+        # the quest with no test of it, kept as it is), then written back with step 1 a place to reach instead: event 4
+        # becomes that area, and the solver finishes the quest. An outline with a mistake is refused, the file kept.
+        bad, lines, _ = tool(60, 'quest_read', {'world': world, 'name': 'Bandits'})
+        o = lines[0] if lines else {}
+        if bad or len(lines) != 1 or o.get('steps', [{}])[0].get('needs') != {'if': ['flag 7 on']} or o['steps'][1].get('needs') != {'talk': 1} or o.get('kept') != ['event 3 enter once ever do step "Bandits" 1']:
+            return f'quest_read: {lines}'
+        o.pop('from', None)
+        o['steps'][0]['needs'] = {'reach': [0, 0, 10]}
+        bad, lines, _ = tool(61, 'quest_write', {'world': world, 'outline': o})
+        head = lines[0] if lines else {}
+        if bad or not head.get('ok') or not head.get('written') or head.get('finished') is not True or [x['id'] for x in head.get('steps', [])] != [4, 5] or lines[1].get('solve') != [world]:
+            return f'quest_write: {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            outlined = f.read()
+        if 'event 4 box at 0 0 10 size 6 4 6 if step "Bandits" = 1 do step "Bandits" next\n' not in outlined or 'event 3 enter once ever do step "Bandits" 1\n' not in outlined:
+            return f'the file after quest_write: {outlined}'
+        o['steps'][1]['needs'] = {'talk': 'Nobody'}
+        bad, lines, _ = tool(62, 'quest_write', {'world': world, 'outline': o})
+        if not bad or 'no piece is named "Nobody"' not in lines[0].get('error', '') or lines[0].get('part') != 'step 2' or lines[-1].get('written') is not False:
+            return f'quest_write with a mistake: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != outlined:
+                return 'the refused quest_write changed the file'
         # Part 69's pictures for AIs on the quest's world: the grid (kept, with its mapping, the knight (piece 1) among
         # its pieces and every piece on it), the knight from four sides, the grid again beside the first, and the
         # contact sheet page names_unnamed sent the model to, that model on the tile it said.
@@ -5123,6 +5147,157 @@ SCENARIOS.append(("pictures for AIs: a world from straight above with a grid, a 
                   "their JSON lines alone on standard output, and the grid's lines read from the pixels (roadmap part 69)",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 69: pictures for AI tools; not the game's)", 0, 91000, ['--py', 'aipics'],
                   {'NEOPETS_LEVELS_DIR': AIPICS, 'NEOPETS_NO_MOVIES': '1'}, ai_pictures_checked))
+
+
+# Part 81, quests as outlines: the rebuilt village's quest "The broken sword" (world 91000, as "can it be finished"
+# has it) read back as an outline, as JSON and as text; written back over itself (the file unchanged); compiled into a
+# fresh world of the user's, its pieces made by the outline's make (each from its line in the reading's refs, with its
+# id), where the solver finishes it and it reads back the same; its step 2 changed (the pieces brought: tested, then
+# taken) and written over it (that step's talk alone changed); and an outline with a mistake refused with its part and
+# fix, the file left as it was. The fresh world, its versions and the outline files are then taken away.
+OUTLINES = os.path.abspath(os.path.join(LEVELS, 'outline'))
+TEST_LEVELS['outline'] = {91000: REBUILD_LEVEL}
+EDITOR_SCRIPTS['outline'] = '''world open 91000
+wait 3
+quest read The broken sword
+quest read No such quest
+'''
+
+
+def quest_outlines(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+
+    def run(*args, given=None, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def text_of(pack):
+        with open(os.path.join(folder, f'{pack}.txt'), encoding='utf-8') as f:
+            return f.read()
+
+    fresh, files = None, [os.path.join(folder, 'outline-new.json'), os.path.join(folder, 'outline-step2.json')]
+    try:
+        before = text_of(91000)
+        code, out, err = run('--level-quest', '91000', 'read', 'The broken sword', '--json')
+        lines = jl(out)
+        if code != 0 or len(lines) != 1 or len(out.splitlines()) != 1:
+            return f'read --json: {code} {out[:300]} {err[-300:]}'
+        o = lines[0]
+        g, s, frm = o.get('giver', {}), o.get('steps', []), o.get('from', {})
+        if o.get('quest') != 'The broken sword' or o.get('reward') != ['money 100'] or o.get('at') != [-95, 27.5, 549] or 'kept' in o:
+            return f'the outline read: {o}'
+        if g.get('needs') != {'talk': 6} or g.get('speaker') != 'Sir Aldwin' or len(g.get('say', [])) != 2 or [c.get('choice') for c in g.get('ask', [])] != ['Yes', 'Not now'] or g['ask'][0].get('accept') is not True or g['ask'][1].get('accept'):
+            return f'the giver read: {g}'
+        if len(s) != 3 or s[0].get('needs') != {'pickup': [10, 11, 12], 'count': 'pieces'} or s[0].get('marker') != 11:
+            return f'step 1 read: {s[:1]}'
+        if s[1].get('needs') != {'talk': 6} or s[1].get('do') != ['take 40 1', 'take 41 1', 'take 43 1'] or s[1].get('after') != ['spawn 20']:
+            return f'step 2 read: {s[1:2]}'
+        if s[2].get('needs') != {'cleared': 20, 'wave': 2, 'anytime': True} or s[2].get('after') != ['text "The north road is safe again."'] or s[2].get('reward') != ['item 106']:
+            return f'step 3 read: {s[2:]}'
+        parts = {p['part']: p['ids'] for p in frm.get('parts', [])}
+        if frm.get('id') != 21 or parts != {'quest': [21], 'giver': [23], 'step 1': [28, 29, 30, 31], 'step 2': [24], 'step 3': [33]} or [r['id'] for r in frm.get('refs', [])] != [6, 10, 11, 12, 20, 22]:
+            return f'the outline\'s from: {frm}'
+        code, text, err = run('--level-quest', '91000', 'read', 'The broken sword')
+        if code != 0 or 'given by: talk to 6' not in text or 'pick up 10, 11, 12, counted in value pieces' not in text or 'choice "Yes" (starts it)' not in text or text.lstrip().startswith('{'):
+            return f'read as text: {code} {text[:400]} {err[-200:]}'
+        # Written back over itself: nothing to change, and the solver finishes the world.
+        code, out, err = run('--level-quest', '91000', 'write', '-', given=json.dumps(o))
+        lines = jl(out)
+        head = lines[0] if lines else {}
+        if code != 0 or not head.get('ok') or head.get('written') is not False or head.get('replaced') is not True or head.get('finished') is not True or head.get('id') != 21:
+            return f'written back over itself: {code} {lines[:2]} {err[-300:]}'
+        if text_of(91000) != before:
+            return 'writing the outline back over itself changed the file'
+        # A fresh world, the outline compiled into it with its pieces made.
+        code, out, err = run('--level-new', 'Outline scenario')
+        try:
+            fresh = int(out.split()[0])
+        except (IndexError, ValueError):
+            return f'--level-new: {code} {out} {err[-200:]}'
+        new = {k: v for k, v in o.items() if k != 'from'}
+        new['make'] = [{'line': r['line'], 'name': r.get('name') or f"Piece {r['id']}"} for r in frm['refs']]
+        with open(files[0], 'w', encoding='utf-8') as f:
+            json.dump(new, f)
+        code, out, err = run('--level-quest', str(fresh), 'write', files[0])
+        lines = jl(out)
+        head = lines[0] if lines else {}
+        if code != 0 or not head.get('ok') or not head.get('written') or head.get('replaced') or head.get('errors') != 0 or [m['id'] for m in head.get('made', [])] != [6, 10, 11, 12, 20, 22]:
+            return f'the outline into world {fresh}: {code} {lines[:1]} {err[-300:]}'
+        solved = lines[1] if len(lines) > 1 else {}
+        if head.get('finished') is not True or solved.get('solve') != [fresh] or solved.get('finished') is not True:
+            return f'the solver on world {fresh}: {lines[:3]}'
+        q, giver, ids = head['id'], head['giver'], [x['id'] for x in head['steps']]
+        made = text_of(fresh)
+        want = [f'quest {q} "The broken sword" about', f'step {q} 1 "Find the blade, the guard and the tip ({{pieces}}/3)" marker 11', f'talk {giver} 6 ', f'if quest "The broken sword" new\nnode {giver} 1 "Sir Aldwin" "Bandits broke my sword',
+                f'event {ids[0]} when ', 'if value pieces >= 3 and step "The broken sword" = 1 do step "The broken sword" next', f'talk {ids[1]} 6 ', f'event {ids[2]} cleared 20 2 ', 'do step "The broken sword" next; text "The north road is safe again."',
+                'spawner 20 character 772 3', 'name 6 "Piece 6"']
+        missing = [w for w in want if w not in made]
+        if missing or len(head['steps'][0].get('counts', [])) != 3:
+            return f'world {fresh} has no {missing}: {made}'
+        code, out, _ = run('--level-quest', str(fresh), 'read', 'The broken sword', '--json')
+        back = (jl(out) or [{}])[0]
+        back.pop('from', None)
+        if back != {k: v for k, v in new.items() if k != 'make'}:
+            return f'world {fresh}\'s quest read back: {back}'
+        # Step 2 changed: the pieces brought (tested, then taken) and a line from the hero; written over the quest.
+        step2 = json.loads(json.dumps(back))
+        step2['steps'][1]['needs'] = {'talk': 6, 'bring': [[40, 1], [41, 1], [43, 1]]}
+        del step2['steps'][1]['do']
+        step2['steps'][1]['say'].append(['hero', 'Here they are.'])
+        with open(files[1], 'w', encoding='utf-8') as f:
+            json.dump(step2, f)
+        code, out, err = run('--level-quest', str(fresh), 'write', files[1])
+        lines = jl(out)
+        head = lines[0] if lines else {}
+        if code != 0 or not head.get('ok') or not head.get('written') or head.get('replaced') is not True or head.get('removed') != [] or not head.get('version') or head.get('finished') is not True:
+            return f'step 2 written over: {code} {lines[:1]} {err[-300:]}'
+        if [x['id'] for x in head['steps']] != ids or head['id'] != q:
+            return f'step 2 written over gave new ids: {head}'
+        after = text_of(fresh)
+        t = ids[1]
+        mine = lambda l: l.startswith((f'talk {t} ', f'node {t} '))
+        if [l for l in made.splitlines() if not mine(l)] != [l for l in after.splitlines() if not mine(l)]:
+            return f'writing step 2 over changed other lines: {after}'
+        if 'if item 40 >= 1 and item 41 >= 1 and item 43 >= 1 and step "The broken sword" = 2\n' not in after or f'node {t} 2 hero "Here they are." do take 40 1; take 41 1; take 43 1; step "The broken sword" next; spawn 20\n' not in after:
+            return f'step 2\'s talk: {[l for l in after.splitlines() if mine(l)]}'
+        code, out, _ = run('--level-check', str(fresh), '--json')
+        if code != 0 or (jl(out) or [{}])[-1].get('errors') != 0:
+            return f'--level-check {fresh}: {code} {out[-400:]}'
+        # An outline with a mistake: refused, with the part and a fix, and the file left as it was.
+        wrong = json.loads(json.dumps(step2))
+        wrong['steps'][0]['needs'] = {'pickup': ['The blade'], 'count': 'pieces'}
+        code, out, err = run('--level-quest', str(fresh), 'write', '-', given=json.dumps(wrong))
+        lines = jl(out)
+        if code != 1 or len(lines) != 2 or lines[0].get('part') != 'step 1' or 'no piece is named "The blade"' not in lines[0].get('error', '') or not lines[0].get('fix') or lines[1].get('ok') is not False or lines[1].get('written') is not False:
+            return f'the outline with a mistake: {code} {lines} {err[-200:]}'
+        if text_of(fresh) != after:
+            return 'the refused outline changed the file'
+        return None
+    finally:
+        if fresh:
+            remove_world_files(folder, fresh)
+        for f in files:
+            if os.path.exists(f):
+                os.remove(f)
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+
+
+PY_DRIVERS['outline'] = quest_outlines
+SCENARIOS.append(("quests as outlines (roadmap part 81): the rebuilt village's quest read back as an outline (JSON and text), written back over itself unchanged, "
+                  "compiled into a fresh world with its pieces made where the solver finishes it and it reads back the same, step 2 changed and written over "
+                  "(that step's talk alone changed, the file checked), and an outline with a mistake refused",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 81; not in the original game)", 0, 91000, ['--py', 'outline'], {'NEOPETS_LEVELS_DIR': OUTLINES}, None))
+SCENARIOS.append(("quests as outlines (roadmap part 81): the editor's script command quest read gives the open world's quest as one JSON line, and a quest it hasn't as an error with its fix",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 81; not in the original game)", 0, 91000, ['--level-script', 'outline'], {'NEOPETS_LEVELS_DIR': OUTLINES},
+                  both(has(r'script: quest \{"about":"Sir Aldwin[^\n]*"giver":\{[^\n]*"needs":\{"talk":6\}[^\n]*"quest":"The broken sword"'), has(r'script: quest \{"error":"the world has no quest line named \\"No such quest\\"","fix":"give one of its quests\' names exactly: \\"The broken sword\\""\}'))))
 
 
 def main():

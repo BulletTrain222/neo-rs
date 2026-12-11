@@ -120,7 +120,7 @@ pub fn apply_ops(world: u32, input: &J) -> Vec<J> {
 
 /// The file written whole at once: through a temporary file, renamed over it (tried again for a moment while another
 /// program has it open).
-fn write(file: &std::path::Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(file: &std::path::Path, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
     let tmp = file.with_extension("optmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
@@ -369,7 +369,7 @@ fn bad_value(field: &str) -> impl Fn(String) -> Why + '_ {
 }
 
 /// An operation read from its JSON object: its name and the operation.
-fn to_op(o: &J) -> Result<(String, Op), Why> {
+pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
     let J::Object(map) = o else { return Err(why(format!("{o} isn't an operation"), "give an object with \"op\": add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node or rename")) };
     let name = get_str(o, "op")?.ok_or_else(|| why("the operation has no \"op\"", "give \"op\": add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node or rename"))?.to_string();
     let op = match name.as_str() {
