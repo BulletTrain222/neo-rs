@@ -5159,6 +5159,7 @@ pub(crate) enum DoKind {
     Pick,
     Choose,
     Or,
+    Finish,
 }
 
 impl DoKind {
@@ -5248,6 +5249,7 @@ impl DoKind {
         DoKind::Pick,
         DoKind::Choose,
         DoKind::Or,
+        DoKind::Finish,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -5338,6 +5340,8 @@ impl DoKind {
             EvAction::Pick(_) => DoKind::Pick,
             EvAction::Choose => DoKind::Choose,
             EvAction::Or => DoKind::Or,
+            // Part 91.
+            EvAction::Finish { .. } => DoKind::Finish,
         }
     }
 
@@ -5428,6 +5432,7 @@ impl DoKind {
             DoKind::Pick => "Pick",
             DoKind::Choose => "Choose",
             DoKind::Or => "Or",
+            DoKind::Finish => "Mode ends",
         }
     }
 
@@ -5598,6 +5603,8 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Pick => EvAction::Pick(ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::List(_))).map_or(0, |(id, _)| *id)),
         DoKind::Choose => EvAction::Choose,
         DoKind::Or => EvAction::Or,
+        // Part 91: the level's first mode, won.
+        DoKind::Finish => EvAction::Finish { id: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mode(_))).map_or(0, |(id, _)| *id), won: true },
     }
 }
 
@@ -6316,7 +6323,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. } | EvAction::Finish { id, .. }, false) => (id.to_string(), Count),
         // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
         (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
         // Part 53: a puzzle piece's id, then the rest of its words.
@@ -6547,7 +6554,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             (*look, *at) = read_look_words(&w)?;
         }
         // The new kinds (part 31): their words read as on a level's line.
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. }, false) => *id = n(),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. } | EvAction::Finish { id, .. }, false) => *id = n(),
         // Part 45: their words read as on a level's line.
         (EvAction::Mover { id, .. }, false) => *id = n(),
         // Part 53: their words read as on a level's line.
@@ -10561,6 +10568,35 @@ pub fn editor_script(
         ["mode"] => println!("script: {}", play.mode_report()),
         // Part 88: the HUD's score and lives, the bests this world keeps and the lists' picks.
         ["score"] => println!("script: {}", play.score_report()),
+        // Part 91: the end screen up, and its buttons as the pad's (Circle retries, Triangle closes it).
+        ["end"] => println!("script: {}", play.end_report()),
+        // Part 91: the game saved into slot N of the test save file (NEOPETS_SAVE_FILE; never the player's own saves) as
+        // the save screen saves it: the slot, and beside it the quests, values and bests.
+        ["save", n] => match (n.parse::<usize>(), std::env::var("NEOPETS_SAVE_FILE")) {
+            (Ok(k @ 1..=4), Ok(path)) => {
+                let mut file = crate::read_save(&path).unwrap_or_default();
+                play.write_slot(file.slot_mut(k - 1), &crate::save_date());
+                play.progress.world = play.user_world_place();
+                match crate::play::quests::keep_progress(&path, &file.slots[k - 1], &play.progress).and_then(|_| crate::write_save(&path, &file)) {
+                    Ok(()) => println!("script: saved slot {k} of {path}"),
+                    Err(e) => println!("script: the save failed: {e}"),
+                }
+            }
+            (Ok(1..=4), Err(_)) => println!("script: save writes only a test save file: set NEOPETS_SAVE_FILE"),
+            _ => println!("script: save takes a slot, 1 to 4"),
+        },
+        // Part 91: slot N of the test save file loaded as the Load page loads it (its quests, values and bests with it,
+        // and back into the user's world it was saved in), on the next play frame.
+        ["load", n] => match (n.parse::<usize>(), std::env::var_os("NEOPETS_SAVE_FILE")) {
+            (Ok(k @ 1..=4), Some(_)) => {
+                if let Ok(mut l) = crate::SCRIPT_LOAD.lock() {
+                    *l = Some(k);
+                }
+                run.next = Some(now + 6.0);
+            }
+            (Ok(1..=4), None) => println!("script: load reads only a test save file: set NEOPETS_SAVE_FILE"),
+            _ => println!("script: load takes a slot, 1 to 4"),
+        },
         ["mode", id, w @ ("on" | "off")] => match id.parse::<u32>() {
             Ok(id) if *w == "on" && play.world.user_modes.contains_key(&id) => play.mode_start(id),
             Ok(id) if *w == "off" => {

@@ -152,6 +152,33 @@ fn prize_words(p: &le::Prize, item: &dyn Fn(u32) -> String) -> Option<String> {
     }
 }
 
+/// A minigame's end screen (docs/EDITOR-ROADMAP.md part 91; this build's own, as the minigames are): how mode `mode`
+/// ended (`won`), its score with its label, the best kept before this round and whether this one is a new best, the
+/// prizes it gave (as the screen names them), the tick it came up, where the hero stood when the mode came on, and the
+/// event whose actions turn the mode on (a retry runs them again).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EndScreen {
+    pub mode: u32,
+    pub won: bool,
+    pub score: Option<(String, i32)>,
+    pub best: Option<i32>,
+    pub new_best: bool,
+    pub prizes: Vec<String>,
+    pub tick: u64,
+    pub feet: ([f32; 3], [f32; 3]),
+    pub start: Option<u32>,
+}
+
+/// The end screen takes no button for its first second (one held as the round ended doesn't retry at once).
+pub const END_READY: u64 = 60;
+/// The end screen's sounds: the game's stingers (SPEC-0009 Stinger and emote-clip playback), 7 for a win (the item
+/// showcase's fanfare, SPEC-0021 Item showcase) and 3 for a loss ("Character Dies", SPEC-0055 Death cue test); and the
+/// betting screen's menu cues for its buttons (play/race.rs: 0x97 a choice, 0xA2 back).
+pub const END_WIN_STINGER: i32 = 7;
+pub const END_LOSE_STINGER: i32 = 3;
+const END_RETRY_CUE: i32 = 0x97;
+const END_DONE_CUE: i32 = 0xA2;
+
 /// The file beside a save file that keeps its games' quest progress.
 pub fn progress_file(save_file: &str) -> String {
     format!("{save_file}.quests.txt")
@@ -516,6 +543,10 @@ impl Play {
         if self.job.is_some() || self.load_trip.is_some() {
             return;
         }
+        // Part 91: a minigame's end screen holds the level: its time, events, timers, hazards and actions wait under it.
+        if self.world.end_screen.is_some() {
+            return;
+        }
         self.world.visit_tick += 1;
         // Part 50: the level's HUD (its prompts, message and monster bar).
         self.story_step();
@@ -687,7 +718,7 @@ impl Play {
     /// scripts do (SPEC-0053 3.4: their threads don't run during a swap): the events don't step then, and this holds
     /// a lane run from elsewhere too (a `fire`; part 47).
     fn lane_run(&mut self) {
-        while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() && self.swap.is_none() {
+        while !self.dialogue_open && self.edit_warp.is_none() && self.edit_go.is_none() && self.swap.is_none() && self.world.end_screen.is_none() {
             if self.event_wait > 0 {
                 self.event_wait -= 1;
                 break;
@@ -877,6 +908,112 @@ impl Play {
             println!("      MODE {id} off on tick {} ({why})", self.ticks);
         }
         self.test_note(format!("mode {id} off ({why})"));
+    }
+
+    /// Part 91: mode `id`, while on, ends won or lost (`mode ID win|lose`): its score read (its `score` value, else
+    /// the HUD's score counter's), the score's best kept, the prizes the score reaches given (as `money`, `give` and
+    /// `flag` give them), the win or lose stinger asked for, the mode ended, and its end screen put up; the actions
+    /// after this one wait until the screen closes.
+    pub(crate) fn mode_finish(&mut self, id: u32, won: bool) {
+        let word = if won { "win" } else { "lose" };
+        let Some(m) = self.world.mode_on.filter(|(on, _)| *on == id).and_then(|_| self.world.user_modes.get(&id).cloned()) else {
+            self.test_note(format!("mode {id} {word}: it isn't on, so nothing"));
+            return;
+        };
+        let pack = self.edit_pack();
+        let name = m.score.clone().or_else(|| self.world.user_counters.iter().rev().find(|c| c.3 == le::Shown::Score).map(|c| c.0.clone()));
+        let score = name.as_ref().map(|n| {
+            let label = self.world.user_counters.iter().rev().find(|c| &c.0 == n && !c.1.is_empty()).map_or_else(|| n.clone(), |c| c.1.clone());
+            (label, self.progress.value(n))
+        });
+        let best = name.as_ref().and_then(|n| self.progress.best_of(pack, n));
+        let new_best = match (&name, &score) {
+            (Some(n), Some((_, v))) => self.progress.keep_best(pack, n, *v),
+            _ => false,
+        };
+        let prizes = score.as_ref().map_or_else(Vec::new, |(_, v)| m.prizes_for(*v));
+        let words: Vec<String> = prizes.iter().filter_map(|p| prize_words(p, &|i| self.item_words(i))).collect();
+        for p in &prizes {
+            match *p {
+                le::Prize::Money(n) => self.event_action(Do::Money(i32::try_from(n).unwrap_or(i32::MAX))),
+                le::Prize::Item { id, n } => self.event_action(Do::Give { item: id, n }),
+                le::Prize::Flag(f) => self.event_action(Do::Flag { flag: f, on: true }),
+            }
+        }
+        let (sting, before) = (if won { END_WIN_STINGER } else { END_LOSE_STINGER }, self.stinger_requests.len());
+        self.stinger(sting);
+        let asked = self.stinger_requests.len() > before;
+        let feet = self.world.mode_feet;
+        self.mode_end(if won { "won" } else { "lost" });
+        let start = self.world.user_events.iter().find(|(_, e)| e.actions.contains(&Do::Mode { id, on: true })).map(|(&k, _)| k);
+        let line = format!(
+            "mode {id} {}: score {}, best before {}{}, prizes {}",
+            if won { "won" } else { "lost" },
+            score.as_ref().map_or("none".to_string(), |(l, v)| format!("{l} {v}")),
+            best.map_or("none".to_string(), |b| b.to_string()),
+            if new_best { " (a new best)" } else { "" },
+            if words.is_empty() { "none".to_string() } else { words.join(", ") }
+        );
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      END {line} on tick {}; stinger {sting} {}", self.ticks, if asked { "asked for" } else { "refused (one playing, or no Jingles volume)" });
+        }
+        self.test_note(line);
+        self.world.end_screen = Some(EndScreen { mode: id, won, score, best, new_best, prizes: words, tick: self.ticks, feet, start });
+    }
+
+    /// Part 91: the end screen takes the pad while it is up: after its first second, Circle or Cross (the attack or the
+    /// jump) retries and Triangle closes it; nothing else reaches the hero.
+    pub(super) fn end_input(&mut self, input: &mut HeroInput) {
+        let Some(s) = &self.world.end_screen else { return };
+        let ready = self.ticks >= s.tick + END_READY;
+        let panel = std::mem::take(&mut self.panel_latch);
+        let retry = input.attack || input.jump || panel.circle || panel.cross;
+        *input = HeroInput::default();
+        if ready && retry {
+            self.end_retry();
+        } else if ready && panel.triangle {
+            self.end_done();
+        }
+    }
+
+    /// Part 91: a retry: the end screen closes, the actions waiting after the win or loss are dropped, the hero is put
+    /// back where he stood when the mode came on, and the actions of the event that turned it on run again (or, with no
+    /// such event, the mode comes on).
+    pub(crate) fn end_retry(&mut self) {
+        let Some(s) = self.world.end_screen.take() else { return };
+        self.cue(END_RETRY_CUE);
+        self.cut_lanes();
+        self.event_wait = 0;
+        self.arrive(s.feet);
+        self.stand_up();
+        self.test_note(format!("mode {} retried", s.mode));
+        match s.start.and_then(|k| self.world.user_events.get(&k)).map(|e| le::closed(&e.actions)) {
+            Some(actions) => self.event_queue.extend(actions),
+            None => self.mode_start(s.mode),
+        }
+    }
+
+    /// Part 91: the end screen closed (Triangle): the actions waiting after the win or loss go on.
+    pub(crate) fn end_done(&mut self) {
+        let Some(s) = self.world.end_screen.take() else { return };
+        self.cue(END_DONE_CUE);
+        self.test_note(format!("mode {} end screen closed", s.mode));
+    }
+
+    /// Part 91: a script's `end`: the end screen up, as `end mode ID won|lost | score LABEL N | best N|none [new] |
+    /// prizes ... | ready|waiting`, or `end none`.
+    pub fn end_report(&self) -> String {
+        let Some(s) = &self.world.end_screen else { return "end none".to_string() };
+        format!(
+            "end mode {} {} | score {} | best {}{} | prizes {} | {}",
+            s.mode,
+            if s.won { "won" } else { "lost" },
+            s.score.as_ref().map_or("none".to_string(), |(l, v)| format!("{l} {v}")),
+            s.best.map_or("none".to_string(), |b| b.to_string()),
+            if s.new_best { " new" } else { "" },
+            if s.prizes.is_empty() { "none".to_string() } else { s.prizes.join(", ") },
+            if self.ticks >= s.tick + END_READY { "ready" } else { "waiting" }
+        )
     }
 
     /// Each tick (part 87): the mode on ends when its piece has gone or the hero has died; a follow camera's way eases
@@ -1215,6 +1352,8 @@ impl Play {
             Do::Game { id, on } => self.game_do(id, on),
             // Part 87: a mode on or off.
             Do::Mode { id, on: true } => self.mode_start(id),
+            // Part 91: the mode on ends won or lost, with its end screen.
+            Do::Finish { id, won } => self.mode_finish(id, won),
             Do::Mode { id, on: false } => {
                 if self.world.mode_on.is_some_and(|(m, _)| m == id) {
                     self.mode_end("its event's mode off");

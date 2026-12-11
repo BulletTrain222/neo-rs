@@ -321,6 +321,8 @@ pub struct World {
     /// Part 88: the level's lists here, by id, and the piece each has picked.
     pub user_lists: std::collections::BTreeMap<u32, Vec<u32>>,
     pub list_picks: std::collections::BTreeMap<u32, u32>,
+    /// Part 91: a minigame's end screen while it is up (quests.rs `EndScreen`): the level waits under it.
+    pub end_screen: Option<quests::EndScreen>,
     pub user_map_rect: Option<([f32; 4], u64)>,
     pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
@@ -629,6 +631,7 @@ impl World {
             lives_grace: 0,
             user_lists: Default::default(),
             list_picks: Default::default(),
+            end_screen: None,
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -865,6 +868,7 @@ impl World {
             lives_grace: 0,
             user_lists: Default::default(),
             list_picks: Default::default(),
+            end_screen: None,
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -16272,6 +16276,8 @@ impl Play {
         // Whinny races (play/race.rs): the betting screen takes the pad, and the hero waits
         // through a race.
         self.race_input(&mut input);
+        // Part 91: a minigame's end screen takes the pad (Circle or Cross retries, Triangle closes it); the hero waits.
+        self.end_input(&mut input);
         // Part 87: a mode on leaves the hero only what its controls do (`le::mode_input`): an aim mode's stick turns him
         // where he stands; with its controls the D-pad's quick items, Triangle's item and L3's HUD wait too. Its
         // buttons reach its `button` triggers all the same (events_step), and the text box above had its own.
@@ -20399,7 +20405,8 @@ impl Play {
     /// deduct and the default death, and the knockback. Returns whether the hero died.
     fn hero_hit(&mut self, damage: f32, knockback: f32, blocked: bool, attacker_facing: [f32; 3], what: String) -> bool {
         // A joiner (net.rs) takes no hits of its own: the host's health comes with each state.
-        if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow {
+        // (Part 91: nor while a minigame's end screen is up.)
+        if self.box_holds(self.running_seat()) || self.player.loco.state == hero_states::DEAD || self.cheats.god || self.net_follow || self.world.end_screen.is_some() {
             return false;
         }
         // Part 88: a mode with `lives NAME hit` takes a life for a hit that hurts him, instead of health (none in the

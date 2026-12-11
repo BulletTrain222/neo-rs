@@ -974,6 +974,9 @@ pub enum Action {
     /// `best NAME` (part 88): value `name` is kept as this world's best for it, in the saved game, when it is above the
     /// best kept (or none is kept yet).
     Best(String),
+    /// `mode ID win`, `mode ID lose` (part 91): mode piece `id`, while it is on, ends won or lost: its score's best kept,
+    /// the prizes its score reaches given, and its end screen up (the score, the best, a retry).
+    Finish { id: u32, won: bool },
 }
 
 /// Where a `counter` shows its value (part 88): a line at the top of the quest list (`List`, the default), the HUD's
@@ -2497,6 +2500,11 @@ impl Camera {
 /// deep water; not a `kill`) with NAME above 0 takes one and spares him, his health and magic filled, put back where
 /// he stood when the mode came on; `hit` (`lives_hit`) takes a life for each hit that hurts him, instead of health.
 /// With NAME at 0 or below the game's own death goes on.
+///
+/// Part 91: `score NAME` makes value NAME its score, and each `prize LEAST PRIZE` a prize for a score of LEAST or
+/// more. An event's `mode ID win` or `mode ID lose` ends it won or lost: the score's best is kept, the prizes the
+/// score reaches are given (won or lost), and the end screen shows the score and the best and offers a retry, which
+/// starts the mode over.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mode {
     pub place: Place,
@@ -2508,7 +2516,12 @@ pub struct Mode {
     pub hold: bool,
     pub lives: Option<String>,
     pub lives_hit: bool,
+    pub score: Option<String>,
+    pub prizes: Vec<(i32, Prize)>,
 }
+
+/// The most prizes a mode has (part 91).
+pub const MODE_PRIZES_MOST: usize = 16;
 
 /// Where a mode's camera stands (`MODE_CAMERAS`): at the mode's own place (`Fixed`); straight above the hero looking
 /// down, the mode's turn up the screen (`Above`); level with the hero, looking at him the way the mode's turn faces
@@ -2570,7 +2583,7 @@ pub struct ModeView {
 impl Mode {
     /// A mode with nothing taken over yet, at a place.
     pub fn new(place: Place) -> Self {
-        Mode { place, camera: None, distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: None, hide: false, hold: false, lives: None, lives_hit: false }
+        Mode { place, camera: None, distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: None, hide: false, hold: false, lives: None, lives_hit: false, score: None, prizes: Vec::new() }
     }
 
     /// Its settings as its line writes them between its id and its place.
@@ -2598,7 +2611,19 @@ impl Mode {
         if let Some(n) = &self.lives {
             let _ = write!(s, " lives {n}{}", if self.lives_hit { " hit" } else { "" });
         }
+        // Part 91: its score, and its prizes by the score.
+        if let Some(n) = &self.score {
+            let _ = write!(s, " score {n}");
+        }
+        for (least, p) in &self.prizes {
+            let _ = write!(s, " prize {least}{}", prizes_text(std::slice::from_ref(p)).trim_start().trim_start_matches("reward"));
+        }
         s.trim_start().to_string()
+    }
+
+    /// Part 91: the prizes a score wins: each one whose least score it reaches, in the line's order.
+    pub fn prizes_for(&self, score: i32) -> Vec<Prize> {
+        self.prizes.iter().filter(|(least, _)| score >= *least).map(|(_, p)| *p).collect()
     }
 
     /// Its camera's view with the hero's feet at `feet` and (for `follow`) the camera's way round, `yaw` degrees (as a
@@ -2755,6 +2780,20 @@ fn read_mode(c: &mut Cursor) -> Result<Mode, String> {
                 if m.lives_hit {
                     c.at += 1;
                 }
+            }
+            // Part 91: the value that is its score, and a prize for a score of at least LEAST.
+            Some("score") => {
+                c.at += 1;
+                m.score = Some(value_name(c)?);
+            }
+            Some("prize") => {
+                c.at += 1;
+                let least: i32 = c.number("the least score for the prize")?;
+                let p = read_prize(c)?;
+                if m.prizes.len() >= MODE_PRIZES_MOST {
+                    return Err(format!("a mode has at most {MODE_PRIZES_MOST} prizes"));
+                }
+                m.prizes.push((least, p));
             }
             _ => break,
         }
@@ -6566,6 +6605,7 @@ pub fn action_text(a: &Action) -> String {
         Action::Or => "or".into(),
         Action::Pick(id) => format!("pick {id}"),
         Action::Best(name) => format!("best {name}"),
+        Action::Finish { id, won } => format!("mode {id} {}", if *won { "win" } else { "lose" }),
         Action::Track { keys, look, at } => {
             let mut s = String::from("track");
             for (k, (seconds, camera)) in keys.iter().enumerate() {
@@ -8245,10 +8285,13 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         // Part 87: a mode piece on or off.
         "mode" => {
             let id = c.number("the mode's id")?;
-            let on = match c.bare("on or off")?.as_str() {
+            let on = match c.bare("on, off, win or lose")?.as_str() {
                 "on" => true,
                 "off" => false,
-                w => return Err(format!("a mode action is mode ID on or mode ID off, not \"{w}\"")),
+                // Part 91: the mode ends won or lost, with its end screen.
+                "win" => return Ok(Action::Finish { id, won: true }),
+                "lose" => return Ok(Action::Finish { id, won: false }),
+                w => return Err(format!("a mode action is mode ID on, off, win or lose, not \"{w}\"")),
             };
             Ok(Action::Mode { id, on })
         }
@@ -10533,7 +10576,7 @@ pub const LINE_FORMS: &[Form] = &[
     fm("gate", "piece", "gate ID [model MODEL] [slide X Y Z|swing DEGREES] [seconds SECONDS] [open] [by SWITCH ...] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("DEGREES", "number", "degrees it swings open (not 0)").range(-180.0, 180.0), fd("SECONDS", "number", "seconds it takes").range(MOVER_SECONDS.0 as f64, MOVER_SECONDS.1 as f64).or(GATE_SECONDS as f64), fd("SWITCH", "id", "a plate, hit switch or statue that opens it")], "plate 47 at 0 0 8\ngate 50 swing 90 by 47 at 0 0 12", "a gate that opens and shuts"),
     fm("reaction", "piece", "reaction ID idle MODEL react MODEL2 [speed SPEED] at X Y Z [size W H D]", &[fd("MODEL2", "id", "the added model played once when a blow sets it off"), fd("SPEED", "number", "the reaction's speed").range(0.0, 10.0).or(1.0)], "reaction 51 idle 1 react 2 at 0 0 4", "an idle look looped, a reaction played once when it is hit"),
     fm("book", "piece", "book ID BOOK at X Y Z [size W H D]", &[fd("BOOK", "whole", "the book it holds").range(1.0, BOOK_MOST as f64)], "book 52 12 at 0 0 6", "a book station"),
-    fm("mode", "piece", "mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] [lives NAME [hit]] at X Y Z [turn YAW PITCH ROLL]", &[fd("NAME", "word", "the value that is the hero's lives while it is on (a death, or with hit a hit, takes one)"), fd("DISTANCE", "number", "how far from the hero an above, side or follow camera stands").range(MODE_DISTANCES.0 as f64, MODE_DISTANCES.1 as f64).or(MODE_DISTANCE as f64), fd("FOV", "number", "the camera's field of view, degrees high").range(CAMERA_FOVS.0 as f64, CAMERA_FOVS.1 as f64).or(CAMERA_FOV as f64)], "mode 56 camera fixed controls none at 0 20 0 turn 0 90 0", "a minigame's camera and controls while an event's mode ID on has it on (this build's own)"),
+    fm("mode", "piece", "mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] [lives NAME [hit]] [score SCORE] [prize LEAST PRIZE]... at X Y Z [turn YAW PITCH ROLL]", &[fd("NAME", "name", "the value that is the hero's lives while it is on (a death, or with hit a hit, takes one)"), fd("SCORE", "name", "the value that is its score: its end screen shows it, keeps its best and gives the prizes by it"), fd("LEAST", "whole", "the least score that wins the prize (may be below 0)"), fd("DISTANCE", "number", "how far from the hero an above, side or follow camera stands").range(MODE_DISTANCES.0 as f64, MODE_DISTANCES.1 as f64).or(MODE_DISTANCE as f64), fd("FOV", "number", "the camera's field of view, degrees high").range(CAMERA_FOVS.0 as f64, CAMERA_FOVS.1 as f64).or(CAMERA_FOV as f64)], "mode 56 camera fixed controls none at 0 20 0 turn 0 90 0", "a minigame's camera and controls while an event's mode ID on has it on (this build's own)"),
     fm("list", "piece", "list ID PIECE [PIECE ...] [at X Y Z]", &[fd("PIECE", "id", "one of the level's pieces it picks from (at most 64)")], "list 70 1 2 3", "pieces to pick one of at random: an action or test naming the list means its pick (this build's own)"),
     fm("sign", "piece", "sign ID \"WORDS\" [on MODEL] [reach REACH] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("WORDS", "text", "the sign's words (at most 200 letters)"), fd("REACH", "number", "how near the hero reads it").range(SIGN_REACHES.0 as f64, SIGN_REACHES.1 as f64).or(SIGN_REACH as f64)], "sign 53 \"To the mill\" at -4 0 2 turn 90 0 0", "a sign the hero examines"),
     fm("quest", "piece", "quest ID \"NAME\" [side] [about \"WORDS\"] [reward PRIZE]... [at X Y Z]", &[fd("NAME", "text", "the quest's name: what actions and tests call it, and the journal's title")], "quest 54 \"The Lost Key\" about \"Wymond lost his key.\" reward money 100", "a quest of steps in the game's journal (step lines under it)"),
@@ -10692,6 +10735,7 @@ pub const ACTION_FORMS: &[Form] = &[
     fm("clock colour", "world", "clock colour R G B", &[], "clock colour 200 40 40", "the HUD clock's colour (128 its own)"),
     fm("game", "world", "game ID start|stop", &[], "game 35 start", "a minigame starts, or stops"),
     fm("mode", "world", "mode ID on|off", &[], "mode 56 on", "mode piece ID takes over the camera and controls (another mode on ends first), or gives them back"),
+    fm("mode win", "world", "mode ID win|lose", &[], "mode 56 win", "mode piece ID, while on, ends won or lost: its best kept, its prizes given, its end screen up with a retry (this build's own)"),
     fm("map", "world", "map [WORLD] ID", &[fd("WORLD", "world", "one of the user's worlds (left out: this one)"), fd("ID", "id", "the dig site whose map is given")], "map 14", "a dig site's map is given"),
     fm("block", "puzzle", "block ID home|off|on|to POINT", &[], "block 46 to 7", "a block goes back, out of play, into play, or to a point"),
     fm("gate", "puzzle", "gate ID open|shut|toggle [wait]", &[], "gate 50 open wait", "a gate opens, shuts or goes the other way"),
@@ -11479,6 +11523,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
                 Action::Mode { id: t, .. } if !is(*t, &["mode"]) => err(&mut out, id, format!("event {id} turns mode {t} on or off, but {} (mode names a mode line)", what(*t))),
+                Action::Finish { id: t, .. } if !is(*t, &["mode"]) => err(&mut out, id, format!("event {id} ends mode {t} won or lost, but {} (mode names a mode line)", what(*t))),
                 // Part 88: a pick names a list; a best is of a value something sets.
                 Action::Pick(t) if kind(*t) != Some("list") => err(&mut out, id, format!("event {id} picks from {t}, but {} (pick names a list line)", what(*t))),
                 Action::Best(name) if !set.contains(name.as_str()) => {
@@ -11617,7 +11662,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Piece::Mode(_) if !events.iter().any(|(_, e)| e.actions.contains(&Action::Mode { id, on: true })) => {
                 warn(&mut out, id, format!("mode {id} is never on: no event has mode {id} on"))
             }
-            Piece::Mode(m) if m.camera.is_none() && m.controls.is_none() && !m.hide && !m.hold && m.lives.is_none() => {
+            Piece::Mode(m) if m.camera.is_none() && m.controls.is_none() && !m.hide && !m.hold && m.lives.is_none() && m.score.is_none() => {
                 warn(&mut out, id, format!("mode {id} takes nothing over (give it a camera, controls, hide or hold)"))
             }
             // Part 88: lives that run out with nothing to say so, or that start at 0.
@@ -11626,6 +11671,16 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             }
             Piece::Mode(Mode { lives: Some(n), .. }) if !set.contains(n.as_str()) => {
                 warn(&mut out, id, format!("mode {id}'s lives ({n}) are never set, so he has none (set {n} 3 before mode {id} on)"))
+            }
+            // Part 91: prizes with no score to give them by, a score nothing sets, and a score or prizes with no end.
+            Piece::Mode(m) if !m.prizes.is_empty() && m.score.is_none() => {
+                warn(&mut out, id, format!("mode {id} has prizes but no score to give them by (add score NAME)"))
+            }
+            Piece::Mode(Mode { score: Some(n), .. }) if !set.contains(n.as_str()) => {
+                warn(&mut out, id, format!("mode {id}'s score ({n}) is never set or added to, so it is 0"))
+            }
+            Piece::Mode(m) if (m.score.is_some() || !m.prizes.is_empty()) && !events.iter().any(|(_, e)| e.actions.iter().any(|a| matches!(a, Action::Finish { id: f, .. } if *f == id))) => {
+                warn(&mut out, id, format!("mode {id} has a score or prizes, but nothing ends it won or lost (an event's mode {id} win or mode {id} lose)"))
             }
             // Part 88: a list's pieces are pieces of the level, and not lists.
             Piece::List(l) => {
@@ -12258,7 +12313,7 @@ cut 4 at 900 0 900 size 2 2 2
     /// Each kind of action, trigger and test, numbered: a new kind has to be numbered here (each match has them all,
     /// so it won't build until it is), then `the_schema_has_every_kind_the_parser_reads` asks for a form whose example
     /// makes it.
-    const ACTION_KINDS: usize = 85;
+    const ACTION_KINDS: usize = 86;
     const TRIGGER_KINDS: usize = 25;
     const TEST_KINDS: usize = 24;
     fn action_kind(x: &Action) -> usize {
@@ -12348,6 +12403,7 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Or => 82,
             Action::Pick(_) => 83,
             Action::Best(_) => 84,
+            Action::Finish { .. } => 85,
         }
     }
     fn trigger_kind(x: &Trigger) -> usize {
@@ -15642,7 +15698,7 @@ event 8 button use hold 0.25 mode 2 do wait 1
         };
         assert_eq!(
             mode(1),
-            Mode { place: Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] }, camera: Some(ModeCamera::Fixed), distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: Some(ModeControls::Still), hide: false, hold: false, lives: None, lives_hit: false }
+            Mode { place: Place { at: [0.0, 20.0, 0.0], turn: [0.0, 90.0, 0.0], size: [1.0; 3] }, camera: Some(ModeCamera::Fixed), distance: MODE_DISTANCE, fov: CAMERA_FOV, controls: Some(ModeControls::Still), hide: false, hold: false, lives: None, lives_hit: false, score: None, prizes: Vec::new() }
         );
         let m2 = mode(2);
         assert_eq!((m2.camera, m2.distance, m2.fov, m2.controls, m2.hide, m2.hold, m2.place.turn), (Some(ModeCamera::Follow), 8.0, 60.0, Some(ModeControls::Aim), true, true, [0.0, 25.0, 0.0]));
@@ -16085,6 +16141,79 @@ event 12 enter do mode 6 on
         let (_, problems) = check(&format!("neo-rs level 1
 start at 0 0 0
 {}", example.trim()), 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    /// Part 91: a mode's score and prizes read and written back, the prizes a score wins by their least scores, the
+    /// win and lose actions, and what check says of them.
+    #[test]
+    fn mode_ends_and_prizes() {
+        let text = "neo-rs level 1
+start at 0 0 0
+mode 2 controls none lives lives score snaps prize 3 money 50 prize 5 item 57 2 prize 8 flag 900 prize -1 item 12 at 0 0 0
+event 3 enter do set snaps 0; set lives 3; mode 2 on
+event 4 button jump mode 2 do add snaps 1
+event 5 out lives do mode 2 lose
+event 6 when if value snaps >= 10 do mode 2 win
+";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let Some(Piece::Mode(m)) = edits.pieces.get(&2) else { panic!() };
+        assert_eq!(m.score.as_deref(), Some("snaps"));
+        assert_eq!(m.prizes, vec![(3, Prize::Money(50)), (5, Prize::Item { id: 57, n: 2 }), (8, Prize::Flag(900)), (-1, Prize::Item { id: 12, n: 1 })]);
+        assert_eq!(m.settings(), "controls none lives lives score snaps prize 3 money 50 prize 5 item 57 2 prize 8 flag 900 prize -1 item 12 1");
+        // The thresholds: each prize whose least the score reaches, in the line's order.
+        assert!(m.prizes_for(-2).is_empty());
+        assert_eq!(m.prizes_for(0), vec![Prize::Item { id: 12, n: 1 }]);
+        assert_eq!(m.prizes_for(3), vec![Prize::Money(50), Prize::Item { id: 12, n: 1 }]);
+        assert_eq!(m.prizes_for(7), vec![Prize::Money(50), Prize::Item { id: 57, n: 2 }, Prize::Item { id: 12, n: 1 }]);
+        assert_eq!(m.prizes_for(8).len(), 4);
+        assert_eq!(m.prizes_for(i32::MAX).len(), 4);
+        let ev = |id| match edits.pieces.get(&id) {
+            Some(Piece::Event(e)) => e.clone(),
+            p => panic!("{p:?}"),
+        };
+        assert_eq!((ev(5).actions, ev(6).actions), (vec![Action::Finish { id: 2, won: false }], vec![Action::Finish { id: 2, won: true }]));
+        let w = edits.write();
+        assert!(w.contains("event 5 out lives do mode 2 lose\n") && w.contains("do mode 2 win\n"), "{w}");
+        assert_eq!(Edits::parse(&w).0.pieces, edits.pieces);
+        assert_eq!(look_settings(&Piece::Mode(m.clone())).as_deref(), Some(m.settings().as_str()));
+        let (_, problems) = check(text, 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+        // Words that won't read.
+        for bad in ["mode 2 score at 0 0 0", "mode 2 prize money 5 at 0 0 0", "mode 2 prize 5 gold 3 at 0 0 0", "mode 2 prize 5 money 0 at 0 0 0"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\n{bad}\n")).1.is_empty(), "{bad} read");
+        }
+        let many = (0..=MODE_PRIZES_MOST).map(|k| format!(" prize {k} money 1")).collect::<String>();
+        assert!(!Edits::parse(&format!("neo-rs level 1\nmode 2{many} at 0 0 0\n")).1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 enter do mode 2 won\n").1.is_empty());
+        // What check says: an end of a piece that isn't a mode, prizes with no score, a score never set, and a score
+        // with nothing ending the mode.
+        let says = |text: &str| check(&format!("neo-rs level 1\nstart at 0 0 0\npoint 9 at 0 0 0\n{text}"), 91000, true).1.iter().map(|p| p.message.clone()).collect::<Vec<_>>();
+        let p = says("mode 2 controls none prize 3 money 5 at 0 0 0\nevent 3 enter do mode 2 on; mode 9 win\nevent 4 enter do mode 2 lose");
+        assert!(p.iter().any(|t| t.contains("ends mode 9 won or lost, but")) && p.iter().any(|t| t.contains("mode 2 has prizes but no score")), "{p:?}");
+        let p = says("mode 2 controls none score pts at 0 0 0\nevent 3 enter do mode 2 on; mode 2 win");
+        assert!(p.iter().any(|t| t.contains("mode 2's score (pts) is never set")), "{p:?}");
+        let p = says("mode 2 score pts at 0 0 0\nevent 3 enter do set pts 0; mode 2 on");
+        assert!(p.iter().any(|t| t.contains("mode 2 has a score or prizes, but nothing ends it")) && !p.iter().any(|t| t.contains("takes nothing over")), "{p:?}");
+    }
+
+    /// The AI guide's section on winning and losing, after "Score and lives" and before "The world", with the words
+    /// it adds, the sounds named, the request for the original's look, and its example level reading with no problem.
+    #[test]
+    fn the_ai_guide_has_winning_and_losing() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        let at = guide.find("### Winning and losing").expect("the section");
+        assert!(guide.find("### Score and lives").unwrap() < at && at < guide.find("## The world").unwrap());
+        let section = &guide[at..guide.find("## The world").unwrap()];
+        for w in ["score NAME", "prize LEAST PRIZE", "money N", "item ITEM [N]", "flag N", "mode ID win", "mode ID lose", "end", "save N", "load N", "pad CIRCLE", "pad TRIANGLE"] {
+            assert!(section.contains(&format!("`{w}")), "the section has no `{w}");
+        }
+        for w in ["this build's own", "R-0364", "stinger 7", "stinger 3", "Retry", "Done"] {
+            assert!(section.contains(w), "the section doesn't say {w}");
+        }
+        let example = section.split("```").nth(1).expect("its example");
+        let (_, problems) = check(&format!("neo-rs level 1\nstart at 0 0 0\n{}", example.trim()), 91000, true);
         assert!(problems.is_empty(), "{problems:?}");
     }
 

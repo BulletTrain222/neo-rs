@@ -2971,7 +2971,7 @@ fn look_help(p: &Piece) -> String {
     match p {
         Piece::Lamp(_) => "colour R G B (0 to 255), strength S (0 to 12), radius R (1 to 120), off (it starts off; an event's show turns it on). Left out: 255 255 255, 1 and 20.".into(),
         Piece::Book(_) => "BOOK: the game's book it holds, 1 to 88 (--level-catalog book lists their titles). Scale sizes its cylinder: x across, y high.".into(),
-        Piece::Mode(_) => "camera fixed (where it stands, looking its way: Align with view, Ctrl+Shift+F), camera above D, side D or follow D (looking at the hero from D away, 15 left out: above straight down with its turn up the screen, side the way its turn faces, follow behind him with its pitch), fov F (10 to 120 degrees, 50 left out); controls move (the stick walks him, no button does the game's own thing), aim (the stick turns him where he stands, only the attack attacks) or none (nothing moves him); hide (he isn't drawn); hold (he can't walk or jump); lives NAME (value NAME is his lives while it is on: a death takes one and puts him back where the mode came on) and hit after it (a hit takes one instead of health). Left out: the hero's own camera and controls. An event's mode ID on turns it on.".into(),
+        Piece::Mode(_) => "camera fixed (where it stands, looking its way: Align with view, Ctrl+Shift+F), camera above D, side D or follow D (looking at the hero from D away, 15 left out: above straight down with its turn up the screen, side the way its turn faces, follow behind him with its pitch), fov F (10 to 120 degrees, 50 left out); controls move (the stick walks him, no button does the game's own thing), aim (the stick turns him where he stands, only the attack attacks) or none (nothing moves him); hide (he isn't drawn); hold (he can't walk or jump); lives NAME (value NAME is his lives while it is on: a death takes one and puts him back where the mode came on) and hit after it (a hit takes one instead of health); score NAME (value NAME is its score: its end screen shows it and keeps its best) and prize LEAST money N, item ITEM [N] or flag N (given at its end when the score is LEAST or more; as many as 16). Left out: the hero's own camera and controls. An event's mode ID on turns it on; mode ID win or lose ends it with its end screen.".into(),
         Piece::List(_) => "PIECE PIECE ...: the ids of the pieces it picks one of (1 to 64). An event's pick ID picks again; an action or test naming the list means its pick.".into(),
         Piece::Sign(_) => "\"WORDS\" (in quotes, \\n a new line), on ID (an added model or scenery copy: a signpost of the disc whose board takes the words; left out, this build's plain board), reach R (how near the hero must be to examine it, 3 left out). Scale sizes the plain board.".into(),
         Piece::MapIcon(_) => "main, side or treasure (the art of the game's main-quest, side-quest or treasure icon), then its label in double quotes (shown over it when the map page's cursor is on it). The world needs a map picture (the Create menu's Map picture).".into(),
@@ -3444,9 +3444,9 @@ fn ev_click(ed: &mut Editor, play: &mut crate::play::Play, field: EvField) {
     }
     commit_ev_typing(ed, play);
     if let EvField::B(k) = field {
-        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. } | EvAction::Loop { .. } | EvAction::Game { .. } | EvAction::Mode { .. }))) {
+        if picked_event(ed).is_some_and(|(_, e)| matches!(e.actions.get(k), Some(EvAction::Flag { .. } | EvAction::Spawn { .. } | EvAction::Shop { .. } | EvAction::Hazard { .. } | EvAction::Effect { .. } | EvAction::Loop { .. } | EvAction::Game { .. } | EvAction::Mode { .. } | EvAction::Finish { .. }))) {
             event_change(ed, play, |e| {
-                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. } | EvAction::Loop { on, .. } | EvAction::Game { on, .. } | EvAction::Mode { on, .. }) = e.actions.get_mut(k) {
+                if let Some(EvAction::Flag { on, .. } | EvAction::Spawn { on, .. } | EvAction::Shop { on, .. } | EvAction::Hazard { on, .. } | EvAction::Effect { on, .. } | EvAction::Loop { on, .. } | EvAction::Game { on, .. } | EvAction::Mode { on, .. } | EvAction::Finish { won: on, .. }) = e.actions.get_mut(k) {
                     *on = !*on;
                 }
             });
@@ -3608,6 +3608,9 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         // Part 87: a mode on or off.
         (EvAction::Mode { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Mode { on, .. }, true) => ((if *on { "on" } else { "off" }).to_string(), false),
+        // Part 91: a mode ended won or lost.
+        (EvAction::Finish { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
+        (EvAction::Finish { won, .. }, true) => ((if *won { "won (its end screen)" } else { "lost (its end screen)" }).to_string(), false),
         // Part 45: a mover worked; a model's (or the level's object's) own clip.
         (EvAction::Mover { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Mover { go, wait, .. }, true) => (
