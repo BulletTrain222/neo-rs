@@ -2098,6 +2098,109 @@ wait 1
 add print
 '''
 
+# Part 71 (names for the disc's things): a levels folder of its own with no names at first; the command-line tools
+# run before the level script (`TOOL_RUNS`): models 909 12 and 909 14 and character 534 0 named with tags (one answer
+# as JSON), a model the catalogue doesn't have refused, one named and its name cleared; the catalogue searched by a
+# tag, every kind by a word as JSON, and world 909's models not named yet with their contact sheet pages. Then in the
+# editor (Ellis Family Farm, 909): the Project's This world folder searched for the names, pictured, the first tile
+# renamed from the search box with new tags, the names file read back by a script, and a name set while the editor is
+# open (as an AI would) found in the Project within a second.
+TEST_LEVELS['names'] = {}
+TOOL_RUNS = {
+    'names': [
+        ['--level-name', 'model', '909', '12', 'Test model one', 'tags', 'test,', 'alpha'],
+        ['--level-name', 'model', '909', '14', 'Test model two', 'tags', 'test,', 'beta', '--json'],
+        ['--level-name', 'character', '534', '0', 'Test critter', 'tags', 'test'],
+        ['--level-name', 'model', '909', '99', 'Nothing here'],
+        ['--level-name', 'model', '909', '9', 'Gone soon'],
+        ['--level-name', 'model', '909', '9', '--clear'],
+        ['--level-catalog', 'model', '--find', 'alpha'],
+        ['--level-catalog', 'find', 'test', '--json'],
+        ['--level-catalog', 'find', 'gone'],
+        ['--level-catalog', 'model', '909', '--unnamed', '--json'],
+    ],
+}
+# The files a scenario's tools start without (each run starts with no names).
+TOOL_FRESH = {'names': ['names.txt']}
+EDITOR_SCRIPTS['names'] = """world warp 909
+wait 8
+editor
+wait 30
+add search test model
+wait 4
+add print
+shot private/shots/p71_names.png
+add pick 0
+add name Renamed one tags test, gamma
+add enter
+wait 2
+names find gamma
+names set model 909 6 Live name tags delta
+wait 2
+add search delta
+wait 1
+add print
+shot private/shots/p71_names_live.png
+"""
+
+
+def names_checked(out):
+    """Part 71: names set by --level-name (a model the catalogue doesn't have refused, a name cleared), found by tag
+    and word (as JSON too), the models not named yet with their pages of world 909's contact sheet (48 a page, in
+    catalogue order); in the editor the named tiles found by the Project's search with their names over their own
+    words, one renamed from the search box, a name set by a script while the editor is open shown within a second,
+    and the names file as it ends."""
+    import json
+    # A tool's own lines (its block ends at the next `tool:`).
+    own = r'\n(?:(?!tool: )[^\n]*\n)*?'
+    steps = [r'tool: --level-name model 909 12 Test model one tags test, alpha \(exit 0\)' + own + r'model 909 12 "Test model one" tags test, alpha\n',
+             r'tool: --level-name model 909 99 Nothing here \(exit 1\)' + own + r"model 909 99 isn't in the catalogue \(--level-catalog model 909 lists world 909's\)",
+             r'tool: --level-name model 909 9 --clear \(exit 0\)' + own + r'model 909 9 has no name now',
+             r'tool: --level-catalog model --find alpha \(exit 0\)' + own + r'model 909 12 about [^\n]*\(Ellis Family Farm\)  "Test model one" tags test, alpha\n',
+             r'tool: --level-catalog find gone \(exit 1\)' + own + r'Nothing named so']
+    at = 0
+    for p in steps:
+        m = re.compile(p).search(out, at)
+        if not m:
+            return f'no {p} after the one before'
+        at = m.end()
+    answers = [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+    two = [a for a in answers if a.get('line') == 'model 909 14 "Test model two" tags test, beta']
+    if len(two) != 1 or two[0].get('tags') != ['test', 'beta'] or two[0].get('numbers') != [909, 14]:
+        return f'--level-name ... --json answered {two}'
+    # The catalogue's answers (part 65's entries, each with its line) apart from --level-name's (each with its file).
+    found = sorted(a['key'] for a in answers if a.get('name') and 'sheet' not in a and 'file' not in a)
+    if found != ['character 534 0', 'model 909 12', 'model 909 14']:
+        return f'--level-catalog find test --json found {found}'
+    unnamed = [a for a in answers if 'sheet' in a]
+    keys = [a['key'] for a in unnamed]
+    if len(unnamed) != 15 or 'model 909 12' in keys or 'model 909 14' in keys or 'model 909 9' not in keys:
+        return f'the models of 909 not named yet were {keys}'
+    last = unnamed[-1]
+    if (last['key'], last['sheet'], last['page'], last['tile'], last['sheet_all']) != ('model 909 22', 'model 909', 1, 17, 'model all'):
+        return f'the last model of 909 is on {last}'
+    # The editor: the search finds both named models, each tile its name (a name longer than a tile's line takes both
+    # of its lines; a short one has its number under it).
+    for n, o, t in (('one', 12, 'alpha'), ('two', 14, 'beta')):
+        if not re.search(rf'add window: Ellis Family Farm, object {o} \| [^\n]*\| named "Test model {n}" tags test, {t} \(model 909 {o}\) \| tile "Test model {n}"\n', out):
+            return f'the Project search for "test model" has no tile of model 909 {o} named "Test model {n}"'
+    # The script's lines and the Project's log lines come on different streams: each looked for on its own.
+    for p in (r'add window: model 909 12 is "Renamed one" now, tags test, gamma \(kept in \S*names\.txt\)',
+              r'script: 3 named things in \S*names\.txt, 1 found\s+script: model 909 12 "Renamed one" tags test, gamma',
+              r'script: named model 909 6 "Live name" tags delta',
+              r'add window: Ellis Family Farm, object 6 \| [^\n]*\| named "Live name" tags delta \(model 909 6\) \| tile "Live name\\nObject 6"'):
+        if not re.search(p, out):
+            return f'no {p}'
+    try:
+        text = open(os.path.join(LEVELS, 'names', 'names.txt'), encoding='utf-8').read()
+    except OSError:
+        return 'no names.txt written'
+    want = ('neo-rs names 1\ncharacter 534 0 "Test critter" tags test\nmodel 909 6 "Live name" tags delta\n'
+            'model 909 12 "Renamed one" tags test, gamma\nmodel 909 14 "Test model two" tags test, beta\n')
+    if text != want:
+        return f'names.txt ends as {text!r}'
+    return None
+
 # Part 67 (changes as operations): the world the scenario's batches made, open in the editor; a batch written from
 # outside (`--level-op`, run by `level_ops_run` when the script says it is ready) and one by the script's own `op`
 # each make one undo step, and two undos take both back.
@@ -4027,6 +4130,10 @@ def scene(name, spec, ticks, pack, start, flags, env, *steps, free=True):
 STILL = {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}
 
 SCENARIOS = [
+    # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
+    # levels folder, its catalogue read from the disc there the first time).
+    ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
     ('rope gun from the farm plane', 'SPEC-0058 goal 354', 1500, 1217, ['--flag', '6', '--flag', '278', '--start', '5.5,45,-3'], {'NEOPETS_TRACE_PUSH': '5.5,52', 'NEOPETS_TRACE_GOD': '1'}, has(r'Held items at the end: .*\(36, 1\)')),
@@ -4315,8 +4422,9 @@ SCENARIOS = [
     ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("the File menu: a version kept of a world as it was found, Save keeping another, the changed mark, Revert to saved and an older version brought back, Save as a new world, and Open going to a game world with the editor open there; the Worlds folders listing them (roadmap part 64)", "this build's own level editor (docs/LEVEL-EDITOR.md part 64, as Unity's File menu; not the game's)", 0, 91000, ['--level-script', 'files'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'files'), 'NEOPETS_NO_MOVIES': '1'}, files_saved_and_opened),
+    ("names for things (roadmap part 71): the disc's things named and tagged from the command line, found by name and tag in the catalogue (and as JSON), the models not named yet with their contact sheet pages, and in the editor the Project's tiles showing the names, its search finding them, one renamed from its search box and a name set while it is open shown", "this build's own level editor and tools (docs/EDITOR-ROADMAP.md part 71; the names are the user's own, kept in names.txt; nothing of it is the game's)", 0, 909, ['--level-script', 'names'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'names'), 'NEOPETS_NO_MOVIES': '1'}, names_checked),
+    ("favourites and copies of the level's own things: a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
     ("level operations (roadmap part 67): a world changed by a batch of typed operations (a character, an item, an event with its actions, a set field, a move, a turn, a name, a quest with its steps, a deletion) with the file's other lines and comment kept; a failing batch leaving the file byte for byte; and in the open editor a batch from outside and one from the script each one undo step", "this build's own level tools (docs/EDITOR-ROADMAP.md part 67, docs/LEVEL-AI.md; nothing of it is the game's)", 0, 91000, ['--level-op', 'level_ops'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'level_ops')}, level_ops_checked),
-    ("favourites and copies of the level's own things:a placed object and a scenery piece of Meridell Village each in the Inspector's Model section with their name, world and size, put in Favourites, saved together as a prefab, copied to the clipboard and duplicated, a kit wall's duplicate solid by its box (report 405)", "this build's own level editor (docs/LEVEL-EDITOR.md parts 25, 33 and 56; the favourites, prefabs and copies are this build's own)", 0, 1023, ['--level-script', 'r405'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r405'), 'NEOPETS_NO_MOVIES': '1'}, favourites_and_copies),
     ("rocks in the editor's kits: the Project's Rocks folder lists a world's rocks and boulders, and a boulder put past a kit wall's end neither snaps nor is snapped to (report 395)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; which pieces are rocks is this build's own grouping by shape and picture)", 0, 91001, ['--level-script', 'rocks'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'rocks')}, rocks_lie),
     ("enemies on a land's open ground (roadmap part 61): a spawner on Meridell Village's grass that no walking mesh holds brings two bandits that come at the hero, one over the inn brings four that all reach him in its yard (none inside its walls), and god mode puts the hero back on the road from the river", "the game's enemies (SPEC-0029, SPEC-0038 and SPEC-0056: their walk on the walking mesh, and with no mesh straight at the goal) on the game's land (SPEC-0018); the spawn places on open ground in the hero's sight, the way off the mesh round what blocks it and god mode's dry ground are this build's own level editor (docs/EDITOR-ROADMAP.md part 61)", 0, 91000, ['--level-script', 'open_ground'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'open_ground'), 'NEOPETS_TRACE_EVENTS': '1'}, open_ground_fought),
     ("shops brought in (roadmap part 60): Fyora's Palace Gardens' land made into a world of the user's with its two stalls' stock at the game's prices in shop pieces, and a Red Juppie bought from it", "the game's shops (SPEC-0050 section 8: a shop's stock is its world's items for sale; section 3: the Buy prompt and its rules; section 10: the act 2 stalls of pack 1300) in this build's own level editor (docs/EDITOR-ROADMAP.md part 60; the shop pieces round the stock and their keepers are this build's own)", 0, 91000, ['--level-script', 'shop_import'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'shop_import'), 'NEOPETS_TRACE_EVENTS': '1'}, shop_imported),
@@ -4368,6 +4476,239 @@ SCENARIOS.append(("boss fights of the user's: the Cloud Beast fought where it st
                        both(has(r'\(the hero died\) on tick \d+; the hero back at \[-?0\.0, [-\d.]+, -?0\.0\] with hp [1-9]'), lacks(r'game over')))))
 
 
+
+def png_problem(data, width=None, height=None):
+    """Whether bytes are a whole PNG (its picture data unpacks to its rows), of this size if given; None when so."""
+    import struct
+    import zlib
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        return 'not a PNG'
+    at, idat, head = 8, b'', None
+    while at + 8 <= len(data):
+        n, kind = struct.unpack('>I4s', data[at:at + 8])
+        body = data[at + 8:at + 8 + n]
+        if kind == b'IHDR':
+            head = struct.unpack('>IIBB', body[:10])
+        elif kind == b'IDAT':
+            idat += body
+        at += 12 + n
+    if head is None:
+        return 'no IHDR'
+    w, h, depth, colour = head
+    if (width, height) != (None, None) and (w, h) != (width, height):
+        return f'the PNG is {w} by {h}, its line says {width} by {height}'
+    per = {0: 1, 2: 3, 4: 2, 6: 4}.get(colour)
+    if depth != 8 or per is None:
+        return f'an unexpected PNG (depth {depth}, colour {colour})'
+    if len(zlib.decompress(idat)) != h * (1 + w * per):
+        return 'its picture data is not its size'
+    return None
+
+
+def remove_world_files(folder, pack):
+    """A scenario's world, its land and its kept versions, by name."""
+    for f in (f'{pack}.txt', f'{pack}.land'):
+        if os.path.exists(os.path.join(folder, f)):
+            os.remove(os.path.join(folder, f))
+    versions = os.path.join(folder, 'versions', str(pack))
+    if os.path.isdir(versions):
+        for f in os.listdir(versions):
+            os.remove(os.path.join(versions, f))
+        os.rmdir(versions)
+
+
+def mcp_server(env):
+    """Part 66: neopets-app --mcp, started from another folder, over its pipes: initialize, the tool list, a new
+    world, its check, a good and a bad world_write, part 67's world_change (a batch in, one refused), a picture, and part 71's names (a model not named yet named, found
+    and its name taken away), each answer checked; it ends when its input ends. The files it made are taken away."""
+    import base64
+    import json
+    import queue
+    import tempfile
+    import threading
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    p = subprocess.Popen([exe, '--mcp'], env=env, cwd=tempfile.gettempdir(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    answers, said = queue.Queue(), []
+    threading.Thread(target=lambda: [answers.put(l) for l in p.stdout], daemon=True).start()
+    threading.Thread(target=lambda: [said.append(l.decode('utf-8', 'replace')) for l in p.stderr], daemon=True).start()
+    made = []
+
+    def send(msg):
+        p.stdin.write((json.dumps(msg) + '\n').encode('utf-8'))
+        p.stdin.flush()
+
+    def ask(n, method, params=None, wait=60):
+        send({'jsonrpc': '2.0', 'id': n, 'method': method, **({'params': params} if params is not None else {})})
+        line = answers.get(timeout=wait)
+        a = json.loads(line)
+        if a.get('id') != n:
+            raise ValueError(f'answer {a.get("id")} to request {n}: {line[:200]}')
+        return a
+
+    def tool(n, name, args, wait=120):
+        a = ask(n, 'tools/call', {'name': name, 'arguments': args}, wait)
+        if 'result' not in a:
+            raise ValueError(f'{name}: {a}')
+        texts = [json.loads(l) for c in a['result']['content'] if c['type'] == 'text' for l in c['text'].splitlines() if l.startswith('{')]
+        images = [c for c in a['result']['content'] if c['type'] == 'image']
+        return a['result']['isError'], texts, images
+
+    try:
+        a = ask(1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'scenarios', 'version': '1'}})
+        r = a['result']
+        if r['protocolVersion'] != '2025-06-18' or r['serverInfo']['name'] != 'neopets-editor' or 'tools' not in r['capabilities']:
+            return f'initialize: {r}'
+        send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+        names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
+        for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear'):
+            if n not in names:
+                return f'tools/list has no {n}: {names}'
+        # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
+        bad, lines, _ = tool(3, 'world_new', {'name': 'MCP scenario'})
+        world = lines[0].get('world', 0)
+        if bad or not 91000 <= world <= 91999:
+            return f'world_new: {lines}'
+        made.append(world)
+        if not os.path.exists(os.path.join(folder, f'{world}.txt')):
+            return f'world_new made no file in {folder}'
+        bad, lines, _ = tool(4, 'check', {'world': world}, 600)
+        if bad or lines[-1].get('errors') != 0 or 'summary' not in lines[-1]:
+            return f'check of the new world: {lines}'
+        good = 'neo-rs level 1\nname "MCP scenario"\nstart at 0 0 -12 turn 0 0 0\nsolid 1 box at 0 0 10 size 6 2 6\npoint 2 at 0 0 -10\nevent 3 enter once do text "Hello"\n'
+        bad, lines, _ = tool(5, 'world_write', {'world': world, 'text': good})
+        last = lines[-1]
+        if bad or last.get('errors') != 0 or not last.get('written') or not last.get('version'):
+            return f'world_write of a good level: {lines}'
+        if not os.path.exists(last['version']) and not os.path.exists(os.path.join(os.path.dirname(exe), '..', last['version'])):
+            return f'no version kept at {last["version"]}'
+        bad, lines, _ = tool(6, 'world_write', {'world': world, 'text': 'neo-rs level 1\nfrob 1 at 0 0 0\n'})
+        errors = [l for l in lines if l.get('level') == 'error']
+        if not bad or not errors or errors[0].get('line') != 2 or not errors[0].get('fix') or 'error' not in lines[-1]:
+            return f'world_write of a bad level: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != good:
+                return 'the bad level was written over the good one'
+        # Part 67's world_change: a batch that goes in (a point added, the solid moved, the event given an action, a
+        # name), then one refused at its second operation that leaves the file as it was.
+        ops = [{'op': 'add', 'line': 'point _ at 4 0 4'}, {'op': 'move', 'id': 1, 'by': [2, 0, 0]},
+               {'op': 'add_action', 'id': 3, 'action': 'heal'}, {'op': 'rename', 'id': 2, 'name': 'Way in'}]
+        bad, lines, _ = tool(50, 'world_change', {'world': world, 'ops': ops})
+        last = lines[-1] if lines else {}
+        if bad or len(lines) != 5 or not all(l.get('ok') for l in lines[:4]) or lines[0].get('id') != 4 or lines[2].get('at') != 1 or not (last.get('summary') and last.get('written') and last.get('version')):
+            return f'world_change: {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            changed = f.read()
+        want = ['solid 1 box at 2 0 10 size 6 2 6', 'name 2 "Way in"', 'event 3 enter once do text "Hello"; heal', 'point 4 at 4 0 4']
+        if any(w + '\n' not in changed for w in want) or not changed.startswith('neo-rs level 1\nname "MCP scenario"\n'):
+            return f'the file after world_change: {changed}'
+        bad, lines, _ = tool(51, 'world_change', {'world': world, 'ops': [{'op': 'move', 'id': 1, 'to': [0, 0, 0]}, {'op': 'delete', 'id': 99}]})
+        if not bad or len(lines) != 3 or lines[1].get('op') != 1 or 'error' not in lines[1] or lines[2].get('written') is not False:
+            return f'world_change refused: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != changed:
+                return 'the refused world_change changed the file'
+        bad, lines, images = tool(7, 'picture', {'world': world}, 400)
+        if bad or len(images) != 1 or images[0]['mimeType'] != 'image/png':
+            return f'picture: {lines}'
+        line = lines[-1]
+        problem = png_problem(base64.b64decode(images[0]['data']), line.get('width'), line.get('height'))
+        if problem or line.get('world') != world or line.get('view') != 'top':
+            return f'picture: {problem} {line}'
+        if os.path.exists(line['picture']):
+            return 'the picture no one asked to keep was kept'
+        # Part 71's names through the server: a model not named yet with its contact sheet tile, named, found by its
+        # name as a catalogue entry, and its name taken away (names.txt in this folder, taken away after).
+        bad, lines, _ = tool(8, 'names_unnamed', {'kind': 'model', 'limit': 2})
+        if bad or len(lines) != 3 or lines[-1].get('shown') != 2 or not all(l.get('key', '').startswith('model ') and l.get('page') == 1 and l.get('sheet') for l in lines[:2]):
+            return f'names_unnamed: {lines}'
+        first = lines[0]
+        numbers = [int(n) for n in first['key'].split()[1:]]
+        if len(numbers) != 2 or first.get('world') != numbers[0]:
+            return f'names_unnamed gave {first}'
+        bad, lines, _ = tool(9, 'name_set', {'kind': 'model', 'numbers': numbers, 'name': 'MCP test thing', 'tags': ['mcptest', 'scenario']})
+        if bad or lines[0].get('line') != f'model {numbers[0]} {numbers[1]} "MCP test thing" tags mcptest, scenario':
+            return f'name_set: {lines}'
+        bad, lines, _ = tool(10, 'names_find', {'words': 'mcptest'})
+        if bad or len(lines) != 2 or lines[0].get('name') != 'MCP test thing' or lines[0].get('key') != first['key'] or lines[0].get('tags') != ['mcptest', 'scenario'] or 'line' not in lines[0]:
+            return f'names_find: {lines}'
+        bad, lines, _ = tool(11, 'name_clear', {'kind': 'model', 'numbers': numbers})
+        if bad or lines[0].get('cleared') is not True:
+            return f'name_clear: {lines}'
+        bad, lines, _ = tool(12, 'names_find', {'words': 'mcptest'})
+        if not bad or 'error' not in lines[0]:
+            return f'names_find after name_clear: {bad} {lines}'
+        p.stdin.close()
+        if p.wait(timeout=20) != 0:
+            return f'it ended with {p.returncode}'
+        return None
+    except queue.Empty:
+        return 'no answer in time; it said: ' + ''.join(said)[-400:]
+    finally:
+        if p.poll() is None:
+            p.kill()
+        for w in made:
+            remove_world_files(folder, w)
+        if os.path.exists(os.path.join(folder, 'names.txt')):
+            os.remove(os.path.join(folder, 'names.txt'))
+
+
+def level_tools_json(env):
+    """Part 65: --json on --level-catalog, --level-check and --level-script, and --level-schema: every line of each
+    answer one JSON object, the fields as the guide says. The level and script files it wrote are taken away."""
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+
+    def run(*args, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, [json.loads(l) for l in r.stdout.splitlines()]
+
+    level = os.path.join(folder, '91000.txt')
+    script = os.path.join(folder, 'json-script.txt')
+    try:
+        code, kinds = run('--level-catalog', '--json')
+        if code != 0 or not kinds or not all(set(k) == {'kind', 'count'} for k in kinds) or 'model' not in [k['kind'] for k in kinds]:
+            return f'--level-catalog --json: {code} {kinds[:3]}'
+        code, worlds = run('--level-catalog', 'world', '--json')
+        if code != 0 or not worlds or not all(w['kind'] == 'world' and isinstance(w.get('world'), int) and w.get('line', '').startswith('world ') for w in worlds):
+            return f'--level-catalog world --json: {worlds[:3]}'
+        code, models = run('--level-catalog', 'model', '--json')
+        if not any(isinstance(m.get('object'), int) and len(m.get('size', [])) == 3 for m in models):
+            return f'--level-catalog model --json: {models[:3]}'
+        with open(level, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('neo-rs level 1\nname "JSON scenario"\nstart at 0 0 0\nsolid 1 box at 0 0 10 size 4 2 4\nevent 2 enter do wait 1; frob 3\nhazard 3 at 0 0 20\n')
+        code, problems = run('--level-check', '91000', '--json')
+        errors = [p for p in problems if p.get('level') == 'error']
+        warnings = [p for p in problems if p.get('level') == 'warning']
+        if code != 1 or not errors or errors[0]['line'] != 5 or 'frob' not in errors[0]['message'] or not errors[0]['file'].endswith('91000.txt'):
+            return f'--level-check --json errors: {code} {problems}'
+        if not any(w['line'] == 6 and w.get('fix') for w in warnings) or problems[-1].get('errors') != len(errors) or problems[-1].get('warnings') != len(warnings):
+            return f'--level-check --json warnings and totals: {problems}'
+        code, schema = run('--level-schema')
+        names = [f['name'] for f in schema[0]['lines']] if len(schema) == 1 else []
+        if code != 0 or 'hazard' not in names or not schema[0]['actions'] or schema[0]['format'] != 'neo-rs level 1':
+            return f'--level-schema: {code} {str(schema)[:200]}'
+        code, fade = run('--level-schema', 'actions', 'fade')
+        if fade[0]['forms'][0]['fields'][0] != {'name': 'SECONDS', 'type': 'number', 'optional': True, 'min': 0, 'max': 60, 'default': 0.5, 'about': 'seconds'}:
+            return f'--level-schema actions fade: {fade}'
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('world open 91000\nwait 2\n# a comment\nlog hello there\nhero\nquit\n')
+        code, steps = run('--level-script', script, '--json')
+        by = {s.get('step'): s for s in steps}
+        if code != 0 or by.get(4, {}).get('result') != ['hello there'] or by.get(4, {}).get('line') != 'log hello there' or 3 in by:
+            return f'--level-script --json: {code} {steps}'
+        if not by.get(5, {}).get('result', [''])[0].startswith('hero at') or steps[-1].get('exit') != 0 or steps[-1].get('steps') != 5:
+            return f'--level-script --json: {steps}'
+        return None
+    finally:
+        for f in (level, script, os.path.join(folder, '91000.land')):
+            if os.path.exists(f):
+                os.remove(f)
+
+
+PY_DRIVERS = {'mcp': mcp_server, 'json': level_tools_json}
+
 def main():
     words = sys.argv[1:]
     failed = 0
@@ -4405,6 +4746,17 @@ def main():
             continue
         if 'NEOPETS_LEVELS_DIR' not in env:
             env = dict(env, NEOPETS_NO_EDITS='1')
+        if args[:1] == ['--py']:
+            # A scenario driven from here (parts 65 and 66: the level tools' JSON, the MCP server).
+            try:
+                problem = PY_DRIVERS[args[1]](dict(env0, **env))
+            except subprocess.TimeoutExpired:
+                problem = 'timed out'
+            except Exception as e:
+                problem = f'{type(e).__name__}: {e}'
+            print(('PASS' if problem is None else 'FAIL'), name, f'({spec})', '' if problem is None else '- ' + problem)
+            failed += problem is not None
+            continue
         if args[:1] == ['--net-pair']:
             # A host and a joiner on this computer (part 57).
             try:
@@ -4415,6 +4767,7 @@ def main():
             print(('PASS' if problem is None else 'FAIL'), name, f'({spec})', '' if problem is None else '- ' + problem)
             failed += problem is not None
             continue
+        pre = ''
         if args[:1] == ['--level-op']:
             # Part 67: the level tools' batches, and the editor open while one is written (`level_ops_run`).
             try:
@@ -4435,11 +4788,18 @@ def main():
             with open(path, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(EDITOR_SCRIPTS[args[1]])
             cmd = [exe, '--level-script', path]
+            # Part 71: the command-line tools it runs first, in its levels folder, each headed by its words and exit.
+            for f in TOOL_FRESH.get(args[1], []):
+                if os.path.exists(os.path.join(env['NEOPETS_LEVELS_DIR'], f)):
+                    os.remove(os.path.join(env['NEOPETS_LEVELS_DIR'], f))
+            for tool in TOOL_RUNS.get(args[1], []):
+                t = subprocess.run([exe] + tool, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+                pre += f"tool: {' '.join(tool)} (exit {t.returncode})\n" + t.stdout + t.stderr
         else:
             cmd = [exe, '--play-trace', str(ticks), '--pack', str(pack)] + ([] if '--seed' in args else ['--seed', '1']) + args
         try:
             r = subprocess.run(cmd, env=dict(env0, **env), capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
-            problem = test(r.stdout + r.stderr)
+            problem = test(pre + r.stdout + r.stderr)
             if 'panicked' in r.stderr:
                 problem = 'the game panicked: ' + r.stderr[r.stderr.index('panicked'):][:200]
         except subprocess.TimeoutExpired:

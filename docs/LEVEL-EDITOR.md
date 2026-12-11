@@ -1287,6 +1287,15 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
    The groups, asset browser, prefabs, kits, rocks and favourites scenarios still pass.
    Not verified: by hand with the mouse and keys; Save as and versions of a world with sculpted ground (the land is kept and put back by the same code as Undo's, but no scenario sculpts and then reverts).
 
+71. **Names for the disc's things** (roadmap part 71, built 2026-12-10, roadmap 2 approved by the user the same day; this build's own).
+    - **names.txt** in the levels folder holds the user's names and tags for things the disc doesn't name: `model 909 3 "stone well" tags well, stone, village`. Kinds: model, scenery, character, effect, chest, breakable, dig, foliage, texture, world, music, movie. `#` notes and lines it can't read are kept when it is written again.
+    - **`--level-name`** sets, changes (`tags` alone takes the tags away) or clears (`--clear`) a name, only for a thing the catalogue has; `--level-name check` lists the file's problems.
+    - **`--level-catalog`** shows the names on every listing; `--find WORDS` keeps what has every word in its name or tags (any case, a plural `s` matches without it); the `find` kind looks through every kind; `--unnamed` lists what has none, with its sheet, page and tile (48 tiles a page, in catalogue order, counting every line).
+    - **The Project panel** shows a name in gold on its tile, finds names and tags in its search, and reads names.txt again when it changes, so names an AI sets show while the editor is open. A right click on a nameable tile starts naming it in the search box: Enter keeps it, an empty box clears it, Esc leaves it. An item's right click is still a favourite.
+    - Level script commands: `names find [WORDS]`, `names set KIND NUMBERS NAME [tags A, B]`, `names clear KIND NUMBERS`; `add name WORDS` and `add enter` name the picked tile, and `add print` shows its name.
+    Verified: neopets-sim names tests (round trip, each kind of bad line, search) and app tests; scripts/scenarios.py "names for things": names set through `--level-name` (one as JSON) and a missing thing refused, a name cleared, found by tag and across kinds as JSON, the unnamed models of 909 with their pages, and in the editor the search, a rename from the search box and a name set by a script showing within a second, with names.txt's contents checked at the end; pictures looked at.
+    Not verified: with the real mouse; the pages against part 69's sheets; scenery piece numbers against the disc (only their world is checked).
+
 ## Toward the whole game
 
 The user's goal (2026-12-08): "I want everything to work like the original game ... If I wanted to I would want to be

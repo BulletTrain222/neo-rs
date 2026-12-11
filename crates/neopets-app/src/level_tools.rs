@@ -20,12 +20,22 @@
 //! - `--level-op WORLD [FILE.json|-]`: a batch of operations on a world (part 67, `level_op`), answered in JSON.
 //! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
 //!   when no file is named): its lines, its start, its worlds and the ways between them.
+//! - `--level-schema [TABLE] [WORD]` (part 65): the level format as one JSON object, from the tables the parser reads
+//!   by (`level_edit::LINE_FORMS` and the rest).
+//! - `--json` (part 65) on `--level-catalog`, `--level-check`, `--level-script` and `--level-shot`: their answers as JSON
+//!   Lines, one object a line (a failure is `{"error": ..., "fix": ...}`).
+//! - `--mcp [--root DIR]` (part 66): these tools as an MCP server on standard input and output (`crate::mcp`).
+//! - `--level-name KIND NUMBERS... NAME [tags A, B]` (part 71, thing_names.rs): the user's own name and tags for one of
+//!   the disc's things, kept in names.txt beside the levels; the catalogue searches them (`--find`, `find`, and its
+//!   own words) and lists the things not named yet (`--unnamed`).
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
-const GUIDE: &str = include_str!("../../../docs/LEVEL-AI.md");
+pub(crate) const GUIDE: &str = include_str!("../../../docs/LEVEL-AI.md");
 
 /// A line to standard output; a reader that stops early (`| head`) just ends the listing.
 macro_rules! out {
@@ -57,36 +67,62 @@ pub fn run() -> Option<i32> {
         "--level-export" => export(rest),
         "--level-op" => crate::level_op::run(rest),
         "--campaign-check" => campaign_check(rest),
+        "--level-schema" => {
+            let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
+            match schema_part(words.first().copied(), words.get(1).copied()) {
+                Ok(v) => {
+                    out!("{v}");
+                    0
+                }
+                Err(e) => {
+                    out!("{e}");
+                    1
+                }
+            }
+        }
+        "--mcp" => crate::mcp::serve(rest),
+        "--level-name" => crate::thing_names::command(rest),
         _ => return None,
     })
 }
 
 /// A new world of the user's: the first free number, a name and a start; its number and file printed.
 fn new(rest: &[String]) -> i32 {
-    use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
-    let Some(pack) = (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists()) else {
-        eprintln!("All {USER_WORLD_COUNT} of the user's worlds are made");
-        return 1;
-    };
-    let name = rest.join(" ");
-    let name = if name.trim().is_empty() { format!("World {}", pack - USER_WORLDS + 1) } else { name.trim().to_string() };
-    let edits = Edits { level: Some(le::NewLevel { name, ..le::NewLevel::default() }), start: Some(le::Place::default()), ..Edits::default() };
-    match crate::level_editor::save(pack, &edits) {
-        Ok(()) => {
+    match new_world(&rest.join(" ")) {
+        Ok(pack) => {
             out!("{pack} {}", shown(&path(pack)));
             0
         }
         Err(e) => {
-            eprintln!("{}: {e}", shown(&path(pack)));
+            eprintln!("{e}");
             1
         }
     }
 }
 
-/// `--level-check WORLD|FILE`: the file's problems, by line (`level_edit::check`, then what the disc knows).
+/// The first of the user's world numbers with no level file, if one is left.
+pub(crate) fn free_world() -> Option<u32> {
+    use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
+    (USER_WORLDS..USER_WORLDS + USER_WORLD_COUNT).find(|p| !path(*p).exists())
+}
+
+/// A new world of the user's (`--level-new`, the MCP's `world_new`): the first free number, `name` (or "World N"),
+/// a start at 0 0 0.
+pub(crate) fn new_world(name: &str) -> Result<u32, String> {
+    use crate::play::quests::{USER_WORLDS, USER_WORLD_COUNT};
+    let pack = free_world().ok_or(format!("All {USER_WORLD_COUNT} of the user's worlds are made"))?;
+    let name = if name.trim().is_empty() { format!("World {}", pack - USER_WORLDS + 1) } else { name.trim().to_string() };
+    let edits = Edits { level: Some(le::NewLevel { name, ..le::NewLevel::default() }), start: Some(le::Place::default()), ..Edits::default() };
+    crate::level_editor::save(pack, &edits).map_err(|e| format!("{}: {e}", shown(&path(pack))))?;
+    Ok(pack)
+}
+
+/// `--level-check WORLD|FILE [--json]`: the file's problems, by line (`check_level`); with `--json` one object a
+/// problem (`problem_json`) and then `{errors, warnings, summary, notes}`.
 fn check(rest: &[String]) -> i32 {
-    let Some(target) = rest.first() else {
-        eprintln!("--level-check WORLD (a number) or FILE");
+    let json = rest.iter().any(|a| a == "--json");
+    let Some(target) = rest.iter().find(|a| !a.starts_with("--")) else {
+        eprintln!("--level-check WORLD (a number) or FILE [--json]");
         return 2;
     };
     let (file, pack) = match target.parse::<u32>() {
@@ -100,38 +136,86 @@ fn check(rest: &[String]) -> i32 {
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("{}: {e}", shown(&file));
+            if json {
+                out!("{}", json!({"error": format!("{}: {e}", shown(&file)), "fix": "give a world's number (its file in the levels folder) or a level file that is there"}));
+            } else {
+                eprintln!("{}: {e}", shown(&file));
+            }
             return 2;
         }
     };
+    let cat = Catalog::get(false);
+    let checked = check_level(&text, pack, &file.with_extension("land"), cat.as_ref().map_err(String::as_str), &mut land_meshes);
+    if json {
+        for p in &checked.problems {
+            out!("{}", problem_json(&shown(&file), &text, p));
+        }
+        out!("{}", checked.totals());
+    } else {
+        for n in &checked.notes {
+            out!("({n})");
+        }
+        for p in &checked.problems {
+            out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
+        }
+        let errors = checked.errors();
+        out!("{errors} errors, {} warnings. {}", checked.problems.len() - errors, checked.summary);
+    }
+    i32::from(checked.errors() > 0)
+}
+
+/// What `--level-check` finds in a level's text: its problems by line, what couldn't be checked, and what it has.
+pub(crate) struct Checked {
+    pub(crate) problems: Vec<le::Problem>,
+    pub(crate) notes: Vec<String>,
+    pub(crate) summary: String,
+}
+
+impl Checked {
+    pub(crate) fn errors(&self) -> usize {
+        self.problems.iter().filter(|p| p.error).count()
+    }
+
+    /// The last line of the JSON answer: `{errors, warnings, summary, notes}`.
+    pub(crate) fn totals(&self) -> Value {
+        let errors = self.errors();
+        json!({"errors": errors, "warnings": self.problems.len() - errors, "summary": self.summary, "notes": self.notes})
+    }
+}
+
+/// A level's text checked as world `pack`'s (`level_edit::check`, then the disc's own things from the catalogue, then
+/// its walks against its walking meshes: a flat world's made from its land file `land_file`, a world on a disc
+/// world's land read by `lands`).
+pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&Catalog, &str>, lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>) -> Checked {
     let user = crate::play::quests::is_user_world(pack);
-    let (edits, mut problems) = le::check(&text, pack, user);
-    match Catalog::get(false) {
-        Ok(cat) => cat.problems(&edits, &le::piece_lines(&text), pack, &mut problems),
-        Err(e) => out!("(the disc's own things weren't checked: {e})"),
+    let (edits, mut problems) = le::check(text, pack, user);
+    let mut notes = Vec::new();
+    match cat {
+        Ok(cat) => cat.problems(&edits, &le::piece_lines(text), pack, &mut problems),
+        Err(e) => notes.push(format!("the disc's own things weren't checked: {e}")),
     }
     // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
     // sculpted ground from the land file beside it.
     if user && edits.level.as_ref().is_none_or(|l| l.base.is_none()) {
         let mut src = neopets_sim::navbuild::Source::of(&edits);
-        if let (Some(t), Ok(bytes)) = (src.terrain.as_mut(), std::fs::read(file.with_extension("land"))) {
+        if let (Some(t), Ok(bytes)) = (src.terrain.as_mut(), std::fs::read(land_file)) {
             let _ = t.read_bytes(&bytes);
         }
-        let lines = le::piece_lines(&text);
+        let lines = le::piece_lines(text);
         for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &src.build().meshes) {
             problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message });
         }
     }
     // Part 58: a user's world on a disc world's land, against that land's walking meshes (read from the disc).
     if let Some(land) = edits.level.as_ref().and_then(|l| l.base).filter(|_| user) {
-        match land_meshes(land) {
+        match lands(land) {
             Ok(meshes) => {
-                let lines = le::piece_lines(&text);
+                let lines = le::piece_lines(text);
                 for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &meshes) {
                     problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message: format!("{message} (world {land}'s land)") });
                 }
             }
-            Err(e) => out!("(the walks and spawners weren't checked against world {land}'s walking mesh: {e})"),
+            Err(e) => notes.push(format!("the walks and spawners weren't checked against world {land}'s walking mesh: {e}")),
         }
     }
     // A terrain layer's problem (part 40) is on its line.
@@ -141,16 +225,35 @@ fn check(rest: &[String]) -> i32 {
         }
     }
     problems.sort_by_key(|p| (p.line, !p.error));
-    for p in &problems {
-        out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
+    Checked { summary: summary(&edits, pack), problems, notes }
+}
+
+/// A problem as `--level-check --json` gives it: `{file, line, level, message, fix}`.
+pub(crate) fn problem_json(file: &str, text: &str, p: &le::Problem) -> Value {
+    json!({"file": file, "line": p.line, "level": if p.error { "error" } else { "warning" }, "message": p.message, "fix": problem_fix(text, p)})
+}
+
+/// What to write instead: the hint a message ends with in brackets when it says what to do, else for an error the
+/// form (or forms) its line's first word takes (`level_edit::LINE_FORMS`); None when there is nothing to add.
+fn problem_fix(text: &str, p: &le::Problem) -> Option<String> {
+    const DO: &[&str] = &["add", "make", "use", "put", "give", "keep", "write", "set", "take", "move", "paint", "roll", "type", "start", "starts", "remove", "change", "name", "turns", "action", "hurt", "names"];
+    let m = p.message.trim_end();
+    if let Some(open) = m.strip_suffix(')').and_then(|m| m.rfind('(')) {
+        let hint = &m[open + 1..m.len() - 1];
+        if hint.contains('`') || hint.split(|c: char| !c.is_alphanumeric()).any(|w| DO.contains(&w)) {
+            return Some(hint.to_string());
+        }
     }
-    let errors = problems.iter().filter(|p| p.error).count();
-    out!("{errors} errors, {} warnings. {}", problems.len() - errors, summary(&edits, pack));
-    i32::from(errors > 0)
+    if !p.error {
+        return None;
+    }
+    let w = text.lines().nth(p.line.checked_sub(1)?)?.split_whitespace().next()?;
+    let forms: Vec<&str> = le::forms_with(le::LINE_FORMS, w).map(|f| f.syntax).collect();
+    Some(if forms.is_empty() { format!("a line starts with one of: {}", le::form_words(le::LINE_FORMS)) } else { format!("write the line as {}", forms.join(", or as ")) })
 }
 
 /// A disc world's walking meshes, read from the disc as the game reads them when the world loads.
-fn land_meshes(pack: u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String> {
+pub(crate) fn land_meshes(pack: u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String> {
     let root = std::env::current_dir().map_err(|e| e.to_string())?;
     let iso = neopets_data::iso_path(&root, None)?;
     let mut disc = neopets_data::Disc::open(&iso)?;
@@ -202,7 +305,7 @@ fn campaign_check(rest: &[String]) -> i32 {
 }
 
 /// A file's name as the tools print it (with forward slashes, as on the command line).
-fn shown(file: &std::path::Path) -> String {
+pub(crate) fn shown(file: &std::path::Path) -> String {
     file.display().to_string().replace('\\', "/")
 }
 
@@ -219,12 +322,19 @@ fn summary(edits: &Edits, pack: u32) -> String {
     format!("World {pack}{name}: {}{}", if list.is_empty() { "nothing placed".to_string() } else { list.join(", ") }, if actions > 0 { format!(" ({actions} event actions)") } else { String::new() })
 }
 
+/// The catalogue's lines (catalog.txt, read from the disc the first time; the user's worlds as they are now), for the
+/// tools that answer from it (part 71's names, the MCP server).
+pub(crate) fn catalog_lines() -> Result<Vec<String>, String> {
+    Catalog::get(false).map(|c| c.lines)
+}
+
 /// Part 67: a check of the disc's own things a level names (its characters, models, items, worlds, ...) against the
 /// catalogue the levels folder keeps, without reading the disc; None when there is none yet (`--level-catalog` makes
 /// it) or it is of an older form.
 pub(crate) fn kept_catalog_check() -> Option<impl Fn(&str, &Edits, u32) -> Vec<le::Problem>> {
     let text = std::fs::read_to_string(folder().join("catalog.txt")).ok().filter(|t| t.lines().next() == Some(CATALOG_HEADER))?;
-    let cat = Catalog::with_user_worlds(text.lines().skip(1).map(str::to_string).collect());
+    let mut cat = Catalog { lines: text.lines().skip(1).map(str::to_string).collect() };
+    cat.user_worlds();
     Some(move |text: &str, edits: &Edits, pack: u32| {
         let mut out = Vec::new();
         cat.problems(edits, &le::piece_lines(text), pack, &mut out);
@@ -233,14 +343,14 @@ pub(crate) fn kept_catalog_check() -> Option<impl Fn(&str, &Edits, u32) -> Vec<l
 }
 
 /// What the disc has to put in a level, one entry a line (`KIND NUMBERS... NAME`), as `--level-catalog` lists it.
-struct Catalog {
-    lines: Vec<String>,
+pub(crate) struct Catalog {
+    pub(crate) lines: Vec<String>,
 }
 
 impl Catalog {
     /// The catalogue: the levels folder's catalog.txt, or the disc read again (with `rebuild`, or when there is none),
     /// and the user's worlds as they are now.
-    fn get(rebuild: bool) -> Result<Catalog, String> {
+    pub(crate) fn get(rebuild: bool) -> Result<Catalog, String> {
         let file = folder().join("catalog.txt");
         let cached = std::fs::read_to_string(&file).ok().filter(|t| !rebuild && t.lines().next() == Some(CATALOG_HEADER));
         let lines: Vec<String> = match cached {
@@ -256,14 +366,16 @@ impl Catalog {
                 lines
             }
         };
-        Ok(Catalog::with_user_worlds(lines))
+        let mut cat = Catalog { lines };
+        cat.user_worlds();
+        Ok(cat)
     }
 
-    /// The disc's entries with the user's worlds as they are now among the worlds.
-    fn with_user_worlds(mut lines: Vec<String>) -> Catalog {
-        let at = lines.iter().position(|l| !l.starts_with("world ")).unwrap_or(lines.len());
-        lines.splice(at..at, crate::level_editor::user_worlds().into_iter().map(|(p, name)| format!("userworld {p} {name}")));
-        Catalog { lines }
+    /// The user's worlds' lines (`userworld N NAME`) as the worlds are now, after the disc's worlds.
+    pub(crate) fn user_worlds(&mut self) {
+        self.lines.retain(|l| !l.starts_with("userworld "));
+        let at = self.lines.iter().position(|l| !l.starts_with("world ")).unwrap_or(self.lines.len());
+        self.lines.splice(at..at, crate::level_editor::user_worlds().into_iter().map(|(p, name)| format!("userworld {p} {name}")));
     }
 
     /// The entries of a kind, each with its first `n` numbers.
@@ -889,17 +1001,40 @@ fn build() -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// `--level-catalog [KIND] [WORDS...]`: the entries of a kind (all with `all`) holding every word; none, the kinds.
+/// `--level-catalog [KIND] [WORDS...]`: the entries of a kind (all with `all`) holding every word (in their line, or in
+/// the user's name and tags for them: part 71's names.txt); none, the kinds. Part 71: `--find WORDS` keeps those whose
+/// names and tags hold the words (`find` as the kind: every kind), `--unnamed` those not named yet with their contact
+/// sheet pages (`thing_names`); `--json` gives one JSON object a line (`named_entry`: part 65's entry with part 71's
+/// `key`, `name` and `tags`).
 fn catalog(rest: &[String]) -> i32 {
-    let rebuild = rest.first().is_some_and(|w| w == "rebuild");
+    use crate::thing_names as tn;
+    let json = rest.iter().any(|w| w == "--json");
+    let unnamed = rest.iter().any(|w| w == "--unnamed");
+    let find_at = rest.iter().position(|w| w == "--find");
+    let plain: Vec<String> = rest[..find_at.unwrap_or(rest.len())].iter().filter(|w| !w.starts_with("--")).cloned().collect();
+    let find_words: Vec<String> = find_at.map_or(Vec::new(), |at| rest[at + 1..].iter().filter(|w| !w.starts_with("--")).cloned().collect());
+    let fail = |what: String, fix: &str| {
+        if json {
+            out!("{}", json!({"error": what, "fix": fix}));
+        } else {
+            eprintln!("{what} ({fix})");
+        }
+        1
+    };
+    let rebuild = plain.first().is_some_and(|w| w == "rebuild");
     let cat = match Catalog::get(rebuild) {
         Ok(c) => c,
-        Err(e) => {
-            eprintln!("The disc couldn't be read: {e}");
-            return 1;
-        }
+        Err(e) => return fail(format!("The disc couldn't be read: {e}"), "check that private/iso-path.txt names the game's disc"),
     };
-    let Some(kind) = rest.first().filter(|_| !rebuild) else {
+    let (names, problems) = tn::load();
+    tn::warn(&problems);
+    let Some(kind) = plain.first().filter(|_| !rebuild) else {
+        if json {
+            for v in catalog_kinds(&cat, &names) {
+                out!("{v}");
+            }
+            return 0;
+        }
         let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
         for l in &cat.lines {
             *kinds.entry(l.split_whitespace().next().unwrap_or("")).or_default() += 1;
@@ -908,23 +1043,277 @@ fn catalog(rest: &[String]) -> i32 {
         for (k, n) in kinds {
             out!("  {k} ({n})");
         }
+        out!("  find ({} named by you in {}: --level-catalog find WORDS searches their names and tags)", names.things.len(), tn::shown_path());
         return 0;
     };
-    let kind = kind.trim_end_matches('s').to_lowercase();
-    let words: Vec<String> = rest[1..].iter().map(|w| w.to_lowercase()).collect();
-    let mut shown = 0;
-    for l in &cat.lines {
-        let low = l.to_lowercase();
-        if (kind == "all" || low.split_whitespace().next() == Some(kind.as_str())) && words.iter().all(|w| low.split_whitespace().skip(1).any(|x| x == w) || low.contains(w.as_str())) {
-            out!("{l}");
-            shown += 1;
+    let found = catalog_select(&cat.lines, &names, kind, &plain[1..], find_at.map(|_| find_words.as_slice()), unnamed);
+    if found.is_empty() {
+        let kind = kind.trim_end_matches('s').to_lowercase();
+        return match (kind.as_str(), find_at.is_some(), unnamed) {
+            ("find", _, _) | (_, true, _) => fail("Nothing named so".to_string(), "--level-catalog KIND --unnamed lists the things not named yet; --level-name KIND NUMBERS NAME [tags A, B] names one"),
+            (_, _, true) => fail("Nothing found that isn't named".to_string(), "--level-catalog KIND --find WORDS lists the named ones"),
+            _ => fail("Nothing found".to_string(), "--level-catalog alone lists the kinds"),
+        };
+    }
+    for v in &found {
+        if json {
+            out!("{}", named_entry(v, &names));
+        } else {
+            out!("{}", tn::said(v));
         }
     }
-    if shown == 0 {
-        eprintln!("Nothing found (--level-catalog alone lists the kinds)");
-        return 1;
-    }
     0
+}
+
+/// The catalogue's kinds as JSON: `{kind, count}` for each, then `find` with how many things the user has named.
+fn catalog_kinds(cat: &Catalog, names: &neopets_sim::names::Names) -> Vec<Value> {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for l in &cat.lines {
+        *kinds.entry(l.split_whitespace().next().unwrap_or("")).or_default() += 1;
+    }
+    kinds.iter().map(|(k, n)| json!({"kind": k, "count": n})).chain([json!({"kind": "find", "count": names.things.len()})]).collect()
+}
+
+/// The catalogue's entries of a kind (`all` for every kind; a plural's `s` and the case don't matter) whose line, or
+/// the user's name and tags for its thing, holds every word, as part 71's answers (`thing_names::entry_json`: `text`
+/// the line). `find` as the kind, or `find` words (`--find`): the named things whose names and tags hold them (the
+/// kind's words still search its lines); `unnamed`: those not named yet, with their contact sheet pages.
+pub(crate) fn catalog_select(lines: &[String], names: &neopets_sim::names::Names, kind: &str, words: &[String], find: Option<&[String]>, unnamed: bool) -> Vec<Value> {
+    use crate::thing_names as tn;
+    let kind = kind.trim_end_matches('s').to_lowercase();
+    let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    if kind == "find" || find.is_some() {
+        // Part 71: by the user's names and tags (a kind's words, after the kind, still search its lines).
+        let every = matches!(kind.as_str(), "find" | "all");
+        let mut by = neopets_sim::names::search_words(find.unwrap_or(&[]));
+        if kind == "find" {
+            by.extend(neopets_sim::names::search_words(&words));
+        }
+        let mut found = tn::find_in(lines, names, (!every).then_some(kind.as_str()), &by);
+        if kind != "find" {
+            found.retain(|e| words.iter().all(|w| e["text"].as_str().unwrap_or("").to_lowercase().contains(w.as_str())));
+        }
+        found
+    } else if unnamed {
+        tn::unnamed_in(lines, names, (kind != "all").then_some(kind.as_str()), &words)
+    } else {
+        lines.iter().filter(|l| (kind == "all" || l.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case(&kind))) && tn::line_has(l, names, &words)).map(|l| tn::entry_json(l, names)).collect()
+    }
+}
+
+/// A catalogue entry as `--level-catalog --json` and the MCP's `catalog` give it: part 65's `catalog_entry` of its line,
+/// with part 71's `key`, the user's `name` and `tags` for it (`thing_names::add_name_fields`; a name the user gave
+/// stands in for the disc's, which stays in `line`), and the contact sheet page `--unnamed` found (`sheet`, `page`,
+/// `tile`, `sheet_all`, `page_all`, `tile_all`).
+pub(crate) fn named_entry(v: &Value, names: &neopets_sim::names::Names) -> Value {
+    let line = v["text"].as_str().unwrap_or("");
+    let mut e = catalog_entry(line);
+    crate::thing_names::add_name_fields(&mut e, line, names);
+    for k in ["sheet", "page", "tile", "sheet_all", "page_all", "tile_all"] {
+        if let Some(x) = v.get(k) {
+            e[k] = x.clone();
+        }
+    }
+    e
+}
+
+/// The catalogue as JSON (the MCP's `catalog`): with no kind, `{kind, count}` for each kind (`catalog_kinds`); with one
+/// (`all` for every kind, `find` the things the user named), the entries `--level-catalog` lists for it, as
+/// `named_entry` gives them, at most `most` of them; and how many there were in all.
+pub(crate) fn catalog_find(cat: &Catalog, kind: Option<&str>, words: &[&str], most: usize) -> (Vec<Value>, usize) {
+    let (names, _) = crate::thing_names::load();
+    let Some(kind) = kind else {
+        let v = catalog_kinds(cat, &names);
+        let n = v.len();
+        return (v, n);
+    };
+    let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+    let found = catalog_select(&cat.lines, &names, kind, &words, None, false);
+    (found.iter().take(most).map(|v| named_entry(v, &names)).collect(), found.len())
+}
+
+/// The numbers a catalogue line of a kind starts with, named by the level file's words for them.
+const CATALOG_NUMBERS: &[(&str, &[&str])] = &[
+    ("world", &["world"]),
+    ("userworld", &["world"]),
+    ("model", &["world", "object"]),
+    ("kit", &["world"]),
+    ("scenery", &["world", "tree", "leaf", "piece"]),
+    ("chest", &["world", "group"]),
+    ("door", &["world", "door"]),
+    ("entry", &["world", "entry"]),
+    ("dig", &["world", "group"]),
+    ("foliage", &["world", "key"]),
+    ("texture", &["world", "texture"]),
+    ("light", &["world"]),
+    ("ambience", &["world", "cue"]),
+    ("haze", &["world"]),
+    ("water look", &["world"]),
+    ("townsfolk", &["world"]),
+    ("breakable", &["world", "index"]),
+    ("line", &["world", "line"]),
+    ("music", &["music"]),
+    ("book", &["book"]),
+    ("effect", &["effect"]),
+    ("bank", &["bank"]),
+    ("character", &["region", "record"]),
+    ("item", &["item"]),
+    ("movie", &["movie"]),
+];
+
+/// The kinds whose words after the numbers are a name (the rest are what the entry is about).
+const CATALOG_NAMED: &[&str] = &["world", "userworld", "character", "item", "movie", "book", "townsfolk", "line"];
+
+/// A catalogue line as JSON: `{kind, ...}` with its numbers by the file's words (`CATALOG_NUMBERS`; `sky K` its
+/// dome's `sky`, `sky PACK dome D` its `world` and `dome`), its `name` or what it is `about`, the `area` (a
+/// character's `group`, an item's `seen`) in brackets at its end, a model's `size`, `solid` and `clip`, any place
+/// (`at`, `turn`, `size`), and the `line` as the catalogue has it.
+pub(crate) fn catalog_entry(line: &str) -> Value {
+    let kind = if line.starts_with("water look ") { "water look" } else { line.split(' ').next().unwrap_or("") };
+    let mut rest = line[kind.len()..].trim_start();
+    let mut o = json!({"kind": kind});
+    let names: &[&str] = match kind {
+        "sky" if line.contains(" dome ") => &["world"],
+        "sky" => &["sky"],
+        _ => CATALOG_NUMBERS.iter().find(|(k, _)| *k == kind).map_or(&[] as &[&str], |(_, n)| *n),
+    };
+    for name in names {
+        let (w, after) = rest.split_once(' ').unwrap_or((rest, ""));
+        let Ok(n) = w.parse::<i64>() else { break };
+        o[*name] = json!(n);
+        rest = after;
+    }
+    let mut text = rest.trim().to_string();
+    if text.ends_with(')') {
+        let mut depth = 0i32;
+        let open = text.char_indices().rev().find(|&(_, c)| {
+            depth += match c {
+                ')' => 1,
+                '(' => -1,
+                _ => 0,
+            };
+            depth == 0
+        });
+        if let Some((i, _)) = open {
+            let key = match kind {
+                "character" => "group",
+                "item" => "seen",
+                _ => "area",
+            };
+            o[key] = json!(text[i + 1..text.len() - 1]);
+            text = text[..i].trim_end().to_string();
+        }
+    }
+    let words: Vec<&str> = text.split([' ', ',']).filter(|w| !w.is_empty()).collect();
+    let three = |at: usize| -> Option<Vec<f64>> { words.get(at + 1..at + 4)?.iter().map(|w| w.parse::<f64>().ok()).collect() };
+    for (i, w) in words.iter().enumerate() {
+        match *w {
+            "at" | "turn" | "size" => {
+                if let Some(v) = three(i) {
+                    o[*w] = json!(v);
+                }
+            }
+            "about" if kind == "model" => {
+                let v: Option<Vec<f64>> = [1, 3, 5].iter().map(|k| words.get(i + k)?.parse::<f64>().ok()).collect();
+                if let Some(v) = v {
+                    o["size"] = json!(v);
+                }
+            }
+            "solid" if kind == "model" => o["solid"] = json!(true),
+            "clip" if kind == "model" => {
+                if let Some(c) = words.get(i + 1).and_then(|c| c.parse::<f64>().ok()) {
+                    o["clip"] = json!(c);
+                }
+            }
+            "dome" if kind == "sky" => {
+                if let Some(d) = words.get(i + 1).and_then(|d| d.parse::<i64>().ok()) {
+                    o["dome"] = json!(d);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !text.is_empty() {
+        o[if CATALOG_NAMED.contains(&kind) { "name" } else { "about" }] = json!(text);
+    }
+    o["line"] = json!(line);
+    o
+}
+
+/// A number of the schema as JSON: a whole one as a whole number, the rest to six places (the tables' f32 numbers
+/// read as they are written).
+fn num(v: f64) -> Value {
+    let v = (v * 1e6).round() / 1e6;
+    if v.fract() == 0.0 && v.abs() < 1e15 { json!(v as i64) } else { json!(v) }
+}
+
+/// A form of the level format as JSON (`level_edit::form_parts`).
+fn form_json(f: &le::Form) -> Value {
+    let (fields, words) = le::form_parts(f).unwrap_or_default();
+    let fields: Vec<Value> = fields
+        .iter()
+        .map(|u| {
+            let mut o = json!({"name": u.field.name, "type": u.field.ty, "optional": u.optional});
+            if u.quoted {
+                o["quoted"] = json!(true);
+            }
+            if let Some(v) = u.field.min {
+                o["min"] = num(v);
+            }
+            if let Some(v) = u.field.max {
+                o["max"] = num(v);
+            }
+            if let Some(v) = u.field.default {
+                o["default"] = num(v);
+            } else if let Some(w) = u.field.default_word {
+                o["default"] = json!(w);
+            }
+            if !u.field.words.is_empty() {
+                o["words"] = json!(u.field.words);
+            }
+            o["about"] = json!(u.field.about);
+            o
+        })
+        .collect();
+    json!({"name": f.name, "word": f.word(), "group": f.group, "syntax": f.syntax, "about": f.about, "fields": fields, "keywords": words, "example": f.example})
+}
+
+/// The tables of the level format by their names in the schema.
+const SCHEMA_TABLES: [(&str, &[le::Form]); 5] = [("lines", le::LINE_FORMS), ("triggers", le::TRIGGER_FORMS), ("tests", le::TEST_FORMS), ("actions", le::ACTION_FORMS), ("campaign", le::CAMPAIGN_FORMS)];
+
+/// The level format as one JSON object (`--level-schema`, the MCP's `schema`), all of it, or one table's forms (one
+/// word's, with `word`).
+pub(crate) fn schema_part(table: Option<&str>, word: Option<&str>) -> Result<Value, Value> {
+    let forms = |t: &[le::Form]| -> Vec<Value> { t.iter().filter(|f| word.is_none_or(|w| f.word() == w || f.name == w)).map(form_json).collect() };
+    if let Some(t) = table {
+        let Some((name, forms_of)) = SCHEMA_TABLES.iter().find(|(n, _)| *n == t || n.trim_end_matches('s') == t) else {
+            return Err(json!({"error": format!("there is no table \"{t}\""), "fix": "a table is lines, triggers, tests, actions or campaign"}));
+        };
+        let found = forms(forms_of);
+        if found.is_empty() {
+            return Err(json!({"error": format!("the {name} have no form starting with \"{}\"", word.unwrap_or("")), "fix": format!("the {name} start with {}", le::form_words(forms_of))}));
+        }
+        return Ok(json!({"table": name, "forms": found}));
+    }
+    let types: serde_json::Map<String, Value> = le::FIELD_TYPES.iter().map(|(t, about)| (t.to_string(), json!(about))).collect();
+    Ok(json!({
+        "format": le::HEADER,
+        "about": "A level file: its first line is the format line, then one line each; # starts a comment, and blank lines are skipped. A piece's line starts with its kind and its id (a whole number from 1, each piece its own); the lines under a piece (node, step, name, editor) come after it. An event's actions are parted by ; and its tests by and. In a form's syntax, lowercase words are written as they stand, UPPERCASE words are its fields, [ ] may be left out, a|b is one of them and ... more of the same.",
+        "conventions": {
+            "coordinates": "x y z, y up; a user's world's floor is y 0, 1200 by 1200 round 0 0",
+            "turn": "yaw pitch roll in degrees; yaw 0 faces +z",
+            "place": le::PLACE_ABOUT,
+            "text": "double quotes; \\n a new line, \\\" a quote, {NAME} a value",
+            "user worlds": "91000 to 91999; the disc's worlds are lower (--level-catalog world)",
+            "catalog": "the numbers come from --level-catalog KIND (the MCP's catalog tool)",
+        },
+        "types": types,
+        "lines": forms(le::LINE_FORMS),
+        "triggers": forms(le::TRIGGER_FORMS),
+        "tests": forms(le::TEST_FORMS),
+        "actions": forms(le::ACTION_FORMS),
+        "campaign": {"format": neopets_sim::campaign::HEADER, "file": "campaign.txt in the levels folder", "lines": forms(le::CAMPAIGN_FORMS)},
+    }))
 }
 
 /// `--level-scenery WORLD [X Z RADIUS]`: each piece of the world's scenery (those standing within RADIUS of X Z), as
@@ -1114,11 +1503,25 @@ fn scenery(rest: &[String]) -> i32 {
 /// `--level-script FILE [--show]`: the game started again with the script's commands (NEOPETS_EDITOR_SCRIPT).
 fn script(rest: &[String]) -> i32 {
     let Some(file) = rest.iter().find(|a| !a.starts_with("--")) else {
-        eprintln!("--level-script FILE [--show]");
+        eprintln!("--level-script FILE [--show] [--json]");
         return 2;
     };
+    let show = rest.iter().any(|a| a == "--show");
     match std::fs::read_to_string(file) {
-        Ok(text) => run_script(&text, rest.iter().any(|a| a == "--show")),
+        Ok(text) if rest.iter().any(|a| a == "--json") => match run_script_captured(&text, show, None) {
+            Ok(done) => {
+                for step in &done.steps {
+                    out!("{}", step.json());
+                }
+                out!("{}", done.totals());
+                done.exit
+            }
+            Err(e) => {
+                out!("{}", json!({"error": e, "fix": "see that this program can run the game (its ISO set, the levels folder there)"}));
+                1
+            }
+        },
+        Ok(text) => run_script(&text, show),
         Err(e) => {
             eprintln!("{file}: {e}");
             2
@@ -1154,14 +1557,7 @@ fn import(rest: &[String]) -> i32 {
         return 1;
     };
     // The world's characters come as its regions load: a few seconds after the warp.
-    let text = format!("world warp {world}
-wait 10
-editor
-world land
-wait 3
-quit
-");
-    let code = run_script(&text, rest.iter().any(|a| a == "--show"));
+    let code = run_script(&land_script(world), rest.iter().any(|a| a == "--show"));
     if !path(pack).exists() {
         eprintln!("World {world}'s land couldn't be made into a world (did it load?)");
         return if code == 0 { 1 } else { code };
@@ -1207,30 +1603,180 @@ fn export(rest: &[String]) -> i32 {
 fn shot(rest: &[String]) -> i32 {
     let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
     let (Some(world), Some(out)) = (words.first().and_then(|w| w.parse::<u32>().ok()), words.last().filter(|w| w.ends_with(".png"))) else {
-        eprintln!("--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]");
+        eprintln!("--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show] [--json]");
         return 2;
     };
     let view = words[1..words.len() - 1].join(" ");
+    let view = if view.is_empty() { "top".to_string() } else { view };
+    let text = shot_script(world, &view, out);
+    let show = rest.iter().any(|a| a == "--show");
+    if !rest.iter().any(|a| a == "--json") {
+        return run_script(&text, show);
+    }
+    match run_script_captured(&text, show, None).and_then(|done| shot_json(world, &view, &done)) {
+        Ok(v) => {
+            out!("{v}");
+            0
+        }
+        Err(e) => {
+            out!("{}", json!({"error": e, "fix": "see that the world is there (--level-catalog world) and that the view is top, all, camera ID or X Y Z X Y Z"}));
+            1
+        }
+    }
+}
+
+/// The script `--level-shot` runs: the world opened in the editor (a disc world warped to), ids on, the view, the
+/// picture.
+pub(crate) fn shot_script(world: u32, view: &str, out: &str) -> String {
     let open = if crate::play::quests::is_user_world(world) { format!("world open {world}") } else { format!("world warp {world}\neditor") };
-    let text = format!("{open}\nids on\nview {}\nwait 1.5\nshot {out}\nquit\n", if view.is_empty() { "top" } else { view.as_str() });
-    run_script(&text, rest.iter().any(|a| a == "--show"))
+    format!("{open}\nids on\nview {view}\nwait 1.5\nshot {out}\nquit\n")
+}
+
+/// `--level-shot --json`'s line: `{world, view, picture, width, height}` of the run's first picture.
+pub(crate) fn shot_json(world: u32, view: &str, done: &ScriptDone) -> Result<Value, String> {
+    let pic = done.steps.iter().flat_map(|s| &s.pictures).next().ok_or_else(|| format!("no picture was taken (the run ended with {})", done.exit))?;
+    let (w, h) = pic.size.ok_or_else(|| format!("the picture {} wasn't made", shown(&pic.file)))?;
+    Ok(json!({"world": world, "view": view, "picture": shown(&pic.file), "width": w, "height": h}))
+}
+
+/// A PNG's width and height, from its header.
+pub(crate) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |i: usize| u32::from_be_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    Some((be(16), be(20)))
+}
+
+/// A picture a script took: its file, and its size once it is there.
+pub(crate) struct Picture {
+    pub(crate) file: PathBuf,
+    pub(crate) size: Option<(u32, u32)>,
+}
+
+/// A script's line as it ran: its line number, its words, what it printed (`script: ...`), the pictures it took.
+pub(crate) struct Step {
+    pub(crate) step: usize,
+    pub(crate) line: String,
+    pub(crate) result: Vec<String>,
+    pub(crate) pictures: Vec<Picture>,
+}
+
+impl Step {
+    pub(crate) fn json(&self) -> Value {
+        let pictures: Vec<Value> = self
+            .pictures
+            .iter()
+            .map(|p| match p.size {
+                Some((w, h)) => json!({"file": shown(&p.file), "width": w, "height": h}),
+                None => json!({"file": shown(&p.file), "error": "the picture wasn't made", "fix": "give the shot a file in a folder that can be written, ending .png"}),
+            })
+            .collect();
+        json!({"step": self.step, "line": self.line, "result": self.result, "pictures": pictures})
+    }
+}
+
+/// A script's run with its output taken (`--level-script --json`, the MCP's tools): its steps and its exit code.
+pub(crate) struct ScriptDone {
+    pub(crate) exit: i32,
+    pub(crate) steps: Vec<Step>,
+    /// The end of what it wrote to standard error, when it failed.
+    pub(crate) errors: String,
+}
+
+impl ScriptDone {
+    pub(crate) fn totals(&self) -> Value {
+        let mut o = json!({"exit": self.exit, "steps": self.steps.iter().filter(|s| s.step > 0).count(), "pictures": self.steps.iter().map(|s| s.pictures.len()).sum::<usize>()});
+        if self.exit != 0 && !self.errors.is_empty() {
+            o["errors"] = json!(self.errors);
+        }
+        o
+    }
+}
+
+/// The game run with a script, as `run_script`, its output taken and read into steps (NEOPETS_SCRIPT_STEPS marks
+/// each line's step), the pictures' sizes read once it has ended; stopped after `timeout`.
+pub(crate) fn run_script_captured(text: &str, show: bool, timeout: Option<std::time::Duration>) -> Result<ScriptDone, String> {
+    let mut cmd = script_command(text, show)?;
+    cmd.env("NEOPETS_SCRIPT_STEPS", "1");
+    let (exit, out, err) = run_child(cmd, timeout)?;
+    let mut steps: Vec<Step> = Vec::new();
+    for l in out.lines() {
+        let Some(said) = l.strip_prefix("script: ") else { continue };
+        if let Some((n, line)) = said.strip_prefix("step ").and_then(|r| r.split_once(": ")).and_then(|(n, line)| Some((n.parse::<usize>().ok()?, line))) {
+            steps.push(Step { step: n, line: line.to_string(), result: Vec::new(), pictures: Vec::new() });
+            continue;
+        }
+        if steps.is_empty() {
+            steps.push(Step { step: 0, line: String::new(), result: Vec::new(), pictures: Vec::new() });
+        }
+        let step = steps.last_mut().expect("a step");
+        match said.strip_prefix("picture ") {
+            Some(f) => step.pictures.push(Picture { file: PathBuf::from(f.trim()), size: None }),
+            None => step.result.push(said.to_string()),
+        }
+    }
+    for p in steps.iter_mut().flat_map(|s| &mut s.pictures) {
+        p.size = std::fs::read(&p.file).ok().as_deref().and_then(png_size);
+    }
+    let tail: Vec<&str> = err.lines().rev().take(12).collect();
+    let errors = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+    Ok(ScriptDone { exit, steps, errors })
+}
+
+/// A child of this program run to its end with no window of its own for a console, its standard input empty and its
+/// output taken (never this program's own standard output: the MCP's); its exit code and output, or an error when it
+/// can't start or runs past `timeout` (then it is stopped).
+pub(crate) fn run_child(mut cmd: std::process::Command, timeout: Option<std::time::Duration>) -> Result<(i32, String, String), String> {
+    use std::process::Stdio;
+    fn drain<R: std::io::Read + Send + 'static>(r: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut v = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut v);
+            }
+            v
+        })
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW: no console of its own pops up.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("this program couldn't be run again: {e}"))?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break Some(s);
+        }
+        if timeout.is_some_and(|t| start.elapsed() > t) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let text = |h: std::thread::JoinHandle<Vec<u8>>| String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned();
+    let (out, err) = (text(out), text(err));
+    match status {
+        Some(s) => Ok((s.code().unwrap_or(1), out, err)),
+        None => Err(format!("the run went on past {} seconds and was stopped", timeout.map_or(0, |t| t.as_secs()))),
+    }
 }
 
 /// The game run again (this program) with a script: in play at the reed field, Dev mode on for the run (not saved),
 /// no movies, a hidden window whose keys and pad still reach the game.
 fn run_script(text: &str, show: bool) -> i32 {
-    let exe = match std::env::current_exe() {
-        Ok(e) => e,
+    let mut cmd = match script_command(text, show) {
+        Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
             return 1;
         }
     };
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["--play", "--pack", "909"]).env("NEOPETS_EDITOR_SCRIPT", text).env("NEOPETS_REED_FIELD", "1").env("NEOPETS_NO_MOVIES", "1").env("NEOPETS_DEV_MODE", "1").env("NEOPETS_BACKGROUND_INPUT", "1");
-    if !show {
-        cmd.env("NEOPETS_HIDDEN_WINDOW", "1");
-    }
     match cmd.status() {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
@@ -1240,9 +1786,61 @@ fn run_script(text: &str, show: bool) -> i32 {
     }
 }
 
+/// This program again, to run the game with a script (`run_script`).
+fn script_command(text: &str, show: bool) -> Result<std::process::Command, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--play", "--pack", "909"]).env("NEOPETS_EDITOR_SCRIPT", text).env("NEOPETS_REED_FIELD", "1").env("NEOPETS_NO_MOVIES", "1").env("NEOPETS_DEV_MODE", "1").env("NEOPETS_BACKGROUND_INPUT", "1");
+    if !show {
+        cmd.env("NEOPETS_HIDDEN_WINDOW", "1");
+    }
+    Ok(cmd)
+}
+
+/// The script `--level-import WORLD` runs: the world warped to, its characters given time to come, its land made into
+/// a new world of the user's.
+pub(crate) fn land_script(world: u32) -> String {
+    format!("world warp {world}\nwait 10\neditor\nworld land\nwait 3\nquit\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalogue_lines_and_problems_as_json() {
+        let m = catalog_entry("model 70 5 about 2.1 x 3.0 x 2.1 solid clip 1.5 (Test Hill)");
+        assert_eq!((m["world"].as_i64(), m["object"].as_i64(), m["solid"].as_bool(), m["clip"].as_f64(), m["area"].as_str()), (Some(70), Some(5), Some(true), Some(1.5), Some("Test Hill")));
+        assert_eq!(m["size"], json!([2.1, 3.0, 2.1]));
+        let c = catalog_entry("character 754 0 Grey guard (enemy)");
+        assert_eq!((c["region"].as_i64(), c["record"].as_i64(), c["name"].as_str(), c["group"].as_str()), (Some(754), Some(0), Some("Grey guard"), Some("enemy")));
+        let e = catalog_entry("entry 70 2 at 1.00 0.00 -3.50 turn 90.0 0 0 (Test Hill)");
+        assert_eq!((e["entry"].as_i64(), e["at"].clone(), e["turn"].clone()), (Some(2), json!([1.0, 0.0, -3.5]), json!([90.0, 0.0, 0.0])));
+        let s = catalog_entry("sky 70 dome 2 with its haze (Test Hill)");
+        assert_eq!((s["world"].as_i64(), s["dome"].as_i64(), s["sky"].as_i64()), (Some(70), Some(2), None));
+        assert_eq!(catalog_entry("sky 2")["sky"].as_i64(), Some(2));
+        let w = catalog_entry("water look 70 (Test Hill)");
+        assert_eq!((w["kind"].as_str(), w["world"].as_i64(), w["line"].as_str()), (Some("water look"), Some(70), Some("water look 70 (Test Hill)")));
+        // A problem's fix: the hint in its brackets when it says what to do, else an error's line's form.
+        let text = "neo-rs level 1\nfrob 1\nhazard 3 at 0 0 0\n";
+        let p = |line, error, message: &str| le::Problem { line, error, message: message.into() };
+        assert_eq!(problem_fix(text, &p(3, false, "hazard 3 does nothing to the hero (give it hurt N, status NAME, kill, deadly or drop)")).as_deref(), Some("give it hurt N, status NAME, kill, deadly or drop"));
+        assert_eq!(problem_fix(text, &p(3, false, "event 4's text shows {a}, a value no event sets (it shows 0)")), None);
+        assert!(problem_fix(text, &p(2, true, "unknown line \"frob\"")).unwrap().starts_with("a line starts with one of: name, ground"));
+        assert!(problem_fix(text, &p(3, true, "a bad hazard")).unwrap().starts_with("write the line as hazard ID"));
+        let v = problem_json("91000.txt", text, &p(2, true, "unknown line \"frob\""));
+        assert_eq!((v["file"].as_str(), v["line"].as_u64(), v["level"].as_str()), (Some("91000.txt"), Some(2), Some("error")));
+        assert_eq!(png_size(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x02\xd0"), Some((1280, 720)));
+        assert_eq!(png_size(b"GIF89a"), None);
+        // The schema: one object, every table, the f32 numbers as written.
+        let all = schema_part(None, None).unwrap();
+        assert_eq!(all["format"], le::HEADER);
+        assert_eq!(all["lines"].as_array().map(Vec::len), Some(le::LINE_FORMS.len()));
+        let shop = schema_part(Some("lines"), Some("shop")).unwrap();
+        let times = &shop["forms"][0]["fields"][1];
+        assert_eq!((times["name"].as_str(), times["min"].clone(), times["default"].clone()), (Some("TIMES"), json!(0.1), json!(1)));
+        assert!(schema_part(Some("spells"), None).is_err() && schema_part(Some("actions"), Some("frob")).is_err());
+    }
 
     #[test]
     fn the_catalogue_finds_the_disc_problems() {

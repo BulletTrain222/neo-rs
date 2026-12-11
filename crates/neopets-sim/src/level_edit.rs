@@ -6387,6 +6387,9 @@ impl Cursor {
 pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
     let mut c = Cursor { words: words(line)?, at: 0 };
     let keyword = c.bare("a keyword")?;
+    if !has_form(LINE_FORMS, &keyword) {
+        return Err(format!("unknown line \"{keyword}\""));
+    }
     match keyword.as_str() {
         "name" => {
             // `name ID "..."` names a piece (after its line); `name "..."` the level.
@@ -7042,6 +7045,10 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     Piece::Talk(talk)
                 }
                 _ => {
+                    let tw = c.peek_bare().unwrap_or("").to_string();
+                    if !has_form(TRIGGER_FORMS, &tw) {
+                        return Err(format!("an event is a {}", form_words(TRIGGER_FORMS)));
+                    }
                     let (trigger, shape) = match c.peek_bare() {
                         Some("talk") => {
                             c.at += 1;
@@ -7468,7 +7475,11 @@ fn op(c: &mut Cursor) -> Result<Op, String> {
 }
 
 fn read_test(c: &mut Cursor) -> Result<Test, String> {
-    match c.bare("a test")?.as_str() {
+    let w = c.bare("a test")?;
+    if !has_form(TEST_FORMS, &w) {
+        return Err(format!("\"{w}\" isn't a test ({})", form_words(TEST_FORMS)));
+    }
+    match w.as_str() {
         "flag" => Ok(Test::Flag { flag: c.number("the flag number")?, on: c.on_off()? }),
         "value" => Ok(Test::Value { name: value_name(c)?, op: op(c)?, n: c.number("the number")? }),
         "item" => Ok(Test::Item { id: c.number("the item")?, op: op(c)?, n: c.number("the number")? }),
@@ -7594,7 +7605,11 @@ fn read_who(c: &mut Cursor, what: &str) -> Result<Option<u32>, String> {
 }
 
 fn read_action(c: &mut Cursor) -> Result<Action, String> {
-    match c.bare("an action")?.as_str() {
+    let w = c.bare("an action")?;
+    if !has_form(ACTION_FORMS, &w) {
+        return Err(format!("\"{w}\" isn't an action ({})", form_words(ACTION_FORMS)));
+    }
+    match w.as_str() {
         "warp" => Ok(Action::Warp { pack: c.number("the pack")?, entry: c.number("the entry")? }),
         "go" => Ok(Action::Go { pack: c.number("the pack")?, point: c.number("the point")? }),
         // Part 51: the trip with the game's fades, and the credits roll.
@@ -9681,6 +9696,498 @@ pub fn push_out_sideways(p: &mut Vec3, boxes: &[BoxShape], r: f32, height: f32) 
 /// How far a user's world's floor reaches from its middle each way (it is 1200 by 1200).
 pub const USER_FLOOR_HALF: f32 = 600.0;
 
+// The level format as data (docs/EDITOR-ROADMAP.md part 65): every kind of line, trigger, test and action, with its
+// words, its fields and their types, ranges and defaults, and an example. The parser reads a line's, a trigger's, a
+// test's and an action's first word only when these tables have it (`read_line`, the event's trigger, `read_test`,
+// `read_action`, and campaign.rs's lines), and the tests read every example back and see that every kind the parser
+// makes has a form, so the tables and the parser can't drift apart. `neopets-app --level-schema` prints them as JSON.
+
+/// A field of a form: an UPPERCASE word of its syntax, with its type (one of `FIELD_TYPES`), its range, its default
+/// and, for a word, the words it may be.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Field {
+    pub name: &'static str,
+    pub ty: &'static str,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub default: Option<f64>,
+    pub default_word: Option<&'static str>,
+    pub words: &'static [&'static str],
+    pub about: &'static str,
+}
+
+const fn fd(name: &'static str, ty: &'static str, about: &'static str) -> Field {
+    Field { name, ty, min: None, max: None, default: None, default_word: None, words: &[], about }
+}
+
+impl Field {
+    const fn range(self, min: f64, max: f64) -> Field {
+        Field { min: Some(min), max: Some(max), ..self }
+    }
+    const fn least(self, min: f64) -> Field {
+        Field { min: Some(min), ..self }
+    }
+    const fn or(self, d: f64) -> Field {
+        Field { default: Some(d), ..self }
+    }
+    const fn or_word(self, w: &'static str) -> Field {
+        Field { default_word: Some(w), ..self }
+    }
+    const fn of(self, words: &'static [&'static str]) -> Field {
+        Field { ty: "word", words, ..self }
+    }
+}
+
+/// One way of writing a line, a trigger, a test or an action. `syntax`: lowercase words are written as they stand,
+/// UPPERCASE words are fields (`fields`, else `COMMON_FIELDS`; one in quotes is words in quotes), `[ ]` may be left
+/// out, `a|b` is one of them and `...` more of the same. `name` is unique in its table: the first word, and a second
+/// where one word starts more than one form. `example` is whole lines for a line or a trigger (with the lines it needs
+/// before it), the words after `if` for a test, and the action's own words for an action.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Form {
+    pub name: &'static str,
+    pub group: &'static str,
+    pub syntax: &'static str,
+    pub fields: &'static [Field],
+    pub example: &'static str,
+    pub about: &'static str,
+}
+
+impl Form {
+    /// The word the form starts with.
+    pub fn word(&self) -> &'static str {
+        self.syntax.split([' ', '|']).next().unwrap_or("")
+    }
+}
+
+const fn fm(name: &'static str, group: &'static str, syntax: &'static str, fields: &'static [Field], example: &'static str, about: &'static str) -> Form {
+    Form { name, group, syntax, fields, example, about }
+}
+
+/// The types a field may have, and what each is.
+pub const FIELD_TYPES: &[(&str, &str)] = &[
+    ("id", "a piece's or group's id in this level: a whole number from 1"),
+    ("whole", "a whole number"),
+    ("number", "a number; decimals allowed"),
+    ("text", "words in double quotes: \\n is a new line, \\\" a quote, {NAME} shows value NAME"),
+    ("name", "a name: letters, digits and _, not first a digit"),
+    ("word", "one of the words listed with it"),
+    ("world", "a world's number: a disc world's (--level-catalog world) or one of the user's (91000 to 91999)"),
+    ("item", "an item's number (--level-catalog item)"),
+    ("test", "a test (the tests' forms)"),
+    ("action", "an action (the actions' forms)"),
+    ("trigger", "a trigger (the triggers' forms)"),
+    ("fight", "an enemy's fight words, any of them in any order: drop ITEM [CHANCE] (again for more; CHANCE 1 to 100, 100 left out), money N (0 to 10000), alarm G (0 to 254), stays"),
+];
+
+/// The comparisons a test takes (`op`).
+pub const OP_WORDS: [&str; 6] = ["=", "!=", "<", "<=", ">", ">="];
+/// `STATUS_NAMES`' words.
+pub const STATUS_WORDS: [&str; 12] = {
+    let mut w = [""; 12];
+    let mut i = 0;
+    while i < 12 {
+        w[i] = STATUS_NAMES[i].0;
+        i += 1;
+    }
+    w
+};
+/// The kinds of petpet a hero can have (`PET_KINDS`) as words.
+const PET_WORDS: [&str; 5] = ["0", "1", "3", "6", "7"];
+
+/// Fields many forms share; a form's own field of the same name comes first.
+pub const COMMON_FIELDS: &[Field] = &[
+    fd("ID", "id", "a piece's id (on a piece's own line: its id, each piece and group its own)"),
+    fd("X", "number", "a place's x"),
+    fd("Y", "number", "a place's y, up (a user's world's floor is 0)"),
+    fd("Z", "number", "a place's z"),
+    fd("YAW", "number", "degrees about the up axis").or(0.0),
+    fd("PITCH", "number", "degrees up or down").or(0.0),
+    fd("ROLL", "number", "degrees rolled").or(0.0),
+    fd("W", "number", "a size's width (along x before the turn)"),
+    fd("H", "number", "a size's height"),
+    fd("D", "number", "a size's depth (along z before the turn)"),
+    fd("PACK", "world", "a world's number"),
+    fd("ITEM", "item", "an item's number"),
+    fd("POINT", "id", "a point piece's id"),
+    fd("N", "whole", "a whole number"),
+    fd("SECONDS", "number", "seconds"),
+    fd("R", "whole", "red").range(0.0, 255.0),
+    fd("G", "whole", "green").range(0.0, 255.0),
+    fd("B", "whole", "blue").range(0.0, 255.0),
+    fd("STRENGTH", "number", "how strong").range(0.0, 1.0),
+    fd("TEST", "test", "a test"),
+    fd("ACTION", "action", "an action"),
+    fd("TRIGGER", "trigger", "what sets the event off"),
+    fd("FIGHT", "fight", "what an enemy drops and keeps when it falls"),
+    fd("OP", "word", "a comparison").of(&OP_WORDS),
+    fd("NAME", "name", "a value's or timer's name"),
+    fd("KEY", "whole", "a music record's key (--level-catalog music)"),
+    fd("CUE", "whole", "a sound's number in its bank (--level-catalog bank)").least(0.0),
+    fd("BANK", "whole", "a sound bank (--level-catalog bank)").range(SOUND_BANKS.0 as f64, SOUND_BANKS.1 as f64).or(MAIN_BANK as f64),
+    fd("GROUP", "id", "a group line's id"),
+    fd("CAMERA", "id", "a camera piece's id"),
+    fd("PATH", "id", "a path piece's id"),
+    fd("MODEL", "id", "an added model's (or scenery's) id"),
+    fd("CHARACTER", "id", "an added character's id"),
+    fd("THING", "id", "an added model's, character's or item's id"),
+    fd("MOTE", "item", "a Mote's item number").range(MOTES.0 as f64, MOTES.1 as f64),
+    fd("QUEST", "id", "a quest piece's id"),
+    fd("TALK", "id", "a talk piece's id"),
+    fd("DEPTH", "number", "how deep the haze starts (0: the game's default; the disc's worlds use 20000 to 300000)").least(0.0).or(0.0),
+    fd("RADIUS", "number", "a radius"),
+    fd("DEGREES", "number", "degrees"),
+    fd("INNER", "number", "the radius it is heard at full within (0 to the radius)").least(0.0).or(0.0),
+    fd("VOLUME", "number", "how loud").range(0.0, 4.0).or(1.0),
+    fd("LOOK", "word", "a floor's look").of(&GROUNDS),
+    fd("PRIZE", "word", "money N (NeoPoints, 1 or more), item ITEM [N] (N 1 if left out) or flag N (a story flag turned on)").of(&["money", "item", "flag"]),
+];
+
+const SOUND_RADIUS: Field = fd("RADIUS", "number", "how far it is heard").range(0.0, 10_000.0);
+const HAZE_FADE_FIELD: Field = fd("FADE", "number", "how far inside its edge it is all the way in").range(HAZE_FADES.0 as f64, HAZE_FADES.1 as f64).or(HAZE_FADE as f64);
+const SUN_FIELDS: [Field; 2] = [
+    fd("PITCH", "number", "degrees down from level (90 straight down)").range(-90.0, 90.0),
+    fd("S", "number", "the sun's strength").range(SUN_STRENGTHS.0 as f64, SUN_STRENGTHS.1 as f64).or(SUN_STRENGTH as f64),
+];
+const ANIM_NUMBER: Field = fd("NUMBER", "whole", "the animation's number").range(0.0, 999.0);
+const REPEAT_FIELD: Field = fd("S", "number", "units one copy of its picture covers").range(crate::terrain::REPEATS.0 as f64, crate::terrain::REPEATS.1 as f64);
+const GAME_LIMIT: Field = fd("LIMIT", "whole", "the game's seconds").range(1.0, GAME_LIMIT_MOST as f64);
+/// What a place's words do (the forms' `at`, `turn` and `size`).
+pub const PLACE_ABOUT: &str = "at X Y Z puts it, turn YAW PITCH ROLL turns it, size W H D sizes it (any order; each may be left out)";
+
+/// Every kind of line of a level file, by its first word (`read_line` reads no other).
+pub const LINE_FORMS: &[Form] = &[
+    // A user's world's own settings.
+    fm("name", "world", "name \"NAME\"", &[], "name \"Reed Field\"", "the world's name, shown on the map and in the editor"),
+    fm("ground", "world", "ground LOOK", &[fd("LOOK", "word", "the floor's look").of(&GROUNDS).or_word("stone")], "ground grass", "the floor's look"),
+    fm("sky", "world", "sky K", &[fd("K", "whole", "1 to 3: one of the game's sky domes; a disc world's number: that world's sky as it draws it").least(1.0).or(1.0)], "sky 2", "the sky"),
+    fm("sun", "world", "sun YAW PITCH [colour R G B] [strength S]", &SUN_FIELDS, "sun 30 50 colour 255 240 220 strength 0.3", "the world's sun, shining the way a camera turned YAW PITCH looks"),
+    fm("ambient", "world", "ambient R G B", &[], "ambient 90 90 100", "the light every side takes (128 128 128 leaves the ground's colours as made)"),
+    fm("music", "world", "music KEY", &[], "music 1207", "the world's music and its area sounds"),
+    fm("light", "world", "light PACK", &[fd("PACK", "world", "the disc world whose character lights it takes (--level-catalog light)")], "light 1023", "the characters are lit as in disc world PACK"),
+    fm("haze", "world", "haze PACK", &[fd("PACK", "world", "the disc world whose haze it takes (--level-catalog haze)")], "haze 1023", "a disc world's haze"),
+    fm("haze own", "world", "haze R G B STRENGTH [depth DEPTH] [tint R G B STRENGTH]", &[], "haze 120 130 140 0.5 depth 40000", "the world's own haze"),
+    fm("start", "world", "start at X Y Z [turn YAW PITCH ROLL]", &[], "start at 0 0 -20 turn 180 0 0", "where the hero arrives (left out: 0 0 0 facing +z)"),
+    fm("base", "world", "base PACK", &[fd("PACK", "world", "the disc world whose land, buildings, scenery and doors the world is built on")], "base 1023", "the world is built on disc world PACK's land instead of a flat floor"),
+    fm("terrain", "world", "terrain CELL", &[fd("CELL", "number", "how far apart its points are: 1, 2, 4 or 8").range(1.0, 8.0)], "terrain 2", "the world's ground is a terrain the editor's brushes raise and paint"),
+    fm("layer", "world", "layer N LOOK|texture PACK TEXTURE [repeat S]", &[fd("N", "whole", "the layer").range(1.0, crate::terrain::LAYERS as f64), fd("TEXTURE", "whole", "a ground texture of disc world PACK (--level-catalog texture)"), REPEAT_FIELD], "terrain 2\nlayer 1 grass repeat 4", "a look painted on the terrain (after the terrain line)"),
+    // A disc world's own things.
+    fm("object", "disc", "object N [at X Y Z] [turn YAW PITCH ROLL] [size W H D] [hide]", &[fd("N", "whole", "the disc world's placed object (the editor finds the numbers)")], "object 12 at 4 0 9 turn 90 0 0", "moves or hides one of the disc world's placed objects"),
+    fm("scenery", "disc", "scenery TREE LEAF PIECE [at X Y Z] [turn YAW PITCH ROLL] [size W H D] [hide]", &[fd("TREE", "whole", "its tree (--level-scenery)"), fd("LEAF", "whole", "its leaf"), fd("PIECE", "whole", "its piece")], "scenery 0 3 2 hide", "moves or hides one piece of the disc world's scenery"),
+    // Pieces.
+    fm("add model", "piece", "add ID model PACK OBJECT at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("OBJECT", "whole", "the model's object in world PACK (--level-catalog model)")], "add 1 model 1023 5 at 0 0 10 turn 90 0 0", "a copy of a model of a disc world; solid box stops the hero at a box round it, solid off lets him through"),
+    fm("add scenery", "piece", "add ID scenery PACK TREE LEAF PIECE at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("TREE", "whole", "its tree (--level-scenery PACK)"), fd("LEAF", "whole", "its leaf"), fd("PIECE", "whole", "its piece")], "add 2 scenery 1023 0 3 2 at 5 0 5", "a copy of one piece of a disc world's scenery, its look only"),
+    fm("add scenery near", "piece", "add ID scenery PACK near X Z RADIUS at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("RADIUS", "number", "how far round X Z").range(SCENERY_NEAR.0 as f64, SCENERY_NEAR.1 as f64)], "add 3 scenery 1023 near 10 20 6 at 0 0 0", "a copy of every piece of a disc world's scenery within RADIUS of X Z"),
+    fm("add character", "piece", "add ID character REGION RECORD at X Y Z [turn YAW PITCH ROLL] [size W H D] [walks PATH] [emerge E] [own [stay [RADIUS]]] [FIGHT] [hide]", &[fd("REGION", "whole", "its region (--level-catalog character)"), fd("RECORD", "whole", "its record in the region"), fd("E", "number", "how near the hero comes before it comes up from the ground").range(EMERGE_DISTANCE.0 as f64, EMERGE_DISTANCE.1 as f64), fd("RADIUS", "number", "how far from its place it goes (own stay)").range(0.0, STAY_RADIUS as f64)], "add 4 character 754 0 at 9 0 -6 turn 180 0 0 drop 52 money 5 stays", "a character of the disc: own acts as the game placed it, walks follows a path"),
+    fm("add item", "piece", "add ID item ITEM at X Y Z [turn YAW PITCH ROLL] [size W H D] [price P|never [stock STOCK]] [hide]", &[fd("P", "whole", "its price in NeoPoints (a shop's item)").range(SALE_PRICES.0 as f64, SALE_PRICES.1 as f64), fd("STOCK", "whole", "how many can be bought").range(SALE_STOCK.0 as f64, SALE_STOCK.1 as f64)], "add 5 item 98 at -5 0 5", "an item lying on the ground; picked up once in the saved game"),
+    fm("solid", "piece", "solid ID box|ramp|cylinder|steps at X Y Z [turn YAW PITCH ROLL] [size W H D] [invisible]", &[], "solid 6 box at 0 0 0 size 4 1 4", "something to stand on and walk into"),
+    fm("point", "piece", "point ID at X Y Z [turn YAW PITCH ROLL] [sound CUE [bank BANK] radius RADIUS [inner INNER] [volume VOLUME]]", &[SOUND_RADIUS], "point 7 at 0 0 -10 turn 180 0 0", "an entry point (doors and go arrive at it), with a looping sound if it has one"),
+    fm("path", "piece", "path ID PATHLOOK width WIDTH [loop] [at X Y Z] [turn YAW PITCH ROLL] [size W H D] points X Y Z X Y Z ...", &[fd("PATHLOOK", "word", "the path's look").of(&PATH_LOOKS), fd("WIDTH", "number", "how wide").range(PATH_WIDTH.0 as f64, PATH_WIDTH.1 as f64)], "path 8 dirt width 2 points 0 0 0 10 0 0 10 0 10", "a walking path through 2 to 64 points; added characters can walk it"),
+    fm("savepoint", "piece", "savepoint ID at X Y Z [turn YAW PITCH ROLL]", &[], "savepoint 9 at 3 0 3", "the game's save point"),
+    fm("door go", "piece", "door ID go PACK POINT [exit] [touch] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("POINT", "id", "the point of world PACK it arrives at (0: the world's start)")], "door 10 go 91001 2 at 0 0 20 size 3 4 1", "a door: standing in it shows Enter (exit: Exit; touch: it goes at once)"),
+    fm("door land", "piece", "door ID land N [exit] [touch] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("N", "whole", "the land's own door (--level-catalog door PACK)")], "base 1023\ndoor 11 land 2 at 0 0 20 size 3 4 1", "the land's own door N (a world with base only)"),
+    fm("mapicon", "piece", "mapicon ID main|side|treasure \"LABEL\" at X Y Z", &[], "mapicon 12 main \"Mill\" at 10 0 10", "an icon on the world's map page"),
+    fm("chest", "piece", "chest ID PACK GROUP [item ITEM COUNT|money MONEY] [key KEY] [camera own|off|CAMERA [CAMERA2]] at X Y Z [turn YAW PITCH ROLL]", &[fd("GROUP", "whole", "the chest's group in world PACK (--level-catalog chest)"), fd("COUNT", "whole", "how many"), fd("MONEY", "whole", "NeoPoints"), fd("KEY", "item", "the item that opens it (taken)"), fd("CAMERA2", "id", "the camera before the hero's returns")], "chest 13 1023 4 item 12 1 at 2 0 8", "a chest of a disc world's look that opens once and gives its reward"),
+    fm("dig", "piece", "dig ID PACK GROUP [item ITEM COUNT|money MONEY] [map MAP] at X Y Z [turn YAW PITCH ROLL]", &[fd("GROUP", "whole", "the dig site's group in world PACK (--level-catalog dig)"), fd("COUNT", "whole", "how many"), fd("MONEY", "whole", "NeoPoints"), fd("MAP", "id", "the added item that is its map")], "dig 14 1023 2 money 50 at 6 0 6", "a dig site: the hero digs up its reward once he holds its map"),
+    fm("breakable", "piece", "breakable ID PACK INDEX [item ITEM COUNT|money MONEY] [once] [after AFTER] [element ELEMENT] at X Y Z [turn YAW PITCH ROLL]", &[fd("INDEX", "whole", "the breakable in world PACK (--level-catalog breakable)"), fd("COUNT", "whole", "how many"), fd("MONEY", "whole", "NeoPoints"), fd("AFTER", "id", "the breakable whose break shows this one"), fd("ELEMENT", "word", "the Mote element that breaks it").of(&ELEMENTS)], "breakable 15 1023 0 money 5 once at 4 0 4", "something the hero breaks, dropping its reward"),
+    fm("hill", "piece", "hill ID SHAPE at X Y Z [turn YAW PITCH ROLL] size W H D", &[fd("SHAPE", "word", "the hill's shape").of(&HILL_SHAPES)], "hill 16 round at 30 0 30 size 20 6 20", "a hill of a user's world's ground"),
+    fm("water", "piece", "water ID wade|deep [back POINT] [look PACK] [flow SPEED [WAY]] at X Y Z [turn YAW PITCH ROLL] size W H D", &[fd("POINT", "id", "where the hero comes back after falling into deep water"), fd("PACK", "world", "the disc world whose water it looks like"), fd("SPEED", "number", "units a second it flows").range(FLOW_SPEEDS.0 as f64, FLOW_SPEEDS.1 as f64), fd("WAY", "number", "degrees from the water's forward it flows").range(-360.0, 360.0).or(0.0)], "water 17 wade at 0 0 40 size 20 1 20", "a sheet of water: wading water, or deadly deep water"),
+    fm("cut", "piece", "cut ID [back POINT] [objects] [boxes] at X Y Z [turn YAW PITCH ROLL] size W H D", &[], "cut 18 at 0 0 0 size 4 4 4", "takes a disc world's floors and walls out of a box"),
+    fm("camera", "piece", "camera ID [fov FOV] at X Y Z [turn YAW PITCH ROLL]", &[fd("FOV", "number", "its field of view in degrees").range(CAMERA_FOVS.0 as f64, CAMERA_FOVS.1 as f64).or(CAMERA_FOV as f64)], "camera 19 at 0 4 -10 turn 0 -10 0", "a view events cut and glide to"),
+    fm("boss", "piece", "boss ID FIGHT [near NEAR] [back POINT] [kit] at X Y Z [turn YAW PITCH ROLL] [hide]", &[fd("FIGHT", "word", "the game's boss fight").of(&BOSS_FIGHTS), fd("NEAR", "number", "how near the hero comes before it starts (0: only a fight action)").range(0.0, BOSS_NEAR_MOST as f64).or(BOSS_NEAR as f64)], "boss 20 cloud at 0 0 30", "one of the game's boss fights"),
+    fm("lamp", "piece", "lamp ID [colour R G B] [strength S] [radius RADIUS] [off] at X Y Z", &[fd("S", "number", "how bright").range(LAMP_STRENGTHS.0 as f64, LAMP_STRENGTHS.1 as f64).or(LAMP_STRENGTH as f64), fd("RADIUS", "number", "how far it lights").range(LAMP_RADII.0 as f64, LAMP_RADII.1 as f64).or(LAMP_RADIUS as f64)], "lamp 21 colour 255 200 120 radius 12 at 0 3 0", "a point light"),
+    fm("hazezone", "piece", "hazezone ID haze off|PACK|R G B STRENGTH [depth DEPTH] [tint R G B STRENGTH] [fade FADE] [hero] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[HAZE_FADE_FIELD], "hazezone 22 haze 40 40 60 0.6 at 0 0 0 size 30 10 30", "another haze inside its box"),
+    fm("lightzone", "piece", "lightzone ID [sun YAW PITCH [colour R G B] [strength S]] [ambient R G B] [light PACK] [fade FADE] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[SUN_FIELDS[0], SUN_FIELDS[1], fd("FADE", "number", "how far inside its edge it is all the way in").range(LIGHT_FADES.0 as f64, LIGHT_FADES.1 as f64).or(LIGHT_FADE as f64)], "lightzone 23 ambient 40 40 60 at 0 0 0 size 30 10 30", "another light inside its box"),
+    fm("musiczone", "piece", "musiczone ID KEY|off at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[], "musiczone 24 1207 at 0 0 0 size 30 10 30", "other music inside its box"),
+    fm("fall", "piece", "fall ID [look PACK] [speed SPEED] [sound CUE [bank BANK] radius RADIUS [inner INNER] [volume VOLUME]] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("SPEED", "number", "units a second its picture flows down").range(FALL_SPEEDS.0 as f64, FALL_SPEEDS.1 as f64).or(FALL_SPEED as f64), SOUND_RADIUS], "fall 25 speed 6 at 0 0 50 size 6 10 1", "falling water, a look only"),
+    fm("paint", "piece", "paint ID LOOK|texture PACK TEXTURE [square] [repeat S] [soft SOFT] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("TEXTURE", "whole", "a ground texture of disc world PACK (--level-catalog texture)"), REPEAT_FIELD, fd("SOFT", "number", "how soft its edge is").range(0.0, 1.0).or(0.0)], "paint 26 sand at 0 0 0 size 10 1 10", "a look painted on the floor"),
+    fm("talk", "piece", "talk ID CHARACTER [at X Y Z] [once [ever]] [if TEST [and TEST ...]]", &[], "add 4 character 754 0 at 9 0 -6\ntalk 27 4 once", "a conversation with added character CHARACTER (node lines under it)"),
+    fm("talk town", "piece", "talk ID town \"NAME\" [at X Y Z] [once [ever]] [if TEST [and TEST ...]]", &[fd("NAME", "text", "the disc world's own character, by its name (--level-catalog townsfolk PACK)")], "talk 28 town \"Wymond\"", "a conversation with one of a disc world's own characters"),
+    fm("spawner", "piece", "spawner ID character REGION RECORD [count COUNT] [alive ALIVE] [every EVERY] [waves WAVES] [rest REST] [off] [FIGHT] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("REGION", "whole", "the enemy's region (--level-catalog character)"), fd("RECORD", "whole", "its record"), fd("COUNT", "whole", "enemies a wave").range(SPAWN_COUNTS.0 as f64, SPAWN_COUNTS.1 as f64).or(SPAWN_COUNT as f64), fd("ALIVE", "whole", "how many stand at once").range(SPAWN_ALIVE.0 as f64, SPAWN_ALIVE.1 as f64), fd("EVERY", "number", "seconds between enemies").range(SPAWN_EVERIES.0 as f64, SPAWN_EVERIES.1 as f64).or(SPAWN_EVERY as f64), fd("WAVES", "whole", "how many waves").range(SPAWN_WAVES.0 as f64, SPAWN_WAVES.1 as f64).or(1.0), fd("REST", "number", "seconds between waves").range(SPAWN_RESTS.0 as f64, SPAWN_RESTS.1 as f64).or(SPAWN_REST as f64)], "spawner 29 character 754 0 count 4 waves 2 at 0 0 30", "brings enemies in waves when the hero walks in"),
+    fm("shop", "piece", "shop ID [times TIMES] [keeper CHARACTER] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("TIMES", "number", "what the items' prices are multiplied by").range(SHOP_TIMES.0 as f64, SHOP_TIMES.1 as f64).or(1.0)], "shop 30 times 1.5 at 0 0 0 size 8 4 8", "a shop: the priced items standing in its area are for sale"),
+    fm("hazard", "piece", "hazard ID [cylinder|box] [hurt HURT] [knock KNOCK] [status STATUS [LASTS]] [kill [POINT]|deadly hot|water|plain [POINT]|drop POINT] [wait WAIT|once] [cycle ON OFF [START]] [swing DEGREES SWING] [model MODEL] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("HURT", "whole", "HP a hit takes").range(0.0, HAZARD_HURT_MOST as f64).or(0.0), fd("KNOCK", "number", "how far a hit pushes").range(HAZARD_KNOCKS.0 as f64, HAZARD_KNOCKS.1 as f64).or(0.0), fd("STATUS", "word", "a status it gives").of(&STATUS_WORDS), fd("LASTS", "whole", "the status's seconds (left out: its own)").range(0.0, STATUS_SECONDS_MOST as f64), fd("WAIT", "number", "seconds between hits").range(HAZARD_WAITS.0 as f64, HAZARD_WAITS.1 as f64).or(HAZARD_WAIT as f64), fd("ON", "number", "seconds on").range(CYCLE_SECONDS.0 as f64, CYCLE_SECONDS.1 as f64), fd("OFF", "number", "seconds off").range(0.0, CYCLE_SECONDS.1 as f64), fd("START", "number", "where in the cycle it starts").range(0.0, CYCLE_SECONDS.1 as f64).or(0.0), fd("DEGREES", "number", "degrees it swings each way").range(SWING_DEGREES.0 as f64, SWING_DEGREES.1 as f64), fd("SWING", "number", "seconds a swing takes").range(SWING_SECONDS.0 as f64, SWING_SECONDS.1 as f64)], "hazard 31 hurt 2 knock 1 at 0 0 12 size 4 3 4", "an area that hurts, pushes, gives a status or kills"),
+    fm("plants", "piece", "plants ID world PACK key FOLIAGE [shade R G B A] [fill FILL] [apart APART] at X Y Z [turn YAW PITCH ROLL] [size W H D] [spots X Y Z YAW SCALE ...]", &[fd("FOLIAGE", "whole", "the foliage key (--level-catalog foliage)"), fd("A", "whole", "the shade's fourth byte").range(0.0, 255.0), fd("FILL", "whole", "how many plants to scatter").range(0.0, FILL_MOST as f64), fd("APART", "number", "how far apart they stand").least(0.0).or(FILL_APART as f64), fd("SCALE", "number", "a plant's scale")], "plants 32 world 1023 key 0 fill 20 at 0 0 0 size 10 2 10", "a bed of a disc world's foliage"),
+    fm("effect", "piece", "effect ID EFFECT [scale SCALE] [once] [off] at X Y Z [turn YAW PITCH ROLL]", &[fd("EFFECT", "whole", "the effect (--level-catalog effect)"), fd("SCALE", "number", "its scale").range(EFFECT_SCALES.0 as f64, EFFECT_SCALES.1 as f64).or(1.0)], "effect 33 12 at 0 1 0", "one of the game's particle effects"),
+    fm("wheel", "piece", "wheel ID [copy 1023|758|1358] [model MODEL] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[], "wheel 34 at 0 0 15", "the game's prize wheel"),
+    fm("trial", "piece", "trial ID [limit LIMIT] [down] [finish POINT] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[GAME_LIMIT.or(TRIAL_LIMIT as f64)], "trial 35 limit 60 at 0 0 15", "the game's time trial"),
+    fm("find", "piece", "find ID things THING ... [spots POINT ...] [limit LIMIT] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[GAME_LIMIT], "add 5 item 98 at -5 0 5\nfind 36 things 5 limit 90 at 0 0 0", "a find game: pick up all its things"),
+    fm("targets", "piece", "targets ID things THING ... [hits HITS] [limit LIMIT] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("HITS", "whole", "blows a target takes").range(1.0, TARGET_HITS_MOST as f64).or(1.0), GAME_LIMIT], "add 1 model 1023 5 at 0 0 10\ntargets 37 things 1 hits 2 at 0 0 0", "a targets game: break all its things"),
+    fm("delivery", "piece", "delivery ID ITEM [count COUNT] [from CHARACTER] to TO [off]", &[fd("COUNT", "whole", "how many to carry").range(1.0, 99.0).or(1.0), fd("TO", "id", "the added character it goes to")], "delivery 38 98 count 2 to 4", "a delivery: carry the item to a character"),
+    fm("shrine", "piece", "shrine ID [need NEED] [hold MIN MAX] [off] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("NEED", "whole", "how many Mortogs must hold").range(1.0, SHRINE_NEED_MOST as f64).or(SHRINE_NEED as f64), fd("MIN", "number", "the shortest hold in seconds").or(SHRINE_HOLD.0 as f64), fd("MAX", "number", "the longest hold in seconds (at most 600)").or(SHRINE_HOLD.1 as f64)], "shrine 39 at 0 0 20", "the game's Mortog shrine"),
+    fm("ladder", "piece", "ladder ID [solid] [model MODEL] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[], "ladder 40 at 0 0 5", "a ladder the hero climbs"),
+    fm("climbwall", "piece", "climbwall ID [ceiling] [solid] [model MODEL] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[], "climbwall 41 at 0 0 5", "a wall (or with ceiling a ceiling) the hero climbs along"),
+    fm("ledge", "piece", "ledge ID [solid] [model MODEL] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[], "ledge 42 at 0 0 5", "a ledge the hero hangs from"),
+    fm("grabline", "piece", "grabline ID [model MODEL] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[], "grabline 43 at 0 5 0", "a line the hero hangs from and goes along"),
+    fm("anchor", "piece", "anchor ID [model MODEL] at X Y Z", &[], "anchor 44 at 0 8 10", "a Rope Gun anchor"),
+    fm("mover", "piece", "mover ID slide|turn|swing WAY SECONDS [loop|once] [pause PAUSE] [smooth] things THING ... [off] at X Y Z [turn YAW PITCH ROLL]", &[fd("WAY", "number", "slide: X Y Z (at most 1000 each); turn: degrees (not 0, at most 3600); swing: degrees each way (above 0, at most 180)"), fd("SECONDS", "number", "seconds a run takes").range(MOVER_SECONDS.0 as f64, MOVER_SECONDS.1 as f64), fd("PAUSE", "number", "seconds it waits at each end").range(0.0, MOVER_PAUSE_MOST as f64).or(0.0)], "add 1 model 1023 5 at 0 0 10\nmover 45 slide 0 4 0 2 things 1 at 0 0 10", "carries its things back and forth, round or swinging"),
+    fm("block", "piece", "block ID [model MODEL] [room WIDTH DEPTH] at X Y Z [size W H D]", &[fd("WIDTH", "number", "how far it can be pushed across").range(0.0, ROOM_MOST as f64), fd("DEPTH", "number", "how far it can be pushed along").range(0.0, ROOM_MOST as f64)], "block 46 at 0 0 6", "a block the hero pushes"),
+    fm("plate", "piece", "plate ID [model MODEL] [on MODEL2] [hero|blocks] [stays] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("MODEL2", "id", "the added model shown while it is on")], "plate 47 at 0 0 8", "a pressure plate"),
+    fm("hitswitch", "piece", "hitswitch ID [model MODEL] [on MODEL2] [stays] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("MODEL2", "id", "the added model shown while it is on")], "hitswitch 48 at 2 0 8", "a switch the hero's blow flips"),
+    fm("statue", "piece", "statue ID [model MODEL] [start START] [step STEP] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("START", "number", "degrees it starts turned").range(-3600.0, 3600.0).or(0.0), fd("STEP", "number", "degrees a press turns it").range(-360.0, 360.0).or(STATUE_STEP as f64)], "statue 49 start 90 at 4 0 8", "a statue Square turns"),
+    fm("gate", "piece", "gate ID [model MODEL] [slide X Y Z|swing DEGREES] [seconds SECONDS] [open] [by SWITCH ...] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("DEGREES", "number", "degrees it swings open (not 0)").range(-180.0, 180.0), fd("SECONDS", "number", "seconds it takes").range(MOVER_SECONDS.0 as f64, MOVER_SECONDS.1 as f64).or(GATE_SECONDS as f64), fd("SWITCH", "id", "a plate, hit switch or statue that opens it")], "plate 47 at 0 0 8\ngate 50 swing 90 by 47 at 0 0 12", "a gate that opens and shuts"),
+    fm("reaction", "piece", "reaction ID idle MODEL react MODEL2 [speed SPEED] at X Y Z [size W H D]", &[fd("MODEL2", "id", "the added model played once when a blow sets it off"), fd("SPEED", "number", "the reaction's speed").range(0.0, 10.0).or(1.0)], "reaction 51 idle 1 react 2 at 0 0 4", "an idle look looped, a reaction played once when it is hit"),
+    fm("book", "piece", "book ID BOOK at X Y Z [size W H D]", &[fd("BOOK", "whole", "the book it holds").range(1.0, BOOK_MOST as f64)], "book 52 12 at 0 0 6", "a book station"),
+    fm("sign", "piece", "sign ID \"WORDS\" [on MODEL] [reach REACH] at X Y Z [turn YAW PITCH ROLL] [size W H D]", &[fd("WORDS", "text", "the sign's words (at most 200 letters)"), fd("REACH", "number", "how near the hero reads it").range(SIGN_REACHES.0 as f64, SIGN_REACHES.1 as f64).or(SIGN_REACH as f64)], "sign 53 \"To the mill\" at -4 0 2 turn 90 0 0", "a sign the hero examines"),
+    fm("quest", "piece", "quest ID \"NAME\" [side] [about \"WORDS\"] [reward PRIZE]... [at X Y Z]", &[fd("NAME", "text", "the quest's name: what actions and tests call it, and the journal's title")], "quest 54 \"The Lost Key\" about \"Wymond lost his key.\" reward money 100", "a quest of steps in the game's journal (step lines under it)"),
+    fm("event", "piece", "event ID TRIGGER [at X Y Z] [turn YAW PITCH ROLL] [size W H D] [once [ever]] [if TEST [and TEST ...]] do ACTION [; ACTION ...]", &[], "event 55 enter once do text \"Welcome!\"", "when TRIGGER happens and its tests hold, its actions run (once: the first time each visit; once ever: in the saved game)"),
+    // Lines under a piece's line.
+    fm("node", "talk", "node TALK N SPEAKER \"WORDS\" [emote E] [hero HE] [then M|ask \"CHOICE\" M ...] [do ACTION [; ACTION ...]]", &[fd("N", "whole", "the node's number").least(1.0), fd("SPEAKER", "text", "\"Name\", or the word hero or none"), fd("E", "whole", "the character's emote"), fd("HE", "whole", "the hero's emote"), fd("M", "whole", "the node it goes to (0 ends the talk)"), fd("CHOICE", "text", "a choice's words (2 to 4 choices)")], "add 4 character 754 0 at 9 0 -6\ntalk 27 4\nnode 27 1 \"Wymond\" \"Lost my key!\" ask \"I'll look\" 2 \"Not now\" 0\nnode 27 2 hero \"Leave it to me.\" do step \"The Lost Key\" 1", "a line of a talk (after the talk's line)"),
+    fm("step", "quest", "step QUEST N \"WORDS\" [marker ID] [reward PRIZE]...", &[fd("N", "whole", "the step's number").range(1.0, QUEST_STEPS as f64), fd("ID", "id", "the piece the step's map marker points to")], "quest 54 \"The Lost Key\"\nstep 54 1 \"Find the key\" reward money 20", "a step of a quest (after the quest's line)"),
+    // The editor's own (the game never reads these).
+    fm("name piece", "editor", "name ID \"NAME\"", &[], "point 7 at 0 0 -10\nname 7 \"Gate\"", "a piece's name in the editor (after the piece's line)"),
+    fm("group", "editor", "group ID \"NAME\" [in GROUP] [hide] [lock]", &[], "group 60 \"Market\" lock", "a folder of the editor's Hierarchy"),
+    fm("editor", "editor", "editor ID [in GROUP] [hide] [lock]", &[], "group 60 \"Market\"\npoint 7 at 0 0 -10\neditor 7 in 60", "puts a piece in a group, hides or locks it in the editor"),
+    fm("animname", "editor", "animname hero|CHARACTER ANIM NUMBER", &[fd("ANIM", "name", "the animation's name (not stop, loop, wait or hero)"), ANIM_NUMBER], "animname hero wave 12", "a name for the hero's or an added character's own animation"),
+];
+
+/// Every trigger of an event, the words after `event ID` (the event's trigger reads no other first word).
+pub const TRIGGER_FORMS: &[Form] = &[
+    fm("box", "area", "box", &[], "event 1 box at 0 0 5 size 4 4 4 do text \"In!\"", "the hero walks into its area (give it at and size)"),
+    fm("cylinder", "area", "cylinder", &[], "event 1 cylinder at 0 0 5 size 4 4 4 do text \"In!\"", "the hero walks into its round area"),
+    fm("leave", "area", "leave box|cylinder", &[], "event 1 leave box at 0 0 5 size 4 4 4 do text \"Out\"", "the hero walks out of its area"),
+    fm("enters", "area", "enters CHARACTER box|cylinder", &[], "event 1 enters 4 box at 0 0 5 size 4 4 4 do text \"It came\"", "added character CHARACTER walks into its area"),
+    fm("hit", "area", "hit box|cylinder", &[], "event 1 hit box at 0 1 5 size 1 2 1 do text \"Bong\"", "the hero's blow meets its area"),
+    fm("press", "area", "press \"WORDS\" box|cylinder", &[fd("WORDS", "text", "the Square prompt (at most 40 letters)")], "event 1 press \"Pull\" box at 0 0 -6 size 2 3 2 do text \"Click\"", "the hero presses Square in its area"),
+    fm("talk", "talk", "talk CHARACTER", &[], "event 1 talk 4 once do text \"Hello\"", "the hero talks to added character CHARACTER"),
+    fm("talk town", "talk", "talk town \"NAME\"", &[fd("NAME", "text", "a disc world's own character, by its name (--level-catalog townsfolk PACK)")], "event 1 talk town \"Wymond\" once do text \"Hello\"", "the hero talks to one of a disc world's own characters (a disc world's file only)"),
+    fm("pickup", "thing", "pickup ID", &[], "event 1 pickup 5 do add coins 1", "the hero picks up added item ID"),
+    fm("defeat", "thing", "defeat ID", &[], "event 1 defeat 4 do text \"Won\"", "added character ID is defeated, or boss fight ID won"),
+    fm("locked", "thing", "locked ID", &[], "event 1 locked 13 do text \"Locked\"", "the hero pressed Square at chest ID without its key"),
+    fm("broken", "thing", "broken ID", &[], "event 1 broken 15 do text \"Smash\"", "added breakable ID breaks"),
+    fm("cleared", "thing", "cleared ID [WAVE]", &[fd("WAVE", "whole", "only that wave (from 1); left out: every wave").least(1.0)], "event 1 cleared 29 2 do text \"All down\"", "a wave of spawner ID is all down"),
+    fm("bought", "thing", "bought [ID]", &[], "event 1 bought 5 do text \"Thanks\"", "something is bought: anything, added item ID or anything of shop ID"),
+    fm("died", "hero", "died [spare]", &[], "event 1 died spare do heal; drop 7", "the hero dies (spare: he is spared at 0 HP)"),
+    fm("won", "game", "won ID", &[], "event 1 won 35 do give 12 1", "minigame or boss fight ID is won"),
+    fm("lost", "game", "lost ID", &[], "event 1 lost 35 do text \"Again?\"", "minigame or boss fight ID ends without a win"),
+    fm("used", "hero", "used [ITEM] [instead]", &[], "event 1 used 98 instead do text \"Not here\"", "the hero uses an item (instead: the event takes the use)"),
+    fm("switched", "thing", "switched ID [on|off]", &[], "event 1 switched 47 on do text \"Click\"", "puzzle piece ID goes on or off (either way if left out)"),
+    fm("dug", "thing", "dug ID", &[], "event 1 dug 14 do text \"Found it\"", "dig site ID's dig is over"),
+    fm("petpet", "hero", "petpet [KIND]", &[fd("KIND", "word", "only this kind of petpet").of(&PET_WORDS)], "event 1 petpet do text \"A friend\"", "a petpet joins the hero"),
+    fm("enter", "world", "enter", &[], "event 1 enter once ever do text \"Welcome\"", "the hero comes into the world"),
+    fm("when", "world", "when", &[], "event 1 when if value gong >= 3 do text \"Done\"", "its tests come true"),
+    fm("timer", "world", "timer NAME", &[], "event 1 timer bell do text \"Time\"", "timer NAME runs out (a timer action starts it)"),
+];
+
+/// Every test, the words after `if` or `and` (`read_test` reads no other first word).
+pub const TEST_FORMS: &[Form] = &[
+    fm("flag", "test", "flag N on|off", &[fd("N", "whole", "one of the game's story flags").range(0.0, 742.0)], "flag 300 on", "a story flag"),
+    fm("value", "test", "value NAME OP N", &[fd("N", "whole", "a number (may be below 0)")], "value gong >= 3", "a number the level keeps (0 until set)"),
+    fm("item", "test", "item ITEM OP N", &[], "item 12 > 0", "how many of an item the hero carries"),
+    fm("money", "test", "money OP N", &[], "money >= 100", "the hero's NeoPoints"),
+    fm("quest", "test", "quest \"NAME\" new|active|done", &[], "quest \"Errand\" active", "where a quest stands"),
+    fm("step", "test", "step \"NAME\" OP N", &[], "step \"The Lost Key\" >= 2", "the step quest NAME is on (0 before it starts)"),
+    fm("alive", "test", "alive ID OP N", &[], "alive 29 = 0", "how many of spawner ID's enemies stand (an added character: 1 or 0)"),
+    fm("hp", "test", "hp ID OP N", &[], "hp 4 < 10", "added character ID's health"),
+    fm("hp hero", "test", "hp hero OP N", &[], "hp hero <= 5", "the hero's health"),
+    fm("near", "test", "near ID RADIUS", &[fd("RADIUS", "number", "how far from it").least(0.0)], "near 7 4", "the hero's feet within RADIUS of point, thing or block ID"),
+    fm("hero", "test", "hero tor|roberta", &[], "hero roberta", "which hero is played"),
+    fm("chance", "test", "chance N", &[fd("N", "whole", "in 100").range(0.0, 100.0)], "chance 50", "a roll of N in 100, made each time it is looked at"),
+    fm("time", "test", "time OP SECONDS", &[fd("SECONDS", "whole", "whole seconds since the hero came into the world")], "time > 30", "how long the hero has been in the world"),
+    fm("movie", "test", "movie N seen|unseen", &[fd("N", "whole", "the movie").range(0.0, (MOVIES - 1) as f64)], "movie 1 seen", "whether a movie has played in this game"),
+    fm("clock", "test", "clock OP SECONDS", &[fd("SECONDS", "whole", "whole seconds on the HUD clock")], "clock >= 60", "the HUD clock"),
+    fm("score", "test", "score ID OP N", &[], "score 36 >= 3", "minigame ID's score"),
+    fm("mote", "test", "mote [armour|shield|weapon] ELEMENT|none", &[fd("ELEMENT", "word", "the Mote's element").of(&ELEMENTS)], "mote shield fire", "the element of the Mote in that word of the hero (weapon if left out)"),
+    fm("dig", "test", "dig ID new|held|dug", &[], "dig 14 held", "where dig site ID stands"),
+    fm("switch", "test", "switch ID on|off", &[], "switch 47 on", "plate, hit switch or statue ID is on or off"),
+    fm("gate", "test", "gate ID open|shut", &[], "gate 50 open", "gate ID is all the way open or shut"),
+    fm("facing", "test", "facing ID DEGREES", &[fd("DEGREES", "whole", "degrees round from its line's facing").range(0.0, 359.0)], "facing 49 90", "statue ID has finished a turn facing DEGREES"),
+    fm("petpet", "test", "petpet none|any|KIND", &[fd("KIND", "word", "a kind of petpet").of(&PET_WORDS)], "petpet any", "which petpet the hero has"),
+    fm("players", "test", "players OP N", &[], "players >= 2", "how many play in the world (1 alone, 2 to 4 in co-op)"),
+];
+
+const QUEST_NAME: Field = fd("NAME", "text", "a quest's name");
+const ANIM_FIELDS: [Field; 2] = [fd("ANIM", "word", "an animation's number, or a name an animname line gives it"), ANIM_NUMBER];
+
+/// Every action, in an event's `do`, a node's `do`, or an if (`read_action` reads no other first word).
+pub const ACTION_FORMS: &[Form] = &[
+    fm("text", "text", "text \"WORDS\"", &[], "text \"Hello {money}\"", "a text box ({NAME} shows a value; {money}, {hp}, {maxhp}, {time}, {clock}, {players} the game's)"),
+    fm("say", "text", "say \"WHO\" \"WORDS\"", &[], "say \"Wymond\" \"Hello\"", "a text box with a speaker"),
+    fm("line", "text", "line PACK N", &[fd("N", "whole", "the line of disc world PACK's own text (--level-catalog line PACK)")], "line 909 0", "a line of a disc world's own text"),
+    fm("message", "text", "message \"WORDS\" [SECONDS]|off", &[fd("SECONDS", "number", "how long it shows").range(MESSAGE_SECONDS_RANGE.0 as f64, MESSAGE_SECONDS_RANGE.1 as f64).or(MESSAGE_SECONDS as f64)], "message \"Fight!\" 3", "words on the screen, near the top (off: takes them away)"),
+    fm("prompt", "text", "prompt BUTTON \"WORDS\" [SECONDS]|off", &[fd("BUTTON", "word", "the HUD's prompt place").of(&PROMPT_BUTTONS), fd("WORDS", "text", "at most 40 letters"), fd("SECONDS", "number", "how long (left out: until off)").range(PROMPT_SECONDS_RANGE.0 as f64, PROMPT_SECONDS_RANGE.1 as f64)], "prompt l1 \"Guard\" 10", "words beside a button's icon in the HUD"),
+    fm("bar", "text", "bar ID [\"NAME\"]|off", &[fd("NAME", "text", "the name over it (left out: the character's own)")], "bar 4 \"Big Gelert\"", "the boss health bar for added character or boss ID (off: takes it away)"),
+    fm("show", "thing", "show ID", &[], "show 1", "shows an added model, character, item or boss; turns a lamp on"),
+    fm("hide", "thing", "hide ID", &[], "hide 1", "hides it; turns a lamp off"),
+    fm("flag", "value", "flag N on|off", &[fd("N", "whole", "one of the game's story flags").range(0.0, 742.0)], "flag 300 on", "a story flag"),
+    fm("set", "value", "set NAME N", &[fd("N", "whole", "a number (may be below 0)")], "set gong 1", "sets a value"),
+    fm("add", "value", "add NAME N", &[fd("N", "whole", "a number (may be below 0)")], "add gong 1", "adds to a value"),
+    fm("give", "hero", "give ITEM N", &[], "give 12 1", "gives the hero N of an item"),
+    fm("take", "hero", "take ITEM N", &[], "take 12 1", "takes N of an item"),
+    fm("money", "hero", "money N", &[fd("N", "whole", "NeoPoints (below 0 takes)")], "money 50", "gives or takes NeoPoints"),
+    fm("heal", "hero", "heal", &[], "heal", "fills the hero's health and magic"),
+    fm("heal hp", "hero", "heal N", &[fd("N", "whole", "HP back").range(1.0, HAZARD_HURT_MOST as f64)], "heal 10", "gives N HP back"),
+    fm("hurt", "hero", "hurt N [knock KNOCK] [from ID]", &[fd("N", "whole", "HP it takes").range(1.0, HAZARD_HURT_MOST as f64), fd("KNOCK", "number", "how far he is pushed").range(HAZARD_KNOCKS.0 as f64, HAZARD_KNOCKS.1 as f64)], "hurt 2 knock 1 from 7", "the hero takes N HP as a hazard's hit takes it"),
+    fm("status", "hero", "status STATUS [SECONDS]", &[fd("STATUS", "word", "the status").of(&STATUS_WORDS), fd("SECONDS", "whole", "seconds (0 ends it; left out: its own)").range(0.0, STATUS_SECONDS_MOST as f64)], "status poison 30", "gives the hero a status"),
+    fm("kill", "hero", "kill", &[], "kill", "the hero dies at once"),
+    fm("switch", "hero", "switch tor|roberta [effects] [fade]", &[], "switch roberta effects fade", "asks the game to switch to that hero"),
+    fm("swap", "hero", "swap tor|roberta|free|locked", &[], "swap free", "the swap mode"),
+    fm("equip", "hero", "equip MOTE|none [armour|shield|weapon] [tor|roberta]", &[], "equip 165 shield", "puts a Mote into a hero's Mote word"),
+    fm("charge", "hero", "charge MOTE|armour|shield|weapon N", &[fd("N", "whole", "how much (below 0 uses it)").range(-(CHARGE_MOST as f64), CHARGE_MOST as f64)], "charge weapon 50", "a Mote's charge goes up by N"),
+    fm("control", "hero", "control off|on", &[], "control off", "the player can't move the hero, or can again"),
+    fm("checkpoint", "hero", "checkpoint POINT", &[], "checkpoint 7", "where a deadly hazard with no point brings him back"),
+    fm("drop", "hero", "drop POINT", &[], "drop 7", "the hero is put on point POINT and falls from there"),
+    fm("quest", "quest", "quest \"NAME\" \"WORDS\"", &[QUEST_NAME], "quest \"Errand\" \"Find the key\"", "starts a quest or changes its words (no quest line)"),
+    fm("done", "quest", "done \"NAME\"", &[QUEST_NAME], "done \"Errand\"", "ends a quest"),
+    fm("step", "quest", "step \"NAME\" N|next", &[QUEST_NAME, fd("N", "whole", "the step").range(0.0, QUEST_STEPS as f64 + 1.0)], "step \"The Lost Key\" next", "a quest line's quest goes to step N, or its next"),
+    fm("wait", "flow", "wait SECONDS", &[fd("SECONDS", "number", "seconds").least(0.0)], "wait 1.5", "the next action waits"),
+    fm("if", "flow", "if TEST [and TEST ...]", &[], "if money > 1 and chance 50", "the actions up to its end (or else) run only when all the tests hold"),
+    fm("else", "flow", "else", &[], "else", "in an if: the actions after it run when the tests don't hold"),
+    fm("end", "flow", "end", &[], "end", "ends an if, repeat or meanwhile"),
+    fm("repeat", "flow", "repeat N", &[fd("N", "whole", "how many times").range(1.0, REPEAT_MOST as f64)], "repeat 3", "the actions up to its end run N times"),
+    fm("meanwhile", "flow", "meanwhile", &[], "meanwhile", "the actions up to its end run on their own beside the rest"),
+    fm("timer", "flow", "timer NAME SECONDS [repeat]|off", &[fd("SECONDS", "number", "seconds").least(0.0)], "timer bell 30 repeat", "starts timer NAME (its timer events run when it runs out), or stops it"),
+    fm("counter", "flow", "counter NAME \"LABEL\" [of N]|off", &[], "counter coins \"Coins\" of 10", "shows value NAME at the top of the quest list"),
+    fm("warp", "travel", "warp PACK ENTRY", &[fd("ENTRY", "whole", "the disc world's entry (--level-catalog entry)")], "warp 909 0", "to a disc world's entry; ends the actions"),
+    fm("go", "travel", "go PACK POINT", &[], "go 91001 2", "to a point of a world; to another world it ends the actions"),
+    fm("exit", "travel", "exit PACK POINT", &[], "exit 91001 2", "the way a door goes, with its fades"),
+    fm("landdoor", "travel", "landdoor N", &[fd("N", "whole", "the land's own door")], "landdoor 2", "takes the land's own door N (a world on a land)"),
+    fm("credits", "travel", "credits", &[], "credits", "the game's credits roll; put it last"),
+    fm("save", "travel", "save", &[], "save", "the save screen"),
+    fm("fight", "travel", "fight ID", &[], "fight 20", "boss fight ID starts now; ends the actions"),
+    fm("camera", "camera", "camera CAMERA [look [ID]]", &[], "camera 19 look", "the view cuts to a camera (look: it keeps the hero, or ID, in the middle)"),
+    fm("camera off", "camera", "camera off", &[], "camera off", "back to the hero's camera"),
+    fm("glide", "camera", "glide CAMERA SECONDS", &[], "glide 19 2", "the view moves to a camera"),
+    fm("ride", "camera", "ride PATH SECONDS [up UP] [look [ID]]", &[fd("UP", "number", "how high above the path").or(RIDE_UP as f64)], "ride 8 4 up 3 look", "the camera rides along a path"),
+    fm("track", "camera", "track CAMERA SECONDS CAMERA [SECONDS CAMERA ...] [look [ID]]", &[fd("SECONDS", "number", "seconds a step takes").range(0.1, 600.0)], "track 19 2 19 look 4", "the view goes through cameras keyed by hand"),
+    fm("fade", "camera", "fade out|in [SECONDS] [white|black|rgb R G B] [wait]", &[fd("SECONDS", "number", "seconds").range(FADE_SECONDS.0 as f64, FADE_SECONDS.1 as f64).or(FADE_DEFAULT as f64)], "fade out 1 white wait", "the screen fades out to a colour, or in from it"),
+    fm("letterbox", "camera", "letterbox on|off [SECONDS] [wait]", &[fd("SECONDS", "number", "seconds").range(FADE_SECONDS.0 as f64, FADE_SECONDS.1 as f64).or(FADE_DEFAULT as f64)], "letterbox on 0.5 wait", "the cinema bars come or go"),
+    fm("shake", "camera", "shake SECONDS [STRENGTH]", &[fd("SECONDS", "number", "seconds").range(SHAKE_SECONDS.0 as f64, SHAKE_SECONDS.1 as f64), fd("STRENGTH", "number", "how hard").range(SHAKE_STRENGTH.0 as f64, SHAKE_STRENGTH.1 as f64).or(1.0)], "shake 1.5 2", "the camera shakes"),
+    fm("movie", "camera", "movie N", &[fd("N", "whole", "one of the disc's movies (--level-catalog movie)").range(0.0, (MOVIES - 1) as f64)], "movie 1", "plays a movie"),
+    fm("walk", "character", "walk CHARACTER|hero POINT [wait]", &[], "walk 4 7 wait", "an added character, or the hero, walks to a point"),
+    fm("place", "character", "place CHARACTER POINT", &[], "place 4 7", "an added character is put on a point"),
+    fm("home", "character", "home CHARACTER [wait]", &[], "home 4 wait", "an added character goes back to its own place and ways"),
+    fm("face", "character", "face WHO WHOM", &[fd("WHO", "word", "an added character's id, or hero"), fd("WHOM", "word", "an added thing's id, or hero")], "face 4 hero", "the first turns to face the second"),
+    fm("anim", "character", "anim CHARACTER|hero ANIM [loop] [wait]", &ANIM_FIELDS, "anim 4 5 loop", "a character, or the hero, plays its own animation"),
+    fm("anim stop", "character", "anim CHARACTER|hero stop", &[], "anim hero stop", "stops a looping animation"),
+    fm("sound", "sound", "sound CUE [POINT] [bank BANK]", &[], "sound 3 7", "a sound effect, once (from a point: fainter further off)"),
+    fm("sound loop", "sound", "sound CUE [POINT] [bank BANK] loop|stop", &[], "sound 3 7 bank 405 loop", "a looping sound starts, or stops"),
+    fm("music", "sound", "music KEY|off|back", &[], "music 1207", "the music changes for the visit (back: the world's own)"),
+    fm("sting", "sound", "sting N", &[fd("N", "whole", "one of the game's stingers").range(0.0, (STINGS - 1) as f64)], "sting 3", "a short jingle"),
+    fm("haze", "world", "haze off|PACK|R G B STRENGTH [depth DEPTH] [tint R G B STRENGTH]", &[], "haze 120 130 140 0.5", "the world's haze changes for the visit"),
+    fm("move", "world", "move ID POINT [SECONDS] [wait]", &[fd("SECONDS", "number", "seconds (0: at once)").least(0.0).or(1.0)], "move 1 7 1.5 wait", "an added model or effect moves to a point's place and turn"),
+    fm("break", "world", "break ID", &[], "break 15", "added breakable ID breaks"),
+    fm("shop", "world", "shop ID [off]", &[], "shop 30 off", "a shop opens, or shuts"),
+    fm("spawn", "world", "spawn ID [off]", &[], "spawn 29", "a spawner starts, or stops"),
+    fm("hazard", "world", "hazard ID [off]", &[], "hazard 31 off", "a hazard works, or stops"),
+    fm("effect", "world", "effect ID start|stop", &[], "effect 33 start", "an effect starts, or stops"),
+    fm("clock", "world", "clock up [LIMIT]|down LIMIT|stop|go|off", &[fd("LIMIT", "whole", "seconds")], "clock up 600", "the game's HUD clock"),
+    fm("clock colour", "world", "clock colour R G B", &[], "clock colour 200 40 40", "the HUD clock's colour (128 its own)"),
+    fm("game", "world", "game ID start|stop", &[], "game 35 start", "a minigame starts, or stops"),
+    fm("map", "world", "map [WORLD] ID", &[fd("WORLD", "world", "one of the user's worlds (left out: this one)"), fd("ID", "id", "the dig site whose map is given")], "map 14", "a dig site's map is given"),
+    fm("block", "puzzle", "block ID home|off|on|to POINT", &[], "block 46 to 7", "a block goes back, out of play, into play, or to a point"),
+    fm("gate", "puzzle", "gate ID open|shut|toggle [wait]", &[], "gate 50 open wait", "a gate opens, shuts or goes the other way"),
+    fm("flip", "puzzle", "flip ID [on|off|toggle]", &[], "flip 47 off", "a plate or hit switch is set on, off, or flipped"),
+    fm("turn", "puzzle", "turn ID [by DEGREES|to DEGREES] [wait]", &[], "turn 49 by 90 wait", "a statue turns its step, DEGREES more, or to face DEGREES"),
+    fm("react", "puzzle", "react ID [wait]", &[], "react 51 wait", "a reaction is set off"),
+    fm("mover", "puzzle", "mover ID start|stop|back [wait]", &[], "mover 45 back wait", "a mover runs on, stops, or goes back"),
+    fm("animate", "puzzle", "animate ID|object N play|loop [SPEED] [wait]", &[fd("N", "whole", "the world's own placed object"), fd("SPEED", "number", "its pace (not 0; below 0 backwards)").range(-ANIM_SPEED_MOST as f64, ANIM_SPEED_MOST as f64).or(1.0)], "animate 1 play 2 wait", "an added model's (or placed object's) own clip plays once, or round and round"),
+    fm("animate time", "puzzle", "animate ID|object N time SECONDS", &[fd("N", "whole", "the world's own placed object")], "animate object 12 time 1.5", "holds its clip SECONDS in"),
+    fm("animate stop", "puzzle", "animate ID|object N stop|first|last", &[fd("N", "whole", "the world's own placed object")], "animate 1 stop", "stops its clip, or puts it at its first or last pose"),
+];
+
+/// The lines of a campaign file (campaign.rs reads no other first word).
+pub const CAMPAIGN_FORMS: &[Form] = &[
+    fm("name", "campaign", "name \"NAME\"", &[], "name \"The Reed Tales\"", "shown on the title"),
+    fm("world", "campaign", "world N", &[fd("N", "world", "one of the user's worlds").range(91_000.0, 91_999.0)], "world 91001", "one of its worlds (one line each)"),
+    fm("start", "campaign", "start N [point P]", &[fd("N", "world", "the world the new game begins in").range(91_000.0, 91_999.0), fd("P", "id", "a point of it (left out: its start)")], "start 91000 point 2", "where the new game begins"),
+    fm("startpoint", "campaign", "startpoint K", &[fd("K", "whole", "the game's own start index").range(0.0, 8.0)], "startpoint 2", "the story flags and items of the chapters before it"),
+    fm("act", "campaign", "act N", &[fd("N", "whole", "the game's act start").range(1.0, 4.0)], "act 2", "the act's hero, kit and story flag"),
+    fm("kit", "campaign", "kit on|off", &[], "kit off", "off: without the new game's kit"),
+    fm("flag", "campaign", "flag N on|off", &[fd("N", "whole", "a story flag").range(0.0, 65_535.0)], "flag 300 on", "a story flag"),
+    fm("value", "campaign", "value NAME N", &[], "value chapter 1", "a value"),
+    fm("item", "campaign", "item ITEM [COUNT]", &[fd("COUNT", "whole", "how many").range(1.0, 99.0).or(1.0)], "item 12 3", "items the game starts with"),
+    fm("money", "campaign", "money N", &[fd("N", "whole", "NeoPoints added").range(0.0, 9_999_999.0)], "money 500", "NeoPoints"),
+    fm("credits", "campaign", "credits before|after|only", &[], "credits before", "the campaign's credit lines roll before the game's (the default), after, or in their place"),
+    fm("credit", "campaign", "credit [title|heading] \"TEXT\"", &[], "credit title \"The Reed Tales\"", "a line of the campaign's credits"),
+];
+
+/// The forms whose first word is `w`.
+pub fn forms_with<'a>(table: &'a [Form], w: &'a str) -> impl Iterator<Item = &'a Form> + 'a {
+    table.iter().filter(move |f| f.word() == w)
+}
+
+/// Whether a table has a form starting with `w`.
+pub fn has_form(table: &[Form], w: &str) -> bool {
+    table.iter().any(|f| f.word() == w)
+}
+
+/// The first words of a table, each once, in order, joined as a list ("a, b or c").
+pub fn form_words(table: &[Form]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for f in table {
+        if !seen.contains(&f.word()) {
+            seen.push(f.word());
+        }
+    }
+    match seen.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        Some((last, _)) => last.to_string(),
+        None => String::new(),
+    }
+}
+
+/// A field of a form as its syntax uses it: whether it may be left out (it first comes inside `[ ]`) and whether it
+/// is written in quotes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UsedField {
+    pub field: Field,
+    pub optional: bool,
+    pub quoted: bool,
+}
+
+/// A form's fields in the order its syntax first names them, and its literal words (after its first), each once; an
+/// error names a field no table describes.
+pub fn form_parts(form: &Form) -> Result<(Vec<UsedField>, Vec<&'static str>), String> {
+    let s: &'static str = form.syntax;
+    // Its words, each with how deep in [ ] it stands; `[`, `]`, spaces and `|` part them.
+    let mut tokens: Vec<(&'static str, usize)> = Vec::new();
+    let (mut depth, mut start) = (0usize, None);
+    for (i, c) in s.char_indices() {
+        if matches!(c, '[' | ']' | ' ' | '|') {
+            if let Some(b) = start.take() {
+                tokens.push((&s[b..i], depth));
+            }
+            match c {
+                '[' => depth += 1,
+                ']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(b) = start {
+        tokens.push((&s[b..], depth));
+    }
+    let (mut fields, mut words): (Vec<UsedField>, Vec<&'static str>) = (Vec::new(), Vec::new());
+    for &(token, depth) in tokens.iter().skip(1) {
+        let token = token.trim_end_matches("...");
+        let quoted = token.len() >= 2 && token.starts_with('"') && token.ends_with('"');
+        let bare = token.trim_matches('"');
+        if bare.is_empty() || bare == ";" {
+            continue;
+        }
+        let upper = bare.starts_with(|c: char| c.is_ascii_uppercase()) && bare.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        if !upper {
+            if !words.contains(&bare) {
+                words.push(bare);
+            }
+            continue;
+        }
+        if fields.iter().any(|f| f.field.name == bare) {
+            continue;
+        }
+        let field = form.fields.iter().chain(COMMON_FIELDS).find(|f| f.name == bare && (!quoted || f.ty == "text")).copied();
+        let field = match (field, quoted) {
+            (Some(f), _) => f,
+            (None, true) => fd(bare, "text", "words in quotes"),
+            (None, false) => return Err(format!("{}: no field {bare}", form.name)),
+        };
+        fields.push(UsedField { field, optional: depth > 0, quoted });
+    }
+    Ok((fields, words))
+}
+
 /// The words that start a piece's line (`KIND ID ...`).
 pub const PIECE_WORDS: &[&str] = &["add", "solid", "event", "point", "path", "savepoint", "door", "chest", "breakable", "hill", "water", "camera", "cut", "boss", "lamp", "hazezone", "lightzone", "fall", "paint", "talk", "spawner", "shop", "hazard", "plants", "effect", "musiczone", "wheel", "trial", "find", "targets", "delivery", "ladder", "climbwall", "ledge", "grabline", "anchor", "mover", "block", "plate", "hitswitch", "statue", "gate", "reaction", "dig", "quest", "book", "sign", "mapicon", "shrine"];
 
@@ -11022,9 +11529,20 @@ cut 4 at 900 0 900 size 2 2 2
         for w in ["boss", "kit", "cut", "emerge", "box", "cylinder", "talk", "talk town", "pickup", "defeat", "locked", "broken", "enter", "when", "timer", "flag", "value", "item", "money", "quest", "once", "after", "camera own", "camera off", "walks", "solid box", "solid off", "invisible", "loop", "key", "base", "own", "node", "ask", "then", "emote", "hero", "town", "spawner", "cleared", "alive", "hp", "drop", "alarm", "stays", "waves", "rest", "every", "shop", "price", "stock", "keeper", "times", "bought", "animname", "look ID", "hazard", "died", "died spare", "deadly", "cycle", "swing", "knock", "musiczone", "music back", "music off", "sting", "bank", "stop", "wheel", "trial", "find", "targets", "delivery", "copy", "finish", "things", "spots", "hits", "won", "lost", "clock", "score", "used", "mote", "element", "ladder", "climbwall", "ceiling", "ledge", "grabline", "anchor", "climb ladder", "mover", "slide", "turn", "swing", "pause", "smooth", "animate", "animate object", "block", "room", "plate", "hitswitch", "statue", "step", "gate", "seconds", "by", "reaction", "idle", "react", "switched", "switch", "facing", "flip", "lightzone", "sun", "ambient", "flow", "sky PACK", "dig", "dug", "map", "taken", "book", "sign", "reach", "press", "clock colour", "bar off", "message off", "mapicon", "touch", "exit", "credits", "campaign", "petpet", "shrine", "need", "darkest", "fyora", "arena1", "arena5", "cloud", "players"] {
             assert!(has(w), "the guide has no `{w}`");
         }
-        // Each kind of action once, read back: a new kind has to be numbered here (the match has them all), then
-        // written to the guide and to this list.
-        let kind = |a: &Action| match a {
+        // Every action's word (the schema test reads each kind of action back from its form's example).
+        for f in ACTION_FORMS {
+            assert!(has(f.word()), "the guide has no `{}`", f.word());
+        }
+    }
+
+    /// Each kind of action, trigger and test, numbered: a new kind has to be numbered here (each match has them all,
+    /// so it won't build until it is), then `the_schema_has_every_kind_the_parser_reads` asks for a form whose example
+    /// makes it.
+    const ACTION_KINDS: usize = 79;
+    const TRIGGER_KINDS: usize = 23;
+    const TEST_KINDS: usize = 23;
+    fn action_kind(x: &Action) -> usize {
+        match x {
             Action::Warp { .. } => 0,
             Action::Go { .. } => 1,
             Action::Text(_) => 2,
@@ -11040,132 +11558,207 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Heal => 12,
             Action::Quest { .. } => 13,
             Action::Done(_) => 14,
-            Action::Step { .. } => 105,
-            Action::Wait(_) => 15,
-            Action::Save => 16,
-            Action::Line { .. } => 17,
-            Action::Camera { .. } => 18,
-            Action::Glide { .. } => 19,
-            Action::CameraOff => 20,
-            Action::Movie(_) => 21,
-            Action::Walk { .. } => 22,
-            Action::Place { .. } => 23,
-            Action::Face { .. } => 24,
-            Action::Sound { .. } => 25,
-            Action::Haze(_) => 26,
-            Action::Move { .. } => 27,
-            Action::Ride { .. } => 28,
-            Action::Timer { .. } => 29,
-            Action::Counter { .. } => 30,
-            Action::Anim { .. } => 31,
-            Action::Fight(_) => 32,
-            Action::Break(_) => 33,
-            Action::Spawn { .. } => 34,
-            Action::Shop { .. } => 35,
-            Action::Fade { .. } => 36,
-            Action::Letterbox { .. } => 37,
-            Action::Shake { .. } => 38,
-            Action::Track { .. } => 39,
-            Action::Hurt { .. } => 40,
-            Action::HealBy(_) => 41,
-            Action::Status { .. } => 42,
-            Action::Kill => 43,
-            Action::Control(_) => 44,
-            Action::Checkpoint(_) => 45,
-            Action::Drop(_) => 46,
-            Action::Hazard { .. } => 47,
-            Action::If(_) => 48,
-            Action::Else => 49,
-            Action::End => 50,
-            Action::Repeat(_) => 51,
-            Action::Meanwhile => 52,
-            Action::Effect { .. } => 53,
-            Action::Clock(_) => 54,
-            Action::Game { .. } => 55,
-            Action::Music(_) => 65,
-            Action::Sting(_) => 66,
-            Action::Loop { .. } => 67,
-            Action::Switch { .. } => 95,
-            Action::Swap(_) => 96,
-            Action::Equip { .. } => 97,
-            Action::Charge { .. } => 98,
-            Action::Animate { .. } => 85,
-            Action::Mover { .. } => 86,
-            Action::Map { .. } => 100,
-            Action::Bar { .. } => 110,
-            Action::Message { .. } => 111,
-            Action::Prompt { .. } => 112,
-            Action::Exit { .. } => 115,
-            Action::Credits => 116,
-            Action::LandDoor { .. } => 130,
-            Action::Home { .. } => 131,
-            Action::Block { .. } => 125,
-            Action::Gate { .. } => 126,
-            Action::Flip { .. } => 127,
-            Action::Turn { .. } => 128,
-            Action::React { .. } => 129,
-        };
-        let examples = [
-            "warp 909 0", "go 909 0", "text \"a\"", "say \"a\" \"b\"", "show 1", "hide 1", "flag 1 on", "set a 1", "add a 1", "give 1 1", "take 1 1",
-            "money 5", "heal", "quest \"a\" \"b\"", "done \"a\"", "wait 1", "save", "line 909 0", "camera 1 look", "glide 1 2", "camera off", "movie 1",
-            "step \"a\" next",
-            "walk 1 2 wait", "place 1 2", "face hero 1", "sound 3 2", "haze 120 130 140 0.5", "move 1 2 1.5 wait", "ride 1 4 up 3 look", "timer clock 30 repeat", "counter coins \"Coins\" of 10", "anim 1 5 loop",
-            "fight 1",
-            "break 2",
-            "spawn 3 off",
-            "shop 4 off",
-            "fade out 1 white wait",
-            "letterbox on 0.5 wait",
-            "shake 1.5 2",
-            "track 1 2 2 look 3",
-            "hurt 2 knock 1 from 3",
-            "heal 10",
-            "status poison 30",
-            "kill",
-            "control off",
-            "checkpoint 2",
-            "drop 2",
-            "hazard 5 off",
-            "if money > 1 and chance 50",
-            "else",
-            "end",
-            "repeat 2",
-            "meanwhile",
-            "effect 5 start",
-            "clock up 600",
-            "game 5 start",
-            "music 1207",
-            "sting 3",
-            "sound 3 2 bank 405 loop",
-            "switch roberta effects fade",
-            "swap free",
-            "equip 165 shield",
-            "charge weapon 50",
-            "animate 4 play 2 wait",
-            "mover 5 back wait",
-            "map 5",
-            "bar 1 \"Big Gelert\"",
-            "message \"Fight!\" 3",
-            "prompt l1 \"Guard\" 10",
-            "exit 91001 2",
-            "credits",
-            "block 6 to 2",
-            "gate 7 open wait",
-            "flip 8 off",
-            "turn 9 by 90 wait",
-            "react 10 wait",
-            "landdoor 2",
-            "home 4 wait",
-        ];
-        let mut seen = std::collections::BTreeSet::new();
-        for e in examples {
-            let (edits, errors) = Edits::parse(&format!("neo-rs level 1\nevent 1 enter do {e}\n"));
-            assert!(errors.is_empty(), "{e}: {errors:?}");
-            let Some(Piece::Event(ev)) = edits.pieces.get(&1) else { panic!("{e}") };
-            seen.insert(kind(&ev.actions[0]));
-            assert!(has(e.split(' ').next().unwrap_or("")), "the guide has no `{e}`");
+            Action::Step { .. } => 15,
+            Action::Wait(_) => 16,
+            Action::Save => 17,
+            Action::Line { .. } => 18,
+            Action::Camera { .. } => 19,
+            Action::Glide { .. } => 20,
+            Action::CameraOff => 21,
+            Action::Movie(_) => 22,
+            Action::Walk { .. } => 23,
+            Action::Place { .. } => 24,
+            Action::Face { .. } => 25,
+            Action::Sound { .. } => 26,
+            Action::Haze(_) => 27,
+            Action::Move { .. } => 28,
+            Action::Ride { .. } => 29,
+            Action::Timer { .. } => 30,
+            Action::Counter { .. } => 31,
+            Action::Anim { .. } => 32,
+            Action::Fight(_) => 33,
+            Action::Break(_) => 34,
+            Action::Spawn { .. } => 35,
+            Action::Shop { .. } => 36,
+            Action::Fade { .. } => 37,
+            Action::Letterbox { .. } => 38,
+            Action::Shake { .. } => 39,
+            Action::Track { .. } => 40,
+            Action::Hurt { .. } => 41,
+            Action::HealBy(_) => 42,
+            Action::Status { .. } => 43,
+            Action::Kill => 44,
+            Action::Control(_) => 45,
+            Action::Checkpoint(_) => 46,
+            Action::Drop(_) => 47,
+            Action::Hazard { .. } => 48,
+            Action::If(_) => 49,
+            Action::Else => 50,
+            Action::End => 51,
+            Action::Repeat(_) => 52,
+            Action::Meanwhile => 53,
+            Action::Effect { .. } => 54,
+            Action::Clock(_) => 55,
+            Action::Game { .. } => 56,
+            Action::Music(_) => 57,
+            Action::Sting(_) => 58,
+            Action::Loop { .. } => 59,
+            Action::Switch { .. } => 60,
+            Action::Swap(_) => 61,
+            Action::Equip { .. } => 62,
+            Action::Charge { .. } => 63,
+            Action::Animate { .. } => 64,
+            Action::Mover { .. } => 65,
+            Action::Map { .. } => 66,
+            Action::Bar { .. } => 67,
+            Action::Message { .. } => 68,
+            Action::Prompt { .. } => 69,
+            Action::Exit { .. } => 70,
+            Action::Credits => 71,
+            Action::LandDoor { .. } => 72,
+            Action::Home { .. } => 73,
+            Action::Block { .. } => 74,
+            Action::Gate { .. } => 75,
+            Action::Flip { .. } => 76,
+            Action::Turn { .. } => 77,
+            Action::React { .. } => 78,
         }
-        assert_eq!(seen.len(), examples.len(), "an action is missing from the list, or two examples are one kind");
+    }
+    fn trigger_kind(x: &Trigger) -> usize {
+        match x {
+            Trigger::Area => 0,
+            Trigger::Talk(_) => 1,
+            Trigger::Town(_) => 2,
+            Trigger::Locked(_) => 3,
+            Trigger::Pickup(_) => 4,
+            Trigger::Defeat(_) => 5,
+            Trigger::Enter => 6,
+            Trigger::When => 7,
+            Trigger::Timer(_) => 8,
+            Trigger::Broken(_) => 9,
+            Trigger::Cleared { .. } => 10,
+            Trigger::Bought(_) => 11,
+            Trigger::Died { .. } => 12,
+            Trigger::Leave => 13,
+            Trigger::Enters(_) => 14,
+            Trigger::Hit => 15,
+            Trigger::Won(_) => 16,
+            Trigger::Lost(_) => 17,
+            Trigger::Used { .. } => 18,
+            Trigger::Dug(_) => 19,
+            Trigger::Press(_) => 20,
+            Trigger::Switched { .. } => 21,
+            Trigger::Petpet(_) => 22,
+        }
+    }
+    fn test_kind(x: &Test) -> usize {
+        match x {
+            Test::Flag { .. } => 0,
+            Test::Value { .. } => 1,
+            Test::Item { .. } => 2,
+            Test::Money { .. } => 3,
+            Test::Quest { .. } => 4,
+            Test::Step { .. } => 5,
+            Test::Alive { .. } => 6,
+            Test::Hp { .. } => 7,
+            Test::HeroHp { .. } => 8,
+            Test::Near { .. } => 9,
+            Test::Hero(_) => 10,
+            Test::Chance(_) => 11,
+            Test::Time { .. } => 12,
+            Test::Movie { .. } => 13,
+            Test::Clock { .. } => 14,
+            Test::Score { .. } => 15,
+            Test::Mote { .. } => 16,
+            Test::Dig { .. } => 17,
+            Test::Switch { .. } => 18,
+            Test::Gate { .. } => 19,
+            Test::Facing { .. } => 20,
+            Test::Petpet(_) => 21,
+            Test::Players { .. } => 22,
+        }
+    }
+
+    #[test]
+    fn the_schema_has_every_kind_the_parser_reads() {
+        use std::collections::BTreeSet;
+        // What is wrong, all of it at once.
+        let mut bad: Vec<String> = Vec::new();
+        // Every form is named once in its table, its fields are described, each with a type of FIELD_TYPES.
+        for table in [LINE_FORMS, TRIGGER_FORMS, TEST_FORMS, ACTION_FORMS, CAMPAIGN_FORMS] {
+            let mut names = BTreeSet::new();
+            for f in table {
+                if !names.insert(f.name) || f.name.split(' ').next() != Some(f.word()) {
+                    bad.push(format!("{}: named twice, or not after its word", f.name));
+                }
+                match form_parts(f) {
+                    Ok((fields, _)) => bad.extend(fields.iter().filter(|u| !FIELD_TYPES.iter().any(|t| t.0 == u.field.ty)).map(|u| format!("{}: {} is of type {}", f.name, u.field.name, u.field.ty))),
+                    Err(e) => bad.push(e),
+                }
+            }
+        }
+        let (fields, words) = form_parts(&LINE_FORMS.iter().find(|f| f.name == "hazard").copied().unwrap()).unwrap();
+        assert!(fields.iter().any(|u| u.field.name == "HURT" && u.optional && u.field.max == Some(HAZARD_HURT_MOST as f64)));
+        assert!(fields.iter().any(|u| u.field.name == "X" && !u.optional) && words.contains(&"deadly") && words.contains(&"plain"));
+        let (fields, _) = form_parts(&ACTION_FORMS[0]).unwrap();
+        assert_eq!((fields[0].field.ty, fields[0].quoted, fields[0].optional), ("text", true, false));
+        // Lines: each example reads with no error, its last line is its own, and every piece kind is made.
+        let mut pieces = BTreeSet::new();
+        for f in LINE_FORMS {
+            let (edits, errors) = Edits::parse(&format!("{HEADER}\n{}\n", f.example));
+            if !errors.is_empty() || f.example.lines().last().and_then(|l| l.split(' ').next()) != Some(f.word()) {
+                bad.push(format!("{}: {errors:?} (its example ends with its own line)", f.name));
+            }
+            pieces.extend(edits.pieces.values().map(|p| match p {
+                Piece::Added(_) => "add",
+                Piece::Solid(_) => "solid",
+                p => piece_word(p),
+            }));
+            pieces.extend(edits.pieces.values().map(piece_word));
+        }
+        bad.extend(PIECE_WORDS.iter().chain(&["model", "character", "item", "scenery"]).filter(|w| !pieces.contains(*w)).map(|w| format!("no line form makes a {w}")));
+        // Triggers, tests and actions: each example reads back as the kind it is for, and every kind has a form.
+        let mut event = |line: String, f: &Form| match Edits::parse(&format!("{HEADER}\n{line}\n")) {
+            (edits, errors) if errors.is_empty() && line.contains(&format!(" {}", f.word())) => match edits.pieces.get(&1) {
+                Some(Piece::Event(e)) => Some(e.clone()),
+                _ => None,
+            },
+            (_, errors) => {
+                bad.push(format!("{}: {errors:?} (or its example doesn't have its word)", f.name));
+                None
+            }
+        };
+        let (mut triggers, mut tests, mut actions) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        for f in TRIGGER_FORMS {
+            triggers.extend(event(f.example.to_string(), f).map(|e| trigger_kind(&e.trigger)));
+        }
+        for f in TEST_FORMS {
+            tests.extend(event(format!("event 1 enter if {} do wait 1", f.example), f).and_then(|e| e.tests.first().map(test_kind)));
+        }
+        for f in ACTION_FORMS {
+            actions.extend(event(format!("event 1 enter do {}", f.example), f).and_then(|e| e.actions.first().map(action_kind)));
+        }
+        drop(event);
+        assert!(bad.is_empty(), "{bad:#?}");
+        assert_eq!((triggers.len(), triggers.last()), (TRIGGER_KINDS, Some(&(TRIGGER_KINDS - 1))), "a trigger has no form: {triggers:?}");
+        assert_eq!((tests.len(), tests.last()), (TEST_KINDS, Some(&(TEST_KINDS - 1))), "a test has no form: {tests:?}");
+        assert_eq!((actions.len(), actions.last()), (ACTION_KINDS, Some(&(ACTION_KINDS - 1))), "an action has no form: {actions:?}");
+        // A first word the tables don't have is refused, with the tables' words.
+        for (bad, says) in [("frob 1 at 0 0 0", "unknown line \"frob\""), ("event 1 frob do wait 1", "an event is a box, cylinder, leave"), ("event 1 enter if frob 1 do wait 1", "isn't a test (flag, value, item"), ("event 1 enter do frob 1", "isn't an action (text, say")] {
+            let (_, errors) = Edits::parse(&format!("{HEADER}\n{bad}\n"));
+            assert!(errors.iter().any(|e| e.message.contains(says)), "{bad}: {errors:?}");
+        }
+        // A campaign's lines.
+        for f in CAMPAIGN_FORMS {
+            let (_, errors) = crate::campaign::Campaign::parse(&format!("{}\n{}\n", crate::campaign::HEADER, f.example));
+            assert!(errors.is_empty(), "{}: {errors:?}", f.name);
+        }
+        let (_, errors) = crate::campaign::Campaign::parse(&format!("{}\nfrob 1\n", crate::campaign::HEADER));
+        assert!(errors.iter().any(|e| e.message.contains("unknown line")));
+        assert_eq!(STATUS_WORDS.to_vec(), STATUS_NAMES.map(|s| s.0).to_vec());
+        for op in OP_WORDS {
+            assert!(Edits::parse(&format!("{HEADER}\nevent 1 enter if money {op} 1 do wait 1\n")).1.is_empty(), "{op}");
+        }
     }
 
     #[test]
