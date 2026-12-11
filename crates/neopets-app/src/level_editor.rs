@@ -10320,6 +10320,12 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 125: the game's own quests from the disc's quest rows (`--level-game-quests`'s answers, one a line).
+        ["gamequests", ..] => {
+            for a in crate::game_quests::script(line["gamequests".len()..].trim(), &play.design) {
+                println!("script: gamequests {a}");
+            }
+        }
         // Part 84: the story notes the world being edited is in (or a named world's, or the campaign's) read, or an
         // entry changed (`notes set flag 300 "..."`), or a JSON list of changes made, all or none.
         ["notes", ..] => {

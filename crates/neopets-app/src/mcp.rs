@@ -831,6 +831,22 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
         run: proposal_clear,
     },
+    // Part 125: the game's own quests (game_quests.rs, `--level-game-quests`).
+    Tool {
+        name: "game_quests",
+        description: "The game's own quests, read from the disc's quest table, to learn how they are shaped before writing quests in their spirit (read the guide's How the game's quests are shaped first; never copy the game's quests, names or words into a world). Each quest is the rows that share a title: its steps in the journal's words, each with its kind (this build's reading of the words: talk, fetch, deliver, defeat, reach, find, rescue, task, cutscene, other), its start and done flags, its map marker and the area it shows in with the disc's worlds of that area; the flags that start, move on and finish the quest; its areas, how often it moves between them and whether it comes back; the characters and items its words name; and the quests it follows, starts during, leads to and opens with. side: true lists side quests only, false story quests only; words: only quests whose name has them all; summary: true only the last line. Returns one JSON object a quest, {quest, side, act, rows, shape (one step, chain, parallel or mixed), flags {start, advance, finish}, steps [{row, text, kind, start, done, listed, marker (story, side or null), area, area_name, map [x, z], worlds, characters, items}], areas, area_changes, returns, worlds, characters, hand_ons, items [{item, name}], money, gives (null: not known), after, during, leads_to, opened_with}, then the summary {quests, story, side, steps, of, survey {all, story, side: steps_per_quest, areas_per_quest, shapes, acts, step_kinds, markers, returning, after_another, during_another, opened_together, leading_on, with_characters, with_hand_ons, with_items, with_money, title_words, step_words}, lines (the game's talk lines' words: median, most, count), known, unknown (what the disc's data doesn't say: rewards, which world sets each flag), notes}.",
+        schema: || {
+            object(
+                &[
+                    ("side", json!({"type": "boolean", "description": "true: side quests only; false: story quests only; left out: both"})),
+                    ("words", json!({"type": "string", "description": "only quests whose name has all these words (any case)"})),
+                    ("summary", json!({"type": "boolean", "description": "only the summary line (the survey), no quest lines"})),
+                ],
+                &[],
+            )
+        },
+        run: game_quests,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -983,6 +999,26 @@ fn proposal_clear(_: &mut Server, args: &Value) -> Done {
     let pack = need(arg_u32(args, "world")?, "world")?;
     let answers = crate::proposal::clear(pack);
     if answers.iter().any(|a| a.get("error").is_some()) { Err(Fail::Tool(json!({"content": [lines(answers)]}))) } else { Ok(vec![lines(answers)]) }
+}
+
+/// Part 125: the game's own quests from the disc (`game_quests::from_disc`, with the server's catalogue).
+fn game_quests(server: &mut Server, args: &Value) -> Done {
+    let side = match args.get("side") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(v) => return Err(Fail::Params(format!("side is true or false, not {v}"))),
+    };
+    let filter = crate::game_quests::Filter {
+        side,
+        words: arg_str(args, "words")?.unwrap_or("").split_whitespace().map(str::to_lowercase).collect(),
+        summary: arg_bool(args, "summary")?,
+    };
+    let cat = server.catalog().map(|c| &*c);
+    let answers = crate::game_quests::from_disc(cat.as_ref().map(|c| *c).map_err(String::as_str), &filter);
+    match answers.first() {
+        Some(v) if v.get("error").is_some() => Err(Fail::Tool(v.clone())),
+        _ => Ok(vec![lines(answers)]),
+    }
 }
 
 /// What a batch of operations is for: written, tried (a dry run), or kept as a proposal (part 85).
@@ -1830,7 +1866,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear", "game_quests"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 125's game_quests (the summary, side quests only, a side that isn't true or false refused)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5019,7 +5019,8 @@ def mcp_server(env):
     dry run, then the ground, a sketch with a hall of the catalogue's kit and plots, a path and lamps; a step it
     doesn't take and a disc world refused), and part 85's world_propose, proposal_read, world_change with propose
     and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into the level; one that
-    wouldn't go in refused), each answer checked; it ends when its input ends. The files it made are taken away."""
+    wouldn't go in refused), and part 125's game_quests (the summary alone, side quests only, a side that isn't true or
+    false refused), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5064,7 +5065,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear', 'game_quests'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5550,6 +5551,18 @@ def mcp_server(env):
         bad, lines, _ = tool(165, 'world_propose', {'world': world, 'ops': [{'op': 'move', 'id': 99999, 'to': [0, 0, 0]}]})
         if not bad or 'error' not in lines[0] or lines[-1].get('ok') is not False or lines[-1].get('proposed') is not False or os.path.exists(proposal_file):
             return f'world_propose of a move of a piece there isn\'t: {bad} {lines}'
+        # Part 125: the game's own quests from the disc: the summary alone, side quests only, and a side that isn't true
+        # or false refused.
+        bad, lines, _ = tool(200, 'game_quests', {'summary': True}, 600)
+        if bad or len(lines) != 1 or not lines[0].get('quests') or lines[0].get('quests') != lines[0].get('story', 0) + lines[0].get('side', 0) or 'all' not in lines[0].get('survey', {}) or not lines[0].get('unknown'):
+            return f'game_quests summary: {bad} {lines}'
+        every = lines[0]
+        bad, lines, _ = tool(201, 'game_quests', {'side': True})
+        if bad or len(lines) != every['side'] + 1 or any(l.get('side') is not True for l in lines[:-1]) or lines[-1].get('story') != 0 or any(not l.get('steps') for l in lines[:-1]):
+            return f'game_quests side: {bad} {lines[:2]} {lines[-1:]}'
+        a = ask(202, 'tools/call', {'name': 'game_quests', 'arguments': {'side': 'yes'}})
+        if 'error' not in a and not a.get('result', {}).get('isError'):
+            return f'game_quests with side "yes": {a}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -8706,6 +8719,145 @@ SCENARIOS.append(("minigame templates (roadmap part 92): whack-a-mole, catching 
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 92: minigames anyone can make; the game's minigames "
                   "are fixed code, nothing here is the game's)",
                   0, 91000, ['--py', 'minigame_templates'], {'NEOPETS_LEVELS_DIR': MINIGAME_LEVELS, 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'}, None))
+
+
+# Part 125, how the game's own quests are shaped: the game's quests listed from the disc's quest rows. The scenario
+# checks the shape of the answer, not the game's content: every quest line has its fields, the steps' kinds are the
+# listing's words, the flags are the game's (0 to 742), a chain's steps join, the summary counts what was listed, and
+# the filters, the text form, a refused word and the script's command answer as the guide says.
+GAME_QUESTS = os.path.abspath(os.path.join(LEVELS, 'gamequests'))
+os.makedirs(GAME_QUESTS, exist_ok=True)
+GQ_KINDS = {'talk', 'fetch', 'deliver', 'defeat', 'reach', 'find', 'rescue', 'task', 'cutscene', 'other'}
+GQ_SHAPES = {'one step', 'chain', 'parallel', 'mixed'}
+
+
+def gq_problem(q, names):
+    """What is wrong with one quest line of --level-game-quests --json (None: nothing)."""
+    keys = {'quest', 'side', 'act', 'rows', 'shape', 'flags', 'steps', 'areas', 'area_changes', 'returns', 'worlds', 'characters', 'hand_ons', 'items', 'money', 'gives', 'after', 'during', 'leads_to', 'opened_with'}
+    if set(q) != keys:
+        return f'its fields are {sorted(q)}'
+    if not isinstance(q['side'], bool) or q['shape'] not in GQ_SHAPES or not q['steps'] or q['gives'] is not None:
+        return 'its side, shape, steps or gives'
+    if q['act'] is not None and q['act'] not in (1, 2, 3, 4):
+        return f'act {q["act"]}'
+    if q['rows'] != sorted(q['rows']) or q['rows'] != [s['row'] for s in q['steps']]:
+        return 'its rows'
+    flags = q['flags']['start'] + q['flags']['advance'] + q['flags']['finish']
+    if any(not isinstance(f, int) or not 0 <= f <= 742 for f in flags):
+        return f'flags {q["flags"]}'
+    for s in q['steps']:
+        if s['kind'] not in GQ_KINDS or not isinstance(s['text'], str):
+            return f'step {s}'
+        for k in ('start', 'done'):
+            if s[k] is not None and not 0 <= s[k] <= 742:
+                return f'step flag {s}'
+        if s['listed'] != (s['start'] is not None and s['done'] is not None) or s['marker'] not in ('story', 'side', None):
+            return f'step {s}'
+        if s['map'] is not None and len(s['map']) != 2:
+            return f'step map {s}'
+        if s['worlds'] and not s['area_name']:
+            return f'worlds with no area {s}'
+        if any(w not in q['worlds'] for w in s['worlds']) or any(c not in q['characters'] for c in s['characters']):
+            return 'a step\'s worlds or characters not the quest\'s'
+    if q['shape'] == 'chain' and any(a['done'] != b['start'] for a, b in zip(q['steps'], q['steps'][1:])):
+        return 'a chain whose steps don\'t join'
+    if len(q['steps']) == 1 and q['shape'] != 'one step':
+        return 'one step, another shape'
+    if len(q['areas']) != len(set(q['areas'])) or q['area_changes'] < max(0, len(q['areas']) - 1):
+        return f'areas {q["areas"]} {q["area_changes"]}'
+    for k in ('after', 'during', 'leads_to', 'opened_with'):
+        if any(n not in names or n == q['quest'] for n in q[k]):
+            return f'{k} {q[k]}'
+    if any(set(i) != {'item', 'name'} for i in q['items']):
+        return f'items {q["items"]}'
+    return None
+
+
+def game_quests(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    script = os.path.join(folder, 'gamequests-script.txt')
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    try:
+        # All of them (the catalogue is read the first time in this folder, slowly).
+        code, out, err = run('--level-game-quests', '--json')
+        a = jl(out)
+        if code != 0 or len(a) < 2 or len(a) != len(out.splitlines()):
+            return f'--level-game-quests --json: {code} {out[:300]} {err[-300:]}'
+        quests, summary = a[:-1], a[-1]
+        names = {q.get('quest') for q in quests}
+        if len(names) != len(quests):
+            return 'two quests of one name'
+        for q in quests:
+            bad = gq_problem(q, names)
+            if bad:
+                return f'quest {q.get("quest")!r}: {bad}'
+        if summary.get('quests') != len(quests) or summary.get('of') != len(quests) or summary.get('steps') != sum(len(q['steps']) for q in quests):
+            return f'the summary\'s counts: {json.dumps(summary)[:400]}'
+        if summary.get('story') != sum(not q['side'] for q in quests) or summary.get('side') != sum(q['side'] for q in quests) or not summary['story'] or not summary['side']:
+            return f'story and side: {summary.get("story")} {summary.get("side")}'
+        sv = summary.get('survey', {})
+        for part, qs in (('all', quests), ('story', [q for q in quests if not q['side']]), ('side', [q for q in quests if q['side']])):
+            s = sv.get(part, {})
+            if s.get('quests') != len(qs) or sum(s.get('steps_per_quest', {}).values()) != len(qs) or sum(s.get('step_kinds', {}).values()) != sum(len(q['steps']) for q in qs) or sum(s.get('shapes', {}).values()) != len(qs):
+                return f'the {part} survey: {s}'
+            if s.get('returning') != sum(q['returns'] for q in qs) or s.get('after_another') != sum(bool(q['after']) for q in qs):
+                return f'the {part} survey\'s joins: {s}'
+        if not summary.get('known') or len(summary.get('unknown', [])) < 2 or summary.get('notes') != [] or not (summary.get('lines') or {}).get('median'):
+            return f'the summary\'s known, unknown, notes and lines: {json.dumps(summary)[:600]}'
+        # The disc's areas and the catalogue's worlds are read: some steps have an area and its worlds, some quests
+        # cross areas, and some join others by their flags.
+        if not any(s['area_name'] and s['worlds'] for q in quests for s in q['steps']) or not any(len(q['areas']) > 1 for q in quests) or not any(q['after'] for q in quests):
+            return 'no step with an area and worlds, no quest over two areas, or none after another'
+        # Side quests only, the summary alone.
+        code, out, err = run('--level-game-quests', 'side', '--summary', '--json')
+        b = jl(out)
+        if code != 0 or len(b) != 1 or b[0].get('quests') != summary['side'] or b[0].get('story') != 0 or b[0]['survey']['side'] != sv['side']:
+            return f'side --summary: {code} {out[:300]}'
+        # A word of a quest's name: only quests named with it.
+        word = next(w for q in quests for w in q['quest'].split() if len(w) > 3)
+        code, out, err = run('--level-game-quests', word, '--json')
+        c = jl(out)
+        if code != 0 or len(c) < 2 or any(word.lower() not in q['quest'].lower() for q in c[:-1]) or c[-1].get('quests') != len(c) - 1:
+            return f'the word {word!r}: {code} {out[:300]}'
+        code, out, err = run('--level-game-quests', 'zzzz no such quest', '--json')
+        d = jl(out)
+        if code != 0 or len(d) != 1 or d[0].get('quests') != 0 or not d[0].get('notes'):
+            return f'no quest so named: {code} {out[:300]}'
+        # The words for people.
+        code, out, err = run('--level-game-quests')
+        if code != 0 or 'Not known:' not in out or out.count('Story quest "') != summary['story'] or out.count('Side quest "') != summary['side'] or 'Kinds of step' not in out:
+            return f'the text form: {code} {out[:300]} {out[-300:]}'
+        # A word it doesn't take.
+        code, out, err = run('--level-game-quests', '--rows', '--json')
+        e = jl(out)
+        if code != 2 or len(e) != 1 or 'error' not in e[0] or '--level-game-quests' not in e[0].get('fix', ''):
+            return f'--rows: {code} {out[:300]}'
+        # The script's command, in the game: the same answer from its own tables.
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('gamequests side --summary\ngamequests --rows\n')
+        code, out, err = run('--level-script', script, wait=400)
+        said = [json.loads(l[len('script: gamequests '):]) for l in out.splitlines() if l.startswith('script: gamequests {')]
+        if len(said) != 2 or said[0].get('quests') != summary['side'] or said[0]['survey'] != b[0]['survey'] or 'error' not in said[1]:
+            return f'the script\'s gamequests: {said} {out[-400:]} {err[-300:]}'
+        return None
+    finally:
+        if os.path.exists(script):
+            os.remove(script)
+
+
+PY_DRIVERS['gamequests'] = game_quests
+SCENARIOS.append(("the game's quests (roadmap part 125): --level-game-quests lists the game's own quests from the disc's quest rows, each with its steps and their kinds, its flags, "
+                  "areas, worlds, characters and joins, then the survey and what isn't known; checked for the answer's shape (fields, kinds, flags, chains joined, counts), "
+                  "the story and side filters, a word of a name, the summary alone, the text form, a refused word, and the script's gamequests",
+                  "this build's own level tools (docs/EDITOR-ROADMAP.md part 125), from SPEC-0049 Quest rows and SPEC-0058 (the game's quests read at run time)", 0, 0, ['--py', 'gamequests'], {'NEOPETS_LEVELS_DIR': GAME_QUESTS}, None))
 
 
 def main():

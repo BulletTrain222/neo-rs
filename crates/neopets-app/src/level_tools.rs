@@ -74,6 +74,8 @@
 //!   all or none.
 //! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
+//! - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` (part 125, game_quests.rs): the game's own
+//!   quests from the disc's quest rows, with their steps, flags, areas, worlds and joins, and what they have in common.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -146,6 +148,7 @@ pub fn run() -> Option<i32> {
         "--level-talk" => crate::talk_outline::run(rest),
         "--level-layout" => crate::play::layout::cli(rest),
         "--level-proposal" => crate::proposal::command(rest),
+        "--level-game-quests" => crate::game_quests::command(rest),
         _ => return None,
     })
 }

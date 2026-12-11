@@ -148,7 +148,9 @@ below): `talk_read` (`world`, `character`: a character's talks as outlines, with
 plots from a sketch, paths between places and things scattered by rules, all or none); and changes to look at first
 (part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
 proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
-`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`). Its resources:
+`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and the game's own quests (part
+125, below): `game_quests` (`side`, `words`, `summary`: the game's quests from the disc, as `--level-game-quests
+--json`). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -2119,6 +2121,143 @@ What the level's words don't have yet (built round, for parts 93 and 94 to look 
   bot is started in a script after the press (`playtest reach X Y Z`); it doesn't stop at an end screen it didn't
   aim for, and ways under about 7 wide aren't in its walking mesh (the maze is walked with cells of 7 in the
   scenario).
+
+### How the game's quests are shaped
+
+To write quests that feel like the game's own (part 125), look at how its quests are built, then build yours the same
+way with your own people, places, things and words. Never copy the game's quests, names or lines into a world.
+What follows is this build's own reading of the specs (SPEC-0049's quest rows and flags, SPEC-0058's walk through the
+story, SPEC-0022's talk, the level-script specs) and of the game's quest table as the listing below reads it from the
+disc; the shapes are described in general words, and the listing gives the game's own quests at run time.
+
+**The listing.** `neopets-app --level-game-quests [story|side] [WORDS...] [--summary] [--json]` lists the game's
+quests from the disc: `story` or `side` only those, WORDS only quests whose name has all of them (any case),
+`--summary` only the last line. Without `--json` it is words for people. In a script, `gamequests [story|side]
+[WORDS...] [--summary]` prints each answer as `gamequests {...}`; the MCP server's tool is `game_quests` (`side`: true
+or false, `words`, `summary`). With `--json`, one line a quest:
+
+- `{"quest", "side", "act", "rows", "shape", "flags": {"start", "advance", "finish"}, "steps": [...], "areas",
+  "area_changes", "returns", "worlds", "characters", "hand_ons", "items": [{"item", "name"}], "money", "gives",
+  "after", "during", "leads_to", "opened_with"}`. A quest is the rows of the quest table that share a title, in the
+  table's order. `act`: the act it is done in, by the stage table (null for a side quest it doesn't place). `shape`:
+  `one step`, `chain` (each step's done flag is the next one's start flag), `parallel` (the steps share a flag: any
+  order) or `mixed`. `flags`: the flags that start it, move it on and finish it. `areas`: the map areas its steps'
+  markers are in, each once; `area_changes`: how often it moves to another area from one step to the next;
+  `returns`: it comes back to an area it left. `worlds`: the disc's worlds of those areas. `characters` and `items`:
+  the names of the catalogue's characters, townsfolk and speakers, and of the items, that its words give;
+  `hand_ons`: steps that name only people the step before didn't. `money`: its words speak of Neopoints. `gives` is
+  null: not known (below). `after`: the quests whose finishing flag starts it; `during`: those it starts while they
+  go on; `leads_to`: those its finishing flag starts; `opened_with`: those the same flag starts.
+- Each step: `{"row", "text", "kind", "start", "done", "listed", "marker", "area", "area_name", "map", "worlds",
+  "characters", "items"}`. `text` is the journal's words; `kind` what the step asks, read from them (`talk`, `fetch`,
+  `deliver`, `defeat`, `reach`, `find`, `rescue`, `task`, `cutscene`, or `other`: this build's reading of the words,
+  not a field of the disc's); `start` and `done` its flags (null for -1: then `listed` is false, the journal never
+  shows it); `marker` `story`, `side` or null (no map marker); `area` the scene id and `area_name` its name; `map`
+  the marker's `[x, z]` (the row has no height); `worlds` the disc's worlds of that area.
+- The last line: `{"quests", "story", "side", "steps", "of", "survey": {"all", "story", "side"}, "lines", "known",
+  "unknown", "notes"}`. Each survey counts `steps_per_quest`, `areas_per_quest`, `shapes`, `acts`, `step_kinds`,
+  `markers`, `returning`, `after_another`, `during_another`, `opened_together`, `leading_on`, `with_characters`,
+  `with_hand_ons`, `with_items`, `with_money`, and the words of a title and a step (`title_words`, `step_words`:
+  median and most). `lines`: the words of the game's talk lines (median, most, count). `unknown` says what the disc's
+  data doesn't tell: what a quest gives (the game's level scripts give it, and this build doesn't read them as data),
+  which world's script sets each flag (a step's worlds are those of the area its marker is in), who gives each step
+  beyond the names its words give, and whether each quest can be played (some of the game's rows can't be started
+  from a new game, or have steps done out of order; SPEC-0049 says which, where it knows). `notes`: the catalogue
+  couldn't be read, or nothing was listed.
+
+**A quest is a short chain of steps.** Each step of the game's journal has a start flag and a done flag: the journal
+lists the step while the first is on and the second off, and something in a world (a talk, an item picked up, a
+fight won, a place reached, a scene) finishes it by turning its done flag on, which is usually the next step's start
+flag. More than half of the game's quests are one step; most of the others are chains of two or three; a few long
+chains of five to seven carry the story's big moments, and a side quest's round of errands can be longer. Steps
+that may be done in any order share a flag. Your quest's steps (`step "NAME" next`, an outline's `steps`) are such a
+chain.
+
+**The kinds of step.** By the journal's words, the game's steps are mostly finding (a person, a thing, a way in or
+out), reaching (go to, get into, make your way through) and delivering (take, give, bring something to someone);
+then tasks done in place (learn a move, use something on something, clear a set of things), fetching (get, gather,
+catch so many of something), talking (talk to, speak to, report to), defeating (drive off, defend, beat the
+waves), rescuing (free, rescue, revive) and a few cutscenes (rest, watch). In the worlds (the specs):
+
+- A talk is a character's talk that tests the story's flags (and sometimes an item held, the hero, the Neopoints) and
+  turns the next flag on. In an outline: `"needs": {"talk": WHO}`.
+- A fetch is an item lying in the world, in a chest or a breakable, dropped by enemies, or made by a small trade
+  (something empty filled at one place and carried to another); a gathering counts them. Often the step is done as
+  soon as the hero holds enough, wherever he is (a watcher tests the items held). `"pickup": [...]` with `"count"`,
+  or `"if": ["item ITEM >= N"]`.
+- A delivery is a talk that needs the item held, takes it and turns the flag on. `"talk"` with `"bring"`.
+- A defeat waits until every enemy of a group is down, or a boss falls. `"defeat"`, or `"cleared"` for a spawner.
+- Reaching is walking into a place, or into the next world. `"reach"`, or `"on": "enter"` in the next world.
+- A find is a reach or a talk whose words send the hero looking (and once a chase: a runaway who waits at points
+  until the hero is near, the step done when he is caught).
+- A cutscene, or a rest at a prompt, finishes a step at its end: `"on"` with the trigger's words.
+- Puzzles (blocks on plates, levers, lit pedestals, bells) and minigames (catching runaway animals) finish a step
+  when solved, with the game's flag.
+
+**Where they happen, and moving on.** A step's map marker is in one area: a map page of the game, which is a few
+worlds (a village and its houses, a castle's floors). About one step in five has no marker and is only in the
+journal. Most quests stay in one area; about one in five has steps in a second area, and only a few go through three
+or more (a round of deliveries can go through many). The story crosses the land from quest to quest instead: one
+quest ends by sending the hero on, and the next is given where he arrives; about two story quests in three begin in
+a different area from the one the quest before ended in. A few quests send the hero somewhere and back with what he
+found or learned. The ways between areas are walking off the edge of one into the next, doors (Square at a prompt),
+and a scene or a talk that takes the hero to the next world; and the story's flags open them: a door that stays
+shut until a flag, a mended bridge or a broken wall (the world's ground changes from its next load), people who
+appear or leave, and the next marker on the map. With your worlds: the quest's step is kept by its name in the save,
+so a quest may start in one of your worlds and go on in another (Quests and the journal above); give each step a
+`marker` in the world it is done in, and open the way with the flag or the step (a `door` or a gate whose event
+tests it).
+
+**One character hands on to the next.** A step's done flag is the next step's start flag, so the talk with one
+person turns on the flag the next person's talk waits for: one person sends the hero to another, who asks for
+something a third has. The step's words name the next person and where to find them ("talk to someone in some
+place"). When a quest ends, its last flag often starts the next quest (about a third of the game's quests start as
+another ends), and one flag sometimes opens several at once, to be done in any order (a few places to free, a few
+things to find). People's talk changes at each flag (a talk tests the flags from the latest first), so the people of
+a place remark on what the hero has done: give the people near a quest a line for after each step.
+
+**What they give.** The game's journal shows no rewards; its level scripts give them, and the listing can't read
+them (its `gives` is null; R-0374 asks the specs). By the specs: the thing the next step needs (a key, a tool, a
+letter, a pass), weapons and armour (in a chest, from a person), potions and other items, Neopoints (coins, at
+times a price per thing handed in), and above all the way on: a flag that opens a door or a road, changes a place's
+ground, brings new people, or starts the next act. Many story steps give nothing but the way on. Yours: `reward` on a
+`quest` or `step` line (money, items, a flag), and the way on opened by the flag or the step.
+
+**Side quests.** The journal's side quests, with the secondary marker: about a third of the game's quests and of its
+steps. They are optional: nothing in the story waits for them. They seldom follow from another quest's flags: they
+open when the hero talks to someone, and some only after a moment of the story (the giver's talk tests a story flag).
+They are shorter (half are one step) and are more often deliveries and collections (nearly half of their steps take
+something to someone; others gather so many of a thing, with a count), paid in items or Neopoints. They take the hero
+to places the story passes by, and back to places it left. Some have a choice that closes another way (help one of
+two people, and the other is refused), hand-ins whose pay depends on how many are brought, or a round of errands from
+one giver (a set of deliveries, one at a time). One asks the hero to come with a petpet of a kind. The thing asked
+for is often found in another place than the giver's (lying in a far ground, dropped by the enemies there, broken out
+of something), so a one-step side quest still crosses worlds: asked in a village, found out in the wilds, brought
+back. Story quests carry the way on; side quests fill the places in.
+
+**How they sound.** A title is two or three words (at most five): a noun phrase, often a person's or a thing's name.
+A step's words are one or two short sentences, about nine words: the verb first ("find", "take ... to", "talk to"),
+naming who and where, sometimes with a reason, a warning or a cheer before it. Talk is one line a press: a line is
+about ten words, a character has two or three lines in turn for each stage of the story and new ones when the story
+moves on, the hero rarely answers, and questions are yes or no. People are named with what they do (a smith, a
+keeper, a hunter) or a title, and they speak of the place, the trouble and what they need. Keep yours as short; Text
+that fits (above) checks that they fit the box.
+
+**Writing one in that spirit.** For each quest:
+
+1. Give each step one place and one person (or thing), name both in the step's words, and put its `marker` there.
+2. Chain the steps, so that each step's end starts the next (an outline's steps do), and let one person send the
+   hero to the next.
+3. Across worlds, end a quest by sending the hero on, and have the next quest given where he arrives; open the way
+   with its flag or step, and change what the people of each place say after it.
+4. Give what the next step needs, a little money or an item, or the way on; a story quest opens the way, a side quest
+   fills a place in.
+5. Keep titles to two or three words, steps to a sentence and lines to one short line a press.
+6. Write the story flags and values it uses into the story notes (The story notes above), and check it can be
+   finished (`--level-solve`).
+
+`--level-game-quests --summary` gives the counts these words come from, and `--level-game-quests side` (or a word of a
+name) lists quests to look at; read them for their shape, and write your own.
 
 ## The world
 

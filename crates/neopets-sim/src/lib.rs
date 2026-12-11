@@ -73,6 +73,7 @@ pub mod quest_outline;
 pub mod story_notes;
 pub mod talk_outline;
 pub mod mappage;
+pub mod game_quests;
 pub mod mortog;
 pub mod mote;
 pub mod motion;

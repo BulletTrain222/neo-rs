@@ -86,6 +86,7 @@ mod templates;
 mod story_notes;
 mod talk_outline;
 mod proposal;
+mod game_quests;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
