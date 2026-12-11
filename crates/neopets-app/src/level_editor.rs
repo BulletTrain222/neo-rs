@@ -9908,7 +9908,8 @@ pub fn editor_script(
             run.next = Some(now + 0.5);
         }
         ["quit"] => run.quit_at = Some(now + 1.5),
-        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`.
+        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`;
+        // part 74's `reachshot FILE [X0 Z0 X1 Z1]`.
         [w, ..] if crate::ai_pics::COMMANDS.contains(w) => match ai.script(&line) {
             crate::ai_pics::Answer::Started => run.ai = true,
             crate::ai_pics::Answer::Said(lines) => {
@@ -10147,11 +10148,28 @@ pub fn editor_script(
                 println!("script: journal \"{}\"{}{}: {} marker {:?}", r.name, if r.side { " (side)" } else { "" }, if r.done { " (done)" } else { "" }, r.objective.replace('\n', " / "), r.marker);
             }
         }
-        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`).
+        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`); part 74: with the pieces
+        // the hero can't get to in it as it is now.
         ["solve"] => {
-            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::new(), neopets_sim::level_solve::MOST);
+            let reach = crate::play::reach::of_play(play, &ed.edits).unreached();
+            let atlas = crate::level_tools::SolveAtlas::new().with_reach(ed.pack, &reach);
+            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &atlas, neopets_sim::level_solve::MOST);
             for l in a.lines() {
                 println!("script: {l}");
+            }
+        }
+        // Part 74: where the hero can go in the open world as it is now (`--level-reach`): sentences, or with `json`
+        // its JSON lines.
+        ["reach", rest @ ..] => {
+            let map = crate::play::reach::of_play(play, &ed.edits);
+            if rest.first() == Some(&"json") {
+                for v in map.answers() {
+                    println!("script: reach {v}");
+                }
+            } else {
+                for l in map.said() {
+                    println!("script: {l}");
+                }
             }
         }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a

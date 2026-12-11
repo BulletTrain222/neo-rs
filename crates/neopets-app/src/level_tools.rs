@@ -17,7 +17,8 @@
 //!   ground), to share or keep; prints the file.
 //! - `--level-shot WORLD [top|all|camera ID|X Y Z X Y Z] OUT.png [--show]`: a picture of a world with each piece's
 //!   id written on it. Part 69's pictures for AIs (ai_pics.rs): `grid [X0 Z0 X1 Z1]` (from straight above with a
-//!   grid, a north arrow, a scale and the pieces' ids and names) and `piece ID` (one piece from four sides);
+//!   grid, a north arrow, a scale and the pieces' ids and names), `piece ID` (one piece from four sides) and part 74's
+//!   `reach [X0 Z0 X1 Z1]` (the grid tinted by where the hero can go);
 //!   `--before FILE.png` puts an earlier picture beside the new one; `--json` prints the picture's JSON line alone.
 //! - `--level-op WORLD [FILE.json|-]`: a batch of operations on a world (part 67, `level_op`), answered in JSON.
 //! - `--level-sheet KIND [PACK|all] FILE.png [--page N] [--json]` (part 69): a contact sheet of a catalogue kind's
@@ -37,6 +38,9 @@
 //! - `--level-query WORLD QUERY ARGS... [--json]`, `--level-query WORLD --from FILE|- [--json]`: where things are in a
 //!   world (part 68; play/query.rs): `height`, `walk`, `free`, `near` and `line`, one query or a file's (or standard
 //!   input's) lines answered from one load.
+//! - `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]`: where the hero can go (part 74;
+//!   play/reach.rs): the places he gets to from the world's ways in by walking, jumping, climbing, riding and doors,
+//!   the pieces he has to get to but can't (with the fix), the places that trap him, and a picture of it.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -94,6 +98,7 @@ pub fn run() -> Option<i32> {
         "--level-name" => crate::thing_names::command(rest),
         "--level-solve" => solve(rest),
         "--level-query" => query(rest),
+        "--level-reach" => reach(rest),
         _ => return None,
     })
 }
@@ -157,7 +162,8 @@ fn check(rest: &[String]) -> i32 {
         }
     };
     let cat = Catalog::get(false);
-    let checked = check_level(&text, pack, &file.with_extension("land"), cat.as_ref().map_err(String::as_str), &mut land_meshes);
+    let reach = check_reach(&text, pack, &file);
+    let checked = check_level(&text, pack, &file.with_extension("land"), cat.as_ref().map_err(String::as_str), &mut land_meshes, reach.as_ref().map(|r| r.as_ref().map_err(String::clone)));
     if json {
         for p in &checked.problems {
             out!("{}", checked.problem_json(&shown(&file), &text, p));
@@ -178,6 +184,28 @@ fn check(rest: &[String]) -> i32 {
         out!("{errors} errors, {} warnings. {}", checked.problems.len() - errors, checked.summary);
     }
     i32::from(checked.errors() > 0)
+}
+
+/// Part 74 for `--level-check`: the pieces the hero can't get to, for a level the solver looks at (`play::reach`), the
+/// world loaded without a window from its file; only when `file` is world `pack`'s own file in the levels folder.
+fn check_reach(text: &str, pack: u32, file: &Path) -> Option<Result<crate::play::reach::Unreached, String>> {
+    if !crate::play::reach::asked(&Edits::parse(text).0) {
+        return None;
+    }
+    Some(world_reach(pack, file))
+}
+
+/// The pieces of world `pack` the hero can't get to (`play::reach::unreached_of`), when `file` is its own file in the
+/// levels folder (the world is loaded from there).
+fn world_reach(pack: u32, file: &Path) -> Result<crate::play::reach::Unreached, String> {
+    let same = match (std::fs::canonicalize(file), std::fs::canonicalize(path(pack))) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if !same {
+        return Err(format!("{} isn't world {pack}'s file in the levels folder (name the world by its number)", shown(file)));
+    }
+    crate::play::reach::unreached_of(pack)
 }
 
 /// What `--level-check` finds in a level's text: its problems by line, what couldn't be checked, and what it has.
@@ -217,8 +245,16 @@ impl Checked {
 
 /// A level's text checked as world `pack`'s (`level_edit::check`, then the disc's own things from the catalogue, then
 /// its walks against its walking meshes: a flat world's made from its land file `land_file`, a world on a disc
-/// world's land read by `lands`).
-pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&Catalog, &str>, lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>) -> Checked {
+/// world's land read by `lands`). `reach` (part 74): the pieces the hero can't get to in the world as its file is
+/// (`play::reach`), for a level the solver looks at; Err says why they weren't worked out; None, not asked.
+pub(crate) fn check_level(
+    text: &str,
+    pack: u32,
+    land_file: &Path,
+    cat: Result<&Catalog, &str>,
+    lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>,
+    reach: Option<Result<&crate::play::reach::Unreached, String>>,
+) -> Checked {
     let user = crate::play::quests::is_user_world(pack);
     let (edits, mut problems) = le::check(text, pack, user);
     let mut notes = Vec::new();
@@ -253,9 +289,24 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere
     // and the quests nothing starts are said above already).
     let mut fixes = BTreeMap::new();
-    if edits.pieces.values().any(|p| matches!(p, Piece::Quest(_) | Piece::Event(_) | Piece::Talk(_))) {
-        let answers = neopets_sim::level_solve::solve_world(pack, &edits, &SolveAtlas::of(cat.ok()), neopets_sim::level_solve::MOST_CHECK);
+    if crate::play::reach::asked(&edits) {
+        let mut atlas = SolveAtlas::of(cat.ok());
         let lines = le::piece_lines(text);
+        // Part 74: the pieces the hero has to get to but can't, each on its line with its fix.
+        match reach {
+            Some(Ok(u)) => {
+                for (id, (why, fix)) in u {
+                    let line = lines.get(id).copied().unwrap_or(0);
+                    let message = format!("the hero can't get to it: {why}");
+                    fixes.insert((line, message.clone()), fix.clone());
+                    problems.push(le::Problem { line, error: false, message });
+                }
+                atlas = atlas.with_reach(pack, u);
+            }
+            Some(Err(e)) => notes.push(format!("where the hero can go wasn't worked out, so every piece was taken as reached: {e}")),
+            None => {}
+        }
+        let answers = neopets_sim::level_solve::solve_world(pack, &edits, &atlas, neopets_sim::level_solve::MOST_CHECK);
         for f in answers.findings.iter().filter(|f| f.world == pack && !matches!(f.kind, "way" | "start")) {
             let line = f.id.and_then(|i| lines.get(&i).copied()).unwrap_or(0);
             fixes.insert((line, f.message.clone()), f.fix.clone());
@@ -306,6 +357,8 @@ pub(crate) struct SolveAtlas {
     enemies: BTreeMap<(u32, u32), bool>,
     names: BTreeMap<(u32, u32), String>,
     story: std::cell::OnceCell<Vec<neopets_sim::mappage::Quest>>,
+    /// Part 74: the pieces the hero can't get to, by world and id (why, and the fix), from the map of where he can go.
+    reach: BTreeMap<(u32, u32), (String, String)>,
 }
 
 impl SolveAtlas {
@@ -316,7 +369,15 @@ impl SolveAtlas {
 
     /// With this catalogue (none: nothing known of the disc).
     pub(crate) fn of(cat: Option<&Catalog>) -> SolveAtlas {
-        let mut a = SolveAtlas { worlds: BTreeSet::new(), entries: BTreeMap::new(), doors: BTreeSet::new(), enemies: BTreeMap::new(), names: BTreeMap::new(), story: std::cell::OnceCell::new() };
+        let mut a = SolveAtlas {
+            worlds: BTreeSet::new(),
+            entries: BTreeMap::new(),
+            doors: BTreeSet::new(),
+            enemies: BTreeMap::new(),
+            names: BTreeMap::new(),
+            story: std::cell::OnceCell::new(),
+            reach: BTreeMap::new(),
+        };
         let Some(cat) = cat else { return a };
         a.worlds = cat.numbers("world", 1).into_iter().map(|v| v[0]).collect();
         for v in cat.numbers("entry", 2) {
@@ -339,6 +400,12 @@ impl SolveAtlas {
             }
         }
         a
+    }
+
+    /// With world `pack`'s pieces the hero can't get to (part 74's map, `play::reach`).
+    pub(crate) fn with_reach(mut self, pack: u32, unreached: &crate::play::reach::Unreached) -> SolveAtlas {
+        self.reach.extend(unreached.iter().map(|(&id, w)| ((pack, id), w.clone())));
+        self
     }
 }
 
@@ -364,6 +431,9 @@ impl neopets_sim::level_solve::Atlas for SolveAtlas {
     fn story_flag(&self, flag: u32) -> Option<String> {
         let quests = self.story.get_or_init(|| story_quests().unwrap_or_default());
         neopets_sim::mappage::flag_gloss(quests, flag as i32)
+    }
+    fn unreached(&self, pack: u32, id: u32) -> Option<(String, String)> {
+        self.reach.get(&(pack, id)).cloned()
     }
 }
 
@@ -426,6 +496,14 @@ fn solve(rest: &[String]) -> i32 {
         let text = match std::fs::read_to_string(&file) {
             Ok(t) => t,
             Err(e) => return solve_fail(json, format!("{}: {e}", shown(&file)), "name one of the user's worlds (--level-catalog userworld) or a level file"),
+        };
+        // Part 74: the pieces the hero can't get to in it, from the world loaded as its file is.
+        let atlas = match world_reach(pack, &file) {
+            Ok(u) => atlas.with_reach(pack, &u),
+            Err(e) => {
+                eprintln!("where the hero can go wasn't worked out, so every piece is taken as reached: {e}");
+                atlas
+            }
         };
         ls::solve_text(pack, &text, &atlas, most)
     };
@@ -555,6 +633,87 @@ fn query(rest: &[String]) -> i32 {
         say(&v);
     }
     i32::from(failed)
+}
+
+/// `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]` (part 74): where the hero can go
+/// in a world (play/reach.rs), the world loaded once without a window: with `--json` its answers as JSON lines (the
+/// map's head `{"reach": WORLD, ...}`, then `{"problem": "unreached", ...}` for each piece he can't get to and
+/// `{"problem": "trap", ...}` for each place that traps him), nothing else on standard output; without, sentences.
+/// `--picture` takes the picture too (the game run hidden, `take_shot`'s view `reach`), its JSON line last. 0 when
+/// nothing is out of reach and nothing traps him, 1 when something is, 2 when the world couldn't be loaded.
+fn reach(rest: &[String]) -> i32 {
+    let usage = "--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]";
+    let json = rest.iter().any(|a| a == "--json");
+    let show = rest.iter().any(|a| a == "--show");
+    let fail = |error: String, fix: &str| {
+        if json {
+            out!("{}", json!({"error": error, "fix": fix}));
+        } else {
+            eprintln!("{error} ({fix})");
+        }
+        2
+    };
+    let mut world = None;
+    let mut picture: Option<String> = None;
+    let mut bx: Option<Vec<f32>> = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" | "--show" => {}
+            "--picture" => match it.next().filter(|f| f.ends_with(".png")) {
+                Some(f) => picture = Some(f.clone()),
+                None => return fail("--picture needs a .png file".into(), usage),
+            },
+            "--box" => {
+                let n: Vec<f32> = it.by_ref().take(4).filter_map(|v| v.parse::<f32>().ok()).collect();
+                if n.len() != 4 || (n[2] - n[0]).abs() < 1.0 || (n[3] - n[1]).abs() < 1.0 {
+                    return fail("--box needs X0 Z0 X1 Z1, at least 1 across each way".into(), usage);
+                }
+                bx = Some(n);
+            }
+            w => match w.parse::<u32>() {
+                Ok(n) if world.is_none() => world = Some(n),
+                _ => return fail(format!("{w}: not a world's number or one of the flags"), usage),
+            },
+        }
+    }
+    let Some(world) = world else { return fail("--level-reach needs a world's number".into(), usage) };
+    let map = match crate::play::query::load(world) {
+        Ok(scene) => crate::play::reach::of_scene(&scene),
+        Err(e) => {
+            if json {
+                out!("{e}");
+            } else {
+                eprintln!("{}", crate::play::query::said(&e));
+            }
+            return 2;
+        }
+    };
+    if json {
+        for v in map.answers() {
+            out!("{v}");
+        }
+    } else {
+        for l in map.said() {
+            out!("{l}");
+        }
+    }
+    if let Some(file) = picture {
+        let view = bx.map_or_else(|| "reach".to_string(), |n| format!("reach {} {} {} {}", n[0], n[1], n[2], n[3]));
+        match take_shot(world, &view, &file, None, show, None) {
+            Ok(v) if json => out!("{v}"),
+            Ok(v) => out!("picture {}: {} x {}, world {world} from straight above, green where the hero gets to, red where he doesn't", file, v["width"], v["height"]),
+            Err(e) => {
+                if json {
+                    out!("{e}");
+                } else {
+                    eprintln!("the picture wasn't taken: {}", e["error"].as_str().unwrap_or(""));
+                }
+                return 2;
+            }
+        }
+    }
+    i32::from(!map.lost.is_empty() || !map.traps.is_empty())
 }
 
 /// `--campaign-check [FILE]`: the campaign's problems, by line (`neopets_sim::campaign::check`, with the user's worlds'
@@ -1893,7 +2052,7 @@ fn export(rest: &[String]) -> i32 {
 /// written on, and for part 69's pictures for AIs (ai_pics.rs) `grid [X0 Z0 X1 Z1]` and `piece ID`. With `--before`,
 /// an earlier picture and this one side by side. With `--json` only the picture's JSON line goes to standard output.
 fn shot(rest: &[String]) -> i32 {
-    let usage = "--level-shot WORLD [top|all|camera ID|X Y Z X Y Z|grid [X0 Z0 X1 Z1]|piece ID] OUT.png [--before FILE.png] [--json] [--show]";
+    let usage = "--level-shot WORLD [top|all|camera ID|X Y Z X Y Z|grid [X0 Z0 X1 Z1]|piece ID|reach [X0 Z0 X1 Z1]] OUT.png [--before FILE.png] [--json] [--show]";
     let json_out = rest.iter().any(|a| a == "--json");
     let show = rest.iter().any(|a| a == "--show");
     let mut words: Vec<&str> = Vec::new();
@@ -1929,9 +2088,11 @@ pub(crate) enum ShotView {
     Plain,
     Grid,
     Piece,
+    /// Part 74: the grid picture tinted by where the hero can go.
+    Reach,
 }
 
-/// A view's words read: top, all, camera ID, X Y Z X Y Z, grid, grid X0 Z0 X1 Z1 or piece ID.
+/// A view's words read: top, all, camera ID, X Y Z X Y Z, grid, grid X0 Z0 X1 Z1, piece ID, reach or reach X0 Z0 X1 Z1.
 pub(crate) fn shot_view(view: &str) -> Result<ShotView, String> {
     let w: Vec<&str> = view.split_whitespace().collect();
     let nums = |v: &[&str]| v.iter().all(|x| x.parse::<f32>().is_ok());
@@ -1942,7 +2103,9 @@ pub(crate) fn shot_view(view: &str) -> Result<ShotView, String> {
         ["grid"] => Ok(ShotView::Grid),
         ["grid", r @ ..] if r.len() == 4 && nums(r) => Ok(ShotView::Grid),
         ["piece", n] if n.parse::<u32>().is_ok() => Ok(ShotView::Piece),
-        _ => Err(format!("the view is top, all, camera ID, X Y Z X Y Z, grid, grid X0 Z0 X1 Z1 or piece ID, not \"{view}\"")),
+        ["reach"] => Ok(ShotView::Reach),
+        ["reach", r @ ..] if r.len() == 4 && nums(r) => Ok(ShotView::Reach),
+        _ => Err(format!("the view is top, all, camera ID, X Y Z X Y Z, grid, grid X0 Z0 X1 Z1, piece ID, reach or reach X0 Z0 X1 Z1, not \"{view}\"")),
     }
 }
 
@@ -1963,6 +2126,7 @@ pub(crate) fn take_shot(world: u32, view: &str, out: &str, before: Option<&str>,
         ShotView::Plain => shot_script(world, view, out),
         ShotView::Grid => ai_script(world, &format!("gridshot {out}{}", view.strip_prefix("grid").unwrap_or(""))),
         ShotView::Piece => ai_script(world, &format!("pieceshot {} {out}", view.trim_start_matches("piece").trim())),
+        ShotView::Reach => ai_script(world, &format!("reachshot {out}{}", view.strip_prefix("reach").unwrap_or(""))),
     };
     // A picture already there isn't taken for the new one.
     let _ = std::fs::remove_file(out);

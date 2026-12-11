@@ -27,13 +27,23 @@ const PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
-/// pictures taken so far, and the world `world_query` last loaded.
+/// pictures taken so far, the world `world_query` last loaded, and the map of where the hero can go in the world
+/// `world_reach` (or `check`, `solve`) last asked about.
 #[derive(Default)]
 pub(crate) struct Server {
     catalog: Option<Result<Catalog, String>>,
     lands: BTreeMap<u32, Result<Vec<neopets_sim::nav::NavMesh>, String>>,
     pictures: u32,
     queried: Option<Queried>,
+    reached: Option<Reached>,
+}
+
+/// Part 74's map of where the hero can go in a world (`play::reach::Map`), kept for the next call as `Queried` keeps
+/// its world: its number and its files' modified times when it was made.
+pub(crate) struct Reached {
+    world: u32,
+    files: Stamp,
+    map: crate::play::reach::Map,
 }
 
 /// A world loaded for `world_query` (part 68, `play::query::Scene`), kept for the next call: its number, and its level
@@ -69,8 +79,53 @@ impl Server {
         }
     }
 
-    /// A level's text checked as world `pack`'s (`level_tools::check_level`).
-    fn check(&mut self, text: &str, pack: u32) -> lt::Checked {
+    /// The world loaded for queries (`world_query`'s, kept), loaded again when its files have changed: whether it was.
+    fn scene(&mut self, world: u32) -> Result<bool, Fail> {
+        let files = stamp(world);
+        if self.queried.as_ref().is_some_and(|q| q.world == world && q.files == files) {
+            return Ok(false);
+        }
+        // The world kept before goes first: one loaded world at a time.
+        self.queried = None;
+        let scene = crate::play::query::load(world).map_err(Fail::Tool)?;
+        self.queried = Some(Queried { world, files, scene });
+        Ok(true)
+    }
+
+    /// Part 74's map of where the hero can go in world `world`, made from the world loaded for queries (`scene`) and
+    /// kept until its files change.
+    fn reach(&mut self, world: u32) -> Result<&crate::play::reach::Map, Fail> {
+        let files = stamp(world);
+        if !self.reached.as_ref().is_some_and(|r| r.world == world && r.files == files) {
+            self.reached = None;
+            self.scene(world)?;
+            let Some(q) = self.queried.as_ref() else { return Err(fail("the world wasn't kept", "call world_reach again")) };
+            let map = crate::play::reach::of_scene(&q.scene);
+            self.reached = Some(Reached { world, files, map });
+        }
+        self.reached.as_ref().map(|r| &r.map).ok_or_else(|| fail("the map wasn't kept", "call world_reach again"))
+    }
+
+    /// For `check` and `solve` (part 74): the pieces the hero can't get to in world `pack` as its file is, when the
+    /// level is one the solver looks at; `text` is what is being checked (a text not written yet isn't worked out).
+    fn unreached(&mut self, text: &str, pack: u32) -> Option<Result<crate::play::reach::Unreached, String>> {
+        if !crate::play::reach::asked(&neopets_sim::level_edit::Edits::parse(text).0) {
+            return None;
+        }
+        if std::fs::read_to_string(path(pack)).ok().as_deref() != Some(text) {
+            return Some(Err("the text isn't the world's file yet (it is worked out from the file once written: check again then)".into()));
+        }
+        Some(match self.reach(pack) {
+            Ok(map) => Ok(map.unreached()),
+            Err(Fail::Tool(v)) => Err(v["error"].as_str().unwrap_or("the world couldn't be loaded").to_string()),
+            Err(Fail::Params(e)) => Err(e),
+        })
+    }
+
+    /// A level's text checked as world `pack`'s (`level_tools::check_level`); with `reach`, with the pieces the hero
+    /// can't get to (part 74; not for a text about to be written, which isn't the world's yet).
+    fn check(&mut self, text: &str, pack: u32, reach: bool) -> lt::Checked {
+        let reach = if reach { self.unreached(text, pack) } else { None };
         let _ = self.catalog();
         let cat = match &self.catalog {
             Some(Ok(c)) => Ok(c),
@@ -79,7 +134,7 @@ impl Server {
         };
         let lands = &mut self.lands;
         let mut read = |land: u32| lands.entry(land).or_insert_with(|| lt::land_meshes(land)).clone();
-        lt::check_level(text, pack, &path(pack).with_extension("land"), cat, &mut read)
+        lt::check_level(text, pack, &path(pack).with_extension("land"), cat, &mut read, reach.as_ref().map(|r| r.as_ref().map_err(String::clone)))
     }
 }
 
@@ -431,6 +486,24 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: world_query,
     },
+    // Part 74: where the hero can go (play/reach.rs).
+    Tool {
+        name: "world_reach",
+        description: "Where the hero can go in a world, as you can't play it: which places he gets to from its start (and the points other worlds send him to) by walking, jumping (the game's running jump: 3.2 up, 14 across), climbing (ladders, climbing walls and ceilings, ledges, grab lines, Rope Gun anchors), riding movers and taking doors or go actions within the world; which pieces he has to get to but can't (items, characters he talks to or fights, chests, dig sites, doors, event areas he walks into, bosses, breakables and spawners the story waits on), each with why and a fix (\"lower piece 10 to the ground at X Y Z, or give him a way up...\", \"join it to where he goes (a bridge... from X Y Z)...\"); and places he falls into and can't get back out of. Use it after building or moving things, before solve (solve and check use the same map: a quest step waiting on a piece out of reach says so). The world is loaded once (some seconds) and kept until its files change. With picture (or file or box), also a picture from straight above (the game run hidden, about a minute) with picture_grid's grid: green where he gets to, red ground he can stand on but can't get to, orange where he can't get back out, red rings on the pieces out of reach. Returns {reach: WORLD, from: [{name, at}], places, area, bounds, jump: {height, distance}, ways: {walk, drop, jump, climb, ride, door, rope}, pieces, reached: [ids], unreached: [ids], traps}, then one {problem: \"unreached\", id, kind, need, at, message, fix, to, nearest, distance} for each piece he can't get to (to: where to move it) and one {problem: \"trap\", at, area, box, in: {way, from, to}, pieces, message, fix} for each trap; with a picture, the image and its JSON line (kind reach, the grid's mapping, unreached: [{id, at, px}]).",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number (one of yours, or a world of the disc)")),
+                    ("picture", json!({"type": "boolean", "description": "also take the picture (about a minute)"})),
+                    ("box", json!({"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "the picture's x0, z0, x1, z1 (left out: round the level's pieces)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while the picture is taken"})),
+                ],
+                &["world"],
+            )
+        },
+        run: world_reach,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -492,7 +565,7 @@ fn world_write(server: &mut Server, args: &Value) -> Done {
         return Err(fail(format!("world {pack} is a world of the disc, not one of the user's (91000 to 91999)"), "write one of the user's worlds (world_new makes one), or give allow_disc to change the disc world's level file"));
     }
     let text = if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") };
-    let checked = server.check(&text, pack);
+    let checked = server.check(&text, pack, false);
     let file = lt::shown(&path(pack));
     let problems: Vec<Value> = checked.problems.iter().map(|p| checked.problem_json(&file, &text, p)).collect();
     if checked.errors() > 0 && !arg_bool(args, "force")? {
@@ -534,7 +607,7 @@ fn check(server: &mut Server, args: &Value) -> Done {
         Some(t) => t.to_string(),
         None => read_world(pack)?,
     };
-    let checked = server.check(&text, pack);
+    let checked = server.check(&text, pack, true);
     let file = lt::shown(&path(pack));
     Ok(vec![lines(checked.problems.iter().map(|p| checked.problem_json(&file, &text, p)).chain([checked.totals()]))])
 }
@@ -740,19 +813,44 @@ fn world_query(server: &mut Server, args: &Value) -> Done {
         None | Some(Value::Null) => return Err(Fail::Params("queries is needed".into())),
         Some(v) => return Err(Fail::Params(format!("queries is a list of queries (each words, a list or an object), not {v}"))),
     };
-    let files = stamp(world);
-    let loaded = !server.queried.as_ref().is_some_and(|q| q.world == world && q.files == files);
-    if loaded {
-        // The world kept before goes first: one loaded world at a time.
-        server.queried = None;
-        let scene = crate::play::query::load(world).map_err(Fail::Tool)?;
-        server.queried = Some(Queried { world, files, scene });
-    }
+    let loaded = server.scene(world)?;
     let Some(kept) = server.queried.as_mut() else { return Err(fail("the world wasn't kept", "call world_query again")) };
     let answers: Vec<Value> = queries.iter().map(|q| kept.scene.answer(q)).collect();
     let errors = answers.iter().filter(|a| a.get("error").is_some()).count();
     let tail = json!({"world": world, "answered": answers.len() - errors, "errors": errors, "loaded": loaded});
     Ok(vec![lines(answers.into_iter().chain([tail]))])
+}
+
+/// Part 74: where the hero can go in a world (`play::reach`), from the map kept since the last call when the world's
+/// files haven't changed; with `picture`, the picture of it too (the game run hidden, `take_shot`'s view `reach`).
+fn world_reach(server: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let view = match args.get("box") {
+        None | Some(Value::Null) => "reach".to_string(),
+        Some(Value::Array(a)) if a.len() == 4 && a.iter().all(Value::is_number) => {
+            let n: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            if (n[2] - n[0]).abs() < 1.0 || (n[3] - n[1]).abs() < 1.0 {
+                return Err(Fail::Params("box is at least 1 across each way".into()));
+            }
+            format!("reach {} {} {} {}", n[0], n[1], n[2], n[3])
+        }
+        Some(v) => return Err(Fail::Params(format!("box is [x0, z0, x1, z1], not {v}"))),
+    };
+    let keep = arg_str(args, "file")?;
+    if keep.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("file ends with .png".into()));
+    }
+    let picture = arg_bool(args, "picture")? || keep.is_some() || args.get("box").is_some_and(|b| !b.is_null());
+    let show = arg_bool(args, "show")?;
+    let answers = server.reach(world)?.answers();
+    let mut out = vec![lines(answers)];
+    if picture {
+        let file = keep.map_or_else(|| temp_picture(server), PathBuf::from);
+        let file = std::path::absolute(&file).unwrap_or(file);
+        let line = lt::take_shot(world, &view, &file.display().to_string(), None, show, Some(std::time::Duration::from_secs(240))).map_err(Fail::Tool)?;
+        out.extend(picture_answer(&file, keep.is_some(), line)?);
+    }
+    Ok(out)
 }
 
 /// A JSON-RPC error answer.
@@ -764,7 +862,16 @@ fn solve(server: &mut Server, args: &Value) -> Done {
     if !campaign && world.is_none() {
         return Err(Fail::Params("world is needed (or campaign: true)".into()));
     }
+    // Part 74: the pieces the hero can't get to in the world solved.
+    let reach = match world.filter(|_| !campaign) {
+        Some(pack) => server.unreached(&read_world(pack)?, pack).and_then(Result::ok),
+        None => None,
+    };
     let atlas = lt::SolveAtlas::of(server.catalog().ok().map(|c| &*c));
+    let atlas = match (world, &reach) {
+        (Some(pack), Some(u)) => atlas.with_reach(pack, u),
+        _ => atlas,
+    };
     let answers = match world.filter(|_| !campaign) {
         Some(pack) => ls::solve_text(pack, &read_world(pack)?, &atlas, most),
         None => {
@@ -958,7 +1065,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "world_reach"] {
             assert!(names.contains(&n), "{n}");
         }
         for t in tools {
@@ -1011,6 +1118,11 @@ mod tests {
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"world":91000}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"world":91000,"queries":[]}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_query","arguments":{"world":91000,"queries":7}}}"#)), Some(-32602));
+        // Part 74's world_reach: its world and box checked before the world is loaded.
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_reach","arguments":{}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_reach","arguments":{"world":91000,"box":[1,2,3]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_reach","arguments":{"world":91000,"box":[0,0,0.5,9]}}}"#)), Some(-32602));
+        assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"world_reach","arguments":{"world":91000,"file":"x.jpg"}}}"#)), Some(-32602));
         assert_eq!(code(&ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"neopets://nothing"}}"#)), Some(-32002));
         // A tool that fails says why and what to do, as a result.
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"schema","arguments":{"table":"spells"}}}"#);

@@ -123,7 +123,9 @@ or `campaign`, and `most`: can it be finished, below); and for the names of the 
 (`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair), and
 `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for where things are (part 68,
 below): `world_query` (`world`, `queries`: a list of queries, each answered as `--level-query --json` answers it, then
-`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file changes).
+`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file changes);
+and where the hero can go (part 74, below): `world_reach` (`world`, and `picture`, `box`, `file` and `show` for its
+picture: the answers of `--level-reach --json`, and with a picture the image and its JSON line).
 Its resources: `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look,
 check, play, fix.
 
@@ -179,8 +181,10 @@ that can't be read is kept as it is and reported with its number.
 `neopets-app --level-solve 91003` says whether the world's quests can be finished from its start, and how. It reads
 the quests, steps, talks, events, chests, shops, spawners and games and tries every order the hero could do things
 in (talk to someone and pick each answer, pick up, open, break, dig, buy, defeat, finish a wave or a game, go through
-a door), as the game would run them. It takes the hero as able to reach every place; whether a place can be walked
-to is not part of it yet.
+a door), as the game would run them. Where the hero can go comes from the map below ("Where the hero can go"): a
+piece he can't get to sets nothing off, and a step that waits on one says so, with the map's fix (`lower piece 10 to
+the ground at ...`, `add a ladder ...`). A file named by its path, not by its world's number, isn't mapped: every
+piece in it is taken as got to.
 
 - **Can be finished**: it prints `world 91003: can be finished`, then the way through, a step a line
   (`2. talk to Sir Aldwin (id 12), choose "Yes": quest "Bandits" step 1`), then each quest.
@@ -395,6 +399,97 @@ world couldn't be loaded.
 A play script asks the same with `query ...` (below), about the world as it is at that moment. The MCP server's
 `world_query` tool asks them too (`world`, and `queries`: a list of them, each words, a list or an object as above),
 keeping the world loaded between calls until its level or land file changes.
+
+### Where the hero can go
+
+Whether the hero can get to the things a world asks him to get to (part 74). `neopets-app --level-reach WORLD
+[--json]` loads the world as `--level-query` does and maps every place he gets to from the ways into it: its start,
+and each point another of your worlds sends him to (`go WORLD POINT`, `exit WORLD POINT`). From each place he can:
+
+- **walk**: to the next place 2 across, up no more than 1.5, not into deep water or onto deadly ground, his body
+  clear of walls, solids and placed objects;
+- **drop** off an edge onto any lower floor (falls hurt him nowhere in this map);
+- **jump**: the game's running jump (SPEC-0033: 3.2 up at its highest, 14 across at the height he left from), onto
+  any floor under its arc that nothing in the way stops, a box's top or across a gap; his hands reach 3.5 over his
+  feet, so an item up to 6.7 over the ground under it is got by jumping;
+- **climb**: the world's ladders (from the ground in front, to the top and over onto what is behind), climbing walls
+  and ceilings (onto and over their tops, down off them), grab lines (a jump to their first half, then to their
+  end), your `ladder`, `climbwall`, `ceiling`, `ledge` and `grabline` pieces as the guide's climbing pieces work, and
+  `anchor`s and the game's own anchors when the world gives the Rope Gun (item 36; a disc world always: within 110);
+- **ride** a `mover` that slides a solid (on it at its start, off at its end, and back unless it goes `once`); a mover
+  that turns or swings isn't followed;
+- **go through** a door, a `go` or an `exit` to a point of the same world, from where it is set off (a door's box, an
+  event's area, a conversation's character; one set off by no place, as `enter` or a test coming true, from the start).
+
+The pieces he has to get to are: items (on the ground or for sale), characters he talks to or a `defeat` event or
+quest names, chests, dig sites, doors and exits, bosses, breakables that give something or that an event waits on,
+spawners an event waits on, and the areas of `area`, `leave` and `press` events. Each is got to when a place he gets
+to is within its reach: about 1.5 across for an item (2.5 for one for sale), 2.5 for a chest or breakable, 2 for a
+dig site, 3 for a character, 5 for a boss, inside the box or circle of a door or event area, and from no more than a
+little under to his reach over the ground (an item: 1.5 under to 6.7 over).
+
+Without `--json` it prints sentences. With `--json` it prints JSON lines and nothing else on standard output: first
+the map's head,
+
+```text
+{"reach": 91003, "from": [{"name": "start", "at": [0, 0, 0], "on_map": true}], "places": 5120, "area": 20480,
+ "step": 2, "bounds": [X0, Z0, X1, Z1], "bounded": false, "jump": {"height": 3.2, "distance": 14}, "hands": 3.5,
+ "rope_gun": false, "ways": {"walk": N, "drop": N, "jump": N, "climb": N, "ride": N, "door": N, "rope": N},
+ "pieces": 14, "reached": [IDS], "unreached": [10, 11, 12], "traps": 1, "trapped_places": 30}
+```
+
+(`places`: the places on the map, each 2 by 2, `area` the ground they cover; `bounds`: the box it looks in, the pieces
+and ways in with 120 round them; `bounded`: it stopped at 400000 places and took the rest as not got to; `notes` when
+there is something to say), then a line for each piece he can't get to,
+
+```text
+{"problem": "unreached", "id": 10, "kind": "item", "need": "an item to pick up", "at": [X, Y, Z],
+ "message": "piece 10 (an item to pick up) at X Y Z is 12.5 above the ground he can get to under it (at X Y Z); he
+ reaches 3.5 up (6.7 with a jump)", "fix": "lower piece 10 to the ground at X Y Z, or give him a way up to it there:
+ steps or a ramp (25.8 degrees or less), a ledge, or a ladder 10.5 high or more", "to": [X, Y, Z],
+ "nearest": [X, Y, Z], "distance": D, "via": ["walk", "jump", "walk"]}
+```
+
+(`to`: where to move it, or where a way to it would start; `nearest`: the nearest place he gets to, and `via` the ways
+he takes from where he comes in to get there, in order; for a piece on
+ground he can't get to, such as an island, the message says so and the fix is "join it to where he goes (a bridge,
+steps, a platform or a ladder from X Y Z to it), or move piece N to X Y Z"), and a line for each place he gets into
+but can't get back out of (four places or more, the biggest twenty),
+
+```text
+{"problem": "trap", "at": [X, Y, Z], "area": 120, "places": 30, "box": [X0, Z0, X1, Z1], "in": {"way": "drop",
+ "from": [X, Y, Z], "to": [X, Y, Z]}, "pieces": [6], "message": "a place of about 120 square units ... that the hero
+ can't get back out of: he gets in by a drop from ... to ..., and nothing he can walk, jump or climb leads back;
+ pieces 6 are got to only in it", "fix": "give him a way back up from ... to ... (steps, a ramp or a ladder 6 high or
+ more), or take away the way in"}
+```
+
+(a way out of the world, a door or `go` to another world, counts as a way out). The exit code is 0 when everything
+is got to and nothing traps him, 1 when something isn't or does, 2 when the world couldn't be loaded (its `{"error",
+"fix"}` line). A world of the disc is mapped too, but its own chests, doors and characters aren't counted as pieces:
+only the level file's are.
+
+`--picture OUT.png` takes its picture too (the game run hidden, about a minute; `--box X0 Z0 X1 Z1` for that box, else
+round the level's pieces; `--show` shows the window), and prints the picture's JSON line last. It is the grid picture
+of "Pictures for AIs" above, the same grid, labels and mapping, with the ground tinted: green where he gets to, orange
+where he gets to but can't get back out of, red where there is ground to stand on that he can't get to, and a red ring
+round each piece he can't get to. `--level-shot WORLD reach [X0 Z0 X1 Z1] OUT.png` takes the same picture. Its JSON
+is the grid's, with `"kind": "reach"`, `"reach"`: the map's head as above, `"unreached": [{"id", "at", "px"}]` (`px`
+null: outside the picture) and `"colours"`. Look at it after building: a red patch you meant him to get to is a
+place to join up; a green patch where he shouldn't be (on a roof, past a wall) is a way you didn't mean.
+
+`--level-check` gives each piece he can't get to as a warning on its line (`the hero can't get to it: ...`, its fix
+on the next line), and `--level-solve` names it in the step that waits on it, for a world with quests, events or
+conversations (each loads the world: some seconds more). In a script, `reach` prints the sentences for the open world
+as the editor has it now (`reach json`: its JSON lines, each `script: reach {...}`), `reachshot FILE [X0 Z0 X1 Z1]`
+takes the picture (as `gridshot` does), and `solve` uses the map. The MCP server's `world_reach` tool answers with
+the JSON lines (`world`; `picture: true`, `box` or `file` for the picture, which comes back as an image), keeping the
+map until the world's level or land file changes; its `check` and `solve` use the same map.
+
+What it doesn't know: how the game's own scripts move the hero (a cut scene, a lift a disc world's script runs), a
+mover that turns or swings, keys and locked doors (a door is taken as open), enemies in the way, and the numbers the
+specs don't give yet (specs/REQUESTS.md R-0361: how far a longer run jumps, whether falls hurt, how near he must be to
+pick things up); these are this build's own, as above.
 
 ## The world
 
@@ -1707,6 +1802,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   [RADIUS]`, `query near X Y Z R`, `query line X Y Z X Y Z` print `script: query ` and the answer's JSON, as
   `--level-query --json` gives it (Where things are, above), from the world the hero is in as it is now: its
   characters where they stand, its chests and breakables solid.
+- Where the hero can go (part 74; in the editor): `reach` prints the map of the open world as the editor has it now,
+  as `--level-reach` says it (`reach json`: its JSON lines, each as `script: reach {...}`); `reachshot FILE [X0 Z0 X1
+  Z1]` takes its picture as `gridshot` takes the grid's; `solve` takes the pieces it can't get to as out of reach.
 - The editor's plant brush (part 36; in any world): `plants on|off` (dragging in the view paints), `plants world PACK
   key KEY` (the plant it paints, as `--level-catalog foliage` lists them; its scales become the key's own), `plants
   size R` (how far it reaches from its middle), `plants density N` (plants on each 100 square units), `plants apart
