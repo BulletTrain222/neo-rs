@@ -486,6 +486,22 @@ def duel_runs_free(out):
     return None if fyora >= 3 and faerie >= 3 and orbs >= 3 else f'after the return: {fyora} Fyora states, {faerie} Faerie codes, {orbs} orbs'
 
 
+def fyora_rig_whole(out):
+    # Report 412: Queen Fyora's record names sub-part skeleton 0 with table -1; the family is still
+    # bound (SPEC-0005 Lookup miss: no table gives clip 0), so main, sub-part and face fill her
+    # 56-bone mesh skeleton and her face joints are skin bones 42 to 55. Every rig of the chamber
+    # (Fyora, the Darkest Faerie, the Minion Warriors) adds up to its bone table.
+    rigs = re.findall(r'rig ([^:\n]*): scale set -?\d+, bones (\d+), families \(role, skeleton, joints\) (\[[^\n]*?\]), tree roles', out)
+    if not any(name == '' for name, _, _ in rigs) or not any(name == 'Darkest Faerie' for name, _, _ in rigs):
+        return f'rigs seen: {sorted({n for n, _, _ in rigs})}'
+    for name, bones, fams in rigs:
+        joints = [int(j) for j in re.findall(r'\(\d+, -?\d+, (\d+)\)', fams)]
+        if sum(joints) != int(bones):
+            return f'{name or "Queen Fyora"}: families {fams} for {bones} bones'
+    fyora = next(f for n, _, f in rigs if n == '')
+    return None if fyora.startswith('[(0, 0, 33), (1, 0, ') else f'Queen Fyora: families {fyora}'
+
+
 def spin_glow_ends(out):
     # Reports 275 and 310: Roberta's spin glow 242 is a continuous emitter; it is stopped when the
     # spin ends (SPEC-0034 3.17, like the leap glow of SPEC-0036 Timed glow), so no 242 spawner is
@@ -4744,6 +4760,7 @@ SCENARIOS = [
     ('1122: a landed thorn shot leaves a drawn thorn hazard (effect 467)', 'SPEC-0011 Thorn hits (G-021)', 600, 1122, [], {'NEOPETS_TRACE_BOSS': '10', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BOSSHP': '200:100'}, has(r'thorn hazard \d: effect 467 at .*definition found')),
     ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193); SPEC-0041 1428 Init (flag 322; the duel starts at the boss-room return)', 200, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
     ("bug report 410: in Queen Fyora's chamber nothing fights before movie 55; the Darkest Faerie comes in with the boss-room return", 'SPEC-0041 1428 Init (with flag 322 the activation filter admits every ordinal but 1; with it clear none) and the boss-room return (ActivateEntity 1 after movie 55)', 300, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, fyora_waits_for_the_scene),
+    ("bug report 412: Queen Fyora's sub-part family (skeleton 0, no table) is bound, so her face and dress joints skin the right bones", 'SPEC-0005 Lookup miss (no table: clip 0 of that family) and Families (skin bone order main, sub-part, face; the rig check: the three counts fill the mesh skeleton)', 120, 1428, ['--flag', '322'], {'NEOPETS_TRACE_RIG': '1', 'NEOPETS_TRACE_MOVIES': '1', 'NEOPETS_TRACE_GOD': '1'}, fyora_rig_whole),
     ("bug report 411: after the boss-room return Queen Fyora and the Darkest Faerie are free and duel", 'SPEC-0041 1428 steps 7 and 8 (both MoveEntity calls pass CTL 1); SPEC-0030 row 112 (CTL 1: base state 1, free)', 700, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, duel_runs_free),
     ('990: its door 0 back to 986 after the Black Knight; 986' + "'" + 's cells stream 705 back in (reports 326 and 327)', 'SPEC-0006 Exterior replacement, Doors and Pending step (R-0315: the cell value is one byte, so 986' + "'" + 's cells name world 17, pack 705)', 250, 990, ['--flag', '298', '--trace-to', 'door'], {'NEOPETS_TRACE_OTHER': '705', 'NEOPETS_TRACE_DOOR': '0', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_through_990s_door),
     ('1171: a hit on the ladder drops the hero to the floor (reports 322 to 324)', 'SPEC-0036 Taking a hit and A knock in a hold state (the hero update clears the no-gravity word every tick)', 160, 1171, ['--start', '-374.98,3.12,-9.79'], {'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_HURT': '120:5'}, both(has(r'  120 pos \( -374\.\d+\s+-4\.\d+.* state 41'), has(r'  140 pos \( -374\.\d+\s+-9\.\d+.* state 17'))),
