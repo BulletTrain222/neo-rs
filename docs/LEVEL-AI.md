@@ -127,7 +127,9 @@ below): `world_query` (`world`, `queries`: a list of queries, each answered as `
 changes); and for the game the user has open, through its live link (below): `live_state`, `live_picture`,
 `live_select`, `live_play`, `live_stop` and `live_read`; and for the words a level shows (part 76, Text that fits
 below): `text_fit` (`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what
-each of the game's fonts draws). Its resources: `neopets://guide` (this guide) and `neopets://schema`
+each of the game's fonts draws); and for putting a piece by something (part 79, below): `world_place` (`world`,
+`ops`, `allow_disc`: where `world_change`'s operations with `"place"` would put their pieces, nothing written; the
+world kept loaded as for `world_query`). Its resources: `neopets://guide` (this guide) and `neopets://schema`
 (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -265,6 +267,10 @@ that isn't one word is quoted for you where the line needs it.
   `"hero"`, `"then"`, `"do"`, `"node": N`, or `"line"`: the words after `node TALK N`).
 - `{"op": "rename", "id": 2, "name": "Apple"}`: its name in the editor's Hierarchy (`null` takes it away), or a
   group's.
+- `"place"` on an `add`, a `move` (then without `to` or `by`) or a `turn` (then without numbers): the piece put by
+  something instead of by coordinates, `{"near": ID, "side": "front", "gap": 2}`, `{"wall": true}`, `{"ring": 8,
+  "round": ID, "radius": 6}`, `{"along": PATH, "every": 5}`, with `"facing"` ("Put it by something", below). Its
+  answer adds `"placed"`: where each piece went and its turn.
 
 Each operation is checked as it comes: its line is read back, and the level is checked as `--level-check` checks it
 (the disc's things too, against `--level-catalog`'s list once it has been made; not the walks, which
@@ -527,6 +533,104 @@ the words); in `--level-check --json` and the MCP server's `check` it is the pro
 In a script, `textbox` prints the open dialogue box's lines as it draws them now (`script: textbox N lines`, then
 `script: textbox line K: WORDS`, or `script: textbox closed`), and `textfit WHERE [BUTTON] WORDS` prints the same
 answer as `--level-text-fit` (`script: textfit {...}`).
+
+### Put it by something
+
+You don't have to work out coordinates to put a piece by another (part 79). An `add`, a `move` or a `turn` operation
+(above) can carry `"place"` instead of `at`: where it goes, said by what it is next to. The placement is worked out
+against the world as the game loads it (its ground, walls, solids and placed objects, as "Where things are" reads
+them) and the level as the batch has made it so far, and then goes in as an ordinary operation of the batch, all or
+none. `world_change` takes it as it is; the MCP server's `world_place` tool, `neopets-app --level-place WORLD ...` and
+a script's `place ...` answer where things would go without writing anything.
+
+```json
+{"op": "add", "kind": "lamp", "place": {"ring": 8, "round": 3, "radius": 6, "facing": "out"}}
+{"op": "add", "kind": "chest", "chest": [909, 1], "at": [10, 0, 40], "place": {"wall": true}}
+{"op": "add", "kind": "character", "character": [910, 3], "place": {"near": 5, "side": "front", "gap": 2, "facing": 5}}
+{"op": "add", "kind": "lamp", "place": {"along": 7, "every": 5, "side": "left", "facing": "in"}}
+{"op": "move", "id": 12, "place": {"near": "start", "side": "left"}}
+{"op": "turn", "id": 12, "place": {"facing": 5}}
+```
+
+Where (one of these; none: where it is, set on the ground there):
+
+- `"near": ID` (or `[x, y, z]`, or `"start"`, the hero's start), `"side": "front"` (the default), `"behind"`, `"left"`,
+  `"right"` or `"top"`: in front of a piece, behind it, beside it or on top of it. A piece's front is the way its turn
+  faces (yaw 0 faces +z, 90 faces +x) and its left is its own left as it faces; a point faces +z. `"gap"`: between
+  their sides (1 when left out). Each side is the piece's real size: a solid's, a door's or an area's `size`, a
+  model's or kit scenery's size from the catalogue (`--level-catalog`'s `about X x Y x Z`) times its own size, and
+  this build's own for the rest (a character 2.4 across and 3.5 tall, an item 1, a chest 3, a save point 3, a
+  breakable or a dig site 2, a sign 1.5, a lamp 1, a boss 4). On top: on its top, at its middle.
+- `"wall": true` (the nearest wall to where it is: give `at` on an add) or `"wall": [x, y, z]` (the nearest to that
+  point), and `"reach"` (how far to look, 20): its back against the nearest wall, its front facing out from it. A
+  wall is a land's wall (a house's, a cliff's), steep ground, a placed object, a rock, the world's solids, and the
+  file's solids (`box`, `wall`, `cylinder`, `steps`, `ramp`), doors and solid models; not a character, a chest or a
+  tree.
+- `"ring": N`, `"round": ID` (or `[x, y, z]` or `"start"`), `"radius": R`, and `"angle"` (the first one's direction in
+  degrees: 0 is +z, 90 is +x; then evenly round): an add makes N of it, each a copy of the first (the copies take the
+  next free ids and its name). Round a piece, the ring goes round its place.
+- `"along": PATH` (a `path` piece's id: along the curve it is drawn by) or `"along": [[x, y, z], [x, y, z], ...]`
+  (straight between the points), `"every": N`, `"from": D` (how far along the first goes, 0) and `"count": N` (at
+  most; left out, to the path's end): an add makes one every N units. `"side": "left"` or `"right"` (of the way it
+  runs) puts them beside it, `"gap"` from its edge, instead of on it.
+- `"at": [x, y, z]`: there, on the ground.
+
+And with any of them:
+
+- `"facing"`: a piece's id, `[x, y, z]`, `"start"`, or `"out"` or `"in"` (away from or toward what it is put by: the
+  ring's middle, the piece, the wall, the path), `"along"` or `"back"` (the way the path or the ring runs, or
+  against it), `"same"` (the way the piece it is by faces). Left out, it keeps its turn (against a wall, it faces
+  out). Only its yaw changes.
+- `"within"`: how far from the spot asked for it may be moved (20, or four times its size).
+- `"strict": true`: refused instead of moved when the spot asked for isn't free.
+- `"index"`: for a move or a turn by a ring or a path, which of its spots (from 0; the first when left out).
+
+A piece that stands (a character, an item, a model, scenery, a chest, a save point, a breakable, a book, a dig site,
+a sign, a lamp, a boss, a door, a puzzle piece, a point, a solid) is set on the ground at its spot: the floor the
+hero's feet would take there (as `free` finds it), on dry ground that is level enough all round it, its body clear of
+walls, solids, rocks and placed objects, and of the file's other pieces by their sizes (those the batch added or
+moved before it too). When the spot asked for isn't, it goes to the nearest spot that is and says so. A piece that
+doesn't stand (an event's area, a zone, a camera, a path) keeps its height over the ground at its new place. Placed
+on top of a piece, it isn't checked.
+
+The answer is the operation's (`{"ok": true, "op": "add", "id": N, "line": "..."}`, `line` every piece's lines) with
+`"placed"`: one for each piece it placed, exactly where it went:
+
+```json
+{"id": 7, "at": [36, 0, 0], "turn": [90, 0, 0], "facing": "out from the middle of the ring (piece 3 (cylinder))"}
+{"id": 9, "at": [21.5, 0, 3.2], "turn": [0, 0, 0], "moved": {"asked": [20, 0, 0], "distance": 3.2, "why": "deep water is there"}}
+{"id": 10, "at": [0, 0, 48.4], "turn": [180, 0, 0], "facing": "away from a wall of the world", "against": "a wall of the world"}
+```
+
+`at` and `turn` are as the file now writes them; `on` is the piece it is on top of; `moved` (also in the answer's
+`warnings`) is the spot asked for, how far it went from it and why; `notes` say what was taken for granted (a
+model's size the catalogue hasn't). A ring or a path's answer has `"ids"`, every piece it made. When there is nowhere
+to put it (no wall within reach, no free spot within `within`, a path shorter than `from`), the operation is refused
+with `{"error", "fix"}` and nothing is written.
+
+`neopets-app --level-place WORLD FILE.json|-|JSON|WORDS... [--json]` is the dry run: the operations (one, a list, or
+`{"ops": [...]}`; an object without `"op"` is an add when it has `kind` or `line`, else a move of its `id`) tried on
+the world as `--level-op` would, every answer `"written": false` and the summary `"dry": true`. In words:
+
+```text
+neopets-app --level-place 91000 lamp ring 8 round 3 radius 6 facing out --json
+neopets-app --level-place 91000 character 914 0 front of 5 gap 2 facing 5
+neopets-app --level-place 91000 piece 12 wall
+neopets-app --level-place 91000 lamp along 7 every 5 left facing in
+neopets-app --level-place 91000 turn 12 facing start
+```
+
+The words are the thing (a kind with its words, `piece ID` to move one, or `turn ID` to turn one), then where:
+`near ID|X Y Z|start [front|behind|left|right|top]` (or `front of ID`, `left of X Y Z`, ...), `wall [X Y Z] [reach
+R]`, `ring N round ID|X Y Z|start radius R [angle A]`, `along ID|X Y Z X Y Z ... every N [from D] [count N]
+[left|right]`, `at X Y Z` or `here`; then `facing ID|X Y Z|start|out|in|along|back|same`, `gap G`, `within R`,
+`strict`, `index K` and `name "NAME"`. Without `--json` each placed piece is a sentence. The exit code is 0 when it
+would all go in, 1 when not, 2 when it can't be read. A script's `place WORDS` (or `place {JSON}`) answers the same
+about the world being played, its ground as the game has it at that moment.
+
+Not yet: whether the hero can get to the spot (`walk` from the start answers it; part 74's reach map will be asked
+here), and the world's own solids and ground are as the file was when the batch began (a solid the batch adds is
+kept clear of by its size, not met as a solid).
 
 ## The world
 
@@ -1879,7 +1983,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   operations.
 - `op {JSON}` (part 67): a batch of operations (one operation, or a list, on the rest of the line) on the world being
   edited, or on `"world": N`; prints each answer as `op {...}`, then the summary. An open editor reads the file
-  again at once (one undo step). `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
+  again at once (one undo step). An operation's `"place"` (part 79) reads the world being played as it is now.
+  `place WORDS` or `place {JSON}`: where a placement would put its pieces (as `--level-place`; nothing written),
+  each answer printed as `place {...}`. `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
   the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is

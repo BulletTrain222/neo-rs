@@ -24,6 +24,7 @@ pub(crate) mod campaign;
 mod encounter;
 pub mod minigames;
 pub mod puzzles;
+pub(crate) mod place;
 pub(crate) mod query;
 pub mod quests;
 pub(crate) mod race;

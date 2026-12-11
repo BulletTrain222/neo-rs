@@ -27,7 +27,7 @@ const PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
-/// pictures taken so far, and the world `world_query` last loaded.
+/// pictures taken so far, and the world `world_query` (or a placement, part 79) last loaded.
 #[derive(Default)]
 pub(crate) struct Server {
     catalog: Option<Result<Catalog, String>>,
@@ -241,7 +241,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     // Part 67: changes as operations (level_op.rs).
     Tool {
         name: "world_change",
-        description: "The preferred way to change a world: typed operations instead of writing its whole file again. ops is one operation or a list of them, a batch that goes in all or none: each is checked as it comes (its line read back, and the level checked as the check tool checks it, but not the walks), and when one is refused nothing is written. The file is written once, its other lines and comments kept as they were; a version of it as it was is kept first (the editor's File > Saved versions brings it back), and an editor open on the world takes the whole batch as one undo step (Ctrl+Z). An operation is {\"op\": NAME, ...}; field names are the level file's own keywords, values as the file writes them after the keyword (at, turn and size as [x, y, z]; true or false for a word that stands alone; null takes a field away). The operations: add (line: a piece's line as the file writes it, _ for the next free id; or kind with its fields, and name), set (id, field, value; with step or node, a quest's step or a talk's node; with no id, the world's settings), move (id, to or by), turn (id, yaw, pitch, roll, or by), delete (id; strict refuses while anything names it), add_event (trigger, at, size, once, if, do; or line), add_action (id, action, at, node), add_quest (name, side, about, reward, steps), add_step (id, text, marker, reward), add_node (id, speaker, text, then, ask, do), rename (id, name). Read the guide's section \"Changing a world by operations\" (resources/read neopets://guide) for each operation's fields. Only the user's worlds (91000 to 91999), unless allow_disc. Returns one JSON object a line for each operation, {ok, op, id, line (the piece's lines as the file now has them), warnings} or {error, fix, op (its index)}, then {summary, ok, written, file, version, errors, warnings}.",
+        description: "The preferred way to change a world: typed operations instead of writing its whole file again. ops is one operation or a list of them, a batch that goes in all or none: each is checked as it comes (its line read back, and the level checked as the check tool checks it, but not the walks), and when one is refused nothing is written. The file is written once, its other lines and comments kept as they were; a version of it as it was is kept first (the editor's File > Saved versions brings it back), and an editor open on the world takes the whole batch as one undo step (Ctrl+Z). An operation is {\"op\": NAME, ...}; field names are the level file's own keywords, values as the file writes them after the keyword (at, turn and size as [x, y, z]; true or false for a word that stands alone; null takes a field away). The operations: add (line: a piece's line as the file writes it, _ for the next free id; or kind with its fields, and name), set (id, field, value; with step or node, a quest's step or a talk's node; with no id, the world's settings), move (id, to or by), turn (id, yaw, pitch, roll, or by), delete (id; strict refuses while anything names it), add_event (trigger, at, size, once, if, do; or line), add_action (id, action, at, node), add_quest (name, side, about, reward, steps), add_step (id, text, marker, reward), add_node (id, speaker, text, then, ask, do), rename (id, name). Read the guide's section \"Changing a world by operations\" (resources/read neopets://guide) for each operation's fields. An add, a move or a turn may carry place instead of coordinates, to put the piece by something: {\"near\": ID, \"side\": \"front\", \"gap\": 2}, {\"wall\": true}, {\"ring\": 8, \"round\": ID, \"radius\": 6}, {\"along\": PATH, \"every\": 5}, with \"facing\" (world_place says where it would go without writing; its answer adds placed, each piece's at and turn). Only the user's worlds (91000 to 91999), unless allow_disc. Returns one JSON object a line for each operation, {ok, op, id, line (the piece's lines as the file now has them), warnings} or {error, fix, op (its index)}, then {summary, ok, written, file, version, errors, warnings}.",
         schema: || {
             object(
                 &[
@@ -511,6 +511,22 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[], &[]),
         run: fonts,
     },
+    // Part 79: put it by something (play/place.rs, neopets_sim::level_place), a dry run of world_change's places.
+    Tool {
+        name: "world_place",
+        description: "Where a piece would go if you put it by something instead of by coordinates, without changing the world (a dry run: world_change with the same operations writes it). Each operation is world_change's add, move or turn with \"place\": {\"near\": ID or [x, y, z] or \"start\", \"side\": \"front\" (its own front: the way its turn faces), \"behind\", \"left\", \"right\" or \"top\", \"gap\": between their sides (default 1)}; {\"wall\": true (the nearest wall to where it is) or [x, y, z], \"reach\": how far to look (default 20)}: its back against the wall, facing out; {\"ring\": N, \"round\": ID or [x, y, z] or \"start\", \"radius\": R, \"angle\": the first's direction in degrees (0 is +z, 90 is +x)}: an add makes N of it; {\"along\": a path's id or [[x, y, z], ...], \"every\": N, \"from\": D, \"count\": N, \"side\": \"left\" or \"right\" (beside it, else on it)}: an add makes one every N units; {\"at\": [x, y, z]}; or no where at all (where it is). Any of them may add \"facing\": a piece's id, [x, y, z], \"start\" (the hero's start), \"out\" or \"in\" (away from or toward what it is put by: the ring's middle, the piece, the wall, the path), \"along\" or \"back\" (the way a path or ring runs), \"same\" (as the piece it is by); \"within\": how far it may be moved (default 20); \"strict\": true to refuse a spot that isn't free; \"index\": which of a ring's or path's spots a move takes. A thing that stands (a character, an item, a model, a chest, a lamp, ...) is set on the ground there, on dry ground that is level enough, clear of walls, solids and the other pieces (sizes from the level and the catalogue); when the spot asked for isn't, it goes to the nearest one that is and says so (moved: asked, distance, why). An object without \"op\" is an add when it has kind or line, else a move of its id. The world is loaded once (some seconds) and kept, as for world_query. Returns world_change's answers, each operation's with placed: [{id, at, turn, facing, against, on, moved}] (ids when it made several), each \"written\": false, then {summary, ok, dry: true}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("ops", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "one operation with place ({\"op\": \"add\", \"kind\": \"lamp\", \"place\": {\"ring\": 8, \"round\": 3, \"radius\": 6, \"facing\": \"out\"}}), or a list of them tried in order, all or none"})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                ],
+                &["world", "ops"],
+            )
+        },
+        run: world_place,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -612,8 +628,18 @@ fn world_write(server: &mut Server, args: &Value) -> Done {
 }
 
 /// Part 67: a batch of operations on a world (`level_op::apply_ops`); a batch that didn't go in is the tool's failure,
-/// with every answer.
-fn world_change(_: &mut Server, args: &Value) -> Done {
+/// with every answer. Operations placed by relation (part 79) read the world kept as `world_query` keeps it.
+fn world_change(server: &mut Server, args: &Value) -> Done {
+    batch(server, args, false)
+}
+
+/// Part 79: world_change's operations tried without writing (`level_op::place_ops`), on the world kept as
+/// `world_query` keeps it.
+fn world_place(server: &mut Server, args: &Value) -> Done {
+    batch(server, args, true)
+}
+
+fn batch(server: &mut Server, args: &Value, dry: bool) -> Done {
     let pack = need(arg_u32(args, "world")?, "world")?;
     let ops = match args.get("ops") {
         Some(Value::Array(a)) => Value::Array(a.clone()),
@@ -622,9 +648,44 @@ fn world_change(_: &mut Server, args: &Value) -> Done {
         None | Some(Value::Null) => return Err(Fail::Params("ops is needed".into())),
         Some(v) => return Err(Fail::Params(format!("ops is an operation or a list of them, not {v}"))),
     };
-    let answers = crate::level_op::apply_ops(pack, &json!({"ops": ops, "allow_disc": arg_bool(args, "allow_disc")?}));
+    let ops = if dry { crate::level_op::bare_ops(ops) } else { ops };
+    let input = json!({"ops": ops, "allow_disc": arg_bool(args, "allow_disc")?});
+    let placing = input["ops"].as_array().is_some_and(|a| a.iter().any(|o| o.get("place").is_some_and(|p| !p.is_null())));
+    let answers = if placing {
+        // The catalogue's sizes when the server has read it already (else read when a model's size is first asked).
+        let lines = match &server.catalog {
+            Some(Ok(c)) => Some(c.lines.clone()),
+            _ => None,
+        };
+        kept_scene(server, pack)?;
+        let Some(kept) = server.queried.as_ref() else { return Err(fail("the world wasn't kept", "call the tool again")) };
+        let view = crate::play::query::View::of(&kept.scene.play);
+        let mut g = match lines {
+            Some(l) => crate::play::place::WorldGround::with_catalog(&view, l),
+            None => crate::play::place::WorldGround::new(&view),
+        };
+        if dry { crate::level_op::place_ops(pack, &input, Some(&mut g)) } else { crate::level_op::apply_ops_on(pack, &input, Some(&mut g)) }
+    } else if dry {
+        crate::level_op::place_ops(pack, &input, None)
+    } else {
+        crate::level_op::apply_ops(pack, &input)
+    };
     let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// The world kept for `world_query` and the placements (part 68's `play::query::Scene`): loaded again when it isn't
+/// `world` or its level or land file changed. Whether this call loaded it.
+fn kept_scene(server: &mut Server, world: u32) -> Result<bool, Fail> {
+    let files = stamp(world);
+    let loaded = !server.queried.as_ref().is_some_and(|q| q.world == world && q.files == files);
+    if loaded {
+        // The world kept before goes first: one loaded world at a time.
+        server.queried = None;
+        let scene = crate::play::query::load(world).map_err(Fail::Tool)?;
+        server.queried = Some(Queried { world, files, scene });
+    }
+    Ok(loaded)
 }
 
 fn check(server: &mut Server, args: &Value) -> Done {
@@ -839,14 +900,7 @@ fn world_query(server: &mut Server, args: &Value) -> Done {
         None | Some(Value::Null) => return Err(Fail::Params("queries is needed".into())),
         Some(v) => return Err(Fail::Params(format!("queries is a list of queries (each words, a list or an object), not {v}"))),
     };
-    let files = stamp(world);
-    let loaded = !server.queried.as_ref().is_some_and(|q| q.world == world && q.files == files);
-    if loaded {
-        // The world kept before goes first: one loaded world at a time.
-        server.queried = None;
-        let scene = crate::play::query::load(world).map_err(Fail::Tool)?;
-        server.queried = Some(Queried { world, files, scene });
-    }
+    let loaded = kept_scene(server, world)?;
     let Some(kept) = server.queried.as_mut() else { return Err(fail("the world wasn't kept", "call world_query again")) };
     let answers: Vec<Value> = queries.iter().map(|q| kept.scene.answer(q)).collect();
     let errors = answers.iter().filter(|a| a.get("error").is_some()).count();
@@ -1126,7 +1180,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "world_place"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

@@ -4268,7 +4268,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 79's world_place (a ring round the box, not written; no wall near, refused) and world_change with a place (a lamp against the box)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4751,9 +4751,9 @@ def mcp_server(env):
     world, its check, a good and a bad world_write, part 67's world_change (a batch in, one refused), a picture, part
     71's names (a model not named yet named, found and its name taken away), part 73's solve and check on a quest
     that can't be finished, part 69's pictures on that world (the grid, a piece from four sides, a pair, a contact
-    sheet page), and part 68's world_query (the five queries and a bad one on the box level written again, the world
-    kept for the next call, and loaded again once world_write moves the box), each answer checked; it ends when its
-    input ends. The files it made are taken away."""
+    sheet page), part 68's world_query (the five queries and a bad one on the box level written again, the world
+    kept for the next call, and loaded again once world_write moves the box), and part 79's world_place and
+    world_change with a place, each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -4796,7 +4796,7 @@ def mcp_server(env):
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
-                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts'):
+                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'world_place'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -4988,6 +4988,34 @@ def mcp_server(env):
         said = [l for l in lines if l.get('line') == 7 and l.get('level') == 'warning' and 'dialogue box' in l.get('message', '')]
         if bad or len(said) != 1 or not (said[0].get('fix') or '').startswith('put it in') or 'put it in' in said[0]['message']:
             return f'check of a long say: {lines}'
+        # Part 79: put it by something, on the box level as it was left (the box at 40 0 10, 6 by 2 by 6). world_place
+        # puts a ring of 4 lamps round the box facing out without writing (the world kept from world_query); world_change
+        # puts a lamp against the box's nearest wall from 30 0 10 (its west side, x 37) and writes it; a placement with
+        # no wall near is refused with its fix.
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            boxed = f.read()
+        bad, lines, _ = tool(90, 'world_place', {'world': world, 'ops': {'kind': 'lamp', 'place': {'ring': 4, 'round': 1, 'radius': 6, 'facing': 'out'}}}, 300)
+        placed = lines[0].get('placed', []) if lines else []
+        if bad or len(lines) != 2 or lines[0].get('written') is not False or lines[1].get('dry') is not True or len(placed) != 4:
+            return f'world_place of a ring: {bad} {lines}'
+        for q in placed:
+            x, y, z = q['at']
+            out = math.degrees(math.atan2(x - 40, z - 10))
+            if abs(math.hypot(x - 40, z - 10) - 6) > 0.02 or abs(y) > 0.05 or abs((q['turn'][0] - out + 180) % 360 - 180) > 0.1:
+                return f'world_place put a lamp of the ring at {q}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != boxed:
+                return 'world_place changed the file'
+        bad, lines, _ = tool(91, 'world_change', {'world': world, 'ops': [{'op': 'add', 'kind': 'lamp', 'at': [30, 0, 10], 'place': {'wall': True}}]}, 300)
+        q = (lines[0].get('placed') or [{}])[0] if lines else {}
+        if bad or len(lines) != 2 or lines[1].get('written') is not True or q.get('at') != [36.4, 0, 10] or q.get('turn', [0])[0] != -90 or q.get('against') != 'piece 1 (box)':
+            return f'world_change with a place: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f'lamp {q.get("id")} at 36.4 0 10 turn -90 0 0\n' not in f.read():
+                return "world_change's placed lamp isn't in the file"
+        bad, lines, _ = tool(92, 'world_place', {'world': world, 'ops': [{'kind': 'lamp', 'at': [-300, 0, -300], 'place': {'wall': True, 'reach': 5}}]}, 300)
+        if not bad or 'error' not in (lines[0] if lines else {}) or 'reach' not in lines[0].get('fix', ''):
+            return f'world_place with no wall near: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -5585,6 +5613,157 @@ def text_that_fits(out):
 SCENARIOS.append(("text that fits (roadmap part 76): a short say of Tor's and a long one each drawn in the dialogue box with the lines --level-text-fit gives, the long one too long for it and --level-check warning of it alone",
                   "SPEC-0022 (Text layout and glyph drawing: the wrap; Dialogue box layout: the box's size by its lines and its prompt row); the measuring tool, the warnings and what counts as too long are this build's own (docs/EDITOR-ROADMAP.md part 76)",
                   0, 91000, ['--level-script', 'textfit'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'textfit'), 'NEOPETS_NO_MOVIES': '1'}, text_that_fits))
+
+
+# Part 79: put it by something. A well (a solid cylinder) with a low round hill beside it under the ring's east lamp, a
+# box, a character facing +x, a path and a pond of deep water.
+PLACE = os.path.join(LEVELS, 'place')
+PLACE_LEVEL = ('name "Put it by something"\nstart at 0 0 -20 turn 0 0 0\n'
+               'solid 1 cylinder at 0 0 0 size 3 1.2 3\nname 1 "Well"\n'
+               'solid 2 box at 30 0 0 size 8 4 8\n'
+               'add 3 character 914 0 at -20 0 10 turn 90 0 0\n'
+               'path 4 dirt width 2 at -30 0 -30 points 0 0 0 20 0 0\n'
+               'water 5 deep at 0 1 25 size 6 2 6\n'
+               'hill 6 round at 6 0 0 size 8 1 8\n')
+TEST_LEVELS['place'] = {91000: PLACE_LEVEL}
+# A chest of the disc's to put against the box (`--level-catalog chest`).
+PLACE_CHEST = [790, 1]
+
+
+def put_it_by_something(env):
+    """Part 79: a dry run in words (a ring of 8 lamps round the well facing in: where each would go, nothing written),
+    a dry run in JSON (a lamp asked for in the pond: moved out of it, and why; strict, refused), then one batch of
+    operations with places written (a ring of 8 lamps round the well at radius 6 facing out, a chest against the
+    nearest wall of the box, a character in front of the other facing it, a lamp along the path every 5), each piece
+    checked where it went: on the ground (the world asked again, `height`), 6 from the well and facing out, against
+    the box's west side facing away from it, 2 from the character's front facing it, 5 apart along the path facing the
+    way it runs; then the grid picture of the ring. Its files are taken away after."""
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    made = [os.path.join(folder, f) for f in ('place-ops.json', 'place-queries.txt', 'place-ring.png')]
+
+    def run(*args):
+        r = subprocess.run([exe] + list(args), env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+        return r.returncode, lines, r.stdout + r.stderr
+
+    def out_of(x, z):
+        return math.degrees(math.atan2(x, z))
+
+    def same_angle(a, b):
+        return abs((a - b + 180) % 360 - 180) < 0.1
+
+    try:
+        with open(level, encoding='utf-8') as f:
+            before = f.read()
+        # The dry run in words: facing in, nothing written.
+        code, lines, text = run('--level-place', '91000', 'lamp', 'ring', '8', 'round', '1', 'radius', '6', 'facing', 'in', '--json')
+        if code != 0 or len(lines) != 2 or not lines[0].get('ok') or lines[0].get('written') is not False or lines[1].get('dry') is not True or lines[1].get('written') is not False:
+            return f'--level-place of a ring facing in: exit {code}: {text[-800:]}'
+        placed = lines[0].get('placed', [])
+        if len(placed) != 8 or lines[0].get('ids') != [p['id'] for p in placed]:
+            return f'the dry ring placed {len(placed)}: {lines[0]}'
+        for p in placed:
+            x, y, z = p['at']
+            if abs(math.hypot(x, z) - 6) > 0.02 or not same_angle(p['turn'][0], out_of(x, z) + 180):
+                return f'a lamp of the ring facing in: {p}'
+        with open(level, encoding='utf-8') as f:
+            if f.read() != before:
+                return 'the dry run changed the file'
+        # The dry run in JSON: a lamp asked for in the pond goes to the nearest dry spot, saying why; strict, refused.
+        code, lines, text = run('--level-place', '91000', '{"kind": "lamp", "place": {"at": [0, 0, 25]}}', '--json')
+        moved = (lines[0].get('placed') or [{}])[0].get('moved') if lines else None
+        if code != 0 or not moved or 'water' not in moved.get('why', '') or [moved.get('asked', [])[k] for k in (0, 2)] != [0, 25]:
+            return f'a lamp asked for in the pond: exit {code}: {text[-600:]}'
+        x, y, z = lines[0]['placed'][0]['at']
+        if -3.5 + 0.02 < x < 3.5 - 0.02 and 25 - 3.5 + 0.02 < z < 25 + 3.5 - 0.02:
+            return f'the lamp moved out of the pond is still over it: {lines[0]}'
+        code, lines, text = run('--level-place', '91000', '{"kind": "lamp", "place": {"at": [0, 0, 25], "strict": true}}', '--json')
+        if code != 1 or not lines or 'error' not in lines[0] or 'strict' not in lines[0].get('fix', ''):
+            return f'a strict lamp in the pond: exit {code}: {text[-600:]}'
+        # The batch, written.
+        ops = [
+            {'op': 'add', 'kind': 'lamp', 'place': {'ring': 8, 'round': 1, 'radius': 6, 'facing': 'out'}},
+            {'op': 'add', 'kind': 'chest', 'chest': PLACE_CHEST, 'at': [20, 0, 2], 'place': {'wall': True}},
+            {'op': 'add', 'kind': 'character', 'character': [914, 0], 'name': 'Visitor', 'place': {'near': 3, 'side': 'front', 'gap': 2, 'facing': 3}},
+            {'op': 'add', 'kind': 'lamp', 'place': {'along': 4, 'every': 5, 'facing': 'along'}},
+        ]
+        with open(made[0], 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(ops, f)
+        code, lines, text = run('--level-op', '91000', made[0])
+        if code != 0 or len(lines) != 5 or not all(l.get('ok') for l in lines[:4]) or lines[4].get('written') is not True:
+            return f'--level-op with places: exit {code}: {text[-1200:]}'
+        ring, chest, visitor, along = (l.get('placed', []) for l in lines[:4])
+        if len(ring) != 8 or len(chest) != 1 or len(visitor) != 1 or len(along) != 5:
+            return f'placed {len(ring)}, {len(chest)}, {len(visitor)}, {len(along)}: {lines[:4]}'
+        for p in ring:
+            x, y, z = p['at']
+            if abs(math.hypot(x, z) - 6) > 0.02 or not same_angle(p['turn'][0], out_of(x, z)) or p.get('moved'):
+                return f'a lamp of the ring facing out: {p}'
+        east = min(ring, key=lambda p: abs(p['at'][0] - 6) + abs(p['at'][2]))
+        if east['at'][1] < 0.5:
+            return f"the ring's east lamp isn't up on the hill: {east}"
+        c = chest[0]
+        if abs(c['at'][0] - (26 - 1.5 - 0.1)) > 0.05 or abs(c['at'][2] - 2) > 0.05 or not same_angle(c['turn'][0], -90) or c.get('against') != 'piece 2 (box)':
+            return f"the chest isn't against the box's west side facing away from it: {c}"
+        v = visitor[0]
+        if abs(v['at'][0] - (-20 + 1.2 + 2 + 1.2)) > 0.02 or abs(v['at'][2] - 10) > 0.02 or not same_angle(v['turn'][0], -90):
+            return f"the visitor isn't 2 in front of the character facing it: {v}"
+        for k, p in enumerate(along):
+            if abs(p['at'][0] - (-30 + 5 * k)) > 0.02 or abs(p['at'][2] + 30) > 0.02 or not same_angle(p['turn'][0], 90):
+                return f'lamp {k} along the path: {p}'
+        with open(level, encoding='utf-8') as f:
+            after = f.read()
+        if any(l not in after for l in before.splitlines()) or after.count('\nlamp ') != 13 or '\nchest ' not in after or 'name ' + str(v['id']) + ' "Visitor"' not in after:
+            return f'the file after the batch: {after}'
+        # Each piece on the ground: the world asked again where the ground is under it.
+        everything = ring + chest + visitor + along
+        with open(made[1], 'w', encoding='utf-8', newline='\n') as f:
+            for p in everything:
+                f.write(f"height {p['at'][0]} {p['at'][2]}\n")
+        code, heights, text = run('--level-query', '91000', '--from', made[1], '--json')
+        if code != 0 or len(heights) != len(everything):
+            return f'--level-query of the pieces: exit {code}: {text[-600:]}'
+        for p, h in zip(everything, heights):
+            if h.get('is') != 'floor' or abs(h['at'][1] - p['at'][1]) > 0.05:
+                return f"piece {p['id']} at {p['at']} isn't on the ground ({h})"
+        # The ring from above, on the grid.
+        code, lines, text = run('--level-shot', '91000', 'grid', '-12', '-12', '12', '12', made[2], '--json')
+        line = lines[-1] if lines else {}
+        dots = {q['id']: q.get('px') for q in line.get('pieces', [])}
+        if code != 0 or line.get('kind') != 'grid' or not os.path.exists(made[2]) or any(not dots.get(p['id']) for p in ring):
+            return f'the grid picture of the ring: exit {code}: {text[-600:]}'
+        with open(made[2], 'rb') as f:
+            problem = png_problem(f.read(), line.get('width'), line.get('height'))
+        if problem:
+            return f'the grid picture: {problem}'
+        # Its dots round the well's: 6 units out, at the grid's scale.
+        g = line['grid']
+        cx, cy = g['origin_px'][0], g['origin_px'][1]
+        for p in ring:
+            px = dots[p['id']]
+            if abs(math.hypot(px[0] - cx, px[1] - cy) * g['units_per_pixel'] - 6) > 0.6:
+                return f"lamp {p['id']}'s dot {px} isn't 6 from the well's {[cx, cy]} on the picture"
+        return None
+    finally:
+        keep = os.environ.get('NEOPETS_SCEN_KEEP_PICTURES')
+        for f in made:
+            if os.path.exists(f) and not (keep and f.endswith('.png')):
+                os.remove(f)
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['place'] = put_it_by_something
+SCENARIOS.append(("put it by something (roadmap part 79): a ring of 8 lamps round a well at radius 6 (each on the ground, 6 from it, facing out; a dry run facing in), a chest against the nearest wall of a box, a character in front of another facing it, a lamp along a path every 5, a lamp asked for in a pond moved out of it, and the ring's grid picture",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 79, docs/LEVEL-AI.md Put it by something), placed on the game's ground probe, walls and solids as part 68's queries read them",
+                  0, 91000, ['--py', 'place'], {'NEOPETS_LEVELS_DIR': os.path.abspath(PLACE)}, None))
 
 
 def main():

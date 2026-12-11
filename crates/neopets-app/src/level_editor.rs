@@ -9934,10 +9934,17 @@ pub fn editor_script(
         // Part 67: a batch of operations (JSON, on the rest of the line) on the world being edited, or the one it
         // names as "world"; an open editor reads the file again at once, the batch one undo step.
         ["op", ..] => {
-            for a in crate::level_op::script_op(line["op".len()..].trim(), play.edit_pack()) {
+            for a in crate::level_op::script_op(line["op".len()..].trim(), play) {
                 println!("script: op {a}");
             }
             ed.file_check = 0.0;
+        }
+        // Part 79: where a placement by relation (words, or an operation's JSON) would put its pieces in the world being
+        // played, its ground as the game has it now; nothing written (`op` with a "place" writes it).
+        ["place", ..] => {
+            for a in crate::level_op::script_place(line["place".len()..].trim(), play) {
+                println!("script: place {a}");
+            }
         }
         ["hero"] => {
             let p = play.player.loco.position();

@@ -39,6 +39,9 @@
 //!   input's) lines answered from one load.
 //! - `--level-live REQUEST [--out FILE.png]` (part 70, `level_editor::live_link`): one request to the game the user
 //!   has open, through its live link (File > AI live link), its answer a JSON line.
+//! - `--level-place WORLD FILE.json|-|JSON|WORDS... [--json]` (part 79, `level_op::place_cli`): where a piece put by
+//!   something (in front of a piece, against a wall, in a ring, along a path, facing something) would go, nothing
+//!   written.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -78,6 +81,7 @@ pub fn run() -> Option<i32> {
         "--level-import" => import(rest),
         "--level-export" => export(rest),
         "--level-op" => crate::level_op::run(rest),
+        "--level-place" => crate::level_op::place_cli(rest),
         "--campaign-check" => campaign_check(rest),
         "--level-schema" => {
             let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
