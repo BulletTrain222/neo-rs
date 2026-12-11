@@ -69,6 +69,9 @@
 //! - `--level-talk WORLD read CHARACTER [--json]` and `--level-talk WORLD write FILE.json|- [--allow-disc]` (part 82,
 //!   talk_outline.rs): a character's conversation read back as an outline, and one written as an outline compiled
 //!   into its talk, all or none.
+//! - `--level-layout WORLD FILE.json|- [--dry]` (part 83, play/layout.rs): a place laid out in big steps (the ground
+//!   from a description, rooms, streets and plots from a sketch, paths between places, things scattered by rules),
+//!   all or none.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -139,6 +142,7 @@ pub fn run() -> Option<i32> {
         "--level-make" => crate::templates::run_make(rest),
         "--level-notes" => crate::story_notes::command(rest),
         "--level-talk" => crate::talk_outline::run(rest),
+        "--level-layout" => crate::play::layout::cli(rest),
         _ => return None,
     })
 }

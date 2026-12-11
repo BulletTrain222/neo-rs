@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, the world `world_query` (or a placement, part 79) last loaded, and the map of where the hero
@@ -783,6 +783,23 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: talk_write,
     },
+    // Part 83: laying out a place in big steps (play/layout.rs, neopets_sim::level_layout, `--level-layout`).
+    Tool {
+        name: "world_layout",
+        description: "Lay out a place in one of the user's worlds in a few big steps instead of piece by piece, all or none: each step's pieces go in through world_change's operations (each checked) on the world as the steps before left it, and nothing is written unless every step goes in. steps is a list, each {\"step\": ...}: ground {describe: words from a small fixed vocabulary, a comma between shapes (\"valley north-south, river in it, hills east\"; shapes valley, hill, hills, ridge, plateau, river, lake, flat; a line runs north-south, east-west, northeast-southwest or northwest-southeast; where: north, south, east, west, the corners, middle, \"in it\" (in the shape before), \"at X Z\"; small, medium, large; low, high; deep, shallow; width, radius, length, height, depth N), or shapes: [{shape, run, where, at [x, z], size, count, width, radius, length, height, depth, deep}]; area [x0, z0, x1, z1] (default -150 -150 150 150; north is -z, east +x), cell (1, 2, 4 or 8), base (the ground's height elsewhere, 0), keep (add to the heights there are), names (the rivers' and lakes' names)}: the world's sculpted ground made by the guide's rules, a sheet of water in each river and lake (deep water kills: a river is waded unless deep), the hero's start set on the new ground. Lay the ground first. sketch {grid: rows of characters, the first row the north ('-' a street east-west, '|' north-south, '+' a crossing, '#' a room, 'D' its door, 'P' a plot, '.' open), cell (units a character, 4), at [x, z] (the grid's middle); or rooms [{at [x, z], size [w, d] or rect [x0, z0, x1, z1], door: a side}], streets [{points [[x, z], ...], width, look}], plots: [{at, size, facing}] or a rule along the streets {size [w, d], gap, every, side: both, left or right, most}; street {look, width}; kit: a disc world's number (its building kit's wall, floor and roof, --level-catalog kits) or {pack, wall, floor, roof}; roof: true; mark: paint (each plot painted) or point; level: false to leave sculpted ground under rooms and plots as it is}: rooms of kit walls (a door gap on the side nearest a street) and a floor, each with a point outside its door named \"Room N\"; streets as paths named \"Street N\"; plots for houses facing their streets, each with a point at its middle named \"Plot N\". path {from, to, via [...]: each [x, z], [x, y, z], a piece's id, \"start\" or a piece's name (\"Plot 2\", \"Room 1\"); width (2), look (dirt, gravel, sand, stone, cobbles, planks, grass, snow), name, step (the grid it is found on, 1)}: a path on the ground round walls, solids, deep water and steep ground, kept half its width clear of them (tight: true when only a way the hero fits along was found), gentle and dry ground taken first. scatter {thing: an add operation's keys without its place ({\"kind\": \"lamp\"}, {\"kind\": \"scenery\", \"scenery\": [PACK, TREE, LEAF, PIECE], \"solid\": \"box\"}, {\"kind\": \"model\", \"model\": [PACK, OBJECT]}, or foliage {\"kind\": \"plants\", \"world\": PACK, \"key\": KEY}: one plants piece), count, area [x0, z0, x1, z1] or {round [x, z], radius}, seed (the same seed and rules give the same places), apart (least distance between them; default its size), size (its footprint, 1), paths (off (default) or any), path_gap, water {near: D} or {away: D}, slope (steepest degrees), near / away [[a piece's id, a name or [x, z], distance], ...], turn (\"random\" or a yaw), scale [least, most], lift (height over the ground; a lamp's light 3), tries, keep_out (false: also in the layout's rooms and plots)}: as many as keep to the rules, each where a thing stands (dry, level enough, clear). Read the guide's section Laying out a place. Returns one JSON object a line: each step's {step, kind, ok, ids, ...} (ground: cell, area, shapes as worked out, water [{id, name, at, size, turn, deep}], lowest, highest, start; sketch: rooms [{room, rect, door, door_at, y, ids}], streets [{street, id, from, to, width, length}], plots [{plot, id, ground, at, size, facing, street}], levelled; path: id, points, ends [from, to], length, steepest, wading, tight, moved; scatter: placed, asked, tried, refused {rule: n}, at [...]), then {summary, ok, world, steps, written, dry, file, land, version, ids, errors, warnings, plots [{plot, id, at, reached}] (part 74: whether the hero gets to each plot from his start), unreached_plots}; a step that fails is {error, fix, step, op}. dry: true tries it without writing. Some seconds (the world is loaded; the reach of the plots is worked out).",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("one of the user's worlds (91000 to 91999)")),
+                    ("steps", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "the steps in order: [{\"step\": \"ground\", \"describe\": \"valley north-south, river in it, hills east\"}, {\"step\": \"sketch\", \"grid\": [...], \"kit\": 684}, {\"step\": \"path\", \"from\": \"Plot 1\", \"to\": \"Plot 4\"}, {\"step\": \"scatter\", \"thing\": {\"kind\": \"lamp\"}, \"count\": 8, \"area\": [-40, -40, 40, 40], \"apart\": 10}]"})),
+                    ("dry", json!({"type": "boolean", "description": "try it without writing anything"})),
+                    ("reach", json!({"type": "boolean", "description": "whether to work out if the hero gets to each plot (default: when plots are made)"})),
+                ],
+                &["world", "steps"],
+            )
+        },
+        run: world_layout,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -893,6 +910,30 @@ fn world_change(server: &mut Server, args: &Value) -> Done {
 /// `world_query` keeps it.
 fn world_place(server: &mut Server, args: &Value) -> Done {
     batch(server, args, true)
+}
+
+/// Part 83: `world_layout`. The world kept for queries is used when it is this one as its files are (the layout
+/// changes it, so it isn't kept after); the map of where the hero can go is made again.
+fn world_layout(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let steps = match args.get("steps") {
+        Some(Value::Array(a)) => Value::Array(a.clone()),
+        Some(Value::Object(o)) if o.contains_key("steps") => o.get("steps").cloned().unwrap_or(Value::Null),
+        Some(o @ Value::Object(_)) => json!([o]),
+        None | Some(Value::Null) => return Err(Fail::Params("steps is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("steps is a step or a list of them, not {v}"))),
+    };
+    let mut input = json!({"steps": steps});
+    if let Some(r) = args.get("reach").filter(|r| !r.is_null()) {
+        input["reach"] = Value::Bool(r.as_bool().ok_or_else(|| Fail::Params(format!("reach is true or false, not {r}")))?);
+    }
+    let dry = arg_bool(args, "dry")?;
+    let files = stamp(pack);
+    let kept = server.queried.take().filter(|q| q.world == pack && q.files == files).map(|q| q.scene);
+    server.reached = None;
+    let answers = crate::play::layout::layout(pack, &input, dry, kept);
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
 fn batch(server: &mut Server, args: &Value, dry: bool) -> Done {
@@ -1723,7 +1764,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5015,8 +5015,10 @@ def mcp_server(env):
     and finished, a wrong value and a template there isn't refused), and part 84's notes_read and notes_write (the
     world's own notes, none at first, a list with a change refused, then written and read back), and part 82's
     talk_write and talk_read (a character added, a conversation of two choices written for her and read back with her
-    sheet; one going to a part there isn't refused), each answer checked; it ends when its input ends.
-    The files it made are taken away."""
+    sheet; one going to a part there isn't refused), and part 83's world_layout (a place laid out in a new world: a
+    dry run, then the ground, a sketch with a hall of the catalogue's kit and plots, a path and lamps; a step it
+    doesn't take and a disc world refused), each answer checked; it ends when its input ends. The files it made are
+    taken away."""
     import base64
     import json
     import queue
@@ -5061,7 +5063,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5473,6 +5475,50 @@ def mcp_server(env):
         with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
             if f.read() != talked:
                 return 'the refused talk_write changed the file'
+        # Part 83: a place laid out in a new world. A dry run (one step, given as an object) writes nothing; then the
+        # ground (a hill to the north), a sketch of a street with a hall of Market Town's kit (the catalogue's, by the
+        # world's number; its door toward the street) and plots along the street, a path from a plot to the hall's
+        # door and lamps by the street, every plot reached and the file written. A step it doesn't take and a disc
+        # world refused, nothing written.
+        bad, lines, _ = tool(150, 'world_new', {'name': 'MCP layout'})
+        place = lines[0].get('world', 0) if lines else 0
+        if bad or not 91000 <= place <= 91999 or place == world:
+            return f'world_new for the layout: {lines}'
+        made.append(place)
+        place_file = os.path.join(folder, f'{place}.txt')
+        with open(place_file, encoding='utf-8') as f:
+            fresh = f.read()
+        sketch = {'step': 'sketch', 'at': [0, -24], 'cell': 4, 'grid': ['..###..', '..#D#..', '-------', '.......', '.......'], 'kit': KIT_PACK, 'plots': {'size': [8, 8]}}
+        bad, lines, _ = tool(151, 'world_layout', {'world': place, 'steps': sketch, 'dry': True}, 600)
+        if bad or len(lines) != 2 or lines[0].get('kind') != 'sketch' or lines[-1].get('dry') is not True or lines[-1].get('written') is not False:
+            return f'world_layout dry: {bad} {lines}'
+        with open(place_file, encoding='utf-8') as f:
+            if f.read() != fresh:
+                return 'the dry world_layout changed the file'
+        steps = [{'step': 'ground', 'describe': 'hill north', 'cell': 4}, sketch,
+                 {'step': 'path', 'from': 'Plot 1', 'to': 'Room 1', 'look': 'dirt', 'width': 2},
+                 {'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 3, 'seed': 5, 'area': [-14, -30, 14, -16], 'near': [['Street 1', 3]], 'apart': 6, 'size': 0.5, 'path_gap': 0.5, 'tries': 1000}]
+        bad, lines, _ = tool(152, 'world_layout', {'world': place, 'steps': steps}, 900)
+        head = lines[-1] if lines else {}
+        if bad or len(lines) != 5 or not all(l.get('ok') for l in lines) or head.get('written') is not True or head.get('errors') != 0 or head.get('unreached_plots') != 0 or not head.get('land'):
+            return f'world_layout: {bad} {lines}'
+        sk = lines[1]
+        if len(sk.get('rooms', [])) != 1 or sk['rooms'][0].get('door') != 'south' or not sk.get('plots') or len(sk.get('streets', [])) != 1 or lines[3].get('placed') != 3:
+            return f'world_layout\'s sketch and lamps: {lines[1:]}'
+        with open(place_file, encoding='utf-8') as f:
+            laid = f.read()
+        if f'scenery {KIT_PACK} ' not in laid or '"Plot 1"' not in laid or '"Street 1"' not in laid or laid.count('\nlamp ') != 3 or 'terrain 4' not in laid:
+            return f'the file after world_layout: {laid[:1500]}'
+        made_files.append(os.path.join(folder, f'{place}.land'))
+        bad, lines, _ = tool(153, 'world_layout', {'world': place, 'steps': [{'step': 'dig', 'at': [0, 0]}]})
+        if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix') or lines[-1].get('written') is not False:
+            return f'world_layout with a step it doesn\'t take: {bad} {lines}'
+        bad, lines, _ = tool(154, 'world_layout', {'world': 1023, 'steps': [{'step': 'path', 'from': [0, 0], 'to': [5, 5]}]})
+        if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix'):
+            return f'world_layout on a disc world: {bad} {lines}'
+        with open(place_file, encoding='utf-8') as f:
+            if f.read() != laid:
+                return 'a refused world_layout changed the file'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -7781,6 +7827,259 @@ SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel'
                                or has(r"script: template nothing: there's no template of that name")(out)
                                or count(r'script: template \{"about"', 8)(out)
                                or has(r'script: template \{"blank":"count","error":[^\n]*"fix"')(out) or has(r'script: template \{"ok":false,"template":"fetch","world":91001,"written":false\}')(out))))
+
+
+# Part 83 (laying out a place): a village laid out in a fresh world of the user's in one layout (--level-layout): the
+# ground from a description (a wide valley north to south with a river in it, hills to the east, a low hill to the
+# northwest, a deep lake to the southwest), a sketch of two streets crossing with a hall of Market Town's kit (its
+# walls, floor and roof; its door toward the street) and plots along the streets, paths between two plots, from the
+# hall's door across the river, and round the lake, trees scattered (kept off the paths, out of the plots and away
+# from the water, on gentle ground, apart) and lamps along the street. Then: part 74's map says the hero gets to every
+# plot (the layout's answer, and --level-reach), part 75's bot walks along every path, and the grid picture
+# and a picture from above the village are taken (and looked at). A dry run first writes nothing; the trees' step
+# again gives the same places from the same seed; a layout whose last step can't go in writes nothing; a word a
+# description doesn't take is refused with the words it takes.
+LAYOUT = os.path.join(LEVELS, 'layout')
+TEST_LEVELS['layout'] = {91000: 'name "Laid out"\nground grass\nstart at -6 0 -24 turn 0 0 0',
+                         91001: 'name "Layout editor"\nground grass\nstart at 0 0 -10 turn 0 0 0'}
+# The script's layout in the editor: a path and lamps beside it laid out in the open world (its answers printed, the
+# file written and read again), then a step it doesn't take and a line that isn't JSON refused.
+EDITOR_SCRIPTS['layout'] = '''world open 91001
+wait 3
+layout {"steps": [{"step": "path", "from": [0, 0], "to": [30, 20], "name": "Mill path", "look": "gravel"}, {"step": "scatter", "thing": {"kind": "lamp"}, "count": 3, "seed": 2, "area": [-10, -10, 40, 30], "near": [["Mill path", 3]], "apart": 6, "size": 0.5}]}
+wait 3
+shot private/shots/p83_layout.png
+layout {"steps": [{"step": "dig", "at": [0, 0]}]}
+layout this isn't JSON
+'''
+LAYOUT_KIT = {'wall': {'scenery': [KIT_PACK, KIT_WALL[0], KIT_WALL[1], KIT_WALL[2]], 'size': list(KIT_WALL[3:])},
+              'floor': {'scenery': [KIT_PACK, KIT_FLOOR[0], KIT_FLOOR[1], KIT_FLOOR[2]], 'size': list(KIT_FLOOR[3:])},
+              'roof': {'scenery': [KIT_PACK, KIT_ROOF[0], KIT_ROOF[1], KIT_ROOF[2]], 'size': list(KIT_ROOF[3:])}}
+# The Farm Road pine (the 'trees' level's foliage).
+LAYOUT_TREE = {'kind': 'plants', 'world': 934, 'key': 4}
+LAYOUT_TREES = {'step': 'scatter', 'thing': LAYOUT_TREE, 'count': 30, 'seed': 7, 'area': [-70, -60, 30, 60], 'apart': 7, 'size': 2, 'slope': 18, 'water': {'away': 4}}
+LAYOUT_LAKE = (-100, 100, 14)
+LAYOUT_STEPS = [
+    {'step': 'ground', 'describe': 'valley north-south wide, river in it at 40 0, hills east, hill northwest low, lake southwest radius 14 deep', 'cell': 4},
+    {'step': 'sketch', 'at': [-6, 0], 'cell': 4, 'street': {'look': 'cobbles', 'width': 4},
+     'grid': ['........|........'] * 4 + ['--------+--------'] + ['........|........'] * 4,
+     'rooms': [{'rect': [2, 6, 18, 18]}], 'kit': LAYOUT_KIT, 'roof': True,
+     'plots': {'size': [10, 10], 'gap': 2, 'every': 13}},
+    {'step': 'path', 'from': 'Plot 2', 'to': 'Plot 4', 'via': [[-26, 24]], 'look': 'dirt', 'width': 2},
+    {'step': 'path', 'from': 'Room 1', 'to': [52, 20], 'look': 'gravel', 'width': 2.5},
+    {'step': 'path', 'from': [-70, 100], 'to': [-130, 100], 'look': 'dirt', 'width': 2, 'name': 'Lake path'},
+    LAYOUT_TREES,
+    {'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 6, 'seed': 3, 'area': [-40, -18, 28, 18], 'near': [['Street 1', 3]], 'apart': 12, 'size': 0.5, 'path_gap': 0.5, 'tries': 1000},
+]
+
+
+def laying_out_a_place(env):
+    """Part 83: the village laid out (LAYOUT_STEPS) in the 'layout' world, each step's answer and the file checked;
+    then where the hero can go, the bot along the paths and the pictures. Its files are taken away after (the
+    pictures kept with NEOPETS_SCEN_KEEP_PICTURES)."""
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    made = [os.path.join(folder, f) for f in ('layout.json', 'layout-again.json', 'layout-bad.json', 'layout-grid.png', 'layout-view.png')]
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe] + list(args), env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+        return r.returncode, lines, r.stdout + r.stderr
+
+    def write(f, v):
+        with open(f, 'w', encoding='utf-8', newline='\n') as h:
+            json.dump(v, h)
+
+    def read(f):
+        with open(f, encoding='utf-8') as h:
+            return h.read()
+
+    try:
+        before = read(level)
+        write(made[0], {'steps': LAYOUT_STEPS})
+        # A dry run: every step would go in; nothing written.
+        code, lines, text = run('--level-layout', '91000', made[0], '--dry')
+        if code != 0 or len(lines) != len(LAYOUT_STEPS) + 1 or not all(l.get('ok') for l in lines) or lines[-1].get('dry') is not True or lines[-1].get('written') is not False:
+            return f'the dry run: exit {code}: {text[-1500:]}'
+        if read(level) != before or os.path.exists(os.path.join(folder, '91000.land')):
+            return 'the dry run wrote the world'
+        # The layout, written.
+        code, lines, text = run('--level-layout', '91000', made[0])
+        if code != 0 or len(lines) != len(LAYOUT_STEPS) + 1 or not all(l.get('ok') for l in lines):
+            return f'the layout: exit {code}: {text[-2000:]}'
+        ground, sketch, p1, p2, p3, trees, lamps, summary = lines
+        if summary.get('written') is not True or not summary.get('land') or summary.get('errors') != 0 or not summary.get('version'):
+            return f'the summary: {summary}'
+        # The ground: the valley, the river (waded) and the lake (deep), the start on the valley's floor.
+        shapes = [s['shape'] for s in ground.get('shapes', [])]
+        if shapes != ['valley', 'river', 'hill', 'hill', 'hill', 'hill', 'lake'] or ground.get('cell') != 4 or ground['shapes'][-1].get('at') != list(LAYOUT_LAKE[:2]):
+            return f'the ground\'s shapes: {ground}'
+        rivers = [w for w in ground['water'] if w['name'] == 'River']
+        lake = [w for w in ground['water'] if w['name'] == 'Lake']
+        if len(rivers) < 6 or any(w['deep'] for w in rivers) or len(lake) != 1 or not lake[0]['deep'] or ground.get('lowest', 0) > -9 or ground.get('highest', 0) < 10:
+            return f'the ground\'s water and heights: {ground}'
+        if abs(ground.get('start', [0, 0, 0])[1] + 12) > 0.2:
+            return f'the start isn\'t on the valley\'s floor: {ground.get("start")}'
+        # The sketch: two streets, the hall (its door north, toward the street), the plots facing the streets.
+        if [s['street'] for s in sketch['streets']] != ['Street 1', 'Street 2'] or len(sketch['rooms']) != 1 or sketch['rooms'][0]['door'] != 'north' or len(sketch['rooms'][0]['ids']) < 8:
+            return f'the sketch\'s streets and room: {sketch}'
+        plots = sketch['plots']
+        if len(plots) < 5 or [p['plot'] for p in plots] != [f'Plot {k + 1}' for k in range(len(plots))] or sketch.get('levelled') is not True:
+            return f'the sketch\'s plots: {plots}'
+        for p in plots:
+            x, y, z = p['at']
+            if p['facing'] not in (0, 180) or abs(abs(z) - 9) > 0.01:
+                return f'a plot not facing the street 2 back from it: {p}'
+        # Part 74: the hero gets to every plot.
+        reached = summary.get('plots', [])
+        if len(reached) != len(plots) or not all(r.get('reached') is True for r in reached) or summary.get('unreached_plots') != 0:
+            return f'the plots the hero gets to: {reached}'
+        # The paths: ends on the ground; the lake path round the lake, never over its water.
+        for p in (p1, p2, p3):
+            if p.get('points', 0) < 2 or p.get('tight') or p.get('length', 0) <= 0:
+                return f'a path: {p}'
+        if p2.get('wading', 0) <= 0:
+            return f'the path from the hall over the river doesn\'t wade it: {p2}'
+        cx, cz, r = LAYOUT_LAKE
+        file = read(level)
+
+        def points(id):
+            """A path's points in the world, from its line in the file."""
+            line = next((l for l in file.splitlines() if l.startswith(f'path {id} ')), '')
+            if ' at ' not in line or ' points ' not in line:
+                return []
+            at = [float(v) for v in line.split(' at ')[1].split()[:3]]
+            pts = [float(v) for v in line.split(' points ')[1].split()]
+            return [[round(at[i] + pts[k + i], 2) for i in range(3)] for k in range(0, len(pts) - 2, 3)]
+
+        # (Its water's edge is 11.5 from its middle: the bed is 0.3 deep there.)
+        way = [(q[0], q[2]) for q in points(p3['id'])]
+        lake_line = way
+        along = [(a[0] + (b[0] - a[0]) * t / 20, a[1] + (b[1] - a[1]) * t / 20) for a, b in zip(way, way[1:]) for t in range(21)]
+        if len(way) < 3 or any(math.hypot(x - cx, z - cz) < 11 for x, z in along):
+            return f'the lake path goes over the lake: {lake_line}'
+        if p3['length'] < 60 + 4:
+            return f'the lake path is no longer than straight across: {p3}'
+        # Trees: apart, their solid trunks (and the hero's width) off the paths, out of the plots and the hall, away
+        # from the water; lamps by the street.
+        if trees.get('placed') != 30 or lamps.get('placed') != 6 or abs(trees.get('footprint', 0) - 2 * (5.5 + 1.175)) > 0.01:
+            return f'the scatters: {trees} {lamps}'
+        spots, r = trees['at'], trees['footprint'] / 2
+
+        def off_box(a, x0, z0, x1, z1):
+            return math.hypot(max(x0 - a[0], a[0] - x1, 0), max(z0 - a[2], a[2] - z1, 0))
+
+        for i, a in enumerate(spots):
+            if any(math.hypot(a[0] - b[0], a[2] - b[2]) < 7 - 0.01 for b in spots[i + 1:]):
+                return f'two trees closer than 7: {a}'
+            if any(off_box(a, p['at'][0] - 5, p['at'][2] - 5, p['at'][0] + 5, p['at'][2] + 5) < r - 0.01 for p in plots):
+                return f"a tree's trunk in a plot: {a}"
+            if off_box(a, -40, 0, 28, 0) < 2 + 1 + r - 0.01 or off_box(a, -6, -18, -6, 18) < 2 + 1 + r - 0.01:
+                return f"a tree's trunk on a street: {a}"
+            if off_box(a, 2, 6, 18, 18) < r - 0.01:
+                return f"a tree's trunk in the hall: {a}"
+        for a in lamps['at']:
+            if not 2 + 0.75 - 0.01 <= abs(a[2]) <= 2 + 3 + 0.01:
+                return f'a lamp not beside the street: {a}'
+        if 'terrain 4' not in file or file.count('\nlamp ') != 6 or '"Plot 1"' not in file or '"Room 1"' not in file or '"Lake path"' not in file or '\nplants ' not in file:
+            return f'the file after the layout: {file[:1500]}'
+        # The same seed, the same places: the trees' step again (dry) on the world as it is now.
+        write(made[1], {'steps': [LAYOUT_TREES], 'dry': True, 'reach': False})
+        code, again, text = run('--level-layout', '91000', made[1])
+        # (The same places across; heights within the land file's rounding.)
+        same = len(again[0].get('at', [])) == len(spots) and all(a[0] == b[0] and a[2] == b[2] and abs(a[1] - b[1]) < 0.05 for a, b in zip(again[0]['at'], spots)) if again else False
+        if code != 0 or len(again) != 2 or not same:
+            return f'the trees again from the same seed: exit {code}: {text[-800:]}'
+        # All or none: a layout whose second step can't go in (lamps in the lake: every place is in its water) writes
+        # nothing.
+        write(made[2], {'steps': [{'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 2, 'area': [-40, -18, 28, 18]},
+                                  {'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 3, 'area': {'round': [cx, cz], 'radius': 5}}]})
+        code, bad, text = run('--level-layout', '91000', made[2])
+        if code != 1 or len(bad) != 3 or 'error' not in bad[1] or bad[1].get('step') != 1 or 'no place' not in bad[1]['error'] or bad[0].get('written') is not False or bad[2].get('written') is not False or read(level) != file:
+            return f'a layout with a step that can\'t go in: exit {code}: {text[-800:]}'
+        write(made[2], {'steps': [{'step': 'ground', 'describe': 'a mountain north'}]})
+        code, bad, text = run('--level-layout', '91000', made[2])
+        if code != 1 or 'mountain' not in bad[0].get('error', '') or 'valley' not in bad[0].get('fix', '') or bad[0].get('step') != 0:
+            return f'a word a description doesn\'t take: exit {code}: {text[-800:]}'
+        # Part 74 on the world as written.
+        code, reach, text = run('--level-reach', '91000', '--json')
+        if code != 0 or not reach:
+            return f'--level-reach: exit {code}: {text[-800:]}'
+        # Part 75's bot walks every path the layout made, the streets too: along each from one end to the other, to
+        # each of its points in turn and places on it between them (8 apart at most), with no fall and no stop.
+        goals = []
+        for id in [s['id'] for s in sketch['streets']] + [p1['id'], p2['id'], p3['id']]:
+            way = points(id)
+            if len(way) < 2:
+                return f'path {id} has no points in the file'
+            along = [way[0]]
+            for a, b in zip(way, way[1:]):
+                n = max(1, math.ceil(math.hypot(b[0] - a[0], b[2] - a[2]) / 8))
+                along += [[a[i] + (b[i] - a[i]) * t / n for i in range(3)] for t in range(1, n + 1)]
+            for q in along:
+                goals += ['reach'] + [str(round(v, 2)) for v in q]
+        code, play, text = run('--level-playtest', '91000', *goals, '--ticks', '72000', '--json', wait=1800)
+        last = play[-1] if play else {}
+        stops = [l for l in play if 'stuck' in l]
+        if code != 0 or last.get('ended') != 'all goals reached' or last.get('reached') != len(goals) // 4 or last.get('deaths') != 0 or stops:
+            return f'the bot along the paths: exit {code}: {stops} {text[-1500:]}'
+        # The pictures: the grid from above (each plot's point on it) and the village from the south, above.
+        code, shot, text = run('--level-shot', '91000', 'grid', '-140', '-60', '60', '130', made[3], '--json')
+        line = shot[-1] if shot else {}
+        dots = {q['id']: q.get('px') for q in line.get('pieces', [])}
+        if code != 0 or line.get('kind') != 'grid' or any(not dots.get(p['id']) for p in plots):
+            return f'the grid picture: exit {code}: {text[-800:]}'
+        with open(made[3], 'rb') as f:
+            problem = png_problem(f.read(), line.get('width'), line.get('height'))
+        if problem:
+            return f'the grid picture: {problem}'
+        code, _, text = run('--level-shot', '91000', '-6', '40', '75', '-6', '-8', '0', made[4])
+        if code != 0 or not os.path.exists(made[4]):
+            return f'the picture of the village: exit {code}: {text[-800:]}'
+        with open(made[4], 'rb') as f:
+            problem = png_problem(f.read())
+        return f'the picture of the village: {problem}' if problem else None
+    finally:
+        keep = os.environ.get('NEOPETS_SCEN_KEEP_PICTURES')
+        for f in made:
+            if os.path.exists(f) and not (keep and f.endswith('.png')):
+                os.remove(f)
+        if os.path.exists(os.path.join(folder, '91000.land')):
+            os.remove(os.path.join(folder, '91000.land'))
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+        stuck = os.path.join(folder, 'playtest')
+        if os.path.isdir(stuck):
+            for f in os.listdir(stuck):
+                if f.startswith('91000-stuck-'):
+                    os.remove(os.path.join(stuck, f))
+            if not os.listdir(stuck):
+                os.rmdir(stuck)
+
+
+PY_DRIVERS['layout'] = laying_out_a_place
+SCENARIOS.append(("laying out a place (roadmap part 83): a village laid out in a fresh world in one layout: the ground from a description (a valley "
+                  "north to south with a river in it, hills east, a low hill northwest, a deep lake southwest), a sketch of two streets with a hall of Market "
+                  "Town's kit and plots along them, paths between plots, from the hall over the river and round the lake, trees and lamps scattered by rules; "
+                  "every plot reached (part 74), the bot along every path from end to end (part 75), the grid picture and one from above; a dry run, the same seed "
+                  "again, a layout with a step that can't go in and a word a description doesn't take, each writing nothing",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 83, docs/LEVEL-AI.md Laying out a place; not in the original game)",
+                  0, 91000, ['--py', 'layout'], {'NEOPETS_LEVELS_DIR': os.path.abspath(LAYOUT)}, None))
+SCENARIOS.append(("laying out a place (roadmap part 83) in the editor: the script's layout puts a path and lamps beside it into the open world "
+                  "(each step's answer and the summary printed, the file written); a step it doesn't take and a line that isn't JSON refused",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 83; not in the original game)", 0, 91001, ['--level-script', 'layout'],
+                  {'NEOPETS_LEVELS_DIR': os.path.abspath(LAYOUT)},
+                  lambda out: (has(r'script: layout \{"ends":\[\[0\.0,0\.0,0\.0\],\[30\.0,0\.0,20\.0\]\],"id":\d+,"ids":\[\d+\],"kind":"path",[^\n]*"ok":true')(out)
+                               or has(r'script: layout \{"apart":6\.0,[^\n]*"kind":"scatter","ok":true,"placed":3,')(out)
+                               or has(r'script: layout \{[^\n]*"errors":0,[^\n]*"ok":true,[^\n]*"world":91001,"written":true\}')(out)
+                               or has(r'script: layout \{"error":"[^\n]*dig[^\n]*"fix":"[^\n]*"step":0\}')(out)
+                               or has(r'script: layout \{"error":"the layout isn\'t JSON[^\n]*"fix"')(out))))
 
 
 # Part 89 (things that come and go): a hidden model, item, character and effect copied by events. Coming into the

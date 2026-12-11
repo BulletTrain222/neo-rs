@@ -143,7 +143,9 @@ below): `template_list` (the templates and their blanks) and `template_make` (`w
 notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in) and `notes_write` (`world` or
 `campaign`, `changes` or `text`: entries added or changed, all or none); and characters with a voice (part 82,
 below): `talk_read` (`world`, `character`: a character's talks as outlines, with its sheet) and `talk_write`
-(`world`, `outline`, `allow_disc`: a conversation compiled into the world's talk, all or none). Its resources:
+(`world`, `outline`, `allow_disc`: a conversation compiled into the world's talk, all or none); and laying out a place
+(part 83, below): `world_layout` (`world`, `steps`, `dry`, `reach`: the ground from a description, rooms, streets and
+plots from a sketch, paths between places and things scattered by rules, all or none). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -1633,6 +1635,193 @@ notes an AI reads first have it too:
 `--level-notes WORLD|campaign set character NAME who|talks|knows|lives WORDS` sets one (`notes_write`: `{"character":
 "Lucy", "who": "...", "talks": "...", "knows": "...", "lives": 91000}`); `notes_read` gives each character's
 `{"name", "line", "who", "talks", "knows", "lives"}`, and `talk_read` the sheet of the character it reads.
+
+### Laying out a place
+
+Laying out a place (roadmap part 83; this build's own tool for AIs, not something of the original game's) puts a
+whole place into one of your worlds in a few big steps instead of piece by piece: the ground from a short
+description, rooms, streets and plots for houses from a sketch, paths between places that follow the ground, and
+trees, lamps and the like scattered by rules. Each step's pieces go in through the operations ("Changing a world by
+operations" above), each checked, on the world as the steps before left it; the layout is all or none, so nothing is
+written unless every step goes in.
+
+- `neopets-app --level-layout WORLD FILE.json|- [--dry]`: the layout from a file (or standard input):
+  `{"steps": [...]}` (or a list of steps, or one step), with `"dry": true` (or `--dry`) to try it without writing
+  and `"reach": false` to skip working out whether the hero gets to the plots. One JSON line for each step, then the
+  summary. Exit code 0 when it went in (or would, dry), 1 when it didn't, 2 when it can't be read. Only your worlds
+  (91000 to 91999). The world is loaded once, as `--level-query` loads it (some seconds), and each step reads it as
+  the steps before left it.
+- The MCP server's tool: `world_layout` (`world`, `steps`, `dry`, `reach`). In a script: `layout {JSON}` (the world
+  being edited, or `"world": N`; an open editor reads the file again at once), each answer printed as `layout {...}`.
+- Lay the ground first: the other steps put their pieces on the ground as it is when they run, and the ground step
+  doesn't move pieces already there (only the hero's start).
+
+A step is `{"step": "ground" | "sketch" | "path" | "scatter", ...}` with its keys; a key a step doesn't take is
+refused (a misspelt key isn't left out without a word). North is -z, east is +x; places on the ground are `[x, z]`.
+
+**`ground`**: the world's sculpted ground (part 32's heights, the `terrain` line and its land file) made from a
+description, with water in its rivers and lakes. Not in a world built on a disc world's land.
+
+- `describe`: words from a small fixed vocabulary, a comma (or `;`) between shapes, for example `"valley north-south,
+  river in it, hills east"`. It isn't free-form: any other word is refused with the words it takes. A part with no
+  shape of its own says more of the shape before it (`"lake south, deep"`).
+  - shapes: `valley`, `hill`, `hills` (three; `2 hills`, `two hills` up to 12), `ridge`, `plateau`, `river`,
+    `lake`, `flat`;
+  - how a line (a valley, a ridge, a river) runs: `north-south`, `east-west`, `northeast-southwest`,
+    `northwest-southeast` (or the other way round, or `north to south`); north-south when not said;
+  - where: `north`, `south`, `east`, `west`, `northeast`, `northwest`, `southeast`, `southwest` (the middle of that
+    third of the area), `middle`, `in it` (in the shape before: along its line, at its middle), `at X Z`; the
+    area's middle when not said; a line runs through its place from one side of the area to the other;
+  - size: `small` (or `narrow`), `medium`, `large` (or `wide`, `big`); height: `low` (0.6 times), `high` (1.6
+    times); a river's or a lake's water: `deep` (the game's deep water, which kills) or `shallow` (waded);
+  - numbers: `width N`, `radius N`, `length N`, `height N`, `depth N`; the words `a`, `an`, `the`, `and`, `with`,
+    `of`, `to`, `from`, `running`, `runs`, `goes` are left out.
+- `shapes` (instead of `describe`): `[{"shape", "run", "where", "at": [x, z], "size", "count", "width", "radius",
+  "length", "height", "depth", "deep"}]`, the same words as values.
+- `area`: `[x0, z0, x1, z1]` the shapes are laid out in (-150 -150 150 150 when left out; within 600 of the middle);
+  `cell`: how far apart the ground's points are (1, 2, 4 or 8; the world's own, else 4); `base`: the ground's height
+  where no shape is (0); `keep: true` adds the shapes to the heights there are (else they start from `base`);
+  `names`: the rivers' and lakes' names in order ("River" and "Lake" when left out).
+
+The rules (a shape's size is a share of the area's smaller side S, or units; small, medium, large):
+
+| shape | size | height or depth | how |
+| --- | --- | --- | --- |
+| `hill` | radius 0.1, 0.15, 0.22 of S | up 6, 12, 20 | a smooth bump (a half cosine), its top at its middle |
+| `ridge` | width 0.1, 0.15, 0.22 of S | up 6, 12, 20 | the same across its line |
+| `plateau` | radius 0.12, 0.18, 0.25 of S | up 4, 8, 12 | flat on top out to 0.6 of its radius, then falling |
+| `valley` | width 0.25, 0.35, 0.5 of S | down 4, 8, 12 | its bottom flat across 0.35 of its width |
+| `river` | width 10, 14, 22 | down 1.2, 1.6, 2 | its bed cut under the ground there, its banks gentle (below) |
+| `lake` | radius 0.06, 0.09, 0.13 of S | down 3, 4, 6 | a round bed cut under its rim, its banks as a river's |
+| `flat` | radius 0.15, 0.22, 0.3 of S | none | the ground drawn back to `base`, flat out to 0.7 of its radius |
+
+Several hills stand round their place, each 0.6 of the size and a little lower than the one before. The shapes are made
+in order, each on the ground the ones before made (so `river in it` is cut into the valley's floor), the rivers and
+lakes after all the others (a hill said after a river never fills its bed), and a river or a lake leaves the beds of
+those made before it as they are. A river's and a lake's bed is level across the middle, its banks a half cosine 4.4
+times its depth across (or half its width when narrower: about 20 degrees at their steepest), and the ground round it is
+drawn to the banks' tops wherever it is steeper than 20 degrees to them (cut down where higher, raised where lower), so
+the hero walks in and out. A river is cut in pieces of up to 50 units along it, each level: its water's surface is 0.3
+under the lowest of the ground along its middle there, its bed the depth under its banks; each piece is a sheet of water
+(`water ID wade flow 2 ...`, or `deep back 0` when deep). A lake's surface is 0.3 under the lowest ground round it, a
+square sheet over it. A river or a lake is deep (`deep back 0`: the hero is put back at his start) when its depth is
+more than 2.2 or it is said `deep`; a deep river needs a bridge. The hero's start is set on the new ground (and a
+warning given when it is in water). The answer: `{"step", "kind": "ground", "ok", "ids" (the water), "cell", "area",
+"shapes": [each worked out: "shape", "at", "run", "length", "width" or "radius", "height" or "depth", "deep"], "water":
+[{"id", "name", "at", "size", "turn", "deep"}], "lowest", "highest", "start"}`.
+
+**`sketch`**: rooms of a building kit's walls and floors (part 56), streets, and plots for houses along them.
+
+- `grid`: rows of characters (a list of strings, or one string with a line for each row), the first row the north
+  and the first column the west, each character a square `cell` units across (4), the grid's middle at `at` (`[x,
+  z]`, 0 0): `-` or `=` a street running east-west, `|` one running north-south, `+` where they cross, `#` a room,
+  `D` a room's door (on its outline), `P` a plot, `.` or a space open ground. A street is a run of street characters
+  two or more long along a row or a column, over its squares (on to the middle of the square past its end where a
+  street the other way is); runs side by side over the same squares are one street as wide as they are together,
+  else it is the cell wide (or `street`'s width). A room is each joined group of `#` and `D` (its box; a `D` on its
+  outline puts its door there), a plot each group of `P` (facing the street nearest it).
+- `rooms`: `[{"at": [x, z], "size": [w, d]}` or `{"rect": [x0, z0, x1, z1]}`, with `"door": "north" | "south" |
+  "east" | "west"` (or `{"side", "at"}`); at least 4 by 4; no door side: the side nearest a street (south with no
+  streets)]. `streets`: `[{"points": [[x, z], ...], "width", "look"}]`. `street`: `{"look", "width"}` for all of them
+  (cobbles, and the cell or 4, when left out).
+- `plots`: a list `[{"at": [x, z], "size": [w, d], "facing": a yaw or a side}]` (facing the nearest street when not
+  said), or a rule along the streets: `{"size": [w, d] (10 10), "gap": G (2), "every": E, "side": "both" | "left" |
+  "right", "most": N (40)}`: one plot every E units (its width and the gap when left out) along each straight piece
+  of each street, G back from the street's edge, on both sides (or only its left or right as it runs), facing it;
+  none where it would overlap a room, another plot or a street (with G round it).
+- `kit`: a disc world's number (its kit's first wall, floor and roof as `--level-catalog kits` lists them, most used
+  first), or `{"pack", "wall", "floor", "roof"}` (the Nth of each, from 1; `"floor": 0` none); the first world with a
+  wall and a floor when left out. Or each given whole, the catalogue not read: `{"wall": {"scenery": [PACK, TREE, LEAF,
+  PIECE], "size": [w, h, d]}, "floor": {"model": [PACK, OBJECT], "size": [...]}, "roof": {...}}` (the sizes at size 1,
+  as the catalogue's `kit` lines give them; floor and roof may be left out). `roof: true` puts the kit's roof on each
+  room. `mark`: `paint` (each plot's ground painted dirt, `paint ID dirt square`, and a point at its middle) or `point`
+  (the point only). `level: false` leaves sculpted ground under the rooms and plots as it is (else it is made level at
+  the height at each one's middle, a unit round it, and blended back into the ground over 6 more).
+
+A room is the kit's walls round its box, each side as few walls as cover it stretched along it to fit (`solid box`),
+a gap of 3.5 for its door, the floor stretched over the box (its top 0.4 or so over the ground), the roof on the
+walls, and a point 2 outside its door facing out, named "Room N" (its walls "Room N wall", and so on). A street is a
+path over the ground (a point every 8 units or less, each on the ground there) named "Street N"; a plot's point is
+named "Plot N" (its painted ground "Plot N ground"), facing its street, numbered on from the world's plots. The
+answer: `{"step", "kind": "sketch", "ok", "ids", "rooms": [{"room", "rect", "door", "door_at", "y", "ids"}],
+"streets": [{"street", "id", "from", "to", "width", "length"}], "plots": [{"plot", "id", "ground", "at", "size",
+"facing", "street"}], "levelled"}`.
+
+**`path`**: a path from `from` through `via` (a list) to `to`, each `[x, z]`, `[x, y, z]`, a piece's id, `"start"` (the
+hero's start) or a piece's name (`"Plot 2"`, `"Room 1"`, any case); `width` (2), `look` (dirt; or gravel, sand, stone,
+cobbles, planks, grass, snow), `name`, `fine` (the grid the way is found on, 1 unit; 0.5 to 4). The way is found on the
+ground (A* on a grid `fine` apart, within its ends' box and 40 or three quarters of the way more round it): only on
+ground the hero walks on (not deep water, not deadly ground, no steeper than 25.8 degrees, no step up or down over 1.5
+between spots), never across a wall, half the path's width clear of walls, solids and objects, and deep water and deadly
+ground kept half its width and 1 more away (so a hero a little off its middle doesn't step in); a step costs its length,
+more on a slope (1 + 3 times its rise over its run) and three times in wading water, so gentle, dry ground is taken
+first. Then the way is pulled straight where the straight line keeps to the same rules and costs no more, and has at
+most 64 points. An end where a path can't be is moved to the nearest spot within 12 that can (said in `moved`). When no
+way is found for the path's width, the hero's own (1 across) is tried: `tight: true` says the path passes somewhere
+closer to a wall or a solid than half its width. No way at all is refused with what is in the way. The answer: `{"step",
+"kind": "path", "ok", "ids", "id", "points", "ends": [from, to], "length", "steepest", "wading", "tight", "moved":
+[{"end", "asked", "to"}]}`.
+
+**`scatter`**: `count` (1 to 500) of a `thing` in an `area`, by rules, from a `seed`: the same rules and seed on the
+same world give the same places.
+
+- `thing`: an add operation's keys without its place: `{"kind": "lamp"}`, `{"kind": "scenery", "scenery": [PACK,
+  TREE, LEAF, PIECE], "solid": "box"}`, `{"kind": "model", "model": [PACK, OBJECT]}`, `{"kind": "item", "item": 153}`
+  and so on; or foliage, `{"kind": "plants", "world": PACK, "key": KEY}` (`--level-catalog foliage`): one plants
+  piece with a spot for each.
+- `area`: `[x0, z0, x1, z1]` or `{"round": [x, z], "radius": R}`. `seed`: a whole number (1).
+- `apart`: the least distance between them (their footprint `size` when left out); `size`: the footprint across (1).
+  A tree with a solid trunk (foliage key 4's trees) keeps the hero 5.5 times its scale and his own width (1.175) from
+  its middle, so its footprint is at least twice that (13.35 at scale 1, or at the most of `scale`): the paths, rooms
+  and plots it is kept off stay walkable.
+- `paths`: `"off"` (kept off every path, `path_gap` (1) from its edge; when left out) or `"any"`.
+- `water`: `{"near": D}` (water within D) or `{"away": D}` (no water within D); `slope`: the steepest ground in
+  degrees (25.8); `near` and `away`: `[[what, D], ...]`, each a piece's id or name (a path by its curve, anything
+  else by its place) or `[x, z]`: within D of each `near`, at least D from each `away`.
+- `turn`: `"random"` (from the seed) or a yaw; `scale`: `[least, most]` (from the seed); `lift`: how far over the
+  ground each is put (a lamp's light 3, else 0); `tries`: how many places are tried at most (40 for each asked);
+  `keep_out: false` lets them into the layout's rooms and plots (and the world's painted plots), else kept out.
+
+Places are drawn evenly over the area one after another (each draw takes four numbers of the seed's stream: x, z,
+yaw, scale), and each is tried against the rules in order: kept apart, kept out of rooms and plots, off paths, near
+and away, then the ground: walkable and not in water, the slope, and (for anything but plants) part 79's test of
+where a thing stands (dry, level-enough ground all round its footprint, clear of walls, solids and the level's
+pieces), then near or away from water, until `count` are found or the tries run out. Fewer than asked is a warning
+with how many each rule turned away; none at all is refused. The answer: `{"step", "kind": "scatter", "ok", "ids",
+"placed", "asked", "tried", "refused": {rule: n}, "footprint", "apart", "at": [[x, y, z], ...]}`.
+
+The summary: `{"summary": true, "ok", "world", "steps", "written", "dry", "file", "land", "version", "ids" (every
+piece made), "errors", "warnings" (the world's after it), "plots": [{"plot", "id", "at", "reached"}],
+"unreached_plots"}`: `reached` is part 74's map of where the hero can go ("Where the hero can go" above) from his
+start: whether a place on it is within 2.5 of the plot's middle (null when the map stopped short of it). `version` is
+the world as it was, kept as a version (File > Revert to saved brings it back). A step that can't be read is refused
+before the world is loaded; one that doesn't go in is `{"error", "fix", "step", "op"}` (`op` the operation of the
+step that was refused), the steps after it "not tried", and nothing is written.
+
+A village in a valley (the "laying out a place" scenario's, with the catalogue's kit for Market Town): a valley north
+to south with a river in it, hills to the east, a deep lake to the southwest; two streets crossing, a hall with its
+roof (its door toward the street), plots along the streets; a path between two plots, one from the hall's door over
+the river, one round the lake; pines (the Farm Road's foliage) and lamps by the street:
+
+```json
+{"steps": [
+  {"step": "ground", "cell": 4,
+   "describe": "valley north-south wide, river in it at 40 0, hills east, hill northwest low, lake southwest radius 14 deep"},
+  {"step": "sketch", "at": [-6, 0], "cell": 4, "street": {"look": "cobbles", "width": 4},
+   "grid": ["........|........", "........|........", "........|........", "........|........",
+            "--------+--------",
+            "........|........", "........|........", "........|........", "........|........"],
+   "rooms": [{"rect": [2, 6, 18, 18]}], "kit": 684, "roof": true,
+   "plots": {"size": [10, 10], "gap": 2, "every": 13}},
+  {"step": "path", "from": "Plot 2", "to": "Plot 4", "via": [[-26, 24]], "look": "dirt", "width": 2},
+  {"step": "path", "from": "Room 1", "to": [52, 20], "look": "gravel", "width": 2.5},
+  {"step": "path", "from": [-70, 100], "to": [-130, 100], "width": 2, "name": "Lake path"},
+  {"step": "scatter", "thing": {"kind": "plants", "world": 934, "key": 4}, "count": 30, "seed": 7,
+   "area": [-70, -60, 30, 60], "apart": 7, "size": 2, "slope": 18, "water": {"away": 4}},
+  {"step": "scatter", "thing": {"kind": "lamp"}, "count": 6, "seed": 3, "area": [-40, -18, 28, 18],
+   "near": [["Street 1", 3]], "apart": 12, "size": 0.5}
+]}
+```
 
 ### Things that come and go (part 89)
 
@@ -3164,6 +3353,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   again at once (one undo step). An operation's `"place"` (part 79) reads the world being played as it is now.
   `place WORDS` or `place {JSON}`: where a placement would put its pieces (as `--level-place`; nothing written),
   each answer printed as `place {...}`. `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
+  `layout {JSON}` (part 83): a place laid out in big steps (as `--level-layout`, "Laying out a place" above) in the
+  world being edited, or in `"world": N`; each answer printed as `layout {...}`; an open editor reads the file again
+  at once.
 - `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
   and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
   above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.

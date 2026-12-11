@@ -10293,6 +10293,14 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 83: a place laid out in big steps (JSON on the rest of the line) in the world being edited, or the one
+        // it names; an open editor reads the file again at once.
+        ["layout", ..] => {
+            for a in crate::play::layout::script(line["layout".len()..].trim(), play.edit_pack()) {
+                println!("script: layout {a}");
+            }
+            ed.file_check = 0.0;
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).
