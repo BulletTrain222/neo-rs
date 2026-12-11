@@ -246,7 +246,8 @@ Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z a
   the Inspector's Favourite puts any model, scenery piece, character or item picked in Favourites\n\
 File (toolbar): each change is written as you make it; Save (Ctrl+S) also keeps a version to come back to\n\
   (Revert to saved, Saved versions); Open (Ctrl+O) lists your worlds and the game's; Save as (Ctrl+Shift+S)\n\
-  copies one of your worlds as a new one\n\
+  copies one of your worlds as a new one; AI live link lets an AI's MCP server see this window, pick, frame and\n\
+  play-test here (this computer only, with a key kept in the levels folder; off until you turn it on)\n\
 Grid: the Scene bar's Grid draws it, its step button sets the step moves snap to, Snap makes moves and turns snap\n\
   without Ctrl (Ctrl then lets them go free), its turn button sets the turns' step. Several picked: a number typed\n\
   sets it on all of them; the Inspector's Arrange lines them up, spaces them out, or makes copies in a row\n\
@@ -357,6 +358,8 @@ const FILE_MENU: &[(&str, Hit)] = &[
     ("Saved versions...", Hit::FileVersions),
     ("Export world file", Hit::FileExport),
     ("Import world file...", Hit::FileImport),
+    // Part 70: its words say whether it is on (`Txt::LiveLink`).
+    ("AI live link", Hit::FileLiveLink),
 ];
 
 /// Whether a hit is an entry of the + menu.
@@ -377,6 +380,8 @@ pub(crate) enum Hit {
     FileVersions,
     FileExport,
     FileImport,
+    /// Part 70: the AI live link turned on or off (`live_link::switch`).
+    FileLiveLink,
     /// A panel's border (0 the Hierarchy's, 1 the Inspector's, 2 the Project's), dragged to size it (report 379).
     Border(usize),
     Tool(Tool),
@@ -758,6 +763,8 @@ pub(crate) enum Txt {
     /// A texture brush button's words, and the Textures section's help.
     Texture(TextureHit),
     TextureHelp,
+    /// Part 70: the File menu's AI live link, on or off.
+    LiveLink,
 }
 
 /// A part shown, hidden or moved.
@@ -1299,7 +1306,10 @@ pub(crate) fn spawn(commands: &mut Commands) {
         .with_children(|m| {
             for &(label, hit) in FILE_MENU {
                 m.spawn((Node { height: px(ROW_H), padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center, ..default() }, BackgroundColor(Color::NONE), hit)).with_children(|r| {
-                    r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    let mut t = r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
+                    if hit == Hit::FileLiveLink {
+                        t.insert(Txt::LiveLink);
+                    }
                 });
             }
         });
@@ -2845,6 +2855,11 @@ fn group_script(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::Play
                 }
             }
             ["layers", "menu", rest @ ..] => ui.layers_menu = on(rest, ui.layers_menu),
+            // Part 70: the File menu's AI live link, as a click on it (on or off, and kept for the next run).
+            ["filemenu", "link"] => {
+                super::live_link::switch(ed);
+                println!("script: {}", super::live_link::script(&[]));
+            }
             // Part 64: the File menu shown or shut (for a picture of it).
             ["filemenu", rest @ ..] => ui.file_menu = on(rest, ui.file_menu),
             _ => println!("script: didn't understand \"{act}\""),
@@ -4224,6 +4239,7 @@ pub fn ui_input(
         Hit::FileExport => {
             world_export(&mut ed);
         }
+        Hit::FileLiveLink => super::live_link::switch(&mut ed),
         Hit::FileImport => {
             ed.folder_ask = Some("World files");
             ed.say("The world files in the levels folder's worlds folder: double-click one to bring it in as a new world of yours");
@@ -5690,6 +5706,7 @@ pub fn ui_show(
                 }
             }
             Txt::Note => (ed.note.clone(), TEXT),
+            Txt::LiveLink => (super::live_link::menu_label(), TEXT),
             Txt::GridStep => (format!("Step {}", number(ed.grid.step)), TEXT),
             Txt::Sculpt(s) => (
                 match s {
