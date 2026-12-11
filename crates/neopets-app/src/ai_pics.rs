@@ -569,14 +569,6 @@ impl Canvas {
     }
 }
 
-/// A PNG file's width and height, from its header.
-pub(crate) fn png_size(file: &Path) -> Option<(u32, u32)> {
-    use std::io::Read;
-    let mut head = [0u8; 24];
-    std::fs::File::open(file).ok()?.read_exact(&mut head).ok()?;
-    (head[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).then(|| (be32(&head, 16), be32(&head, 20)))
-}
-
 // ---------------------------------------------------------------------------------------------------- the grid's sums
 
 /// Where the world's x and z fall in a picture taken from straight above: pixel = origin + (x, z) / upp, +x to the
@@ -899,12 +891,23 @@ pub(crate) fn pair_picture(before: &Canvas, after: &Canvas) -> (Canvas, [[u32; 4
     (c, boxes, s)
 }
 
+/// A tile of a contact sheet: its picture (None: "no picture"), its number on the page, its numbers (as the level file
+/// has them), the user's name for it (part 71, gold) and its words.
+pub(crate) struct Tile {
+    pub(crate) picture: Option<Canvas>,
+    pub(crate) n: usize,
+    pub(crate) numbers: String,
+    pub(crate) named: Option<String>,
+    pub(crate) words: String,
+}
+
 /// A contact sheet: a title and a line under it, then the tiles in rows of `cols`, each a picture (or "no picture")
-/// with its numbers and its name under it; each tile's box (x y w h).
-pub(crate) fn sheet_picture(title: &str, under: &str, tiles: &[(Option<Canvas>, String, String)], cols: usize, side: u32) -> (Canvas, Vec<[u32; 4]>) {
+/// with its tile number in its corner and its numbers and words under it; each tile's box (x y w h).
+pub(crate) fn sheet_picture(title: &str, under: &str, tiles: &[Tile], cols: usize, side: u32) -> (Canvas, Vec<[u32; 4]>) {
     const PAD: u32 = 8;
     const HEAD: u32 = 56;
     const WORDS: u32 = 54;
+    const GOLD: [u8; 3] = [240, 196, 90];
     let cols = cols.clamp(1, tiles.len().max(1)) as u32;
     let rows = (tiles.len() as u32).div_ceil(cols).max(1);
     // At least wide enough for the words above the tiles.
@@ -914,22 +917,37 @@ pub(crate) fn sheet_picture(title: &str, under: &str, tiles: &[(Option<Canvas>, 
     c.bold(PAD as f32, 6.0, &fit(title, LABEL, (w - 2 * PAD) as f32), LABEL, WHITE);
     c.text(PAD as f32, 30.0, &fit(under, SMALL, (w - 2 * PAD) as f32), SMALL, GREY);
     let mut boxes = Vec::new();
-    for (k, (pic, numbers, name)) in tiles.iter().enumerate() {
+    for (k, t) in tiles.iter().enumerate() {
         let (x, y) = (PAD + (k as u32 % cols) * (side + PAD), HEAD + (k as u32 / cols) * (side + WORDS + PAD));
         c.rect(x as f32, y as f32, (x + side) as f32, (y + side + WORDS) as f32, [50, 54, 62], 1.0);
-        match pic {
+        match &t.picture {
             Some(p) => c.blit(p, (x + (side - p.w.min(side)) / 2) as i32, (y + (side - p.h.min(side)) / 2) as i32),
             None => {
                 let s = "no picture";
                 c.text(x as f32 + (side as f32 - text_width(s, SMALL)) * 0.5, (y + side / 2) as f32 - 8.0, s, SMALL, GREY);
             }
         }
+        // The tile's number on its page, in the top left corner.
+        let n = t.n.to_string();
+        let nw = text_width(&n, SMALL) + 6.0;
+        c.rect(x as f32, y as f32, x as f32 + nw, y as f32 + 16.0, DARK, 0.8);
+        c.text(x as f32 + 3.0, y as f32 + 1.0, &n, SMALL, WHITE);
         c.frame(x as f32, y as f32, (x + side) as f32, (y + side + WORDS) as f32, [86, 90, 100], 1.0);
-        let px = if text_width(numbers, LABEL) + 1.0 <= (side - 6) as f32 { LABEL } else { SMALL };
-        c.bold((x + 4) as f32, (y + side + 2) as f32, &fit(numbers, px, (side - 6) as f32), px, [255, 226, 120]);
-        let (a, b) = wrap2(name, SMALL, (side - 6) as f32);
-        c.text((x + 4) as f32, (y + side + 21) as f32, &a, SMALL, GREY);
-        c.text((x + 4) as f32, (y + side + 36) as f32, &b, SMALL, GREY);
+        let px = if text_width(&t.numbers, LABEL) + 1.0 <= (side - 6) as f32 { LABEL } else { SMALL };
+        c.bold((x + 4) as f32, (y + side + 2) as f32, &fit(&t.numbers, px, (side - 6) as f32), px, [255, 226, 120]);
+        let (wx, wy, ww) = ((x + 4) as f32, (y + side + 21) as f32, (side - 6) as f32);
+        match &t.named {
+            // A name the user gave it, then as much of its words as fits.
+            Some(name) => {
+                c.text(wx, wy, &fit(name, SMALL, ww), SMALL, GOLD);
+                c.text(wx, wy + 15.0, &fit(&t.words, SMALL, ww), SMALL, GREY);
+            }
+            None => {
+                let (l1, l2) = wrap2(&t.words, SMALL, ww);
+                c.text(wx, wy, &l1, SMALL, GREY);
+                c.text(wx, wy + 15.0, &l2, SMALL, GREY);
+            }
+        }
         boxes.push([x, y, side, side + WORDS]);
     }
     (c, boxes)
@@ -982,41 +1000,66 @@ pub fn pair_files(before: &str, after: &str, out: &str, after_info: Option<&Valu
 // ---------------------------------------------------------------------------------------------- the contact sheets
 
 /// Tiles a page of a contact sheet, and their side in pixels.
-pub(crate) const SHEET_PAGE: usize = 48;
+pub(crate) const SHEET_PAGE: usize = crate::thing_names::SHEET_TILES;
 const SHEET_COLS: usize = 8;
 const TILE: u32 = 136;
 
-/// One entry of a sheet: the numbers the level file uses, its words, and its picture's key.
+/// One tile's entry of a sheet: the numbers the level file uses, its words, and its picture's key (None: nothing to
+/// draw).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SheetEntry {
     pub(crate) numbers: Vec<u32>,
     pub(crate) name: String,
-    pub(crate) key: crate::asset_pics::PicKey,
+    pub(crate) key: Option<crate::asset_pics::PicKey>,
 }
 
-/// The kinds a sheet is made of, as `--level-catalog` names them (with "scenery" for the kits and "plant" for the
-/// foliage), and how the level file takes one.
-pub(crate) fn sheet_kind(word: &str) -> Option<(&'static str, &'static str)> {
+/// The kinds with pictures (the Project panel's), as `--level-catalog` names them, and how the level file takes one.
+const PICTURED: [(&str, &str); 7] = [
+    ("model", "add ID model WORLD OBJECT at ..."),
+    ("kit", "add ID scenery WORLD TREE LEAF PIECE at ... (or add ID model WORLD OBJECT)"),
+    ("character", "add ID character REGION RECORD at ..."),
+    ("item", "add ID item ITEM at ..."),
+    ("effect", "effect ID EFFECT at ..."),
+    ("texture", "layer N texture WORLD G, or paint ID texture WORLD G ..."),
+    ("foliage", "plants ID world WORLD key KEY at ..."),
+];
+
+/// The catalogue's kinds whose first number is a disc world (a sheet of one world's is theirs), as part 71's
+/// `--unnamed` has them (thing_names.rs).
+const BY_WORLD: [&str; 7] = ["model", "kit", "chest", "breakable", "dig", "foliage", "texture"];
+
+/// A sheet's kind as `--level-catalog` names it ("scenery" for the kits, "plant" for the foliage, plurals too), and
+/// how the level file takes one (None for the kinds with no pictures: `--level-catalog` says).
+pub(crate) fn sheet_kind(word: &str) -> (String, Option<&'static str>) {
     let w = word.to_lowercase();
-    Some(match w.trim_end_matches('s') {
-        "model" => ("model", "add ID model PACK OBJECT at ..."),
-        "kit" | "scenery" | "scenerie" => ("kit", "add ID scenery PACK TREE LEAF PIECE at ... (or add ID model PACK OBJECT)"),
-        "character" => ("character", "add ID character REGION RECORD at ..."),
-        "item" => ("item", "add ID item ITEM at ..."),
-        "effect" => ("effect", "effect ID EFFECT at ..."),
-        "texture" => ("texture", "layer N texture PACK G, or paint ID texture PACK G ..."),
-        "foliage" | "plant" => ("foliage", "plants ID world PACK key KEY at ..."),
-        _ => return None,
-    })
+    let w = match w.as_str() {
+        "scenery" | "sceneries" => "kit".to_string(),
+        "plant" | "plants" => "foliage".to_string(),
+        "music" => w,
+        _ => w.trim_end_matches('s').to_string(),
+    };
+    let form = PICTURED.iter().find(|(k, _)| *k == w).map(|(_, f)| *f);
+    (w, form)
 }
 
-/// A catalogue line's entry of the sheet's kind (`--level-catalog`'s words), of world (or region) `pack` when given;
-/// None for other lines, and for things with nothing to draw (an item with no model, an effect of no sprites).
+/// The numbers a catalogue line starts with after its kind.
+fn lead(line: &str) -> Vec<u32> {
+    line.split_whitespace().skip(1).map_while(|x| x.parse().ok()).collect()
+}
+
+/// A catalogue line's tile on a sheet of `kind` (`--level-catalog`'s words), of world (or region) `pack` when given;
+/// None for other lines. Every line of the kind has one, a line with nothing to draw too (an item with no model, an
+/// effect of no sprites), so the tiles are numbered as part 71's `--unnamed` numbers them.
 pub(crate) fn sheet_entry(line: &str, kind: &str, pack: Option<u32>) -> Option<SheetEntry> {
     use crate::asset_pics::PicKey;
     let w: Vec<&str> = line.split_whitespace().collect();
     if w.first() != Some(&kind) {
         return None;
+    }
+    if let Some(p) = pack {
+        if (BY_WORLD.contains(&kind) || kind == "character") && lead(line).first() != Some(&p) {
+            return None;
+        }
     }
     let n = |k: usize| w.get(k).and_then(|v| v.parse::<u32>().ok());
     // The words after the numbers, the area's name in brackets at the end left out.
@@ -1028,113 +1071,108 @@ pub(crate) fn sheet_entry(line: &str, kind: &str, pack: Option<u32>) -> Option<S
             None => s,
         }
     };
-    let held = |p: u32| pack.is_none_or(|q| q == p);
-    match kind {
-        "model" => {
-            let (p, o) = (n(1)?, n(2)?);
-            held(p).then(|| SheetEntry { numbers: vec![p, o], name: after(3), key: PicKey::Model(p, o) })
+    // A tile with nothing to draw: the numbers its kind's key takes (part 71's), else all the line starts with.
+    let numbers = {
+        let mut v = lead(line);
+        match neopets_sim::names::kind(kind) {
+            Some(k) => v.truncate(k.numbers),
+            None if kind == "item" => v.truncate(1),
+            None => {}
         }
+        v
+    };
+    let plain = |words: String| SheetEntry { numbers: numbers.clone(), name: words, key: None };
+    let words = || w.get(1 + numbers.len()..).unwrap_or(&[]).join(" ");
+    Some(match kind {
+        "model" => match (n(1), n(2)) {
+            (Some(p), Some(o)) => SheetEntry { numbers: vec![p, o], name: after(3), key: Some(PicKey::Model(p, o)) },
+            _ => plain(words()),
+        },
         "kit" => {
-            let p = n(1)?;
-            let what = *w.get(2)?;
-            let entry = match *w.get(3)? {
-                "scenery" => SheetEntry { numbers: vec![p, n(4)?, n(5)?, n(6)?], name: format!("{what} {}", after(7)), key: PicKey::Scenery(p, n(4)?, n(5)?, n(6)?) },
-                "model" => SheetEntry { numbers: vec![p, n(4)?], name: format!("{what} (model) {}", after(5)), key: PicKey::Model(p, n(4)?) },
-                _ => return None,
-            };
-            held(p).then_some(entry)
-        }
-        "character" => {
-            let (r0, o) = (n(1)?, n(2)?);
-            held(r0).then(|| SheetEntry { numbers: vec![r0, o], name: line.split_whitespace().skip(3).collect::<Vec<_>>().join(" "), key: PicKey::Character(r0, o) })
-        }
-        "item" => {
-            let id = n(1)?;
-            if line.ends_with("(no model)") {
-                return None;
+            let what = w.get(2).copied().unwrap_or("");
+            match (n(1), w.get(3).copied(), n(4), n(5), n(6)) {
+                (Some(p), Some("scenery"), Some(t), Some(l), Some(c)) => SheetEntry { numbers: vec![p, t, l, c], name: format!("{what} {}", after(7)), key: Some(PicKey::Scenery(p, t, l, c)) },
+                (Some(p), Some("model"), Some(o), ..) => SheetEntry { numbers: vec![p, o], name: format!("{what} (model) {}", after(5)), key: Some(PicKey::Model(p, o)) },
+                _ => plain(words()),
             }
-            // Its model's world, as the catalogue says ("world H's model", "resource H's model"), else any user world's.
-            let home = line.rsplit_once("'s model").and_then(|(a, _)| a.rsplit(' ').next()?.parse::<u32>().ok()).unwrap_or(crate::play::quests::USER_WORLDS);
-            let name = line.split_whitespace().skip(2).collect::<Vec<_>>().join(" ");
+        }
+        "character" => match (n(1), n(2)) {
+            (Some(r0), Some(o)) => SheetEntry { numbers: vec![r0, o], name: w.get(3..).unwrap_or(&[]).join(" "), key: Some(PicKey::Character(r0, o)) },
+            _ => plain(words()),
+        },
+        "item" => {
+            let name = w.get(2..).unwrap_or(&[]).join(" ");
             let name = name.rfind(" (").map_or(name.clone(), |i| name[..i].to_string());
-            Some(SheetEntry { numbers: vec![id], name, key: PicKey::Item(id, home) })
+            match n(1) {
+                // No model: seen nowhere, nothing to draw.
+                Some(_) if line.ends_with("(no model)") => plain(name),
+                // Its model's world, as the catalogue says ("world H's model", "resource H's model"), else any user
+                // world's.
+                Some(id) => {
+                    let home = line.rsplit_once("'s model").and_then(|(a, _)| a.rsplit(' ').next()?.parse::<u32>().ok()).unwrap_or(crate::play::quests::USER_WORLDS);
+                    SheetEntry { numbers: vec![id], name, key: Some(PicKey::Item(id, home)) }
+                }
+                None => plain(words()),
+            }
         }
         "effect" => {
-            let id = w.get(1)?.parse::<i32>().ok()?;
             let what = line.split_once(", ").map_or("", |(_, b)| b);
-            if !what.starts_with("sprites") {
-                return None;
+            let placed = what.split_once("; ").map_or(what, |(_, b)| b).to_string();
+            match w.get(1).and_then(|v| v.parse::<i32>().ok()) {
+                Some(id) if what.starts_with("sprites") => SheetEntry { numbers: vec![id as u32], name: placed, key: Some(PicKey::Effect(id)) },
+                _ => plain(format!("no sprites; {placed}")),
             }
-            let placed = what.split_once("; ").map_or("", |(_, b)| b);
-            Some(SheetEntry { numbers: vec![id as u32], name: placed.to_string(), key: PicKey::Effect(id) })
         }
-        "texture" => {
-            let (p, g) = (n(1)?, n(2)?);
-            held(p).then(|| SheetEntry { numbers: vec![p, g], name: w.get(3).map_or(String::new(), |s| s.trim_end_matches(',').to_string()), key: PicKey::Ground(p, g) })
-        }
-        "foliage" => {
-            let (p, k) = (n(1)?, n(2)?);
-            let m = neopets_sim::foliage::kind(k).and_then(|f| f.near.or(f.far))?;
-            held(p).then(|| SheetEntry { numbers: vec![p, k], name: after(3), key: PicKey::Plant(p, m) })
-        }
-        _ => None,
-    }
+        "texture" => match (n(1), n(2)) {
+            (Some(p), Some(g)) => SheetEntry { numbers: vec![p, g], name: w.get(3).map_or(String::new(), |s| s.trim_end_matches(',').to_string()), key: Some(PicKey::Ground(p, g)) },
+            _ => plain(words()),
+        },
+        "foliage" => match (n(1), n(2)) {
+            (Some(p), Some(k)) => SheetEntry { numbers: vec![p, k], name: after(3), key: neopets_sim::foliage::kind(k).and_then(|f| f.near.or(f.far)).map(|m| PicKey::Plant(p, m)) },
+            _ => plain(words()),
+        },
+        // A kind with no pictures: its numbers and words.
+        _ => plain(words()),
+    })
 }
 
-/// `--level-sheet KIND [PACK|all] FILE [--page N]` (part 69): one page of a contact sheet of the catalogue's entries of
-/// a kind (`lines`, as `--level-catalog` has them), of world (or region) `pack` or all, drawn as the Project panel
-/// draws its tiles (asset_pics.rs), 48 a page, each tile with the numbers the level file uses. Writes FILE alone.
+/// `--level-sheet KIND [PACK|all] FILE [--page N]` (part 69): one page of a contact sheet of the catalogue's lines of a
+/// kind (`lines`, as `--level-catalog` has them), of world (or region) `pack` or all, drawn as the Project panel draws
+/// its tiles (asset_pics.rs), 48 a page in the catalogue's order, every line a tile (so the pages and tiles are part
+/// 71's), each with the numbers the level file uses and the user's name for it. Writes FILE alone.
 pub fn sheet(lines: &[String], kind: &str, pack: Option<u32>, file: &str, page: usize) -> Result<Value, Value> {
-    let Some((kind, form)) = sheet_kind(kind) else {
-        return Err(failure(format!("there are no pictures of kind \"{kind}\""), "one of model, kit (scenery), character, item, effect, texture or foliage"));
-    };
-    let entries: Vec<SheetEntry> = lines.iter().filter_map(|l| sheet_entry(l, kind, pack)).collect();
+    let (kind, form) = sheet_kind(kind);
+    let kind = kind.as_str();
+    if pack.is_some() && !(BY_WORLD.contains(&kind) || kind == "character") {
+        return Err(failure(format!("a sheet of {kind} is of them all, not of one world"), format!("give all (or no PACK); a world's sheet is for {} (and a region's for character)", BY_WORLD.join(", "))));
+    }
+    let entries: Vec<(&String, SheetEntry)> = lines.iter().filter_map(|l| sheet_entry(l, kind, pack).map(|e| (l, e))).collect();
     if entries.is_empty() {
         let of = pack.map_or(String::new(), |p| format!(" of world {p}"));
-        return Err(failure(format!("the catalogue has no {kind} with a picture{of}"), format!("--level-catalog {kind} lists them; give one of their worlds, or all")));
+        let known: std::collections::BTreeSet<&str> = lines.iter().filter_map(|l| l.split_whitespace().next()).collect();
+        let fix = if known.contains(kind) { format!("--level-catalog {kind} lists them; give one of their worlds, or all") } else { format!("a kind --level-catalog lists: {}", known.into_iter().collect::<Vec<_>>().join(", ")) };
+        return Err(failure(format!("the catalogue has no {kind}{of}"), fix));
     }
     let pages = entries.len().div_ceil(SHEET_PAGE);
     if page == 0 || page > pages {
         return Err(failure(format!("there is no page {page}: {} {kind} entries make {pages} pages", entries.len()), format!("--page 1 to {pages}")));
     }
-    let shown: Vec<SheetEntry> = entries[(page - 1) * SHEET_PAGE..(page * SHEET_PAGE).min(entries.len())].to_vec();
-    let fail_disc = |e: String| failure(format!("the disc couldn't be read: {e}"), "check private/iso-path.txt names the game's ISO (Set-ISO.cmd)");
-    let root = std::env::current_dir().map_err(|e| fail_disc(e.to_string()))?;
-    let iso = neopets_data::iso_path(&root, None).map_err(fail_disc)?;
-    let mut disc = neopets_data::Disc::open(&iso).map_err(fail_disc)?;
-    disc.verify_neopets().map_err(fail_disc)?;
-    let index = neopets_data::archive::ArchiveIndex::from_disc(&mut disc).map_err(fail_disc)?;
-    // The effects' table and sprites come with the game's own state.
-    let fx = if kind == "effect" {
-        let play = crate::play::Play::load(&mut disc, &index, crate::PLAY_PACK, crate::PLAY_OUTFIT).map_err(fail_disc)?;
-        Some((play.effect_table.clone(), play.effect_images.clone()))
-    } else {
-        None
-    };
-    // Four painters at once, each with its own handle on the disc, each a run of the page (a world's are together).
-    let chunk = shown.len().div_ceil(4).max(1);
-    let pictures: Vec<Option<Vec<u8>>> = std::thread::scope(|s| {
-        let jobs: Vec<_> = shown
-            .chunks(chunk)
-            .map(|part| {
-                let (disc, index, fx) = (disc.reopen(), index.clone(), fx.clone());
-                s.spawn(move || match disc {
-                    Ok(d) => {
-                        let mut painter = crate::asset_pics::Painter::new(d, index, fx);
-                        part.iter().map(|e| painter.picture(e.key, TILE)).collect::<Vec<_>>()
-                    }
-                    Err(_) => vec![None; part.len()],
-                })
-            })
-            .collect();
-        jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
-    });
-    let tiles: Vec<(Option<Canvas>, String, String)> = shown
+    let shown: Vec<(&String, SheetEntry)> = entries[(page - 1) * SHEET_PAGE..(page * SHEET_PAGE).min(entries.len())].to_vec();
+    let keys: Vec<Option<crate::asset_pics::PicKey>> = shown.iter().map(|(_, e)| e.key).collect();
+    let pictures: Vec<Option<Vec<u8>>> = if keys.iter().any(Option::is_some) { paint(&keys, kind == "effect")? } else { vec![None; keys.len()] };
+    // The user's names (part 71).
+    let (names, _) = crate::thing_names::load();
+    let first = (page - 1) * SHEET_PAGE + 1;
+    let tiles: Vec<Tile> = shown
         .iter()
         .zip(pictures.into_iter().chain(std::iter::repeat(None)))
-        .map(|(e, p)| {
-            let numbers = e.numbers.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
-            (p.filter(|b| b.len() == (TILE * TILE * 4) as usize).map(|px| Canvas { w: TILE, h: TILE, px }), numbers, e.name.clone())
+        .enumerate()
+        .map(|(k, ((line, e), p))| Tile {
+            picture: p.filter(|b| b.len() == (TILE * TILE * 4) as usize).map(|px| Canvas { w: TILE, h: TILE, px }),
+            n: k + 1,
+            numbers: e.numbers.iter().map(u32::to_string).collect::<Vec<_>>().join(" "),
+            named: crate::thing_names::key_of(line).and_then(|key| names.get(&key)).map(|n| n.name.clone()),
+            words: e.name.clone(),
         })
         .collect();
     let of = match (kind, pack) {
@@ -1142,20 +1180,63 @@ pub fn sheet(lines: &[String], kind: &str, pack: Option<u32>, file: &str, page: 
         (_, Some(p)) => format!(" of world {p}"),
         _ => String::new(),
     };
-    let first = (page - 1) * SHEET_PAGE + 1;
     let title = format!("{kind}{of}: page {page} of {pages}, entries {first} to {} of {}", first + shown.len() - 1, entries.len());
-    let under = format!("The yellow numbers are the level file's (and --level-catalog's): {form}");
+    let under = match form {
+        Some(f) => format!("The yellow numbers are the level file's (and --level-catalog's): {f}"),
+        None => format!("{kind} has no pictures here: each tile is its numbers and words, as --level-catalog {kind} lists them"),
+    };
     let (c, boxes) = sheet_picture(&title, &under, &tiles, SHEET_COLS, TILE);
     c.save(Path::new(file)).map_err(|e| failure(format!("{file} couldn't be written: {e}"), "write it to a folder you can write to, such as private/shots"))?;
     let listed: Vec<Value> = shown
         .iter()
         .zip(&boxes)
         .zip(&tiles)
-        .map(|((e, b), t)| json!({"numbers": e.numbers, "name": e.name, "box": b, "picture": t.0.is_some()}))
+        .map(|(((line, e), b), t)| {
+            let mut v = json!({"tile": t.n, "numbers": e.numbers, "name": t.named.clone().unwrap_or_else(|| e.name.clone()), "box": b, "picture": t.picture.is_some()});
+            if let Some(key) = crate::thing_names::key_of(line) {
+                v["key"] = json!(key.to_string());
+            }
+            v
+        })
         .collect();
     Ok(json!({
         "file": file, "width": c.w, "height": c.h, "kind": "sheet",
         "sheet": {"of": kind, "pack": pack, "page": page, "pages": pages, "entries": entries.len(), "level_file": form, "tiles": listed},
+    }))
+}
+
+/// The tiles' pictures (`side` TILE), four painters at once, each with its own handle on the disc and a run of the
+/// page (a world's are together); None for a key of None or nothing drawn.
+fn paint(keys: &[Option<crate::asset_pics::PicKey>], effects: bool) -> Result<Vec<Option<Vec<u8>>>, Value> {
+    let fail_disc = |e: String| failure(format!("the disc couldn't be read: {e}"), "check private/iso-path.txt names the game's ISO (Set-ISO.cmd)");
+    let root = std::env::current_dir().map_err(|e| fail_disc(e.to_string()))?;
+    let iso = neopets_data::iso_path(&root, None).map_err(fail_disc)?;
+    let mut disc = neopets_data::Disc::open(&iso).map_err(fail_disc)?;
+    disc.verify_neopets().map_err(fail_disc)?;
+    let index = neopets_data::archive::ArchiveIndex::from_disc(&mut disc).map_err(fail_disc)?;
+    // The effects' table and sprites come with the game's own state.
+    let fx = if effects {
+        let play = crate::play::Play::load(&mut disc, &index, crate::PLAY_PACK, crate::PLAY_OUTFIT).map_err(fail_disc)?;
+        Some((play.effect_table.clone(), play.effect_images.clone()))
+    } else {
+        None
+    };
+    let chunk = keys.len().div_ceil(4).max(1);
+    Ok(std::thread::scope(|s| {
+        let jobs: Vec<_> = keys
+            .chunks(chunk)
+            .map(|part| {
+                let (disc, index, fx) = (disc.reopen(), index.clone(), fx.clone());
+                s.spawn(move || match disc {
+                    Ok(d) => {
+                        let mut painter = crate::asset_pics::Painter::new(d, index, fx);
+                        part.iter().map(|k| k.and_then(|k| painter.picture(k, TILE))).collect::<Vec<_>>()
+                    }
+                    Err(_) => vec![None; part.len()],
+                })
+            })
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
     }))
 }
 
@@ -1173,11 +1254,9 @@ pub(crate) enum Job {
 /// The script commands taken here (`level_editor::editor_script`).
 pub const COMMANDS: [&str; 3] = ["gridshot", "pieceshot", "pair"];
 
-/// What a script command came to: a picture being taken (the script waits for it), the command to be tried again in
-/// a moment, or lines to print.
+/// What a script command came to: a picture being taken (the script waits for it, `busy`), or lines to print.
 pub enum Answer {
     Started,
-    Again,
     Said(Vec<String>),
 }
 
@@ -1219,7 +1298,9 @@ pub struct AiShot {
     run: Option<Run>,
     /// What came of it, for the script to print: a line for people and the JSON line (`aipic {...}`).
     said: Vec<String>,
-    pair_tries: u32,
+    /// A `pair` waiting for its pictures (a `shot` is written a moment after it is taken): before, after, out, and
+    /// the frames waited.
+    pair: Option<([String; 3], u32)>,
 }
 
 /// What a piece's four views say: the title, each side's words and where its camera is.
@@ -1260,7 +1341,7 @@ struct Run {
 
 impl AiShot {
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.run.is_some()
+        self.job.is_some() || self.run.is_some() || self.pair.is_some()
     }
 
     /// Whether the world's depth haze is left off: while the views are held and taken (haze.rs).
@@ -1280,16 +1361,8 @@ impl AiShot {
             if f.len() != 3 {
                 return Answer::Said(vec!["script: pair BEFORE.png AFTER.png OUT.png (no spaces in the names)".into()]);
             }
-            // A picture just taken is written a moment after.
-            if !(Path::new(f[0]).exists() && Path::new(f[1]).exists()) && self.pair_tries < 20 {
-                self.pair_tries += 1;
-                return Answer::Again;
-            }
-            self.pair_tries = 0;
-            return Answer::Said(match pair_files(f[0], f[1], f[2], None) {
-                Ok(v) => vec![format!("script: picture {} ({} x {}): {} and {} side by side", f[2], v["width"], v["height"], f[0], f[1]), format!("aipic {v}")],
-                Err(e) => vec![format!("script: pair: {}", e["error"].as_str().unwrap_or("")), format!("aipic {e}")],
-            });
+            self.pair = Some(([f[0].to_string(), f[1].to_string(), f[2].to_string()], 0));
+            return Answer::Started;
         }
         if self.busy() {
             return Answer::Said(vec!["script: a picture is being taken".into()]);
@@ -1302,6 +1375,19 @@ impl AiShot {
             }
             Err(e) => Answer::Said(vec![format!("script: {e}")]),
         }
+    }
+
+    /// A waiting `pair` made once its pictures are there (or given up on after about five seconds).
+    fn pair_now(&mut self) {
+        let Some(([b, a, out], waited)) = self.pair.take() else { return };
+        if !(Path::new(&b).exists() && Path::new(&a).exists()) && waited < 300 {
+            self.pair = Some(([b, a, out], waited + 1));
+            return;
+        }
+        self.said = match pair_files(&b, &a, &out, None) {
+            Ok(v) => vec![format!("script: picture {out}"), format!("script: {out} is {} x {}: {b} and {a} side by side", v["width"], v["height"]), format!("aipic {v}")],
+            Err(e) => vec![format!("script: pair: {}", e["error"].as_str().unwrap_or("")), format!("aipic {e}")],
+        };
     }
 
     fn fail(&mut self, error: String, fix: &str) {
@@ -1397,6 +1483,7 @@ pub fn ai_shot(
 ) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
     let shot = &mut *shot;
+    shot.pair_now();
     if shot.run.is_none() {
         let Some(job) = shot.job.clone() else { return };
         let ready = ed.open && state.is_some() && cameras.iter().any(|(_, c, _)| c.is_active);
@@ -1581,8 +1668,9 @@ pub fn ai_shot(
         let off = pic.placed.iter().filter(|p| p.is_none()).count();
         let off = if off > 0 { format!(" ({off} outside it)") } else { String::new() };
         shot.said = vec![
+            format!("script: picture {file}"),
             format!(
-                "script: picture {file} ({} x {}): world {} from above with a grid every {} units, x {} to {}, z {} to {}, {} pieces marked{off}",
+                "script: {file} is {} x {}: world {} from above with a grid every {} units, x {} to {}, z {} to {}, {} pieces marked{off}",
                 pic.canvas.w,
                 pic.canvas.h,
                 run.pack,
@@ -1604,7 +1692,7 @@ pub fn ai_shot(
         }
         let views: Vec<Value> = p.sides.iter().zip(&boxes).map(|((s, more, eye, at), b)| json!({"side": s, "seen": more, "eye": r3(*eye), "looking_at": r3(*at), "box": b})).collect();
         let v = json!({"file": file, "width": c.w, "height": c.h, "kind": "piece", "world": run.pack, "piece": p.id, "name": p.name, "views": views});
-        shot.said = vec![format!("script: picture {file} ({} x {}): piece {} from its front, right, back and left", c.w, c.h, p.id), format!("aipic {v}")];
+        shot.said = vec![format!("script: picture {file}"), format!("script: {file} is {} x {}: piece {} from its front, right, back and left", c.w, c.h, p.id), format!("aipic {v}")];
     }
 }
 
@@ -1705,38 +1793,68 @@ mod tests {
         use crate::asset_pics::PicKey;
         let e = |l: &str, k: &str, p: Option<u32>| sheet_entry(l, k, p);
         let m = e("model 909 4 about 8.0 x 5.0 x 1.0 solid (Farm)", "model", Some(909)).expect("a model");
-        assert_eq!((m.numbers.clone(), m.name.as_str(), m.key), (vec![909, 4], "about 8.0 x 5.0 x 1.0 solid", PicKey::Model(909, 4)));
+        assert_eq!((m.numbers.clone(), m.name.as_str(), m.key), (vec![909, 4], "about 8.0 x 5.0 x 1.0 solid", Some(PicKey::Model(909, 4))));
         assert!(e("model 909 4 (Farm)", "model", Some(910)).is_none());
         assert_eq!(e("model 909 4 (Farm)", "model", None).map(|m| m.name), Some(String::new()));
         let k = e("kit 909 wall scenery 0 12 3 about 8.0 x 5.0 x 0.5, 4 there (Farm)", "kit", None).expect("a kit piece");
-        assert_eq!((k.numbers, k.key), (vec![909, 0, 12, 3], PicKey::Scenery(909, 0, 12, 3)));
-        assert_eq!(e("kit 909 floor model 5 about 8.0 x 0.3 x 8.0, 1 there (Farm)", "kit", None).map(|k| k.key), Some(PicKey::Model(909, 5)));
+        assert_eq!((k.numbers, k.key), (vec![909, 0, 12, 3], Some(PicKey::Scenery(909, 0, 12, 3))));
+        assert_eq!(e("kit 909 floor model 5 about 8.0 x 0.3 x 8.0, 1 there (Farm)", "kit", None).map(|k| k.key), Some(Some(PicKey::Model(909, 5))));
         let c = e("character 914 0 Lucy (npc)", "character", Some(914)).expect("a character");
         assert_eq!((c.numbers, c.name.as_str()), (vec![914, 0], "Lucy (npc)"));
         let i = e("item 33 Letter (shown in every world; world 880's model)", "item", None).expect("an item");
-        assert_eq!((i.numbers, i.name.as_str(), i.key), (vec![33], "Letter", PicKey::Item(33, 880)));
-        assert_eq!(e("item 135 Coin (shown in every world)", "item", None).map(|i| i.key), Some(PicKey::Item(135, crate::play::quests::USER_WORLDS)));
-        assert!(e("item 40 Thing (no model)", "item", None).is_none());
+        assert_eq!((i.numbers, i.name.as_str(), i.key), (vec![33], "Letter", Some(PicKey::Item(33, 880))));
+        assert_eq!(e("item 135 Coin (shown in every world)", "item", None).map(|i| i.key), Some(Some(PicKey::Item(135, crate::play::quests::USER_WORLDS))));
+        // Lines with nothing to draw still have their tiles.
+        let none = e("item 40 Thing (no model)", "item", None).expect("an item with no model");
+        assert_eq!((none.numbers, none.name.as_str(), none.key), (vec![40], "Thing", None));
         let f = e("effect 12 3 emitters, sprites and a light; placed in 1 world: Farm", "effect", None).expect("an effect");
-        assert_eq!((f.numbers, f.key, f.name.as_str()), (vec![12], PicKey::Effect(12), "placed in 1 world: Farm"));
-        assert!(e("effect 13 1 emitter, a light; placed in no world", "effect", None).is_none());
-        assert_eq!(e("texture 909 4 64x64, about 900 square units of ground (Farm)", "texture", Some(909)).map(|t| t.key), Some(PicKey::Ground(909, 4)));
-        assert_eq!(sheet_kind("Characters").map(|k| k.0), Some("character"));
-        assert_eq!(sheet_kind("scenery").map(|k| k.0), Some("kit"));
-        assert!(sheet_kind("music").is_none());
+        assert_eq!((f.numbers, f.key, f.name.as_str()), (vec![12], Some(PicKey::Effect(12)), "placed in 1 world: Farm"));
+        assert_eq!(e("effect 13 1 emitter, a light; placed in no world", "effect", None).map(|f| f.key), Some(None));
+        assert_eq!(e("texture 909 4 64x64, about 900 square units of ground (Farm)", "texture", Some(909)).map(|t| t.key), Some(Some(PicKey::Ground(909, 4))));
+        // A kind with no pictures: its numbers and words; a world's sheet of it.
+        let ch = e("chest 909 3 (Farm)", "chest", Some(909)).expect("a chest");
+        assert_eq!((ch.numbers, ch.name.as_str(), ch.key), (vec![909, 3], "(Farm)", None));
+        assert!(e("chest 909 3 (Farm)", "chest", Some(910)).is_none());
+        assert_eq!(sheet_kind("Characters").0, "character");
+        assert_eq!(sheet_kind("scenery").0, "kit");
+        assert_eq!(sheet_kind("music"), ("music".to_string(), None));
+        assert!(sheet_kind("models").1.is_some());
+    }
+
+    #[test]
+    fn sheet_tiles_are_numbered_as_part_71_numbers_them() {
+        // Part 71's --unnamed: a thing's sheet, page and tile count every catalogue line of its kind (of its world,
+        // for the kinds by world), in the catalogue's order, 48 a page.
+        let mut lines: Vec<String> = Vec::new();
+        for k in 0..60 {
+            lines.push(format!("model {} {} about 1.0 x 1.0 x 1.0 (Place)", 900 + k % 2, k));
+            lines.push(format!("effect {k} 1 emitter, {}; placed in no world", if k % 3 == 0 { "a light" } else { "sprites" }));
+        }
+        let unnamed = crate::thing_names::unnamed_in(&lines, &neopets_sim::names::Names::default(), None, &[]);
+        assert!(unnamed.len() > 100);
+        for u in &unnamed {
+            let (sheet, page, tile) = (u["sheet"].as_str().unwrap(), u["page"].as_u64().unwrap() as usize, u["tile"].as_u64().unwrap() as usize);
+            let mut w = sheet.split(' ');
+            let (kind, of) = (w.next().unwrap(), w.next().unwrap());
+            let pack = of.parse::<u32>().ok();
+            let on_sheet: Vec<&String> = lines.iter().filter(|l| sheet_entry(l, kind, pack).is_some()).collect();
+            assert_eq!(on_sheet[(page - 1) * SHEET_PAGE + tile - 1], u["text"].as_str().unwrap(), "{u}");
+        }
     }
 
     #[test]
     fn a_sheet_numbers_its_tiles() {
         let pic = Canvas::new(TILE, TILE, [0, 200, 0]);
-        let tiles = vec![(Some(pic), "909 4".to_string(), "a well".to_string()), (None, "909 5".to_string(), String::new())];
+        let tile = |picture, n, numbers: &str| Tile { picture, n, numbers: numbers.into(), named: None, words: "a well".into() };
+        let tiles = vec![tile(Some(pic), 1, "909 4"), tile(None, 2, "909 5")];
         let (c, boxes) = sheet_picture("models", "the numbers", &tiles, SHEET_COLS, TILE);
         assert_eq!(boxes.len(), 2);
         assert_eq!(c.get(boxes[0][0] + 60, boxes[0][1] + 60)[..3], [0, 200, 0]);
         assert_ne!(c.get(boxes[1][0] + 60, boxes[1][1] + 60)[..3], [0, 200, 0]);
-        // Something is written under each picture.
-        let words = |b: [u32; 4]| (b[0]..b[0] + 60).flat_map(|x| (b[1] + TILE + 4..b[1] + TILE + 18).map(move |y| (x, y))).filter(|&(x, y)| c.get(x, y)[0] > 200).count();
-        assert!(words(boxes[0]) > 10 && words(boxes[1]) > 10);
+        // Something is written under each picture, and its number in its corner.
+        let lit = |b: [u32; 4], y0: u32, y1: u32| (b[0]..b[0] + 60).flat_map(|x| (b[1] + y0..b[1] + y1).map(move |y| (x, y))).filter(|&(x, y)| c.get(x, y)[0] > 200).count();
+        assert!(lit(boxes[0], TILE + 4, TILE + 18) > 10 && lit(boxes[1], TILE + 4, TILE + 18) > 10);
+        assert!(lit(boxes[1], 2, 14) > 5);
     }
 
     #[test]

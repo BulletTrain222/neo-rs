@@ -59,12 +59,122 @@ While the editor is open in the game, it reads the file again whenever the file 
 what you write. The editor writes the file itself when someone changes the level in it (in its own order and
 without `#` comments).
 
+### Answers as data: `--json` and `--level-schema`
+
+Add `--json` to `--level-catalog`, `--level-check`, `--level-script` or `--level-shot` and the answer comes as JSON
+Lines: one JSON object a line, nothing else on standard output. A failure is `{"error": "...", "fix": "..."}`; a
+place is `[x, y, z]`; ids are numbers; the field names are the level file's own words.
+
+- `--level-catalog --json`: `{"kind": "model", "count": 3110}` for each kind; `--level-catalog KIND [WORDS...]
+  --json`: each entry, as `{"kind": "model", "world": 1023, "object": 5, "size": [2.1, 3.0, 2.1], "solid": true,
+  "area": "Meridell Village", "line": "model 1023 5 about 2.1 x 3.0 x 2.1 solid (Meridell Village)"}`: its numbers
+  by the file's words (`world`, `object`, `group`, `entry`, `region`, `record`, `item`, `music`, `effect`, `bank`,
+  ...), its `name` (a world, character, item, movie, book, line of text, townsfolk) or what it is `about`, the
+  `area` in brackets at its end (a character's `group`, an item's `seen`), any `at`, `turn` and `size`, and the
+  catalogue's `line` itself.
+- `--level-check WORLD|FILE --json`: each problem as `{"file": "private/levels/91003.txt", "line": 12, "level":
+  "error", "message": "...", "fix": "..."}` (`fix` is null when the message says all there is), then `{"errors": 1,
+  "warnings": 2, "summary": "World 91003 ...", "notes": [...]}` (`notes`: what couldn't be checked).
+- `--level-script FILE --json`: each line of the script that does something as `{"step": 3, "line": "hero",
+  "result": ["hero at 1.00 0.00 -4.50 in world 91003"], "pictures": [{"file": "private/shots/a.png", "width":
+  1280, "height": 720}]}` (`step` is its line number; `result` is what it printed), then `{"exit": 0, "steps": 6,
+  "pictures": 1}`.
+- `--level-shot WORLD [VIEW] OUT.png --json`: `{"world": 91003, "view": "top", "picture": "private/shots/top.png",
+  "width": 1280, "height": 720}`.
+
+`neopets-app --level-schema` prints the whole level format as one JSON object, made from the tables the game reads
+level files by (so it is always the game's own): `lines` (every kind of line: the world's settings, the disc
+world's own things, every piece, `event`, `node`, `step`, the editor's lines), `triggers`, `tests`, `actions` and
+`campaign` (a campaign file's lines), with `types`, `conventions` and the file's `format` line. Each form has its
+`name`, `word`, `syntax` (lowercase words as they are written, UPPERCASE words its fields, `[ ]` may be left out,
+`a|b` one of them), `fields` (each `name`, `type`, `optional`, and `min`, `max`, `default` and `words` where it has
+them), `keywords`, an `example` that reads with no error, and what it is `about`. `--level-schema TABLE [WORD]`
+gives one table's forms, or one word's: `--level-schema actions fade`.
+
+### The MCP server: `--mcp`
+
+`neopets-app --mcp` is these tools as an MCP server, for an AI's client to call as tools instead of commands. To
+add it to Claude Code:
+
+```text
+claude mcp add neopets -- "<full path to neopets-app.exe>" --mcp
+```
+
+Other MCP clients take the same command and arguments (a stdio server). It finds the game's folder from its own
+(the folder neopets-app.exe is in, or the project folder above a build), wherever the client starts it; `--mcp --root
+DIR` names the folder. It reads the levels folder as the game does (`NEOPETS_LEVELS_DIR` too) and the disc through
+the game's ISO setting, reads the catalogue once and keeps it, and opens no window of its own: a picture or a
+script runs the game hidden as a child. It ends when the client closes it.
+
+Its tools (each answer is JSON Lines as above; a failure is `{"error": ..., "fix": ...}` with `isError`):
+`world_new` (`name`), `catalog` (`kind`, `words`, `limit`), `schema` (`table`, `word`), `world_read` (`world`: the
+file's text), `world_write` (`world`, `text`: the whole file, checked first and refused with its problems while it
+has errors unless `force`; the file as it was kept as a version, as the editor's File > Save keeps them; only your
+worlds unless `allow_disc`), `check` (`world`, or `world` and `text` to check without writing), `picture` (`world`,
+`view`: the picture as an image, with its line), `run_script` (`script`: its steps and its pictures), `import`
+(`file` or `world`) and `export` (`world`, `file`); and for the names of the disc's things (part 71, below):
+`names_find` (`kind`, `words`: the things named so, as catalogue entries with their names and tags),
+`names_unnamed` (`kind`, `words`: the things not named yet, with the contact sheet page and tile each is on),
+`name_set` (`kind`, `numbers`, `name`, `tags`) and `name_clear` (`kind`, `numbers`); and the pictures for AIs
+(part 69, below): `picture_grid` (`world`, `box`, `before`, `file`: the top view with the grid, and its mapping),
+`picture_piece` (`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair),
+and `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles). Its resources:
+`neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play,
+fix.
+### Names for the disc's things (part 71)
+
+The disc names few of its models, scenery pieces and characters (a model is "object 12 of world 909", many
+characters "Unnamed, type 102"), so you can't look up "a stone well" in the catalogue until someone has named one.
+The user's names and tags (and yours) are kept in `names.txt` beside the levels (private/levels/names.txt; this
+build's own file, never shared or committed): a first line `neo-rs names 1`, then one line a thing,
+`KIND NUMBERS... "NAME" [tags TAG, TAG...]`, for example `model 909 3 "stone well" tags well, stone, village`.
+The kinds and their numbers: `model WORLD OBJECT`, `scenery WORLD TREE LEAF PIECE` (a piece of a world's scenery,
+as `--level-scenery` and the kits give it), `character REGION RECORD`, `effect EFFECT`, `chest WORLD GROUP`,
+`breakable WORLD N`, `dig WORLD GROUP`, `foliage WORLD KEY`, `texture WORLD GROUP`, `world WORLD`, `music KEY` and
+`movie N`. Items have the game's own names and the sounds their own file. Lines starting with `#` are notes; a line
+that can't be read is kept as it is and reported with its number.
+
+- **Name a thing**: `neopets-app --level-name model 909 3 "stone well" tags well, stone, village` prints its line
+  in the file. A new name keeps the tags it has; `tags` gives new ones (commas between them; with no comma each word
+  is a tag; `tags` with nothing after it takes them away). The thing must be in the catalogue (a scenery piece's
+  world must be a disc world; the piece itself isn't checked). `--clear` instead of the name takes it away
+  (`--level-name model 909 3 --clear`). `--level-name check` lists the file's lines that can't be read.
+- **Find by name and tag**: `--find WORDS` after a kind, as `--level-catalog model --find stone well`, lists the
+  catalogue's models whose names and tags hold every word (any case; `wells` finds `well`), each line followed by
+  its name and tags; `--level-catalog find stone well` looks in every kind (and lists a named scenery piece the
+  catalogue has no line for by its numbers alone). The catalogue's own words search the names and tags too
+  (`--level-catalog model village`), and every listing shows the names.
+- **What isn't named yet**: `--level-catalog model 909 --unnamed` lists world 909's models with no name, each with
+  the contact sheet page it is on: `(sheet model 909 page 1 tile 4; model all page 20 tile 7)`, 48 tiles a page in
+  the catalogue's order, pages and tiles counted from 1 (`sheet` is the sheet of its world for the kinds whose first
+  number is a world: models, kits, chests, breakables, dig sites, plants and ground textures; else of its whole
+  kind). Name things by looking at a contact sheet (`--level-sheet`) and calling `--level-name` with what you see.
+- `--json` (with `--level-catalog` and `--level-name`): one JSON object a line. A catalogue entry is as `--json`
+  gives it above (its numbers by the file's words, its `line`), with `key` (what `--level-name` takes, as `model 909
+  3`) for a thing names are kept for, and `name` and `tags` when you have named it (your name stands in for the
+  disc's, which stays in `line`); `--unnamed` adds `sheet`, `page`, `tile`, `sheet_all`, `page_all` and
+  `tile_all`; a name set is
+  `{"key", "kind", "numbers", "name", "tags", "line", "file"}`, a name cleared `{"key", "kind", "numbers", "cleared",
+  "file"}`; a failure `{"error", "fix"}`.
+- **In the editor**: the Project panel shows a named thing's name on its tile in gold, over its own words (a name
+  longer than a tile's line takes both lines). A right click on
+  a tile of a model, scenery piece, character, effect, plant or ground texture names it: type the name, then `tags`
+  and its tags, in the search box (`stone well tags well, stone`); Enter keeps it (an empty box takes the name
+  away), Esc leaves it. Its star still makes it a favourite. The search finds names and tags, and the Hierarchy and
+  the Inspector use the names for the things added (a world's own placed objects keep their numbers). The editor reads the file again within a second when it changes, so names you set
+  show while the user watches.
+- **In a script**: `names find [WORDS]` prints the named things whose names and tags hold the words (none: every
+  one) as their lines; `names set KIND NUMBERS NAME [tags A, B]` and `names clear KIND NUMBERS` do what
+  `--level-name` does; `add name WORDS` starts naming the tile picked (as a right click and typing do) and `add
+  enter` keeps it.
+
 ### Pictures for AIs (part 69)
 
 Pictures a vision model can read places from and choose things by. With `--json` each of these prints one JSON
 line on standard output and nothing else (the game's own lines go to standard error); a failure is
-`{"error": "...", "fix": "..."}` with exit code 1. `--level-shot` with a plain view and `--json` prints
-`{"file", "width", "height", "kind": "top"|"all"|"camera"|"view", "world"}`.
+`{"error": "...", "fix": "..."}` with exit code 1. Every `--level-shot --json` answer has `world`, `view`,
+`picture` (its file), `file` (the same), `width`, `height` and `kind` (`top`, `all`, `camera`, `view` for an eye's,
+`grid`, `piece` or `pair`); the pictures below add their own fields.
 
 - **The grid**: `neopets-app --level-shot WORLD grid OUT.png` (or `grid X0 Z0 X1 Z1`: that box of x and z) is the
   world from straight above with the editor's panels hidden, and on it: lines every N units (10, 25, 50 or 100: the
@@ -75,14 +185,14 @@ line on standard output and nothing else (the game's own lines go to standard er
   out with a line to the dot, else the id alone). Areas (boxes, event areas, doors, water, cuts, paint, spawners)
   are drawn as their outlines on the ground and paths as lines. Events with no area (`enter`, `timer`, ...) and
   pieces hidden in the editor are left out. Without a box, it shows all the pieces and the start with a little room
-  round them (at least 20 across). Its JSON: `{"file", "width", "height", "kind":
-  "grid", "world", "grid": {"step", "origin_px": [PX, PY], "units_per_pixel": U, "at_y": Y, "x": "right", "z":
-  "down", "north": "up (-z)", "shows": [X0, Z0, X1, Z1], "scene_box": [X, Y, W, H]}, "start": {"at", "turn", "px"},
-  "pieces": [{"id", "name", "at": [X, Y, Z], "px": [PX, PY]}]}`. Pixel PX PY is at x = (PX - origin_px[0]) x
-  units_per_pixel, z = (PY - origin_px[1]) x units_per_pixel; place x z is at PX = origin_px[0] + x /
-  units_per_pixel, PY = origin_px[1] + z / units_per_pixel. That holds at height at_y (the start's); a thing higher
-  up is drawn a little further from the picture's middle than its dot (seen from 100 above, a roof 5 up stands 5 in
-  100 out), so go by the dots. A piece's `"px": null`: it is outside the picture.
+  round them (at least 20 across; a world with no pieces, round the hero). The depth haze and the screen's bars are
+  left off for it. Its JSON: `{"kind": "grid", "world", "grid": {"step", "origin_px": [PX, PY], "units_per_pixel":
+  U, "at_y": Y, "x": "right", "z": "down", "north": "up (-z)", "shows": [X0, Z0, X1, Z1], "scene_box": [X, Y, W,
+  H]}, "start": {"at", "turn", "px"}, "pieces": [{"id", "name", "at": [X, Y, Z], "px": [PX, PY]}], ...}`. Pixel PX
+  PY is at x = (PX - origin_px[0]) x units_per_pixel, z = (PY - origin_px[1]) x units_per_pixel; place x z is at
+  PX = origin_px[0] + x / units_per_pixel, PY = origin_px[1] + z / units_per_pixel. That holds at height at_y (the
+  start's); a thing higher up is drawn a little further from the picture's middle than its dot (seen from 100
+  above, a roof 5 up stands 5 in 100 out), so go by the dots. A piece's `"px": null`: it is outside the picture.
 - **A piece close up**: `--level-shot WORLD piece ID OUT.png` shows piece ID four times: its front (the way its
   turn faces), its right, its back and its left, each from 25 degrees above and as far off as frames its box. JSON:
   `"kind": "piece", "piece": ID, "name", "views": [{"side", "seen", "eye": [X, Y, Z], "looking_at": [X, Y, Z],
@@ -94,19 +204,29 @@ line on standard output and nothing else (the game's own lines go to standard er
   "after", "box", "scale"}]` (`box`: x y w h of each in the pair; `scale`: how much it was made smaller), and after a
   grid picture `"after_grid"`: its `grid` as it lies in the pair (the pieces' pixels there are box x + px x scale,
   box y + py x scale).
-- **Contact sheets**: `neopets-app --level-sheet KIND [PACK|all] OUT.png [--page N]` draws the catalogue's entries of
-  KIND (`model`, `kit` or `scenery` (the building kits' pieces), `character`, `item`, `effect`, `texture` or
-  `foliage`; those of world PACK, for characters of region PACK; `all` or nothing for every one) as the editor's
-  Project panel draws them, 48 a page (8 by 6) in the catalogue's order. Each tile has under its picture the numbers
-  the level file and `--level-catalog` use, in yellow (`909 4` is `add ID model 909 4`; `914 0` is `add ID
-  character 914 0`), and its words. Items with no model and effects with no sprites are left out. It writes OUT.png
-  and nothing else (the first time, the catalogue as `--level-catalog` keeps it, which takes about a minute). A page
-  past the last is refused, with the pages there are. JSON: `"kind": "sheet", "sheet": {"of", "pack", "page", "pages", "entries", "level_file",
-  "tiles": [{"numbers", "name", "box", "picture": true|false}]}`.
+- **Contact sheets**: `neopets-app --level-sheet KIND [PACK|all] OUT.png [--page N]` draws the catalogue's lines of
+  KIND as numbered tiles, 48 a page (8 by 6), in the catalogue's order, with the pictures the editor's Project panel
+  draws: `model`, `kit` (or `scenery`: the building kits' pieces), `character`, `item`, `effect`, `texture` and
+  `foliage` (or `plant`) have pictures; any other kind `--level-catalog` lists (`chest`, `breakable`, `dig`,
+  `world`, `music`, `movie`, ...) is drawn as tiles of its numbers and words. PACK: a world, for the kinds whose
+  first number is one (models, kits, chests, breakables, dig sites, plants, textures), or a region for characters;
+  `all` or nothing for every one. Every line of the kind has its tile, one with nothing to draw too (an item with no
+  model, an effect of no sprites: "no picture"), so the pages and tiles are the ones `--level-catalog ... --unnamed`
+  and `names_unnamed` give (part 71: `sheet model 909 page 1 tile 4` is `--level-sheet model 909 ... --page 1`, its
+  tile 4). Each tile has its tile number in its corner and under its picture the numbers the level file and
+  `--level-catalog` use, in yellow (`909 4` is `add ID model 909 4`; `914 0` is `add ID character 914 0`), then its
+  words (a name you gave it, part 71, in gold). It writes OUT.png and nothing else (the first time, the catalogue as
+  `--level-catalog` keeps it, which takes about a minute). A page past the last is refused, with the pages there
+  are. JSON: `"kind": "sheet", "sheet": {"of", "pack", "page", "pages", "entries", "level_file", "tiles": [{"tile",
+  "numbers", "name", "key", "box", "picture": true|false}]}` (`key`: what `--level-name` and `name_set` take, for a
+  thing names are kept for).
 - In a script: `gridshot FILE [X0 Z0 X1 Z1]` and `pieceshot ID FILE` (in the editor), and `pair BEFORE AFTER OUT`
-  (no spaces in the three names; it waits a moment for a picture just taken). Each prints `script: picture ...`,
-  then its JSON line as `aipic {...}`. A script can so pair two pictures it took, before and after something it did
-  (a press, a `play`, `reset level`).
+  (no spaces in the three names; it waits a moment for a picture just taken). Each prints `script: picture FILE`
+  and a line saying what it shows, then its JSON line as `aipic {...}`; `--level-script --json` gives those as the
+  step's `answers`. A script can so pair two pictures it took, before and after something it did (a press, a
+  `play`, `reset level`).
+- The MCP server's `picture_grid`, `picture_piece` and `contact_sheet`, and `before` on `picture`, are these (see
+  the MCP server above): each answers with the picture and its JSON line.
 
 ## The world
 

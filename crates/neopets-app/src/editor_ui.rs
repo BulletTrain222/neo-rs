@@ -235,7 +235,9 @@ Inspector: click a number to type it (Tab goes to the next, Enter sets it, Esc l
   label to slide its number (Shift faster, Alt finer); the box by the name hides the thing or shows it again\n\
   A button that steps through choices (a look, the music, a size) steps on at a click and back at a right click\n\
 Project: pick a folder and a tile; double-click it, or drag it into the scene, to add it; A searches; a tile's\n\
-  star (or a right click on it) keeps it in Favourites; All folders searches every folder, Solid and World filter\n\
+  star keeps it in Favourites; a right click names it (a model, scenery, character, effect, plant or texture:\n\
+  `stone well tags well, stone`, kept in names.txt; the search finds names and tags; an item's right click is a\n\
+  favourite); All folders searches every folder, Solid and World filter\n\
   the tiles, Recent has what you placed last, Stamp places the picked tile at each click in the view (Esc stops)\n\
 Keys: Delete hides or removes, G drops to the floor, Ctrl+D duplicates, Ctrl+Z and Ctrl+Y undo and redo,\n\
   [ and ] turn what is picked a quarter, M measures (click two places), H shows hidden things,\n\
