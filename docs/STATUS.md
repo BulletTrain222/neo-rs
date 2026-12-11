@@ -534,6 +534,33 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Bug reports 410 to 414 (2026-12-11): Queen Fyora's chamber (pack 1428).**
+  - **410, "They shouldn't be fighting until after the cutscene."**
+    - **The bug:** pack 1428 had no activation filter, so the Darkest Faerie streamed in at once and the duel began before movie 55.
+    - **The fix:** SPEC-0041's 1428 Init filter is in (neopets-sim level.rs `admits`). With flag 322 set, every ordinal but 1 is admitted; with it clear, none is. Only Fyora stands there until the scene.
+  - **411, "They aren't moving and animated."**
+    - **The bug:** the boss-room return moved both characters held (CTL 0).
+    - **The fix:** following SPEC-0041 1428 steps 7 and 8 and SPEC-0030 row 112, they are now moved free (CTL 1). They walk, cast and fight.
+  - **412, "Her model is completely messed up."**
+    - **The bug:** a region character's sub-part family with a skeleton but no action table was dropped. That put Fyora's face joints 9 bones too low.
+    - **The fix:** following SPEC-0005 "Lookup miss", such a family is now bound with an empty table (archive_view.rs). Her families add up to all 56 bones.
+  - **413 and 414, "The light switches work, but they are too big", with the user's reference picture.**
+    - **The bug:** effect model parts with ALPHA 0x48 (the columns' glow, bolt and sparkles) were added in linear light with an unclamped colour, which made solid bright columns.
+    - **The fix:** following SPEC-0034 4.7, they are now added in display space with a clamped colour (pass1.rs mode 6, `EFFECT_ADD_REF`). The columns are see-through tinted glass with a thin bolt.
+    - **The dark reference** stands in for the frame. 0.30 was picked by eye against the user's picture in the Original colour grade; nothing measured from the picture is in the source (asked in R-0376).
+  - **Checked:**
+    - unit tests;
+    - scenarios "bug report 410", "411", "412" and "bug reports 413 and 414", plus the 1428 duel-orb row;
+    - both boss-fight scenarios;
+    - 42 editor scenarios;
+    - pictures before and after, and beside the reference.
+  - **Not verified:**
+    - **Other 0x48 effects change too:**
+      - The Heroes Rest columns (1381, the same definitions) become soft tinted glows. Its yellow gazebo column, at low alpha, turns from saturated yellow to a faint pale haze, which isn't checked against the game.
+      - The 985 light arc looks the same.
+      - The 986 window sunrays are unchanged (they aren't effect models).
+      - The save-point glow in 986 couldn't be caught in a picture.
+    - **The empty-table rule** applies to every region character with a skeleton and no table; only 1428's were checked.
 - **Editor part 102 (2026-12-11): an editable copy of a game world.** The plan from 2026-12-11. This build's own editor feature; it runs this build's level-script code for the specs' level scripts (SPEC-0045, SPEC-0022, SPEC-0006) in a user's world (docs/LEVEL-EDITOR.md part 102; docs/LEVEL-AI.md "An editable copy of a game world").
   - **The copy.** `base PACK script` keeps the disc world's own script running in a user's world: its triggers, characters, scenes and doors.
     - `script trigger N off` and `script character REGION RECORD off` switch parts of it off.
