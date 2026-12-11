@@ -534,6 +534,16 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Release v0.4.0 (2026-12-11, the user's request).** The workspace version is 0.4.0. It names the zip `neo-rs-0.4.0-windows-x64.zip` and goes into the exe's version details. Made as docs/RELEASE.md says.
+  - **Since v0.3.0:**
+    - user reports 278 to 415;
+    - seven spec catch-up passes;
+    - the depth haze;
+    - Dev mode and co-op difficulty;
+    - Whinny riding and races, and readable signs;
+    - saves from and to PCSX2's memory card;
+    - the level editor (opened with Dev mode on), with editor roadmap parts 1 to 71, 73 to 92, 102, 104, 124 and 125.
+  - **Left out, paused on their own branches:** parts 126 and 86, and the Linux build.
 - **Editor part 125 (2026-12-11): how the game's own quests are shaped.** Part of the plan from 2026-12-11 (docs/LEVEL-EDITOR.md part 125; docs/LEVEL-AI.md "How the game's quests are shaped" and "Quest templates across worlds"). The survey reads the game's quest rows from the disc at run time; the templates and their words are this build's own.
   - **The survey.**
     - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` reads every quest of the game off the disc as the game runs: 117 quests (77 story, 40 side) with 238 steps. For each it gives the kinds of step, how the steps move between areas, who hands the hero on to whom, and what they give.
