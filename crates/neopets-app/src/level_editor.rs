@@ -1375,6 +1375,15 @@ impl Editor {
                         Trigger::Switched { id: t, on: Some(false) } => format!("when puzzle piece {t} goes off (a gate: all the way shut; a reaction: idle again)"),
                         Trigger::Petpet(None) => "when a petpet joins the hero (a wild petpet he fed has eaten)".to_string(),
                         Trigger::Petpet(Some(k)) => format!("when a kind {k} petpet joins the hero (a wild one he fed has eaten)"),
+                        Trigger::Button { button, hold_ms, mode } => format!(
+                            "when the player {} {} (whatever key or controller button is bound to it){}",
+                            match hold_ms {
+                                Some(ms) => format!("has held {} for {} s", neopets_sim::level_edit::button_word(*button), *ms as f32 / 1000.0),
+                                None => "presses".to_string(),
+                            },
+                            if hold_ms.is_some() { String::new() } else { neopets_sim::level_edit::button_word(*button).to_string() },
+                            mode.map_or(String::new(), |m| format!(", while mode {m} is on"))
+                        ),
                     };
                     let once = match e.once {
                         Once::Always => "",
@@ -1577,6 +1586,7 @@ impl Editor {
                         None => String::new(),
                     }
                 ),
+                Some(Piece::Mode(m)) => mode_description(id, m),
                 Some(Piece::Camera(k)) => format!(
                     "Camera {id}: a view for cutscenes, {} degrees high. An event's Camera action cuts to it and Glide moves the view to it; the hero waits while a shot is up. Align with view (Ctrl+Shift+F) puts it where the editor's view is.",
                     k.fov
@@ -2866,6 +2876,7 @@ fn duplicate(ed: &mut Editor, play: &mut crate::play::Play) {
         Piece::Sign(_) => 2.0,
         Piece::MapIcon(_) => 2.0,
         Piece::Puzzle(x) => x.place.size[0].max(2.0),
+        Piece::Mode(_) => 2.0,
     };
     {
         let place = piece.place_mut();
@@ -4463,23 +4474,92 @@ pub(crate) fn new_camera(ed: &mut Editor, play: &mut crate::play::Play, view: &T
 
 /// The picked camera put where the editor's view is (Unity's Align With View, Ctrl+Shift+F).
 pub(crate) fn camera_align(ed: &mut Editor, play: &mut crate::play::Play, view: &Transform) {
-    if !matches!(ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }), Some(Piece::Camera(_))) {
-        ed.say("Pick a camera first");
+    if !matches!(ed.selected.and_then(|s| if let Sel::Piece(id) = s { ed.edits.pieces.get(&id) } else { None }), Some(Piece::Camera(_) | Piece::Mode(_))) {
+        ed.say("Pick a camera or a mode first");
         return;
     }
     let place = view_place(view);
-    piece_change(ed, play, |p| {
-        if let Piece::Camera(k) = p {
-            k.place = place;
-        }
+    piece_change(ed, play, |p| match p {
+        Piece::Camera(k) => k.place = place,
+        // Part 87: a mode's fixed camera (its place and turn).
+        Piece::Mode(m) => m.place = place,
+        _ => {}
     });
     ed.say("The camera is where the view is");
+}
+
+/// A mode's words in the Inspector (part 87).
+pub(crate) fn mode_description(id: u32, m: &neopets_sim::level_edit::Mode) -> String {
+    use neopets_sim::level_edit::{ModeCamera, ModeControls};
+    let camera = match m.camera {
+        None => "the hero's own camera stays".to_string(),
+        Some(ModeCamera::Fixed) => format!("the camera stands where it is (its gizmo), looking its way, {} degrees high (Align with view, Ctrl+Shift+F, puts it where the editor's view is)", m.fov),
+        Some(ModeCamera::Above) => format!("the camera looks straight down on the hero from {} above, its turn up the screen", m.distance),
+        Some(ModeCamera::Side) => format!("the camera looks at the hero from {} away, the way its turn faces", m.distance),
+        Some(ModeCamera::Follow) => format!("the camera follows {} behind the way the hero faces, its pitch above him", m.distance),
+    };
+    let controls = match m.controls {
+        None => "the controls do as ever",
+        Some(ModeControls::Move) => "the stick walks the hero and no button does the game's own thing",
+        Some(ModeControls::Aim) => "the stick turns the hero where he stands and only the attack attacks",
+        Some(ModeControls::Still) => "nothing moves the hero",
+    };
+    let hero = match (m.hide, m.hold) {
+        (false, false) => "",
+        (true, false) => "; the hero is hidden",
+        (false, true) => "; the hero is held where he stands",
+        (true, true) => "; the hero is hidden and held",
+    };
+    format!(
+        "Mode {id} (this build's own, for minigames): while an event's mode {id} on has it on, {camera}; {controls}{hero}. Every button still reaches the button triggers (an event's Button pressed). It ends with mode {id} off, the hero's death or his leaving the world, and everything is as it was."
+    )
+}
+
+/// A new mode (part 87; this build's own, for minigames) where the editor's view is, looking its way: a fixed camera
+/// there and the controls taken (none), till its settings say otherwise; an event's `mode ID on` turns it on.
+pub(crate) fn new_mode(ed: &mut Editor, play: &mut crate::play::Play, view: &Transform) {
+    let mut place = view_place(view);
+    // (No "-0" in the file: a view looking straight along +z has a yaw of minus nothing.)
+    place.turn = place.turn.map(|v| v + 0.0);
+    let id = ed.edits.next_id();
+    ed.change(play, |e| {
+        let mut m = neopets_sim::level_edit::Mode::new(place);
+        (m.camera, m.controls) = (Some(neopets_sim::level_edit::ModeCamera::Fixed), Some(neopets_sim::level_edit::ModeControls::Still));
+        e.pieces.insert(id, Piece::Mode(m));
+    });
+    ed.pick_only(Sel::Piece(id));
+    ed.say(format!("Mode {id} added where the view is: while an event's mode {id} on has it on, its camera and controls are the game's (Settings: camera fixed, above, side or follow; controls move, aim or none; hide; hold)"));
+}
+
+/// A mode's settings for the Hierarchy (part 87): whole words up to 32 letters, "..." after when some are left out,
+/// or "nothing taken".
+pub(crate) fn mode_label(m: &neopets_sim::level_edit::Mode) -> String {
+    let t = m.settings();
+    if t.is_empty() {
+        return "nothing taken".to_string();
+    }
+    let mut out = String::new();
+    for w in t.split(' ') {
+        if out.len() + 1 + w.len() > 32 {
+            return out + "...";
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
 }
 
 /// The editor's view put where the picked camera is, looking its way (Unity's Align View to Selected).
 pub(crate) fn camera_view(ed: &mut Editor, dev: &mut DevMenu) {
     let Some(Sel::Piece(id)) = ed.selected else { return };
-    let Some(Piece::Camera(k)) = ed.edits.pieces.get(&id) else { return };
+    // Part 87: a mode's fixed camera too.
+    let k = match ed.edits.pieces.get(&id) {
+        Some(Piece::Camera(k)) => *k,
+        Some(Piece::Mode(m)) => neopets_sim::level_edit::Camera { place: m.place, fov: m.fov },
+        _ => return,
+    };
     let at = Vec3::from(k.place.at);
     dev.free = Some(FreeCam::looking(at, at + Vec3::from(k.place.axes()[2])));
     ed.say(format!("Looking through camera {id} (the editor's view keeps its own width; the shot is {} degrees high)", k.fov));
@@ -4724,7 +4804,7 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 27] = [
+pub(crate) const TRIGGERS: [&str; 28] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -4752,6 +4832,7 @@ pub(crate) const TRIGGERS: [&str; 27] = [
     "Puzzle piece switched",
     "Petpet joins",
     "One wave cleared",
+    "Button pressed",
 ];
 
 /// The trigger button's position for an event.
@@ -4784,6 +4865,7 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Press(_) => 23,
         Trigger::Switched { .. } => 24,
         Trigger::Petpet(_) => 25,
+        Trigger::Button { .. } => 27,
     }
 }
 
@@ -4858,6 +4940,12 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         },
         // Part 54: any petpet, or the kind it named.
         25 => Trigger::Petpet(if let Trigger::Petpet(k) = e.trigger { k } else { None }),
+        // Part 87: the button it named (else jump), held as it was, only while the level's first mode is on (none
+        // there: any time).
+        27 => match e.trigger {
+            Trigger::Button { .. } => e.trigger.clone(),
+            _ => Trigger::Button { button: 0, hold_ms: None, mode: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mode(_))).map(|(id, _)| *id) },
+        },
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -5033,6 +5121,7 @@ pub(crate) enum DoKind {
     Effect,
     Clock,
     Game,
+    Mode,
     Mover,
     Animate,
     Map,
@@ -5116,6 +5205,7 @@ impl DoKind {
         DoKind::Effect,
         DoKind::Clock,
         DoKind::Game,
+        DoKind::Mode,
         DoKind::Mover,
         DoKind::Animate,
         DoKind::Map,
@@ -5199,6 +5289,7 @@ impl DoKind {
             EvAction::Effect { .. } => DoKind::Effect,
             EvAction::Clock(_) => DoKind::Clock,
             EvAction::Game { .. } => DoKind::Game,
+            EvAction::Mode { .. } => DoKind::Mode,
             EvAction::Mover { .. } => DoKind::Mover,
             EvAction::Animate { .. } => DoKind::Animate,
             EvAction::Map { .. } => DoKind::Map,
@@ -5283,6 +5374,7 @@ impl DoKind {
             DoKind::Effect => "Effect",
             DoKind::Clock => "Clock",
             DoKind::Game => "Game",
+            DoKind::Mode => "Mode",
             DoKind::Mover => "Mover",
             DoKind::Animate => "Animate",
             DoKind::Map => "Map",
@@ -5440,6 +5532,8 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         // Part 39: the HUD clock counting up; the first game started.
         DoKind::Clock => EvAction::Clock(neopets_sim::level_edit::ClockDo::Up(None)),
         DoKind::Game => EvAction::Game { id: first_game(ed), on: true },
+        // Part 87: the level's first mode on.
+        DoKind::Mode => EvAction::Mode { id: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mode(_))).map_or(0, |(id, _)| *id), on: true },
         // Part 45: the first mover started; the first added model's clip played once.
         DoKind::Mover => EvAction::Mover { id: first_mover(ed), go: neopets_sim::level_edit::MoverDo::Start, wait: false },
         DoKind::Animate => EvAction::Animate { id: first_model(ed), object: false, how: neopets_sim::level_edit::AnimDo::Play(1.0), wait: false },
@@ -6173,7 +6267,7 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Fade { .. } | EvAction::Letterbox { .. } | EvAction::Shake { .. } | EvAction::Track { .. }, false) => (rest_words(a), Words),
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => (id.to_string(), Count),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. }, false) => (id.to_string(), Count),
         // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
         (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
         // Part 53: a puzzle piece's id, then the rest of its words.
@@ -6388,7 +6482,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
             (*look, *at) = read_look_words(&w)?;
         }
         // The new kinds (part 31): their words read as on a level's line.
-        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. }, false) => *id = n(),
+        (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. }, false) => *id = n(),
         // Part 45: their words read as on a level's line.
         (EvAction::Mover { id, .. }, false) => *id = n(),
         // Part 53: their words read as on a level's line.
@@ -7093,6 +7187,21 @@ fn piece_edges(p: &Piece, play: &crate::play::Play) -> Vec<(Vec3, Vec3)> {
         }
         // A puzzle piece (part 53): its box, a statue's facing, the way a gate opens, a block's room.
         Piece::Puzzle(x) => puzzle_edges(x),
+        // A mode (part 87): a fixed camera drawn as a camera is, where it stands; the others' diamond, with an arrow the
+        // way its turn looks (a side camera's way, an above camera's up the screen).
+        Piece::Mode(m) if m.camera == Some(neopets_sim::level_edit::ModeCamera::Fixed) => piece_edges(&Piece::Camera(neopets_sim::level_edit::Camera { place: m.place, fov: m.fov }), play),
+        Piece::Mode(m) => {
+            let at = Vec3::from(m.place.at);
+            let a = 0.6;
+            let k = [at + Vec3::X * a, at + Vec3::Z * a, at - Vec3::X * a, at - Vec3::Z * a];
+            let (top, foot) = (at + Vec3::Y * a, at - Vec3::Y * a);
+            let mut v: Vec<(Vec3, Vec3)> = (0..4).flat_map(|i| [(k[i], k[(i + 1) % 4]), (k[i], top), (k[i], foot)]).collect();
+            let f = Vec3::from(Place { turn: [m.place.turn[0], if m.camera == Some(neopets_sim::level_edit::ModeCamera::Above) { 0.0 } else { m.place.turn[1] }, 0.0], ..Place::default() }.axes()[2]);
+            let tip = at + f * 2.0;
+            let side = Vec3::Y.cross(f).normalize_or_zero() * 0.4;
+            v.extend([(at, tip), (tip, tip - f * 0.6 + side), (tip, tip - f * 0.6 - side)]);
+            v
+        }
         // A mover (part 45): a small cross at its middle, the way a point there (or beside it for a turn, below it for a
         // swing) goes, and lines to where its things rest.
         Piece::Mover(m) => {
@@ -7558,6 +7667,8 @@ pub fn editor_mouse(
             }
             ["reload"] => reload(&mut ed, play, true),
             ["camera"] => new_camera(&mut ed, play, cam_t),
+            // Part 87: a mode where the view is (the + menu's Mode).
+            ["mode", "new"] => new_mode(&mut ed, play, cam_t),
             ["camera", "align"] => camera_align(&mut ed, play, cam_t),
             ["camera", "view"] => camera_view(&mut ed, &mut dev),
             ["camera", "fov", n] => {
@@ -8984,6 +9095,8 @@ pub fn editor_draw(ed: Res<Editor>, play: Option<Res<PlayState>>, mut gizmos: Gi
             Piece::Cut(_) => CUT_COLOR,
             Piece::Paint(_) => LAND_COLOR,
             Piece::Camera(_) => CAMERA_COLOR,
+            // A mode (part 87): a minigame's, its camera in the minigames' colour.
+            Piece::Mode(_) => GAME_COLOR,
             Piece::Lamp(l) => Color::srgb_u8(l.colour[0], l.colour[1], l.colour[2]),
             Piece::HazeZone(_) => HAZE_COLOR,
             Piece::LightZone(_) => LIGHT_ZONE_COLOR,
@@ -9921,7 +10034,8 @@ pub fn editor_script(
             run.next = Some(now + 0.5);
         }
         ["quit"] => run.quit_at = Some(now + 1.5),
-        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`.
+        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`;
+        // part 74's `reachshot FILE [X0 Z0 X1 Z1]`.
         [w, ..] if crate::ai_pics::COMMANDS.contains(w) => match ai.script(&line) {
             crate::ai_pics::Answer::Started => run.ai = true,
             crate::ai_pics::Answer::Said(lines) => {
@@ -9936,6 +10050,14 @@ pub fn editor_script(
         ["op", ..] => {
             for a in crate::level_op::script_op(line["op".len()..].trim(), play) {
                 println!("script: op {a}");
+            }
+            ed.file_check = 0.0;
+        }
+        // Part 81: a quest of the world being edited read back as an outline, or an outline written into it (JSON on
+        // the rest of the line; an open editor reads the file again at once).
+        ["quest", "read" | "write", ..] => {
+            for a in crate::quest_outline::script_quest(line["quest".len()..].trim(), play.edit_pack()) {
+                println!("script: quest {a}");
             }
             ed.file_check = 0.0;
         }
@@ -10185,6 +10307,25 @@ pub fn editor_script(
             let said = ui::flags_panel::note(&mut ed, None, Some(name), &rest.join(" "));
             println!("script: {said}");
         }
+        // The player bot (part 75): on in this game toward goals (in real time; `--level-playtest` runs it headless),
+        // its answer so far, or off.
+        ["playtest"] => {
+            for l in play.playbot_lines() {
+                println!("script: playtest {l}");
+            }
+        }
+        ["playtest", "off"] => {
+            play.autopilot = None;
+            println!("script: playtest off");
+        }
+        ["playtest", ..] => {
+            let words = neopets_sim::playbot::split_words(&line);
+            let world = play.edit_pack();
+            match neopets_sim::playbot::parse_goals(&words[1..]).and_then(|g| play.playbot_on(world, g)) {
+                Ok(()) => println!("script: playtest on in world {world}: {}", words[1..].join(" ")),
+                Err(e) => println!("script: playtest: {e}"),
+            }
+        }
         // The user's quests as the game has them now (part 49): each one's step and state, and the journal's rows.
         ["quests"] => {
             for q in &play.progress.quests {
@@ -10197,11 +10338,35 @@ pub fn editor_script(
         // Part 70: the live link turned on or off for this run (File > AI live link keeps it for the next), or how it
         // stands.
         ["link", rest @ ..] => println!("script: {}", live_link::script(rest)),
-        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`).
+        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`); part 74: with the pieces
+        // the hero can't get to in it as it is now.
         ["solve"] => {
-            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::new(), neopets_sim::level_solve::MOST);
+            let reach = crate::play::reach::of_play(play, &ed.edits).unreached();
+            let atlas = crate::level_tools::SolveAtlas::new().with_reach(ed.pack, &reach);
+            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &atlas, neopets_sim::level_solve::MOST);
             for l in a.lines() {
                 println!("script: {l}");
+            }
+        }
+        // Part 77: fair fights and prices for the open world, as the editor has it now (`--level-balance`).
+        ["balance"] => {
+            let b = crate::level_balance::world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::of(None));
+            for l in b.lines() {
+                println!("script: {l}");
+            }
+        }
+        // Part 74: where the hero can go in the open world as it is now (`--level-reach`): sentences, or with `json`
+        // its JSON lines.
+        ["reach", rest @ ..] => {
+            let map = crate::play::reach::of_play(play, &ed.edits);
+            if rest.first() == Some(&"json") {
+                for v in map.answers() {
+                    println!("script: reach {v}");
+                }
+            } else {
+                for l in map.said() {
+                    println!("script: {l}");
+                }
             }
         }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a
@@ -10338,6 +10503,17 @@ pub fn editor_script(
             let (e, f, _, _) = play.camera();
             println!("script: eye at {:.2} {:.2} {:.2} looking {:.2} {:.2} {:.2}", e[0], e[1], e[2], f[0], f[1], f[2]);
         }
+        // Part 87: the mode on, or none; a mode turned on or off as an event's mode action does.
+        ["mode"] => println!("script: {}", play.mode_report()),
+        ["mode", id, w @ ("on" | "off")] => match id.parse::<u32>() {
+            Ok(id) if *w == "on" && play.world.user_modes.contains_key(&id) => play.mode_start(id),
+            Ok(id) if *w == "off" => {
+                if play.world.mode_on.is_some_and(|(m, _)| m == id) {
+                    play.mode_end("the script's mode off");
+                }
+            }
+            _ => println!("script: there is no mode {id} here"),
+        },
         ["sounds"] => {
             for l in play.sounds_report() {
                 println!("script: {l}");
@@ -10596,6 +10772,20 @@ pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonIn
 mod tests {
     use super::*;
 
+    /// Part 87: the Hierarchy's mode label keeps whole words.
+    #[test]
+    fn mode_labels_keep_whole_words() {
+        use neopets_sim::level_edit::{Mode, ModeCamera, ModeControls, Place};
+        let place = Place { at: [0.0; 3], turn: [0.0; 3], size: [1.0; 3] };
+        let mut m = Mode::new(place);
+        assert_eq!(mode_label(&m), "nothing taken");
+        (m.camera, m.controls) = (Some(ModeCamera::Fixed), Some(ModeControls::Still));
+        assert_eq!(mode_label(&m), "camera fixed controls none");
+        (m.camera, m.distance, m.controls, m.hide) = (Some(ModeCamera::Follow), 10.0, Some(ModeControls::Aim), true);
+        assert_eq!(m.settings(), "camera follow 10 controls aim hide");
+        assert_eq!(mode_label(&m), "camera follow 10 controls aim...");
+    }
+
     #[test]
     fn versions_are_named_by_time_and_kind_and_times_said_plainly() {
         // Part 64: `<seconds>-saved.txt` and `<seconds>-opened.txt`; anything else in the folder isn't a version.
@@ -10762,8 +10952,12 @@ mod tests {
         assert_eq!(e.trigger, Trigger::Cleared { id: 6, wave: None });
         set_trigger(&ed, &mut e, 26);
         assert_eq!(e.trigger, Trigger::Cleared { id: 6, wave: Some(1) });
-        // Stepping on from one wave goes round to the first trigger.
+        // Stepping on from one wave goes to a button pressed (part 87: jump, any time), then round to the first trigger.
         ed.edits.pieces.insert(5, Piece::Event(e.clone()));
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::Button { button: 0, hold_ms: None, mode: None });
+        assert_eq!(trigger_index(&e), TRIGGERS.len() - 1);
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);
         assert_eq!(e.trigger, Trigger::Area);

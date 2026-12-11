@@ -193,7 +193,7 @@ pub fn keep_progress(save_file: &str, slot: &neopets_sim::save::Slot, progress: 
 
 impl Play {
     /// Whether one of an event's tests holds now.
-    fn test_holds(&self, t: &Test) -> bool {
+    pub(super) fn test_holds(&self, t: &Test) -> bool {
         match t {
             Test::Flag { flag, on } => u16::try_from(*flag).is_ok_and(|f| self.state.flag(f)) == *on,
             Test::Value { name, op, n } => op.holds(self.progress.value(name), *n),
@@ -317,7 +317,7 @@ impl Play {
 
     /// Where a point or an added thing of the level is: an added character where it stands now, an added model or
     /// item at its place, a point at its own; None when there's no such thing here.
-    fn user_place(&self, id: u32) -> Option<[f32; 3]> {
+    pub(super) fn user_place(&self, id: u32) -> Option<[f32; 3]> {
         self.added_position(id)
             .map(|p| p.0)
             .or_else(|| self.world.added.get(&id).map(|a| a.place.at))
@@ -393,6 +393,9 @@ impl Play {
     /// trip). Nothing runs while a world loads or the hero is down.
     pub(super) fn events_step(&mut self) {
         let mut happened = std::mem::take(&mut self.happened);
+        // Part 87: the buttons pressed since the last tick and held now (bindings::TRIGGER_INPUTS), and the mode on.
+        let (pressed, held_now) = (std::mem::take(&mut self.button_latch), self.buttons_held);
+        self.mode_step();
         // The quest note's time runs only while no text box covers it.
         if !self.dialogue_open {
             if let Some((_, left)) = &mut self.quest_banner {
@@ -473,6 +476,21 @@ impl Play {
                     hits
                 };
                 happened.extend(hits.into_iter().map(le::Happening::Hit));
+                // Part 87: the `button` triggers' presses and holds, not while a text box or a script holds the hero
+                // (its buttons are the box's, or nobody's); the mode on, for a mode's buttons.
+                if !self.dialogue_open && !self.held {
+                    for k in 0..le::BUTTONS.len() as u8 {
+                        if pressed & (1 << k) != 0 {
+                            happened.push(le::Happening::Button(k));
+                        }
+                        if held_now & (1 << k) != 0 {
+                            happened.push(le::Happening::Held(k));
+                        }
+                    }
+                }
+                if let Some((m, _)) = self.world.mode_on {
+                    happened.push(le::Happening::ModeOn(m));
+                }
                 let events = std::mem::take(&mut self.world.user_events);
                 let mut run = std::mem::take(&mut self.world.event_run);
                 for (k, f) in arrived {
@@ -682,6 +700,82 @@ impl Play {
         }
         let a = self.world.added.get(&id)?;
         matches!(a.thing, le::Thing::Model { .. }).then(|| [a.place.at[0], a.place.at[1] + 1.0, a.place.at[2]])
+    }
+
+    /// The mode on (part 87), while its piece is in the world.
+    pub(crate) fn mode_now(&self) -> Option<le::Mode> {
+        let (id, _) = self.world.mode_on?;
+        self.world.user_modes.get(&id).copied()
+    }
+
+    /// The view a mode on shows (part 87; `le::Mode::camera_view`), when it takes the camera: from the hero's feet as
+    /// this tick left them.
+    pub fn mode_view(&self) -> Option<le::ModeView> {
+        let (id, yaw) = self.world.mode_on?;
+        self.world.user_modes.get(&id)?.camera_view(self.player.loco.position(), yaw)
+    }
+
+    /// The mode on as a script's `mode` says it (part 87): its id and settings, a follow camera's way and the hero's
+    /// own camera's eye (kept behind it, for when it ends), or none.
+    pub fn mode_report(&self) -> String {
+        match (self.world.mode_on, self.mode_now()) {
+            (Some((id, yaw)), Some(m)) => {
+                let e = self.player.camera.eye;
+                format!("mode {id} on | {} | follow way {yaw:.1} | own eye {:.2} {:.2} {:.2}", m.settings(), e[0], e[1], e[2])
+            }
+            _ => "mode none".to_string(),
+        }
+    }
+
+    /// Whether a mode on hides the hero (part 87; main.rs `mode_hides_hero` draws him so).
+    pub fn mode_hides_hero(&self) -> bool {
+        self.mode_now().is_some_and(|m| m.hide)
+    }
+
+    /// Mode `id` on (part 87): another one on is given back first. It only takes over: the hero's own camera, his
+    /// controls and his look are left as they are, so giving them back is only its end (`mode_end`).
+    pub(crate) fn mode_start(&mut self, id: u32) {
+        if self.world.mode_on.is_some_and(|(m, _)| m == id) || !self.world.user_modes.contains_key(&id) {
+            return;
+        }
+        if self.world.mode_on.is_some() {
+            self.mode_end("another mode came on");
+        }
+        let f = self.player.loco.facing;
+        self.world.mode_on = Some((id, f[0].atan2(f[2]).to_degrees()));
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      MODE {id} on on tick {}: {:?}", self.ticks, self.world.user_modes.get(&id));
+        }
+        self.test_note(format!("mode {id} on"));
+    }
+
+    /// The mode on ends (part 87): the hero's own camera (kept from the stick meanwhile), his controls and his look are
+    /// his again, as they were.
+    pub(crate) fn mode_end(&mut self, why: &str) {
+        let Some((id, _)) = self.world.mode_on.take() else { return };
+        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      MODE {id} off on tick {} ({why})", self.ticks);
+        }
+        self.test_note(format!("mode {id} off ({why})"));
+    }
+
+    /// Each tick (part 87): the mode on ends when its piece has gone or the hero has died; a follow camera's way eases
+    /// after the hero's facing (a tenth of the way a tick).
+    fn mode_step(&mut self) {
+        let Some((id, yaw)) = self.world.mode_on else { return };
+        if !self.world.user_modes.contains_key(&id) {
+            self.mode_end("its piece is gone");
+            return;
+        }
+        if self.player.loco.state == hero_states::DEAD {
+            self.mode_end("the hero died");
+            return;
+        }
+        let f = self.player.loco.facing;
+        if f[0] != 0.0 || f[2] != 0.0 {
+            let d = (f[0].atan2(f[2]).to_degrees() - yaw + 540.0).rem_euclid(360.0) - 180.0;
+            self.world.mode_on = Some((id, (yaw + 0.1 * d + 540.0).rem_euclid(360.0) - 180.0));
+        }
     }
 
     /// The editor's shot over: the view back to the hero's camera (as the game's ReturnToNormalCamera puts it), and
@@ -983,6 +1077,13 @@ impl Play {
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
+            // Part 87: a mode on or off.
+            Do::Mode { id, on: true } => self.mode_start(id),
+            Do::Mode { id, on: false } => {
+                if self.world.mode_on.is_some_and(|(m, _)| m == id) {
+                    self.mode_end("its event's mode off");
+                }
+            }
             // Part 50: the monster bar, a message, a button prompt.
             b @ (Do::Bar { .. } | Do::Message { .. } | Do::Prompt { .. }) => self.story_do(b),
             // Part 45: a disc world's own placed object's clip, by the game's own object actions (SPEC-0028 section 7.1).
@@ -3432,7 +3533,7 @@ impl Play {
     }
 
     /// The handle of added piece `id` of the current world while it is here (a character the user added).
-    fn added_handle(&self, id: u32) -> Option<u64> {
+    pub(super) fn added_handle(&self, id: u32) -> Option<u64> {
         match self.added_here.get(&(self.world.pack, id))? {
             AddedState::Here(_, handle, _) => Some(*handle),
             _ => None,

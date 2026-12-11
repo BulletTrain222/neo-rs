@@ -534,6 +534,105 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 74 (2026-12-10): where the hero can go.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 74; docs/LEVEL-AI.md "Where the hero can go").
+  - **The map.** It covers what the hero can reach from the world's start and from every point other worlds send him to (play/reach.rs, on part 68's headless world). It counts:
+    - walking, with steps up to 1.5;
+    - drops;
+    - the spec's running jump (3.2 up, about 14 across), tried with a run-up;
+    - ladders, climbing walls, grab lines and ledges;
+    - Rope Gun anchors when the level gives the Rope Gun;
+    - sliding movers;
+    - doors and warps inside the world.
+  - **Reports:**
+    - the pieces he must reach but can't (quest pickups, talk targets, event areas, chests, exits), each with a fix such as "lower piece N to the ground at ..." or a way up;
+    - places that trap him;
+    - a grid picture tinted green, red and orange.
+  - **The solver uses it.** Part 73's solver now asks this map through `Atlas::unreached`, so a quest step that waits on a piece out of reach is named with its fix. `--level-check` and `--level-solve` use the map when the world is named by number.
+  - **Where to find it:** `--level-reach WORLD [--json] [--picture OUT.png]`, `--level-shot WORLD reach`, script commands `reach` and `reachshot`, and MCP `world_reach`.
+  - **What it found in the part 58 rebuild of the village:**
+    - sword pieces 10–12 out of reach, 9 to 18 above the ground under them;
+    - stall items 15–18 inside a house's walls in Meridell's land;
+    - a fenced yard near -126 692 that traps him.
+    It maps the village in about 4 seconds.
+  - **Checked:**
+    - unit tests on synthetic ground: an island, gaps, boxes and a ladder, a well that traps;
+    - scenario "where the hero can go": an island chest out of reach with a bridge as the fix; reachable with a bridge and with a sliding platform; the rebuild's pieces 10–12 reported and named by the solver and the check; the picture's pixels;
+    - the "mcp server" rows;
+    - all 29 editor scenarios on the merged build.
+  - **Not verified:**
+    - Nothing has been checked against real play. The jump, reach, pickup and step distances are this build's own, asked in R-0362.
+    - Turning or swinging movers aren't followed, locked doors count as open, and enemies are ignored.
+- **Editor part 87 (2026-12-10): buttons and modes.** Roadmap 2, phase 4, the first part ("minigames anyone can make"). All of it is this build's own (docs/LEVEL-EDITOR.md part 87; docs/LEVEL-AI.md "Buttons and modes").
+  - **A trigger, `button BUTTON [hold SECONDS] [mode MODE]`.** Buttons are named by the game's actions: jump, attack, talk, items, guard, run, l2, r2, l3, r3 and the directions. The PS2 names are read too.
+    - Presses come from the virtual pad, so the player's key and controller bindings apply.
+    - Presses don't count while a text box, a script hold or a menu page is up.
+  - **A `mode` piece, switched by `mode ID on|off`.** While it is on it takes over:
+    - the camera: fixed, from above, from the side, or following at a distance;
+    - the controls: move only, aim, or nothing;
+    - optionally the hero: hidden or held.
+    - It gives them all back when it ends, when the hero dies, when he leaves the world, or when the piece is removed.
+  - **In the editor:** the + menu, the Inspector and the Hierarchy, with a camera gizmo.
+  - **Script commands:** `pad BUTTON [SECONDS]`, `mode`, `mode ID on|off` and `mode new`.
+  - **Checked:**
+    - unit tests;
+    - scenario "buttons and modes": a mode turned on by an area, the eye from above, presses and a hold counted while the hero stays put, the mode ended by a third press, then the camera and stick back;
+    - pictures of each camera kind;
+    - all 28 editor scenarios on the merged build.
+  - **Not checked:** rebinding with real keys or a controller; co-op (hide hides every hero); the follow camera has no collision.
+- **Editor part 81 (2026-12-10): quests as outlines.** Roadmap 2, phase 3 ("building in big steps"). This build's own (docs/LEVEL-EDITOR.md part 81; docs/LEVEL-AI.md "Quests as outlines").
+  - **What an outline is:** a quest written as JSON. It has the name, who gives it, the steps with what each needs and gives, and what is said, with choices.
+  - **Compiling** (neopets-sim quest_outline.rs) turns it into ordinary quest, step, talk and event lines through part 67's operations.
+    - It is all or none; a mistake is refused with the part and a fix.
+    - It reuses pieces by id or name.
+    - Over a quest of the same name, it replaces only that quest's own lines.
+    - Part 73's solver then says whether the quest can be finished.
+  - **Reading back:** a quest is turned into an outline. Lines an outline can't express are listed as kept, so a round trip loses nothing.
+  - **Where to use it:** `--level-quest WORLD read NAME [--json]` and `write FILE.json|-`, the script commands `quest read|write`, and the MCP tools `quest_read` and `quest_write`.
+  - **Checked:**
+    - unit tests;
+    - scenario "quests as outlines": the rebuild's "The broken sword" is read back and written back byte for byte. It is then compiled into a fresh world, finished by the solver, and has a step changed and written over;
+    - the "mcp server" rows.
+  - **Not done:** several pieces for one step, and talks whose choices finish differently (these stay as kept lines). The compiled quests were checked by the solver, not by playing.
+- **Editor part 77 (2026-12-10): fair fights and prices.** Roadmap 2, phase 2. This build's own judgement on the game's own numbers (docs/LEVEL-EDITOR.md part 77; docs/LEVEL-AI.md "Fair fights and prices").
+  - **Fights.** Spawner waves, enemy groups and bosses are judged against what the hero is likely to have by then: the start's kit, items, chests, drops, stat-ups, quest prizes and the shop's best buys, in the campaign's order (neopets-sim level_balance.rs).
+    - **The model:** the time his combo needs (SPEC-0036) against the damage the enemies' attack slots deal meanwhile (SPEC-0038), through his armour.
+    - **Verdicts:** fair, hard, too strong (a warning), weak, or not judged.
+  - **Money.** Each price gets "affordable by when", built on part 73's shop finding.
+  - **Time trials.** These are judged against the player bot's own time between the gate and the finish (part 75): a clock shorter than the bot's time warns.
+  - **Where it shows:** `--level-balance WORLD|campaign [--json] [--no-bot]`, warnings in `--level-check`, the script command `balance`, and the MCP tool `balance`.
+  - **Checked:** unit tests with synthetic numbers; scenario "fair fights": a too-strong wave, a shop nobody can afford, a balanced world and a time trial; the "mcp server" rows.
+  - **Not verified:**
+    - The enemy damage model is cautious: every strike lands and takes no time, and dodging, blocking and Motes aren't counted. Asked in R-0361.
+    - Roberta's fights and uncommon enemy classes are not judged.
+    - The bot can't reach a piece by its id ("no route"), so the trials use places; a part 75 bug to fix.
+- **Editor part 75 (2026-12-10): a player bot.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 75; docs/LEVEL-AI.md "Playtests").
+  - **What it does.** The autopilot is given goals and plays a world headless at full speed, then answers with:
+    - what it did: targets, fights, talks, pickups, doors, quest steps, deaths;
+    - where it got stuck and why: no route, blocked, same spot, nothing to do, dead, no progress, out of time;
+    - a picture of each stuck place.
+  - **Goals:** `quest NAME|ID`, `reach ID|X Y Z`, `fight ID`, `chests`, `items` and `talks`.
+  - **How it plans** (neopets-sim playbot.rs): it reads the events and conversations that move a quest's current step on, and the tests they wait for.
+  - **With `--solve`,** it follows part 73's solver's way through step by step.
+  - **Where it runs:**
+    - `--level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--solve] [--json]`;
+    - script commands `playtest GOAL...`, `playtest` and `playtest off`;
+    - the MCP tool `playtest`, which returns the stuck pictures as images.
+  - **A bug fixed on the way:** an added character's id and an added item's token can be the same number, and the bot sometimes took a talk for an item. The bot now matches only characters.
+    - Four other places in the game's code find an added piece by number the same way and are not fixed yet: the wild petpet that eats an item and the monster bar may pick the wrong one.
+  - **What it found in the part 58 rebuild of the village.** The scenario's copy gives the hero better gear and lowers the swords; with that the bot finishes in about 2 minutes of game time.
+    - The three sword pieces sit 9 to 18 units up, where no ground reaches.
+    - The six bandits beat a new hero who has only the Wooden Sword.
+  - **Checked:**
+    - unit tests on synthetic levels;
+    - scenario "player bot": the quest finished through steps 1 to 4, and with `--solve` following the solver's way;
+    - a world made impossible ends "nothing to do" with pictures;
+    - the "mcp server" row;
+    - all 25 editor scenarios on the merged build.
+  - **Not done:**
+    - the bot answers questions with the first choice only;
+    - it doesn't buy, play minigames or look for doors;
+    - it doesn't follow quests across worlds;
+    - a boss fight drops it.
 - **Editor part 76 (2026-12-10): text that fits.** Roadmap 2, phase 2. This build's own check, measured with the game's own fonts and boxes (docs/LEVEL-EDITOR.md part 76; docs/LEVEL-AI.md "Text that fits").
   - **The check.** Text is measured with the disc's fonts against the place the game shows it: dialogue, prompt, choice, sign, message, journal, title, counter and name. The measures the views already use are now plain functions in hud_view.rs, play.rs, quests.rs, menus.rs, quest_view.rs and sign_text.rs (text_fit.rs).
   - **What it reports:**

@@ -123,14 +123,20 @@ or `campaign`, and `most`: can it be finished, below); and for the names of the 
 (`world`, `piece`, `before`, `file`: one piece from four sides), `before` on `picture` too (a pair), and
 `contact_sheet` (`kind`, `pack`, `page`, `file`: a page of 48 numbered tiles); and for where things are (part 68,
 below): `world_query` (`world`, `queries`: a list of queries, each answered as `--level-query --json` answers it, then
-`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file
-changes); and for the game the user has open, through its live link (below): `live_state`, `live_picture`,
-`live_select`, `live_play`, `live_stop` and `live_read`; and for the words a level shows (part 76, Text that fits
-below): `text_fit` (`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what
-each of the game's fonts draws); and for putting a piece by something (part 79, below): `world_place` (`world`,
-`ops`, `allow_disc`: where `world_change`'s operations with `"place"` would put their pieces, nothing written; the
-world kept loaded as for `world_query`). Its resources: `neopets://guide` (this guide) and `neopets://schema`
-(`--level-schema`). Work as above: make, look, check, play, fix.
+`{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file changes);
+and for the game the user has open, through its live link (below): `live_state`, `live_picture`, `live_select`,
+`live_play`, `live_stop` and `live_read`; and for the words a level shows (part 76, Text that fits below): `text_fit`
+(`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what each of the game's fonts
+draws); and the player bot (part 75, below): `playtest` (`world`, `goals`, `ticks`, `give`, `solve`: what the bot did,
+the goals it reached, and where it got stuck and why, with a picture of each place it got stuck as an image); and
+`balance` (`world`, or `campaign`, and `bot`: fair fights and prices, part 77, below); and quests as outlines (part
+81, below): `quest_read` (`world`, `name`: the quest as an outline) and `quest_write` (`world`, `outline`,
+`allow_disc`: the outline compiled into the world's lines, all or none, then the solver's answer); and where the hero
+can go (part 74, below): `world_reach` (`world`, and `picture`, `box`, `file` and `show` for its picture: the answers of
+`--level-reach --json`, and with a picture the image and its JSON line); and for putting a piece by something (part 79,
+below): `world_place` (`world`, `ops`, `allow_disc`: where `world_change`'s operations with `"place"` would put their
+pieces, nothing written; the world kept loaded as for `world_query`). Its resources: `neopets://guide` (this guide) and
+`neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -184,8 +190,10 @@ that can't be read is kept as it is and reported with its number.
 `neopets-app --level-solve 91003` says whether the world's quests can be finished from its start, and how. It reads
 the quests, steps, talks, events, chests, shops, spawners and games and tries every order the hero could do things
 in (talk to someone and pick each answer, pick up, open, break, dig, buy, defeat, finish a wave or a game, go through
-a door), as the game would run them. It takes the hero as able to reach every place; whether a place can be walked
-to is not part of it yet.
+a door), as the game would run them. Where the hero can go comes from the map below ("Where the hero can go"): a
+piece he can't get to sets nothing off, and a step that waits on one says so, with the map's fix (`lower piece 10 to
+the ground at ...`, `add a ladder ...`). A file named by its path, not by its world's number, isn't mapped: every
+piece in it is taken as got to.
 
 - **Can be finished**: it prints `world 91003: can be finished`, then the way through, a step a line
   (`2. talk to Sir Aldwin (id 12), choose "Yes": quest "Bandits" step 1`), then each quest.
@@ -534,6 +542,474 @@ In a script, `textbox` prints the open dialogue box's lines as it draws them now
 `script: textbox line K: WORDS`, or `script: textbox closed`), and `textfit WHERE [BUTTON] WORDS` prints the same
 answer as `--level-text-fit` (`script: textfit {...}`).
 
+### Playtests: the player bot (part 75)
+
+`neopets-app --level-playtest WORLD GOAL... [--ticks N] [--give ID]... [--solve] [--json]` plays one of your worlds
+with nobody at the pad: a bot (the autopilot, given goals) plays it headless at full speed and answers with what it
+did, which goals it reached and when, how long it took in game time, and where it got stuck and why, with a picture
+from above each place it got stuck. Use it after writing a quest (and after `--level-solve` says it can be
+finished), to see that a player can walk to its places and win its fights.
+
+- **Goals** (one or more, worked in order, the next while one has nothing to go for or everything it wants is out
+  of reach for now; a name with spaces in quotes): `quest NAME` or `quest ID` (the quest done: the bot works toward
+  its step, reading the world's events and conversations for the ones that move it on and what they need first: the
+  step's talk, the area to walk into, the item a `value` or `item` test wants, the spawner whose `cleared` event
+  moves it on; with nothing else to go for, the step's `marker`), `reach ID` (a point, a character or any piece's
+  place) or `reach X Y Z` (within 2.5 across and 4 up or down), `fight ID` (a spawner's waves all cleared, or an
+  added character defeated), `chests` (every chest opened), `items` (every added item not for sale picked up),
+  `talks` (every added character that isn't an enemy talked to, and the townsfolk a `talk town` names).
+- **`--solve`**: part 73's solver (`--level-solve`) works out the way through first, and for its quest goals the
+  bot follows the way's steps in order instead of its own plan: each talk, pickup, chest, breakable, defeat,
+  spawner's waves and area to walk into, press in or hit. The steps it doesn't do itself (buying, digging, doors,
+  games, using an item, what happens by itself) are left out and named. When the solver has no way the bot can
+  follow, the answer is an error with the solver's finding and fix.
+- **How it plays**: from a new game's kit (the clothes and six Juppies) and the items `--give` adds (`--give 98`, a
+  Wooden Sword, to fight; `--give 58` a Kauvara's Potion), in the world at its start (on its land for a `base`
+  world). It walks the routes a player can walk, talks with Square, answers a question with its first choice,
+  presses Square in a `press` area and at a chest, hits a `hit` area or a breakable, drinks a potion when low, and
+  fights enemies that come within 12 when armed. It doesn't buy or play minigames, and doesn't go looking for doors
+  (a `door` line says when it went into another world all the same). `--ticks N` is the most time it has (60 ticks
+  a second; 36000, ten minutes, when not given).
+- **Stuck**: `no route` (no way to walk there), `blocked` (it couldn't get on along its route), `same spot` (30 s
+  within 3 of one place with nothing moving on), `nothing to do` (nothing in the world moves the quest on from its
+  step, with which step and what waits for what), `dead` (each fall; the game-over page or a third fall ends the
+  run: give it a better weapon or potions with `--give`), `no progress` (three minutes with nothing moving on) and
+  `out of time`. The picture of each place (up to three places) is `LEVELS/playtest/WORLD-stuck-K.png`, from 40
+  above it, with each piece's id written on it: open it and look.
+- **The answer** with `--json`, one JSON object a line, in this order: with `--solve` first the way handed on,
+  `{"way": [KEYS], "left": [TEXTS], "finished", "steps"}` (each key one step, as `talk 6`, `pickup 10`, `clear 20`,
+  `area 31`, `town NAME`); what it did, `{"did": "target", "want", "to"}` (something it went for, with why),
+  `{"did": "fight", "enemy"}`, `{"did": "talk", "talk", "with", "character"}`, `{"did": "pickup", "item", "name",
+  "count"}`, `{"did": "door", "from", "to"}`, `{"did": "quest", "quest", "step", "done"}`, `{"did": "chest",
+  "chest"}`, `{"did": "died"}`, `{"did": "way", "step", "need"}` (a step of the way given done), `{"did": "goal",
+  "goal"}` (each with `tick`, `seconds` and `at`, the hero's `[x, y, z]`; after 400 of them `{"did": "more",
+  "count"}`); where it got stuck, `{"stuck", "why", "at", "to", "tick", "seconds", "goal", "picture"}` (`to`: where
+  it was going, for `no route` and `blocked`, which come once for each thing it gave up on; it tries that thing
+  again later); each goal, `{"goal", "reached", "tick", "seconds"}`; and last `{"world", "goals", "reached",
+  "ended", "ticks", "seconds", "deaths", "fights", "talks", "pickups"}` (`ended` is `all goals reached`, `stuck`,
+  `dead` or `out of time`). A failure is `{"error", "fix"}` and the exit code 1. Only JSON lines go to standard
+  output. Without `--json` the same in words.
+- **The MCP server's `playtest` tool** takes `world`, `goals` (a list, each goal one string, as `quest The broken
+  sword` or `reach 22`), `ticks`, `give` (a list of item numbers) and `solve`, and answers with the JSON lines above
+  and each stuck place's picture as an image.
+- **In a script**: `playtest GOAL...` turns the bot on in the game as it is (in play, in the world the hero is in,
+  in real time: `wait` while it plays); `playtest` prints its answer so far as `script: playtest {...}` lines;
+  `playtest off` stops it. No pictures there.
+
+### Fair fights and prices (--level-balance)
+
+`neopets-app --level-balance 91003` judges the world's fights against what the hero is likely to have by then, and its
+prices against the NeoPoints there are to find by then, by the game's own numbers read from the disc (the enemies'
+monster rows, the items' stats and carry limits, the hero's growth and healing words). A world the levels folder's
+campaign holds is judged in the campaign's order, the worlds before it counted; any other world from a new game (the
+Farmer's Clothes, three Red and three Purple Juppies, no weapon, no NeoPoints).
+
+The model (this build's own; it doesn't play the fight):
+
+- **What the hero has by a fight**: the start's things (a new game's kit, or the campaign's start: its kit, start
+  point, act, `item` and `money` lines), then each world in the campaign's order (its start world first). In a world
+  he first takes everything not behind a fight (the items lying about, the chests, breakables and digs, what events
+  and talks give that no fight sets off) and buys what a shop there sells that makes him better and that he can pay
+  for then (a better weapon or armour, a health stat-up, healing items up to their carry limit); then he takes its
+  fights one at a time (`off` spawners and hidden enemies last, else by id), each giving its sure drops (`drop ITEM`
+  at 100), its NeoPoints and what its `defeat` or `cleared` events give. A quest's prizes come at its world's end. His
+  health is his start and a step for each health stat-up (once per world and item, as the game's); his weapon and
+  armour are the best he holds.
+- **A fight**: a spawner's waves (no more standing at once than its `alive`), or placed enemies fought together when
+  they share an `alarm` group or stand within 20 of each other (across the ground). He fights one enemy at a time with
+  Tor's combo as the game's own example plays it (three swings, step factors 1, 1 and 2, in 100 ticks; the damage is
+  the game's: his weapon's attack less the enemy's defence, no Mote). Meanwhile the enemies strike: each attack slot's
+  damage through his armour, at most once per its cooldown or the recovery after an attack, whichever is longer, plus
+  the wait for its chance roll; only as many strike at once as the game's attack manager lets (its weight budget from
+  his weapon and armour; enemies that keep their distance are never held back). The damage he would take while he
+  defeats them all, against his health and the healing items he holds, gives the verdict, and each fight's healing
+  used is gone for the next. Dodging, blocking, Mote powers, the first blow's double damage and the time enemies spend
+  winding up aren't counted, so it errs on the enemies' side.
+- **Verdicts**: `fair`; `hard` (more damage than his health and heals, unless he dodges and blocks well; not a
+  warning); `too strong` (more than three times his health and heals, or he can't hurt an enemy at all: no weapon,
+  or a defence above his blows); `weak` (every enemy falls to his first swing and he loses at most a twentieth of
+  his health); `not judged` (with why: an enemy that isn't one of the game's common enemies, a character the disc
+  doesn't have, the hero being Roberta, whose shots it doesn't count yet).
+- **Bosses**: a `boss` with `kit` is fought with the game's own things for it, as fair as the game's fight. Without
+  `kit` his weapon is set against the one the game gives him for that fight: too strong with none or with less than
+  half its attack, hard with a weaker one.
+- **Prices**: each thing for sale with the point of his way by which there are that many NeoPoints to find
+  (`on reaching world W`, `in world W before its fights`, `after spawner 20 ... in world W`, `by the end of world W`),
+  or never.
+- **Time trials**: against the player bot's time (part 75, Playtests below): `--level-balance` and the MCP server's
+  `balance` run the bot headless through each trial that has a `finish` point, with the goals `reach` its gate, then
+  `reach` its finish point, and take the game time between the two (the shortest way at full speed; a run of some
+  seconds for each trial). A clock shorter than the bot's time warns, its fix a `limit` of at least 1.25 times it; one
+  under 1.25 times it is `hard` (a player has little to spare; not a warning); one more than three times it is `weak`
+  (not a warning). A trial that ends back at its own gate, or one the bot doesn't get through (its why says where it
+  stuck), isn't judged; `--level-check`, the script's `balance` and `--no-bot` don't run the bot.
+
+The warnings, each with its fix on the next line (`    fix: ...`):
+
+- `fight`: a fight far too strong for what he has then, with his things in brackets and why (the seconds he needs,
+  the damage he would take against his health with heals; or that he has no weapon).
+- `weak`: a trivially weak fight whose `defeat`, `cleared` or `won` event ends a quest (`done`) or rolls the credits.
+- `price`: something for sale in the world that would make a fight there winnable, but costs more than he has by then.
+- `shop`: part 73's: a price above all the NeoPoints there are to find (said once, with `--level-solve`'s words).
+- `trial`: a time trial's clock shorter than the player bot's time from its gate to its finish.
+
+`--level-balance campaign [FILE]` judges the campaign's worlds in order (the levels folder's campaign.txt when no file
+is named); `--level-balance FILE` takes a level file. The text answer is a head line (the worlds, how many fights and
+warnings, what the hero starts with), then `fight: WHAT (world W): VERDICT: WHY` with `    with HIS THINGS` under it,
+`price: ...`, `trial: ...`, the warnings and `note: ...` lines. `--json` prints JSON lines instead: first `{"balance":
+[WORLDS], "start": "...", "fights": N, "warnings": N}`, then `{"fight": "spawner|enemy|group|boss", "world": W, "id":
+ID, "ids": [...], "what": "...", "kit": "...", "health": N, "heals": N, "seconds": S, "damage": N, "verdict":
+"fair|hard|too strong|weak|not judged", "why": "...", "enemies": [...]}` for each fight (`enemies`: the numbers it
+went by, each kind once: `{"name", "class", "health", "defence", "weight", "approach", "recovery": [MIN, MAX],
+"strikes": [{"damage", "chance", "cooldown": [MIN, MAX], "range": [MIN, MAX], "missile", "anger"}]}`, times in ticks,
+60 a second), `{"price": NP, "world": W, "id": ID, "item": ITEM, "name": "...", "when": "..."|null, "money": NP}` for
+each thing for sale (`money`: the NeoPoints there are by `when`, or all there are), `{"trial": ID, "world": W,
+"limit": S, "bot": S|null, "verdict": "...", "why": "..."}` for each time trial, `{"finding":
+"fight|weak|price|shop|trial", "world": W, "id": ID, "message": "...", "fix": "..."}` and `{"note": "...", "world":
+W|null, "id": ID|null}`; a failure is `{"error": "...", "fix": "..."}`. The exit code is 1 when there are warnings, 2
+when the world or campaign couldn't be read.
+
+`--level-check` gives the same warnings, each on its piece's line with its fix (in `--level-check --json` and the MCP
+server's `check`, the problem's `fix`). The MCP server's `balance` tool takes `world` (or `campaign: true`) and `bot`
+(false: the time trials aren't run) and answers with the JSON lines above. In a script (below), `balance` prints the
+open world's answers as the editor has it now, a `script:` line each.
+
+### Quests as outlines
+
+A quest is many lines: its `quest` and `step` lines, a talk with its nodes for each conversation, and an event for
+each thing that moves it on. Instead, write it as an outline (part 81): the quest's name, who gives it, its steps in
+order, each with what it needs and gives, and what is said. The tool compiles the outline into those same lines, the
+ones the recipes below write by hand, so nothing new runs them; and it reads a quest of a world back into an
+outline, so you can change it and write it again.
+
+- `neopets-app --level-quest WORLD read "NAME" --json` prints the quest as one JSON line: its outline, with `from`
+  (the world, the quest's id, each part's piece ids, and each piece the outline names: its first line and its name).
+  Without `--json` it prints the outline as text for people to read (the JSON form is the one written back).
+- `neopets-app --level-quest WORLD write FILE.json` (or `-` for standard input) compiles an outline into the world.
+  `--allow-disc` lets it write a disc world's file of changes; otherwise only your worlds (91000 to 91999).
+- In a script: `quest read NAME` and `quest write {JSON}` (the outline on one line; `"world": N` for another world
+  than the one being edited), each answer printed as `quest {...}`. The MCP server's tools: `quest_read` (`world`,
+  `name`) and `quest_write` (`world`, `outline`, `allow_disc`).
+
+The outline is a JSON object (keys in any order):
+
+- `quest`: the quest's name (as its `quest` line has it; the actions and tests call it by it). `side`, `about`,
+  `reward` (a list: `"money 100"`, `"item 106"`, `"item 12 2"`, `"flag 600"`) and `at` (where the editor shows it)
+  are its `quest` line's. Left out, a new quest's `at` is above the character who gives it.
+- `make` (optional): pieces to make first, each part 67's add operation with a `name` ("Changing a world by
+  operations" above: `{"kind": "character", "character": [914, 0], "at": [4, 0, 8], "name": "Lucy"}` or `{"line":
+  "add _ item 153 at -10 0 20", "name": "Negg 1"}`). The outline names them by that name. A piece of that name
+  already in the world is used instead (so writing the same outline again doesn't make them twice). Pieces are made
+  only when `make` asks: the outline's other names and ids must be of pieces the world has.
+- `giver`: what starts the quest, as a step's `needs` and what is said (below). Its piece tests that the quest
+  hasn't started (`quest "NAME" new`), and starts it on its first step at the end of what is said (in a talk, at the
+  end of the choice that accepts). `"who": WHO` is short for `"needs": {"talk": WHO}`.
+- `steps`: a list, in order, each `{"text", "marker", "reward", "needs", ...what is said}`. `text` is the step's
+  words in the journal (`{NAME}` shows a value), `marker` the piece its marker points to, `reward` as the quest's.
+  The steps are numbered 1, 2, 3, ... (`"n": N` gives one its own number; numbers go up). A step's piece tests
+  that the quest is on that step (`step "NAME" = N`) and moves it on (`step "NAME" next`).
+- `kept`: lines of the quest's own that an outline can't say (a read gives them), each piece's lines as the file
+  writes them, `\n` between them: written back as they are. Leave them in when you write a read outline back; take
+  one out to take its piece away.
+
+A piece is named by its id (a number) or its name in the editor's Hierarchy (a string: its `name` line, or a name
+`make` gave it). Places are `[x, y, z]`.
+
+`needs` has one way it is set off, and what else must hold:
+
+- `"talk": WHO`: talking to an added character (its id or name), or `{"town": "NAME"}` a disc world's own
+  townsperson: a `talk` piece, its nodes what is said.
+- `"pickup": [ITEMS]` or `"defeat": [CHARACTERS]` (one, or a list): picking up added items, defeating added
+  characters or boss fights. With more than one, `"count": "VALUE"` counts them in a value (an event `pickup ID do
+  add VALUE 1` for each, so those picked up before the step count too) and the step moves on when the value reaches
+  `need` (all of them when left out): `{"pickup": [10, 11, 12], "count": "pieces"}`. Show the count in the step's
+  text: `"Find the pieces ({pieces}/3)"`.
+- `"cleared": SPAWNER` (and `"wave": N`): a spawner's wave cleared (that wave, or any).
+- `"reach": PIECE` or `[x, y, z]`: walking into an area round it, `"size": [6, 4, 6]` when left out (and `"turn"`,
+  `"shape": "cylinder"`).
+- `"on": "WORDS"`: any trigger, as an event's words after its id: `"bought 14"`, `"won 5"`, `"enter"`, `"leave box
+  at 0 0 5 size 4 4 4"`.
+- `"if": [TESTS]` (alone: as soon as they hold; with a way: they must hold too): tests as the file writes them,
+  `"flag 300 on"`, `"value gongs >= 3"`, `"item 40 >= 1"`.
+- `"bring": [[ITEM, N], ...]` (or an item's number for one): the hero must have them (`item ITEM >= N`), and they are
+  taken when the step is done (`take ITEM N`).
+- `"once": true` (the first time each visit) or `"ever"`; `"anytime": true`: no test of the quest's step (the piece
+  moves the quest on whatever step it is on; a read gives it for a hand-written piece with no such test).
+
+A step with no `needs` has no piece: nothing in the outline moves the quest past it (a warning says so; a line in
+`kept` may).
+
+What is said, in the giver and in each step:
+
+- `say`: the lines, in order. A line is `"words"` (said by the speaker), `["NAME", "words"]` (said by NAME; `"hero"`
+  the hero, `"none"` no name over the box), or `{"speaker", "text", "emote", "hero", "do"}` (the character's and the
+  hero's gestures, and actions run once the line is read). `speaker`: who says the lines with no name of their own;
+  left out, the character's name in the Hierarchy (in a talk) or no one.
+- `ask`: the choices after the last line, each `{"choice": "Yes", "say": [...], "ask": [...], "accept": true}`
+  (2 to 4; a plain string is a choice that ends the talk). The choice with `accept` starts the quest (or does the
+  step) once its lines are said; the others end the talk, and it can be talked to again.
+- `do`: actions run as it starts the quest or does the step, before the quest moves on; `after`: actions run after
+  it (each as the file writes it: `"spawn 20"`, `"text \"Thanks!\""`, `"give 12 1"`).
+- Without a talk (`pickup`, `reach`, `on`, ...), `say` is shown first, each line as a `say` action (or `text` with
+  `"none"`); choices, the hero's lines, gestures and a line's `do` need a talk.
+
+A full outline (Lucy, two neggs and her gate made in a new world; the neggs counted; brought back to her; then
+her gate reached):
+
+```json
+{
+  "quest": "Lucy's neggs",
+  "side": true,
+  "about": "Lucy dropped her neggs on the way home.",
+  "reward": ["money 50"],
+  "make": [
+    {"kind": "character", "character": [914, 0], "at": [4, 0, 8], "name": "Lucy"},
+    {"line": "add _ item 153 at -10 0 20", "name": "Negg 1"},
+    {"line": "add _ item 153 at 0 0 35", "name": "Negg 2"},
+    {"kind": "point", "at": [20, 0, 20], "name": "Lucy's gate"}
+  ],
+  "giver": {
+    "needs": {"talk": "Lucy"},
+    "say": ["Oh dear, I dropped my neggs on the way home.", "Will you find them for me?"],
+    "ask": [
+      {"choice": "Yes", "say": ["Thank you! There were two of them."], "accept": true},
+      {"choice": "Not now", "say": [["hero", "Sorry, not now."]]}
+    ]
+  },
+  "steps": [
+    {"text": "Find Lucy's neggs ({neggs}/2)", "marker": "Negg 1",
+     "needs": {"pickup": ["Negg 1", "Negg 2"], "count": "neggs"}},
+    {"text": "Bring the neggs to Lucy", "marker": "Lucy", "reward": ["item 60"],
+     "needs": {"talk": "Lucy", "bring": [[153, 2]]},
+     "say": ["My neggs! Thank you.", {"speaker": "hero", "text": "Glad to help.", "hero": 2}],
+     "after": ["heal"]},
+    {"text": "Meet Lucy at her gate", "marker": "Lucy's gate",
+     "needs": {"reach": "Lucy's gate", "size": [4, 4, 4]},
+     "say": [["Lucy", "Come in, come in!"]]}
+  ]
+}
+```
+
+Written into a new world (`--level-new`, then `--level-quest 91003 write lucy.json`), it adds these lines (the
+talks and the `when` event have places only for the editor to show them at: near their character or what they
+count):
+
+```text
+add 1 character 914 0 at 4 0 8
+name 1 "Lucy"
+add 2 item 153 at -10 0 20
+name 2 "Negg 1"
+add 3 item 153 at 0 0 35
+name 3 "Negg 2"
+point 4 at 20 0 20
+name 4 "Lucy's gate"
+quest 5 "Lucy's neggs" side about "Lucy dropped her neggs on the way home." reward money 50 at 4 2 8
+step 5 1 "Find Lucy's neggs ({neggs}/2)" marker 2
+step 5 2 "Bring the neggs to Lucy" marker 1 reward item 60 1
+step 5 3 "Meet Lucy at her gate" marker 4
+talk 6 1 at 4 2.5 8 if quest "Lucy's neggs" new
+node 6 1 "Lucy" "Oh dear, I dropped my neggs on the way home." then 2
+node 6 2 "Lucy" "Will you find them for me?" ask "Yes" 3 "Not now" 4
+node 6 3 "Lucy" "Thank you! There were two of them." do step "Lucy's neggs" 1
+node 6 4 hero "Sorry, not now."
+event 7 pickup 2 at -10 0 20 do add neggs 1
+event 8 pickup 3 at 0 0 35 do add neggs 1
+event 9 when at -10 0 20 if value neggs >= 2 and step "Lucy's neggs" = 1 do step "Lucy's neggs" next
+talk 10 1 at 4 2.5 8 if item 153 >= 2 and step "Lucy's neggs" = 2
+node 10 1 "Lucy" "My neggs! Thank you." then 2
+node 10 2 hero "Glad to help." hero 2 do take 153 2; step "Lucy's neggs" next; heal
+event 11 box at 20 0 20 size 4 4 4 if step "Lucy's neggs" = 3 do say "Lucy" "Come in, come in!"; step "Lucy's neggs" next
+```
+
+Writing it: the outline is checked first (its JSON, then each part: a name or id that isn't there, a test or action
+that doesn't read, choices with none that accepts), then the world as `--level-check` checks it (and the disc's
+things, as part 67's operations check them). It is all or none: an outline with a mistake is refused, nothing is
+written, and the answer is one `{"error": "...", "fix": "...", "part": "..."}` line for each mistake (`part`: where
+in the outline, `steps[1].needs` or `step 2`, `giver`, `make[0]`, `kept[0]`, ...), then `{"outline": "NAME", "ok":
+false, "written": false, ...}`; the exit code is 1 (2 when the file can't be read as JSON).
+
+Written, the answer is `{"outline": "NAME", "ok": true, "world": W, "written": true|false, "replaced": true|false,
+"id": QUEST, "giver": ID, "steps": [{"step": N, "id": ID, "counts": [IDS]}], "made": [{"name", "id"}], "reused":
+[{"name", "id"}], "kept": [IDS], "removed": [IDS], "warnings": [...], "errors": N, "finished": true|false, "file":
+"...", "version": "..."}` (`counts`: a step's counting events; `errors`: the level's errors after it; `finished`:
+whether the solver finishes the world's quests), then the solver's lines on the world as written ("Can it be
+finished" above). The file is written as part 67's operations write it: once, its other lines and comments kept,
+the quest's new lines at the end, a version of it kept first, an open editor reading it again at once.
+
+Writing over a quest: when the world has a quest of the outline's name, its own lines are replaced and nothing else
+is touched. Its own lines are its `quest` line and steps, the talks and events that test it or move it on, and the
+events that only count a value one of those tests (and nothing else uses). Each part keeps its piece's id, so a part
+that didn't change keeps its lines as they were (writing a read outline back changes nothing: `"written": false`); a
+part changed is written again in its place; a piece no part has any more goes (`removed`). Lines of the quest's own
+in `kept` are written back as they are.
+
+Reading back: each of the quest's own pieces becomes its part of the outline when compiling that part makes the same
+piece again (its tests may be in any order, and where the editor shows a talk, or an event with no area, doesn't
+count). A piece an outline can't say (a second piece for the same step, a talk whose choices do different things, a
+cutscene that tests `quest "NAME" done`) is put in `kept` instead, so a round trip loses nothing. A piece that moves
+the quest on with no test of its step is given to the first step nothing else moves on, with `"anytime": true`. A
+talk that takes items without testing for them reads as `do` actions (`"take 40 1"`), not `bring`. The answer's keys
+come in alphabetical order; give yours in any.
+
+### Buttons and modes (part 87)
+
+Minigames anyone can make: events that wait for a button, and a mode piece that takes over the camera and the
+controls while a minigame runs. All of this is this build's own (the game's own minigames are fixed code and have
+nothing like it); nothing in it is the original's.
+
+- **The button trigger**: `event ID button BUTTON [hold SECONDS] [mode MODE] [once [ever]] [if TEST ...] do ...`.
+  BUTTON is named by the game's action on it, as the Controls pages name them: `jump` (Cross), `attack` (Circle or
+  R2, as the game attacks with either), `talk` (Square; `use` is read too), `items` (Triangle), `guard` (L1), `run`
+  (R1), `l2`, `r2`, `l3`, `r3` (the sticks' presses) and the D-pad's `up`, `down`, `left` and `right`. The PS2
+  names `cross`, `circle`, `square`, `triangle`, `l1` and `r1` are read too and written back as the action's word.
+  It reads the game's own pad, so whatever key, mouse button or controller button the player has bound to that
+  action counts (keyboard and controller alike). Start, Select and the hero switch are not buttons for it.
+  - Without `hold` it runs at each press (`once` for the first only). With `hold SECONDS` (0.05 to 600) it runs once
+    when the button has been held that long, and not again until it has been let go and held again.
+  - With `mode MODE` it counts only while that mode piece is on (a hold starts again from nothing when the mode
+    comes back on).
+  - It counts no press while a text box is up or a script or a camera shot holds the hero (the box takes its own
+    buttons), nor on a menu page.
+- **The mode piece**: `mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none]
+  [hide] [hold] at X Y Z [turn YAW PITCH ROLL]`. Nothing happens until an event's `mode ID on` turns it on; while it
+  is on:
+  - `camera fixed`: the view stands at its `at`, looking along its turn as a `camera` piece does (yaw 0 looks
+    along +z; pitch 90 looks straight down, +z then up the screen). `camera above D`: D (15 if left out, 1 to 500)
+    straight above the hero's middle, looking down, its yaw up the screen. `camera side D`: level with the hero's
+    middle, D away, looking at him the way its turn's yaw faces (its pitch tilts it). `camera follow D`: D behind
+    the way the hero faces (easing round after him), its pitch above him. `fov F`: the view's height in degrees (10
+    to 120, 50 if left out). No `camera`: the hero's own camera stays.
+  - `controls move`: the stick walks the hero (by the ways on the screen, the mode's camera's), and no button does
+    the game's own thing (no jump, attack, talk, guard, item, quick item, HUD, hero switch or right-stick aim).
+    `controls aim`: the stick turns him where he stands (to the way it points on the screen) and only the attack
+    attacks. `controls none`: nothing moves him. No `controls`: they do as ever. Every button still reaches the
+    `button` triggers, a text box still takes its buttons, and Start (the item screen) and Select (the pause) still
+    open their pages.
+  - `hide`: the hero is not drawn (nor his sword and shield, nor his shadow). `hold`: he can't walk, run or jump
+    (he may still attack, unless the controls say otherwise).
+- **The mode action**: `mode ID on` turns it on (a mode already on is ended first: one mode at a time); `mode ID off`
+  ends it. It ends too when the hero dies, when he leaves the world (any way: a door, `go`, `warp`, a load), and if
+  its piece is taken away. Ending gives everything back as it was: the hero's own camera (the stick, the mouse and
+  R3 didn't reach it meanwhile; it kept following him), his controls and his look. A camera shot (`camera`,
+  `glide`, `track`, a cutscene) shows over a mode's camera while it runs.
+- **Checks** (`--level-check`): an error for `mode ID on|off` or a button's `mode MODE` that names no mode piece;
+  a warning for a mode no event turns on, and for one that takes nothing over (no camera, controls, hide or hold).
+- **A counting game** (the scenario "buttons and modes" plays this one): walking into event 3's box turns mode 2
+  on (a fixed camera looking straight down, nothing moving the hero) and shows the count; each Jump adds one; three
+  end it.
+
+```
+mode 2 camera fixed controls none at 0 20 4 turn 0 90 0
+event 3 box at 0 0 6 size 4 4 4 once do mode 2 on; counter presses "Presses"
+event 4 button jump mode 2 do add presses 1
+event 5 when once if value presses >= 3 do mode 2 off; counter presses off; text "Three!"
+```
+
+- **In a script**: `pad JUMP` (or `pad ATTACK 2`, held two seconds) presses a button by the trigger's words as
+  well as by the pad's (`pad CROSS`); `mode` prints the mode on (`mode 2 on | camera fixed controls none | follow
+  way 0.0 | own eye X Y Z`, the last the hero's own camera kept behind it, or `mode none`); `mode ID on|off` turns
+  one on or off as the action does; `eye` prints the camera, `hero` the hero's place and `test watch` the values.
+  `--level-schema` has the forms: the line `mode`, the trigger `button` and the action `mode`.
+- **In the editor**: the + menu's "Mode (minigame camera and controls)" puts one where the view is (a fixed camera
+  looking the view's way, controls none; `mode new` in a script); its Settings line in the Inspector takes the
+  words after its id; the Hierarchy shows it as "Mode ID (its settings)"; its gizmo is a camera's (where a fixed
+  camera stands) or a diamond with an arrow its turn's way; Align with view (Ctrl+Shift+F, or `camera align` in a
+  script) puts a fixed camera where the view is. An event's trigger "Button pressed" takes `jump`, `attack hold 2`
+  or `jump mode 5` as its target; its action "Mode" names the mode, then on or off.
+- **MCP**: no tool of its own: `world_change` (an `add` of a `mode` line, an `event` line with a `button` trigger
+  or a `mode` action) and `world_write` make them, `check` checks them, `schema` has their forms.
+
+### Where the hero can go
+
+Whether the hero can get to the things a world asks him to get to (part 74). `neopets-app --level-reach WORLD
+[--json]` loads the world as `--level-query` does and maps every place he gets to from the ways into it: its start,
+and each point another of your worlds sends him to (`go WORLD POINT`, `exit WORLD POINT`). From each place he can:
+
+- **walk**: to the next place 2 across, up no more than 1.5, not into deep water or onto deadly ground, his body
+  clear of walls, solids and placed objects;
+- **drop** off an edge onto any lower floor (falls hurt him nowhere in this map);
+- **jump**: the game's running jump (SPEC-0033: 3.2 up at its highest, 14 across at the height he left from), onto
+  any floor under its arc that nothing in the way stops, a box's top or across a gap; his hands reach 3.5 over his
+  feet, so an item up to 6.7 over the ground under it is got by jumping;
+- **climb**: the world's ladders (from the ground in front, to the top and over onto what is behind), climbing walls
+  and ceilings (onto and over their tops, down off them), grab lines (a jump to their first half, then to their
+  end), your `ladder`, `climbwall`, `ceiling`, `ledge` and `grabline` pieces as the guide's climbing pieces work, and
+  `anchor`s and the game's own anchors when the world gives the Rope Gun (item 36; a disc world always: within 110);
+- **ride** a `mover` that slides a solid (on it at its start, off at its end, and back unless it goes `once`); a mover
+  that turns or swings isn't followed;
+- **go through** a door, a `go` or an `exit` to a point of the same world, from where it is set off (a door's box, an
+  event's area, a conversation's character; one set off by no place, as `enter` or a test coming true, from the start).
+
+The pieces he has to get to are: items (on the ground or for sale), characters he talks to or a `defeat` event or
+quest names, chests, dig sites, doors and exits, bosses, breakables that give something or that an event waits on,
+spawners an event waits on, and the areas of `area`, `leave` and `press` events. Each is got to when a place he gets
+to is within its reach: about 1.5 across for an item (2.5 for one for sale), 2.5 for a chest or breakable, 2 for a
+dig site, 3 for a character, 5 for a boss, inside the box or circle of a door or event area, and from no more than a
+little under to his reach over the ground (an item: 1.5 under to 6.7 over).
+
+Without `--json` it prints sentences. With `--json` it prints JSON lines and nothing else on standard output: first
+the map's head,
+
+```text
+{"reach": 91003, "from": [{"name": "start", "at": [0, 0, 0], "on_map": true}], "places": 5120, "area": 20480,
+ "step": 2, "bounds": [X0, Z0, X1, Z1], "bounded": false, "jump": {"height": 3.2, "distance": 14}, "hands": 3.5,
+ "rope_gun": false, "ways": {"walk": N, "drop": N, "jump": N, "climb": N, "ride": N, "door": N, "rope": N},
+ "pieces": 14, "reached": [IDS], "unreached": [10, 11, 12], "traps": 1, "trapped_places": 30}
+```
+
+(`places`: the places on the map, each 2 by 2, `area` the ground they cover; `bounds`: the box it looks in, the pieces
+and ways in with 120 round them; `bounded`: it stopped at 400000 places and took the rest as not got to; `notes` when
+there is something to say), then a line for each piece he can't get to,
+
+```text
+{"problem": "unreached", "id": 10, "kind": "item", "need": "an item to pick up", "at": [X, Y, Z],
+ "message": "piece 10 (an item to pick up) at X Y Z is 12.5 above the ground he can get to under it (at X Y Z); he
+ reaches 3.5 up (6.7 with a jump)", "fix": "lower piece 10 to the ground at X Y Z, or give him a way up to it there:
+ steps or a ramp (25.8 degrees or less), a ledge, or a ladder 10.5 high or more", "to": [X, Y, Z],
+ "nearest": [X, Y, Z], "distance": D, "via": ["walk", "jump", "walk"]}
+```
+
+(`to`: where to move it, or where a way to it would start; `nearest`: the nearest place he gets to, and `via` the ways
+he takes from where he comes in to get there, in order; for a piece on
+ground he can't get to, such as an island, the message says so and the fix is "join it to where he goes (a bridge,
+steps, a platform or a ladder from X Y Z to it), or move piece N to X Y Z"), and a line for each place he gets into
+but can't get back out of (four places or more, the biggest twenty),
+
+```text
+{"problem": "trap", "at": [X, Y, Z], "area": 120, "places": 30, "box": [X0, Z0, X1, Z1], "in": {"way": "drop",
+ "from": [X, Y, Z], "to": [X, Y, Z]}, "pieces": [6], "message": "a place of about 120 square units ... that the hero
+ can't get back out of: he gets in by a drop from ... to ..., and nothing he can walk, jump or climb leads back;
+ pieces 6 are got to only in it", "fix": "give him a way back up from ... to ... (steps, a ramp or a ladder 6 high or
+ more), or take away the way in"}
+```
+
+(a way out of the world, a door or `go` to another world, counts as a way out). The exit code is 0 when everything
+is got to and nothing traps him, 1 when something isn't or does, 2 when the world couldn't be loaded (its `{"error",
+"fix"}` line). A world of the disc is mapped too, but its own chests, doors and characters aren't counted as pieces:
+only the level file's are.
+
+`--picture OUT.png` takes its picture too (the game run hidden, about a minute; `--box X0 Z0 X1 Z1` for that box, else
+round the level's pieces; `--show` shows the window), and prints the picture's JSON line last. It is the grid picture
+of "Pictures for AIs" above, the same grid, labels and mapping, with the ground tinted: green where he gets to, orange
+where he gets to but can't get back out of, red where there is ground to stand on that he can't get to, and a red ring
+round each piece he can't get to. `--level-shot WORLD reach [X0 Z0 X1 Z1] OUT.png` takes the same picture. Its JSON
+is the grid's, with `"kind": "reach"`, `"reach"`: the map's head as above, `"unreached": [{"id", "at", "px"}]` (`px`
+null: outside the picture) and `"colours"`. Look at it after building: a red patch you meant him to get to is a
+place to join up; a green patch where he shouldn't be (on a roof, past a wall) is a way you didn't mean.
+
+`--level-check` gives each piece he can't get to as a warning on its line (`the hero can't get to it: ...`, its fix
+on the next line), and `--level-solve` names it in the step that waits on it, for a world with quests, events or
+conversations (each loads the world: some seconds more). In a script, `reach` prints the sentences for the open world
+as the editor has it now (`reach json`: its JSON lines, each `script: reach {...}`), `reachshot FILE [X0 Z0 X1 Z1]`
+takes the picture (as `gridshot` does), and `solve` uses the map. The MCP server's `world_reach` tool answers with
+the JSON lines (`world`; `picture: true`, `box` or `file` for the picture, which comes back as an image), keeping the
+map until the world's level or land file changes; its `check` and `solve` use the same map.
+
+What it doesn't know: how the game's own scripts move the hero (a cut scene, a lift a disc world's script runs), a
+mover that turns or swings, keys and locked doors (a door is taken as open), enemies in the way, and the numbers the
+specs don't give yet (specs/REQUESTS.md R-0362: how far a longer run jumps, whether falls hurt, how near he must be to
+pick things up); these are this build's own, as above.
+
 ### Put it by something
 
 You don't have to work out coordinates to put a piece by another (part 79). An `add`, a `move` or a `turn` operation
@@ -597,16 +1073,19 @@ The answer is the operation's (`{"ok": true, "op": "add", "id": N, "line": "..."
 `"placed"`: one for each piece it placed, exactly where it went:
 
 ```json
-{"id": 7, "at": [36, 0, 0], "turn": [90, 0, 0], "facing": "out from the middle of the ring (piece 3 (cylinder))"}
-{"id": 9, "at": [21.5, 0, 3.2], "turn": [0, 0, 0], "moved": {"asked": [20, 0, 0], "distance": 3.2, "why": "deep water is there"}}
-{"id": 10, "at": [0, 0, 48.4], "turn": [180, 0, 0], "facing": "away from a wall of the world", "against": "a wall of the world"}
+{"id": 7, "at": [36, 0, 0], "turn": [90, 0, 0], "facing": "out from the middle of the ring (piece 3 (cylinder))", "reaches": true}
+{"id": 9, "at": [21.5, 0, 3.2], "turn": [0, 0, 0], "moved": {"asked": [20, 0, 0], "distance": 3.2, "why": "deep water is there"}, "reaches": true}
+{"id": 10, "at": [0, 0, 48.4], "turn": [180, 0, 0], "facing": "away from a wall of the world", "against": "a wall of the world", "reaches": true}
 ```
 
 `at` and `turn` are as the file now writes them; `on` is the piece it is on top of; `moved` (also in the answer's
-`warnings`) is the spot asked for, how far it went from it and why; `notes` say what was taken for granted (a
-model's size the catalogue hasn't). A ring or a path's answer has `"ids"`, every piece it made. When there is nowhere
-to put it (no wall within reach, no free spot within `within`, a path shorter than `from`), the operation is refused
-with `{"error", "fix"}` and nothing is written.
+`warnings`) is the spot asked for, how far it went from it and why; `notes` say what was taken for granted (a model's
+size the catalogue hasn't); `reaches` is whether the hero can get there from where he comes into the world, as "Where
+the hero can go" (part 74) works it out: a place of its map within 2.5 across and 2 up or down (its map of the world as
+the file was when the batch began; `false` also comes as a warning, and isn't a refusal; left out on top of a piece, for
+a piece that doesn't stand, and when the map stopped short at its most places). A ring or a path's answer has `"ids"`,
+every piece it made. When there is nowhere to put it (no wall within reach, no free spot within `within`, a path shorter
+than `from`), the operation is refused with `{"error", "fix"}` and nothing is written.
 
 `neopets-app --level-place WORLD FILE.json|-|JSON|WORDS... [--json]` is the dry run: the operations (one, a list, or
 `{"ops": [...]}`; an object without `"op"` is an add when it has `kind` or `line`, else a move of its `id`) tried on
@@ -628,9 +1107,9 @@ R]`, `ring N round ID|X Y Z|start radius R [angle A]`, `along ID|X Y Z X Y Z ...
 would all go in, 1 when not, 2 when it can't be read. A script's `place WORDS` (or `place {JSON}`) answers the same
 about the world being played, its ground as the game has it at that moment.
 
-Not yet: whether the hero can get to the spot (`walk` from the start answers it; part 74's reach map will be asked
-here), and the world's own solids and ground are as the file was when the batch began (a solid the batch adds is
-kept clear of by its size, not met as a solid).
+Not yet: the world's own solids and ground, and where the hero can go, are as the file was when the batch began (a
+solid the batch adds is kept clear of by its size, not met as a solid; a wall the batch adds doesn't shut the hero
+out on the map).
 
 ## The world
 
@@ -1048,6 +1527,9 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   the sign the model's place. Within `reach` R across (3 when left out; 0.5 to 20) of X Y Z, and 3 up or down,
   facing it, the game's "Examine" prompt shows; Square shows the words in the game's text box (`{name}` puts a
   value in, as `text` does).
+- `mode ID [camera fixed|above|side|follow [DISTANCE]] [fov FOV] [controls move|aim|none] [hide] [hold] at X Y Z
+  [turn YAW PITCH ROLL]` (part 87; this build's own): a minigame's camera and controls, taken over while an event's
+  `mode ID on` has it on. See "Buttons and modes" above.
 - `hill ID cliff|cave|tunnel|steps at X 0 Z turn YAW 0 0 size WIDTH HEIGHT DEPTH`: rock in a user's world's ground,
   standing on the ground under its middle (on the hills there) with sheer sides the hero can't climb. `cliff`: a
   block of ground HEIGHT high with its look on top. `cave`: a cliff with an opening in its front (its -z side) that
@@ -1221,6 +1703,9 @@ Triggers (what sets it off):
   (`on`) or is idle again (`off`). Without `on` or `off`: either way.
 - `petpet [KIND]` (part 54): a petpet joins the hero: a wild petpet he fed has eaten (any kind, or only KIND: 0, 1,
   3, 6 or 7, the kinds a hero can have). In any world, the disc's wild petpets too.
+- `button BUTTON [hold SECONDS] [mode MODE]` (part 87; this build's own): the player presses a button (`jump`,
+  `attack`, `talk`, `items`, `guard`, `run`, `l2`, `r2`, `l3`, `r3`, `up`, `down`, `left`, `right`), or has held it
+  SECONDS; with `mode`, only while that mode is on. See "Buttons and modes" above.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -1395,6 +1880,8 @@ Actions (in order):
 - `game ID start`, `game ID stop`: minigame ID starts now (a trial's clock starts, a find game's things are set out
   again, the targets stand again, a wheel opens, a delivery's item is given), or stops (its clock hidden, nothing
   won or lost; a wheel shuts, a delivery is forgotten).
+- `mode ID on`, `mode ID off` (part 87; this build's own): mode piece ID takes over the camera and the controls
+  (another mode on is ended first), or gives them back as they were. See "Buttons and modes" above.
 - `clock colour R G B`: the HUD clock's text colour (the game's SetTimerColor): red, green and blue, 128 the text's
   own brightness and up to 255 brighter (the clock starts as 128 128 128). `clock up` and `clock down` set it back,
   as the game's do, so give it after them; it stops a count-down's red blink.
@@ -1908,7 +2395,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   on), `CIRCLE` (attack), `TRIANGLE`, `START`, `SELECT`, `L1`, `R1`, `L2`, `R2`, `L3`, `R3`, the D-pad's `UP`,
   `DOWN`, `LEFT` and `RIGHT` (the item ring and its picks), the left stick's `WALK_UP`, `WALK_DOWN`, `WALK_LEFT` and
   `WALK_RIGHT` (the way the camera looks: `pad WALK_UP 2` walks ahead for two seconds) and the right stick's
-  `LOOK_UP`, `LOOK_DOWN`, `LOOK_LEFT` and `LOOK_RIGHT` (the camera).
+  `LOOK_UP`, `LOOK_DOWN`, `LOOK_LEFT` and `LOOK_RIGHT` (the camera); and the `button` triggers' words (part 87):
+  `JUMP`, `ATTACK`, `TALK` (or `USE`), `ITEMS`, `GUARD` and `RUN`.
+- `mode`: prints the mode on (part 87), as `mode ID on | SETTINGS | follow way DEGREES | own eye X Y Z` (the
+  hero's own camera, kept behind it), or `mode none`. `mode ID on` and `mode ID off`: a mode turned on or off as the
+  event action does. `mode new` (in the editor): a mode where the view is, as the + menu's Mode puts one.
 - `key KEY`: a key: a letter, `Enter`, `Escape`, `Insert`, `Delete`, `Tab`, `Space`, `Up`, `Down`, `Left`, `Right`,
   `F1` to `F12`.
 - `log WORDS`: printed. `quit`: ends the game.
@@ -1945,6 +2436,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   [RADIUS]`, `query near X Y Z R`, `query line X Y Z X Y Z` print `script: query ` and the answer's JSON, as
   `--level-query --json` gives it (Where things are, above), from the world the hero is in as it is now: its
   characters where they stand, its chests and breakables solid.
+- Where the hero can go (part 74; in the editor): `reach` prints the map of the open world as the editor has it now,
+  as `--level-reach` says it (`reach json`: its JSON lines, each as `script: reach {...}`); `reachshot FILE [X0 Z0 X1
+  Z1]` takes its picture as `gridshot` takes the grid's; `solve` takes the pieces it can't get to as out of reach.
 - The editor's plant brush (part 36; in any world): `plants on|off` (dragging in the view paints), `plants world PACK
   key KEY` (the plant it paints, as `--level-catalog foliage` lists them; its scales become the key's own), `plants
   size R` (how far it reaches from its middle), `plants density N` (plants on each 100 square units), `plants apart
@@ -1986,6 +2480,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   again at once (one undo step). An operation's `"place"` (part 79) reads the world being played as it is now.
   `place WORDS` or `place {JSON}`: where a placement would put its pieces (as `--level-place`; nothing written),
   each answer printed as `place {...}`. `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
+- `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
+  and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
+  above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
   the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is

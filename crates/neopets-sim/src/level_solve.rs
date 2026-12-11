@@ -13,8 +13,9 @@
 //! (chance, health, nearness, time, ...) are taken as able to come true, and an `if` on one is tried both ways. Values,
 //! item counts and NeoPoints are counted within bounds worked out from the numbers the levels use.
 //!
-//! The hero is taken to reach every place (`Atlas::reaches` is part 74's hook). The search stops at a bound of states
-//! looked at and says so.
+//! Where the hero can go is the atlas's to say (`Atlas::unreached`, from part 74's map in the app): a piece he can't
+//! get to sets nothing off, and a step that waits on one says which and how to put it right. With no map every place
+//! is taken as reached. The search stops at a bound of states looked at and says so.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -72,10 +73,15 @@ pub trait Atlas {
     fn character(&self, _region: u32, _record: u32) -> Option<String> {
         None
     }
-    /// Whether the hero can get to piece `id` of world `pack` (part 74 answers it from the walking mesh; here every
-    /// place can be reached).
-    fn reaches(&self, _pack: u32, _id: u32) -> bool {
-        true
+    /// Why the hero can't get to piece `id` of world `pack`, and what would put it right (None: he can, or nobody has
+    /// worked it out). The app answers it from part 74's map of where the hero can go (`--level-reach`): the reason
+    /// reads on its own ("piece 10 (an item to pick up) is 9.1 above the ground under it, ..."), the fix too.
+    fn unreached(&self, _pack: u32, _id: u32) -> Option<(String, String)> {
+        None
+    }
+    /// Whether the hero can get to piece `id` of world `pack`: unless `unreached` says why not, he can.
+    fn reaches(&self, pack: u32, id: u32) -> bool {
+        self.unreached(pack, id).is_none()
     }
 }
 
@@ -267,6 +273,16 @@ pub fn solve(worlds: &BTreeMap<u32, Edits>, start: &Start, atlas: &dyn Atlas, mo
     let model = Model::new(worlds, start, atlas);
     let se = model.search(most.max(1));
     model.answers(&se, most.max(1))
+}
+
+/// The things for sale in these worlds that cost more than all the NeoPoints there are to find (with the start's): the
+/// search's `shop` findings (and, on a disc world's land, its notes), without the search. Part 77's money check
+/// (`level_balance`) builds on them.
+pub fn dear(worlds: &BTreeMap<u32, Edits>, start: &Start, atlas: &dyn Atlas) -> (Vec<Finding>, Vec<Note>) {
+    let model = Model::new(worlds, start, atlas);
+    let (mut findings, mut notes) = (Vec::new(), Vec::new());
+    model.dear(&mut findings, &mut notes);
+    (findings, notes)
 }
 
 fn quoted(t: &str) -> String {
@@ -984,7 +1000,7 @@ impl<'a> Model<'a> {
                     Trigger::When => {
                         b.add(Key::Holding(w, ev.id), 0, 0, 1, Some(w));
                     }
-                    Trigger::Area | Trigger::Leave | Trigger::Hit | Trigger::Press(_) | Trigger::Enters(_) | Trigger::Died { .. } | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Petpet(_) => {
+                    Trigger::Area | Trigger::Leave | Trigger::Hit | Trigger::Press(_) | Trigger::Enters(_) | Trigger::Died { .. } | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Petpet(_) | Trigger::Button { .. } => {
                         if self.atlas.reaches(w, ev.id) {
                             moves.push(Move::Fire { world: w, id: ev.id });
                         }
@@ -1803,6 +1819,8 @@ impl<'a> Model<'a> {
                 None => "",
             }),
             Trigger::Petpet(_) => format!("a petpet joins the hero (event {id})"),
+            // Part 87: a button (a mode's taken as on: the solver doesn't follow modes).
+            Trigger::Button { button, hold_ms, .. } => format!("{} {} (event {id})", if hold_ms.is_some() { "hold" } else { "press" }, le::button_word(*button)),
             t => format!("set off event {id} ({})", le::trigger_text(t)),
         }
     }
@@ -2473,6 +2491,10 @@ impl<'a> Model<'a> {
         if at.is_empty() {
             return Some((format!("the hero is never in world {w} then"), format!("give the hero a way to world {w} (a door, `go` or `warp`)")));
         }
+        // Part 74: the piece that sets it off is where the hero can't get to.
+        if let Some((_, why, fix)) = self.src_unreached(w, p.src) {
+            return Some((format!("the hero can't get there: {why}"), fix));
+        }
         match p.src {
             Src::Event(id) => {
                 let ev = self.event(w, id)?;
@@ -2526,6 +2548,47 @@ impl<'a> Model<'a> {
             }
         }
         None
+    }
+
+    /// The piece the hero must get to for the actions at `src` to run (an event's area or the piece its trigger
+    /// names, a conversation's character, a door), when the atlas says he can't (part 74): its id, why and the fix.
+    fn src_unreached(&self, w: u32, src: Src) -> Option<(u32, String, String)> {
+        let id = match src {
+            Src::Event(id) => match self.piece(w, id) {
+                Some(Piece::Event(e)) => match &e.trigger {
+                    Trigger::Pickup(p) | Trigger::Talk(p) | Trigger::Defeat(p) | Trigger::Broken(p) | Trigger::Dug(p) | Trigger::Locked(p) | Trigger::Won(p) | Trigger::Lost(p) => *p,
+                    Trigger::Cleared { id: s, .. } => *s,
+                    Trigger::Bought(Some(b)) => *b,
+                    t if t.has_area() => id,
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            Src::Talk(t) | Src::Node(t, _) => match self.piece(w, t) {
+                Some(Piece::Talk(x)) => match x.who {
+                    TalkWho::Added(c) => c,
+                    TalkWho::Town(_) => return None,
+                },
+                _ => return None,
+            },
+            Src::Door(d) => d,
+        };
+        self.atlas.unreached(w, id).map(|(why, fix)| (id, why, fix))
+    }
+
+    /// What the hero can't get to among the places that would set off these actions (part 74), as a clause to add to
+    /// a reason ("but the hero can't get to what sets them off: ...") and the fix; None when he gets to them all.
+    fn unreached_of(&self, srcs: &[&Act]) -> Option<(String, String)> {
+        let each: Vec<Option<(u32, String, String)>> = srcs.iter().map(|x| self.src_unreached(x.w, x.src)).collect();
+        let all = each.iter().all(Option::is_some);
+        let mut seen = BTreeSet::new();
+        let lost: Vec<(u32, String, String)> = each.into_iter().flatten().filter(|(id, ..)| seen.insert(*id)).collect();
+        if lost.is_empty() {
+            return None;
+        }
+        let whys = lost.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join("; ");
+        let fixes = lost.iter().map(|x| x.2.clone()).collect::<Vec<_>>().join("; ");
+        Some((format!("{} the hero can't get to {}: {whys}", if all { "but" } else { "and" }, if all { "what sets them off" } else { "some of what sets them off" }), fixes))
     }
 
     fn spent_why(&self, at: &[&[i32]], w: u32, id: u32, once: Once, what: &str) -> Option<(String, String)> {
@@ -2668,6 +2731,9 @@ impl<'a> Model<'a> {
                     (format!("nothing sets flag {flag} {word}"), format!("set it in {into} (`flag {flag} {word}`)"))
                 } else if let Some(first) = setters.first() {
                     let list = setters.iter().take(3).map(|x| self.src_text(x.w, x.src)).collect::<Vec<_>>().join(", ");
+                    if let Some((lost, fix)) = self.unreached_of(&setters) {
+                        return (format!("flag {flag} is set {word} only by {list}, {lost}"), fix);
+                    }
                     (format!("flag {flag} is set {word} only by {list}, which never does it before then"), format!("make {} run before this, or set flag {flag} {word} somewhere that does", self.src_short(first.w, first.src)))
                 } else {
                     (format!("flag {flag} is set {word} only as a quest's prize, which isn't given before then"), format!("set it (`flag {flag} {word}`) in an event that runs before this"))
@@ -2686,6 +2752,10 @@ impl<'a> Model<'a> {
                     return (format!("{have}, and nothing changes it"), format!("change it with `add {name} 1` (or `set {name} N`) in an event that runs before this, or test for {instead}"));
                 }
                 let list = changers.iter().take(4).map(|x| self.src_text(x.w, x.src)).collect::<Vec<_>>().join(", ");
+                // Part 74: what changes it is where the hero can't get to.
+                if let Some((lost, fix)) = self.unreached_of(&changers) {
+                    return (format!("{have} ({list} change it), {lost}"), fix);
+                }
                 // An event like the ones that change it, that doesn't.
                 let step = changers.iter().find_map(|x| if let Action::Add { n, .. } = x.a { Some(*n) } else { None }).unwrap_or(1);
                 let kinds: Vec<(u32, std::mem::Discriminant<Trigger>)> = changers
@@ -2715,6 +2785,14 @@ impl<'a> Model<'a> {
                 }
                 let takers: Vec<String> = self.acts.iter().filter(|x| matches!(x.a, Action::Take { item, .. } if item == id)).take(3).map(|x| self.src_text(x.w, x.src)).collect();
                 let taken = if takers.is_empty() { String::new() } else { format!("; {} take it", takers.join(", ")) };
+                // Part 74: the pieces it comes from that the hero can't get to.
+                let lost = self.item_unreached(*id);
+                if !lost.is_empty() {
+                    let whys = lost.iter().map(|x| x.1.clone()).collect::<Vec<_>>().join("; ");
+                    let fixes = lost.iter().map(|x| x.2.clone()).collect::<Vec<_>>().join("; ");
+                    let them = if lost.len() > 1 { "them" } else { "it" };
+                    return (format!("item {id} is held {} then (it comes from {}{taken}), and the hero can't get to {them}: {whys}", span(lo, hi), sources.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), fixes);
+                }
                 (format!("item {id} is held {} then (it comes from {}{taken})", span(lo, hi), sources.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), format!("give more of item {id} before this, or take fewer"))
             }
             Test::Money { .. } => {
@@ -2768,6 +2846,33 @@ impl<'a> Model<'a> {
                 };
                 if let Some(t) = what {
                     out.push(if self.worlds.len() > 1 { format!("{t} in world {w}") } else { t });
+                }
+            }
+        }
+        out
+    }
+
+    /// The pieces item `id` comes from (lying in the world, for sale, in a chest, a dig site or a breakable, an enemy's
+    /// drop) that the atlas says the hero can't get to (part 74): each id, why and the fix.
+    fn item_unreached(&self, id: u32) -> Vec<(u32, String, String)> {
+        let mut out = Vec::new();
+        for (&w, world) in &self.worlds {
+            for (&pid, p) in &world.e.pieces {
+                let gives = match p {
+                    Piece::Added(a) => match (&a.thing, a.sale) {
+                        (Thing::Item { id: i }, s) => *i == id && s.is_none_or(|s| s.price != le::SALE_NEVER),
+                        (Thing::Character { .. }, _) => a.fight.drops.iter().any(|d| d.0 == id && d.1 > 0),
+                        _ => false,
+                    },
+                    Piece::Chest(c) => matches!(c.reward, Reward::Item { id: i, count } if i == id && count > 0),
+                    Piece::Dig(d) => matches!(d.reward, Reward::Item { id: i, count } if i == id && count > 0),
+                    Piece::Breakable(b) => matches!(b.reward, Reward::Item { id: i, count } if i == id && count > 0),
+                    _ => false,
+                };
+                if gives {
+                    if let Some((why, fix)) = self.atlas.unreached(w, pid) {
+                        out.push((pid, why, fix));
+                    }
                 }
             }
         }
@@ -2870,39 +2975,7 @@ impl<'a> Model<'a> {
             }
         }
         // Things for sale the hero can't pay for with the NeoPoints there are.
-        let (total, again) = self.money_found();
-        let have = total + self.start_money.max(0) as i64;
-        let lands: Vec<u32> = self.worlds.values().filter_map(|x| x.e.level.as_ref().and_then(|l| l.base)).collect();
-        if !again {
-            for (&w, world) in &self.worlds {
-                for (&id, p) in &world.e.pieces {
-                    let Piece::Added(a) = p else { continue };
-                    let (Thing::Item { id: item }, Some(sale)) = (&a.thing, a.sale) else { continue };
-                    if sale.price == le::SALE_NEVER {
-                        continue;
-                    }
-                    let shop = shop_of(world.e, a.place.at);
-                    let price = shop.map_or(sale.price, |s| s.1.price(sale.price)) as i64;
-                    if price > have {
-                        let place = if self.worlds.len() > 1 { "in the campaign's worlds" } else { "in the world" };
-                        let start = if self.start_money > 0 { format!(", with the {} NP the hero starts with", self.start_money) } else { String::new() };
-                        let shop_words = shop.map_or(String::new(), |s| format!(" in shop {}", s.0));
-                        let message = format!("item piece {id} (item {item}) costs {price} NP{shop_words}, but there are only {have} NP to find {place}{start}");
-                        // A disc world's land brings its own chests and breakables, whose NeoPoints aren't known here.
-                        match lands.first() {
-                            Some(b) => notes.push(Note { world: Some(w), id: Some(id), message: format!("{message} from the level's pieces (world {b}'s land's own chests and breakables may give more)") }),
-                            None => findings.push(Finding {
-                                kind: "shop",
-                                world: w,
-                                id: Some(id),
-                                message,
-                                fix: format!("lower its price (`price {have}` or less), or give more NeoPoints (a chest's `money N`, an enemy's `money N`, a quest's `reward money N`)"),
-                            }),
-                        }
-                    }
-                }
-            }
-        }
+        self.dear(&mut findings, &mut notes);
         // Ways to worlds, points and entries that aren't there.
         let mut parsed: BTreeMap<u32, Option<Edits>> = BTreeMap::new();
         for x in &self.acts {
@@ -3001,6 +3074,44 @@ impl<'a> Model<'a> {
         self.findings = findings;
         self.notes = notes;
     }
+
+    /// Things for sale the hero can't pay for with all the NeoPoints there are to find (with the start's): `shop`
+    /// findings, or notes on a world built on a disc world's land (part 77's money check builds on them, `dear`).
+    fn dear(&self, findings: &mut Vec<Finding>, notes: &mut Vec<Note>) {
+        let (total, again) = self.money_found();
+        let have = total + self.start_money.max(0) as i64;
+        let lands: Vec<u32> = self.worlds.values().filter_map(|x| x.e.level.as_ref().and_then(|l| l.base)).collect();
+        if !again {
+            for (&w, world) in &self.worlds {
+                for (&id, p) in &world.e.pieces {
+                    let Piece::Added(a) = p else { continue };
+                    let (Thing::Item { id: item }, Some(sale)) = (&a.thing, a.sale) else { continue };
+                    if sale.price == le::SALE_NEVER {
+                        continue;
+                    }
+                    let shop = shop_of(world.e, a.place.at);
+                    let price = shop.map_or(sale.price, |s| s.1.price(sale.price)) as i64;
+                    if price > have {
+                        let place = if self.worlds.len() > 1 { "in the campaign's worlds" } else { "in the world" };
+                        let start = if self.start_money > 0 { format!(", with the {} NP the hero starts with", self.start_money) } else { String::new() };
+                        let shop_words = shop.map_or(String::new(), |s| format!(" in shop {}", s.0));
+                        let message = format!("item piece {id} (item {item}) costs {price} NP{shop_words}, but there are only {have} NP to find {place}{start}");
+                        // A disc world's land brings its own chests and breakables, whose NeoPoints aren't known here.
+                        match lands.first() {
+                            Some(b) => notes.push(Note { world: Some(w), id: Some(id), message: format!("{message} from the level's pieces (world {b}'s land's own chests and breakables may give more)") }),
+                            None => findings.push(Finding {
+                                kind: "shop",
+                                world: w,
+                                id: Some(id),
+                                message,
+                                fix: format!("lower its price (`price {have}` or less), or give more NeoPoints (a chest's `money N`, an enemy's `money N`, a quest's `reward money N`)"),
+                            }),
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn clamp32(v: i64) -> i32 {
@@ -3052,6 +3163,42 @@ node 6 1 "Farmer" "My cup!" do take 40 1; step "Fetch" next"#;
         assert!(way.last().is_some_and(|t| t.contains("quest \"Fetch\" done")), "{way:?}");
         assert!(a.findings.is_empty(), "{:#?}", a.findings);
         assert_eq!(a.quests[0].reached, vec![1, 2]);
+    }
+
+    /// Part 74's hook: an atlas whose map of where the hero can go leaves these pieces out of his reach.
+    struct Out(Vec<u32>);
+
+    impl Atlas for Out {
+        fn unreached(&self, _pack: u32, id: u32) -> Option<(String, String)> {
+            self.0.contains(&id).then(|| (format!("piece {id} (an item to pick up) is 9.1 above the ground under it"), format!("lower piece {id} to the ground at 5 0 0")))
+        }
+    }
+
+    #[test]
+    fn a_step_waiting_on_a_piece_the_hero_cant_get_to_names_it_and_its_fix() {
+        // The cup lies out of the hero's reach: the quest stops at step 1, and the finding says the cup is why, with
+        // the map's fix; the way through doesn't pick it up.
+        let a = solve_world(91_000, &level(FETCH), &Out(vec![2]), MOST);
+        assert!(!a.finished, "{:#?}", a.lines());
+        let step = a.findings.iter().find(|f| f.kind == "step").expect("a step finding");
+        assert!(step.message.contains("can't reach step 2") && step.message.contains("the hero can't get to it: piece 2 (an item to pick up) is 9.1 above"), "{}", step.message);
+        assert_eq!(step.fix, "lower piece 2 to the ground at 5 0 0");
+        // By its pickup: the event's own piece.
+        let a = solve_world(91_000, &level(&fetch_by_pickup()), &Out(vec![2]), MOST);
+        let step = a.findings.iter().find(|f| f.kind == "step").expect("a step finding");
+        assert!(step.message.contains("event 5 (pickup 2) would move it on, but the hero can't get there: piece 2 (an item to pick up)"), "{}", step.message);
+        assert_eq!((step.id, step.fix.as_str()), (Some(5), "lower piece 2 to the ground at 5 0 0"));
+        // A value three pickups count, one of them out of reach: that one is named, the others not.
+        let text = format!(
+            "{FETCH}\nadd 7 item 41 at 9 0 0\nadd 8 item 43 at 12 0 0\nevent 9 pickup 2 do add bits 1\nevent 10 pickup 7 do add bits 1\nevent 11 pickup 8 do add bits 1"
+        )
+        .replace("event 5 when if item 40 >= 1 and", "event 5 when if value bits >= 3 and");
+        let a = solve_world(91_000, &level(&text), &Out(vec![8]), MOST);
+        let step = a.findings.iter().find(|f| f.kind == "step").expect("a step finding");
+        assert!(step.message.contains("and the hero can't get to some of what sets them off: piece 8") && !step.message.contains("piece 7 ("), "{}", step.message);
+        assert_eq!(step.fix, "lower piece 8 to the ground at 5 0 0");
+        // With no map, every piece is reached.
+        assert!(solve1(FETCH).finished);
     }
 
     #[test]

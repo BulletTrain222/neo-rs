@@ -1012,6 +1012,8 @@ pub fn apply_with(e: &mut Edits, op: &Op, pack: u32, ground: Option<&mut dyn Gro
     }
     let said: Vec<String> = done.placed.iter().filter(|p| p.moved.is_some()).map(lp::said).collect();
     done.warnings.extend(said.into_iter().map(|s| format!("moved: {s}")));
+    // Part 74's map (the caller's ground has one): a piece the hero can't get to is said.
+    done.warnings.extend(done.placed.iter().filter(|p| p.reaches == Some(false)).map(lp::out_of_reach).collect::<Vec<_>>());
     for p in &done.placed {
         done.warnings.extend(p.notes.iter().cloned());
     }
@@ -1300,7 +1302,7 @@ fn problem_key(p: &Problem) -> (bool, String) {
 }
 
 /// The problems of `after` that `before` didn't have.
-fn fresh(before: &[Problem], after: &[Problem]) -> Vec<Problem> {
+pub fn fresh(before: &[Problem], after: &[Problem]) -> Vec<Problem> {
     let mut count: BTreeMap<(bool, String), usize> = BTreeMap::new();
     for p in before {
         *count.entry(problem_key(p)).or_default() += 1;

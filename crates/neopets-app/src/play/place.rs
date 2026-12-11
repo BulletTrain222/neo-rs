@@ -2,13 +2,15 @@
 //! side of `neopets_sim::level_place`. `WorldGround` is its `Ground` from a loaded game (part 68's `query::View`): the
 //! floor the game's own ground probe finds, whether a thing stands somewhere (`query::stands`, the test `free` makes:
 //! dry, level-enough ground all round, clear of walls, solids, placed objects and the level's pieces), the nearest wall
-//! (lines cast round the point as `query::line` casts them) and the catalogue's sizes of models and kit scenery.
+//! (lines cast round the point as `query::line` casts them), the catalogue's sizes of models and kit scenery, and
+//! whether the hero gets to where a piece goes (part 74's map, `reach::Map`).
 //!
 //! Also here: a placement read from its JSON (an operation's `"place"`, docs/LEVEL-AI.md "Put it by something"), a
 //! placed piece as JSON, and a placement in words (`--level-place WORLD WORDS...`, a script's `place WORDS`) read as an
 //! operation.
 
 use super::query::{self, View};
+use super::reach;
 use neopets_sim::level_edit::{Edits, Thing};
 use neopets_sim::level_place::{self as lp, Along, Facing, Ground, How, Placed, Relation, Side, Target, Wall, V3};
 use serde_json::{Map, Value as J, json};
@@ -27,24 +29,46 @@ const RAYS: usize = 72;
 const LOW: f32 = 0.5;
 const HIGH: f32 = 1.5;
 const STEEP_RUN: f32 = 2.0;
+/// How near across (and how near in height) a place on part 74's map must be to a piece for the hero to get to it: the
+/// map's places are `reach::STEP` apart (this build's own, as part 74's are).
+const REACH_ACROSS: f32 = reach::STEP * 1.25;
+const REACH_UP: f32 = 2.0;
 
-/// The world a placement reads: a loaded game's ground, walls and solids, and the catalogue (read when a size is first
-/// asked for, unless given).
+/// The world a placement reads: a loaded game's ground, walls and solids, the catalogue (read when a size is first
+/// asked for, unless given), and part 74's map of where the hero can go (given, or made at the first piece placed).
 pub struct WorldGround<'a> {
     view: &'a View<'a>,
     catalog: Option<Vec<String>>,
     /// The sizes found so far (each piece's is asked for again at every placement).
     sizes: std::collections::HashMap<Vec<u32>, Option<V3>>,
+    /// The world's number and where the hero is put as it loads: the map is made from them (`reach::entries`) when
+    /// the first piece is placed, and kept for the rest of the batch.
+    reach_from: Option<(u32, V3)>,
+    made: Option<reach::Map>,
+    kept: Option<&'a reach::Map>,
 }
 
 impl<'a> WorldGround<'a> {
     pub fn new(view: &'a View<'a>) -> Self {
-        WorldGround { view, catalog: None, sizes: Default::default() }
+        WorldGround { view, catalog: None, sizes: Default::default(), reach_from: None, made: None, kept: None }
     }
 
     /// With the catalogue's lines given (the MCP server's, or none in a test).
     pub fn with_catalog(view: &'a View<'a>, lines: Vec<String>) -> Self {
-        WorldGround { view, catalog: Some(lines), sizes: Default::default() }
+        WorldGround { catalog: Some(lines), ..WorldGround::new(view) }
+    }
+
+    /// Whether the hero gets to each piece placed is asked of part 74's map of world `pack`, made (when the first piece
+    /// is placed) from the hero's place `hero` as the world loads and the level as the batch has it then.
+    pub fn reach_from(mut self, pack: u32, hero: V3) -> Self {
+        self.reach_from = Some((pack, hero));
+        self
+    }
+
+    /// Whether the hero gets to each piece placed is asked of `map` (the MCP server's, kept between calls).
+    pub fn with_map(mut self, map: &'a reach::Map) -> Self {
+        self.kept = Some(map);
+        self
     }
 
     fn lines(&mut self) -> &[String] {
@@ -95,6 +119,25 @@ fn unit(d: [f32; 2]) -> Option<[f32; 2]> {
 }
 
 impl Ground for WorldGround<'_> {
+    /// Part 74: whether a place on the map of where the hero can go is by `p` (`REACH_ACROSS` across, `REACH_UP` up or
+    /// down); not said when the map stopped at its most places short of it, or there is no map.
+    fn reaches(&mut self, edits: &Edits, p: V3) -> Option<bool> {
+        if self.kept.is_none() && self.made.is_none() {
+            let (pack, hero) = self.reach_from?;
+            let seeds = reach::entries(pack, edits, hero);
+            self.made = Some(reach::Map::build(self.view, edits, pack, &seeds));
+        }
+        let map = self.kept.or(self.made.as_ref())?;
+        let near = map.nodes.iter().any(|n| (n.at[0] - p[0]).hypot(n.at[2] - p[2]) <= REACH_ACROSS && (n.at[1] - p[1]).abs() <= REACH_UP);
+        if near {
+            Some(true)
+        } else if map.bounded {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
     fn floor(&mut self, x: f32, z: f32, near_y: f32) -> Option<f32> {
         query::floor_under(self.view.world, [x, near_y, z]).map(|f| f.y)
     }
@@ -662,5 +705,36 @@ chest 7 909 1 at 0 0 40
         for bad in ["", "near 2", "lamp near", "lamp ring x", "lamp fly 3", "piece x wall"] {
             assert!(words_op(&split_words(bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn whether_the_hero_gets_there_is_part_74s_map() {
+        // A pen of four boxes 6 high (his jump is 3.2) round -32 0 0, shut on every side.
+        let text = format!("{LEVEL}solid 20 box at -32 0 -5.5 size 12 6 1\nsolid 21 box at -32 0 5.5 size 12 6 1\nsolid 22 box at -37.5 0 0 size 1 6 10\nsolid 23 box at -26.5 0 0 size 1 6 10\n");
+        let (e, errors) = Edits::parse(&text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut w = World::test_stage(91000);
+        w.apply_edits(&e);
+        let v = View::bare(&w);
+        let map = reach::Map::build(&v, &e, 91000, &[("start".to_string(), [0.0, 0.0, -30.0])]);
+        let mut g = WorldGround::with_catalog(&v, Vec::new()).with_map(&map);
+        let lamp = |at: [f32; 3]| Op::Place { op: Box::new(Op::AddLine { text: "lamp _".into(), id: None }), how: relation(&json!({"at": at})).unwrap() };
+        let o = ops::run_with(&text, 91000, true, &[lamp([-20.0, 0.0, 0.0]), lamp([-32.0, 0.0, 0.0])], &|_: &str, _: &Edits| Vec::new(), Some(&mut g));
+        assert!(o.ok, "{:?}", o.answers);
+        let outside = o.answers[0].as_ref().unwrap();
+        let inside = o.answers[1].as_ref().unwrap();
+        assert_eq!(outside.placed[0].reaches, Some(true), "{outside:?}");
+        assert!(outside.warnings.is_empty(), "{outside:?}");
+        assert_eq!((inside.placed[0].at, inside.placed[0].reaches), ([-32.0, 0.0, 0.0], Some(false)), "{inside:?}");
+        assert!(inside.warnings.iter().any(|w| w.contains("where the hero can't get to")), "{inside:?}");
+        assert_eq!(placed_json(&inside.placed[0])["reaches"], json!(false));
+        assert!(lp::said(&inside.placed[0]).ends_with("where the hero can't get to"));
+        // On top of a piece, or with no map, it isn't said.
+        let mut e1 = e.clone();
+        let top = lp::place(&mut e1, 6, &relation(&json!({"near": 2, "side": "top"})).unwrap(), false, &mut g).unwrap().remove(0);
+        assert_eq!(top.reaches, None, "{top:?}");
+        let mut bare = WorldGround::with_catalog(&v, Vec::new());
+        let p = lp::place(&mut e1, 6, &relation(&json!({"at": [-20, 0, 0]})).unwrap(), false, &mut bare).unwrap().remove(0);
+        assert_eq!(p.reaches, None, "{p:?}");
     }
 }

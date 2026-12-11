@@ -71,12 +71,14 @@ mod sign_view;
 mod quest_view;
 mod race_view;
 mod level_tools;
+mod level_balance;
 mod mcp;
 mod thing_names;
 mod level_op;
 mod text_fit;
 mod map_shot;
 mod ai_pics;
+mod quest_outline;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1254,7 +1256,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, mode_hides_hero, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -1709,6 +1711,13 @@ fn step_sim(
         // The attack button (Circle or R2): its press edge, kept for the next tick when this
         // frame runs none.
         play.play.attack_latch |= vpad.pressed(bindings::CIRCLE) || vpad.pressed(bindings::R2);
+        // Part 87: the level's button triggers (by the game's actions on the buttons, as the player bound them), their
+        // presses kept for the next tick when this frame runs none.
+        {
+            let (pressed, held) = bindings::trigger_buttons(&vpad);
+            play.play.button_latch |= pressed;
+            play.play.buttons_held = held;
+        }
         // The quick-item panel (SPEC-0021): the D-pad for its directions and Triangle; Cross
         // and Circle are the jump and attack edges.
         {
@@ -1851,6 +1860,7 @@ fn step_sim(
             if std::mem::take(&mut m.ate_click) {
                 let p = &mut play.play;
                 (p.attack_latch, p.square_latch, p.jump_latch) = (false, false, false);
+                p.button_latch = 0;
             }
         }
         // The left stick's direction bits join the rising-edge and held words (never the
@@ -1889,6 +1899,7 @@ fn step_sim(
             let p = &mut play.play;
             (p.jump_latch, p.square_latch, p.attack_latch, p.l1_latch, p.r1_latch, p.r3_latch, p.l3_latch) = (false, false, false, false, false, false, false);
             p.panel_latch = Default::default();
+            (p.button_latch, p.buttons_held) = (0, 0);
         }
         let r3_held = r3_held && !dev.blocks_input();
         // With no tick this frame the menu edges wait for the next one.
@@ -2115,6 +2126,7 @@ fn step_sim(
                     play.play.panel_latch = Default::default();
                     play.play.attack_latch = false;
                     (play.play.l1_latch, play.play.r1_latch, play.play.switch_latch) = (false, false, false);
+                    (play.play.button_latch, play.play.buttons_held) = (0, 0);
                 }
                 // SPEC-0021 Panel visibility item 5 (R-0195): the Select and Start openers run the HUD reset.
                 if frozen && !play.play.menu_open {
@@ -2172,6 +2184,7 @@ fn step_sim(
                 (p.jump_latch, p.square_latch, p.attack_latch, p.r3_latch, p.l3_latch) = (false, false, false, false, false);
                 (p.l1_latch, p.r1_latch, p.switch_latch) = (false, false, false);
                 p.panel_latch = Default::default();
+                (p.button_latch, p.buttons_held) = (0, 0);
             }
             input.jump = std::mem::take(&mut play.play.jump_latch);
             input.square = std::mem::take(&mut play.play.square_latch);
@@ -6019,6 +6032,25 @@ struct ShowcaseMarker(u32);
 #[derive(Component)]
 pub(crate) struct HeroItemRoot(u32);
 
+/// Part 87: a mode's `hide` (the level editor's mode pieces): the hero's model hidden while it is on, and shown again
+/// as it ends (only then: the map and AI pictures hide him for their own shots); not in the open editor. His held
+/// items and his shadow go with it (`Play::hero_items`, `Play::shadow_volume`).
+fn mode_hides_hero(state: Option<Res<PlayState>>, dev: Res<dev_menu::DevMenu>, mut heroes: Query<&mut Visibility, With<HeroRoot>>, mut hiding: Local<bool>) {
+    let want = state.is_some_and(|s| s.play.mode_hides_hero()) && !dev.editor_open;
+    if want {
+        for mut v in &mut heroes {
+            if *v != Visibility::Hidden {
+                *v = Visibility::Hidden;
+            }
+        }
+    } else if *hiding {
+        for mut v in &mut heroes {
+            *v = Visibility::Visible;
+        }
+    }
+    *hiding = want;
+}
+
 /// The focus hero's held items' drawn matrices this frame, by display resource (the saved
 /// weapon and shield transforms that the Mote glow takes; SPEC-0046 Hero-item effect matrices).
 #[derive(Resource, Default)]
@@ -7507,6 +7539,31 @@ fn play_trace(
             play.activate_pet(ty, t, t);
         }
     }
+    // `--level-playtest` (docs/EDITOR-ROADMAP.md part 75): the player bot plays one of the user's worlds toward its
+    // goals (NEOPETS_PLAYTEST, set by the tool's run of this program), from a new game's kit; its answer is the
+    // `PLAYTEST` lines at the end.
+    let playtest = std::env::var("NEOPETS_PLAYTEST").ok();
+    if let Some(spec) = &playtest {
+        let world = match play.playtest_start(spec) {
+            Ok(w) => w,
+            Err(e) => {
+                println!("PLAYTEST {}", serde_json::json!({"error": e, "fix": format!("give goals the world has: {}", neopets_sim::playbot::GOAL_WORDS)}));
+                return;
+            }
+        };
+        play.enter_user_world(world, None);
+        if let Some(trip) = play.land_trip.take() {
+            let pilot = play.autopilot.take();
+            match land(disc, index, &play, trip) {
+                Ok(new) => play = new,
+                Err(e) => {
+                    println!("PLAYTEST {}", serde_json::json!({"error": format!("world {world} on the land of world {} didn't load: {e}", trip.base), "fix": "check the world's base line with --level-check"}));
+                    return;
+                }
+            }
+            play.autopilot = pilot;
+        }
+    }
     let mut streamer = match disc.reopen() {
         Ok(second) => Streamer::start(second, index.clone(), play.boot.clone()),
         Err(e) => {
@@ -7965,6 +8022,10 @@ fn play_trace(
     // The added things' models and scenery copies read so far (`read_added_solids`).
     let mut added_store = added_view::AddedModels::default();
     for _ in 0..ticks {
+        // A playtest ends once the bot's run is over.
+        if playtest.is_some() && play.playbot_over() {
+            break;
+        }
         // The duel trace ends once every enemy it found has been fought (after a 600-tick
         // grace for regions to load).
         if play.ticks > 600 && play.fight_duel.as_ref().is_some_and(|d| d.done) {
@@ -9512,12 +9573,22 @@ fn play_trace(
             }
         }
         if let Some(trip) = play.land_trip.take() {
+            // (A playtest's bot goes on in the new world.)
+            let pilot = playtest.as_ref().and_then(|_| play.autopilot.take());
             match land(&mut archive.disc, &archive.index, &play, trip) {
                 Ok(new) => {
                     play = new;
+                    if pilot.is_some() {
+                        play.autopilot = pilot;
+                    }
                     println!("      the user's world {} on the land of world {}, on tick {}", trip.user, trip.base, play.ticks);
                 }
-                Err(e) => println!("      the user's world {} on the land of {} failed: {e}", trip.user, trip.base),
+                Err(e) => {
+                    if pilot.is_some() {
+                        play.autopilot = pilot;
+                    }
+                    println!("      the user's world {} on the land of {} failed: {e}", trip.user, trip.base)
+                }
             }
         }
         // A boss piece's fight (part 21; part 55 in the trace): the developer menu's fight in the boss's own arena,
@@ -10078,6 +10149,12 @@ fn play_trace(
         }
         if std::mem::take(&mut play.save_open) {
             println!("      save screen opened on tick {}; restart point {:?}", play.ticks, play.restart);
+        }
+    }
+    if playtest.is_some() {
+        play.playbot_finish();
+        for line in play.playbot_lines() {
+            println!("PLAYTEST {line}");
         }
     }
     let mut held: Vec<(u16, u32)> = play.state.items.iter().map(|(k, v)| (*k, *v)).collect();

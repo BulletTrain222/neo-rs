@@ -109,7 +109,8 @@ fn batch(world: u32, input: &J, dry: bool, ground: Option<&mut dyn Ground>) -> V
         _ => None,
     };
     let view = loaded.as_ref().map(|s| View::of(&s.play));
-    let mut own = view.as_ref().map(WorldGround::new);
+    // Part 74's map of where the hero can go, made from where he is put as the world loads.
+    let mut own = view.as_ref().zip(loaded.as_ref()).map(|(v, s)| WorldGround::new(v).reach_from(world, s.play.player.loco.position()));
     let mut ground: Option<&mut dyn Ground> = match ground {
         Some(g) => Some(g),
         None => own.as_mut().map(|g| g as &mut dyn Ground),
@@ -168,7 +169,7 @@ fn batch(world: u32, input: &J, dry: bool, ground: Option<&mut dyn Ground>) -> V
 
 /// The file written whole at once: through a temporary file, renamed over it (tried again for a moment while another
 /// program has it open).
-fn write(file: &std::path::Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(file: &std::path::Path, text: &str) -> Result<(), String> {
     std::fs::create_dir_all(folder()).map_err(|e| e.to_string())?;
     let tmp = file.with_extension("optmp");
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
@@ -423,7 +424,7 @@ fn bad_value(field: &str) -> impl Fn(String) -> Why + '_ {
 }
 
 /// An operation read from its JSON object: its name and the operation.
-fn to_op(o: &J) -> Result<(String, Op), Why> {
+pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
     let J::Object(map) = o else { return Err(why(format!("{o} isn't an operation"), "give an object with \"op\": add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node or rename")) };
     let name = get_str(o, "op")?.ok_or_else(|| why("the operation has no \"op\"", "give \"op\": add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node or rename"))?.to_string();
     // Part 79: put by relation.
@@ -699,7 +700,7 @@ fn live_ground(play: &crate::play::Play, world: u32, f: impl FnOnce(Option<&mut 
         return f(None);
     }
     let view = View::of(play);
-    let mut g = WorldGround::new(&view);
+    let mut g = WorldGround::new(&view).reach_from(world, play.player.loco.position());
     f(Some(&mut g))
 }
 
@@ -765,6 +766,9 @@ fn said(v: &J) -> String {
                     }
                     if let Some(m) = q.get("moved") {
                         s.push_str(&format!(" (moved {} from {}: {})", n(&m["distance"]), p(&m["asked"]), m["why"].as_str().unwrap_or("")));
+                    }
+                    if q.get("reaches") == Some(&json!(false)) {
+                        s.push_str(", where the hero can't get to");
                     }
                     s
                 })

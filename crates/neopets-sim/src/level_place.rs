@@ -141,7 +141,8 @@ pub struct Placed {
     pub faces: Option<String>,
     /// The wall its back is against, in words.
     pub against: Option<String>,
-    /// Whether the hero can get to it from the start (part 74's map; None: not known).
+    /// Whether the hero can get to it from where he comes into the world (part 74's map, the caller's `Ground`; None:
+    /// not known, or it is on top of a piece or doesn't stand).
     pub reaches: Option<bool>,
     /// What was taken for granted (a size the catalogue hasn't).
     pub notes: Vec<String>,
@@ -175,7 +176,8 @@ pub trait Ground {
     fn wall(&mut self, edits: &Edits, p: V3, reach: f32) -> Option<Wall>;
     /// A model's or a kit scenery piece's size from the catalogue (width, height, depth at scale 1).
     fn catalog_size(&mut self, thing: &Thing) -> Option<V3>;
-    /// Whether the hero can get from the start to `p` (docs/EDITOR-ROADMAP.md part 74's map; None until it is there).
+    /// Whether the hero can get to `p` from where he comes into the world (docs/EDITOR-ROADMAP.md part 74's map; None:
+    /// not known).
     fn reaches(&mut self, _edits: &Edits, _p: V3) -> Option<bool> {
         None
     }
@@ -743,7 +745,15 @@ pub fn said(p: &Placed) -> String {
     if let Some(m) = &p.moved {
         s.push_str(&format!(" ({} from {}, which was asked for: {})", r2(m.distance), words(m.wanted), m.why));
     }
+    if p.reaches == Some(false) {
+        s.push_str(", where the hero can't get to");
+    }
     s
+}
+
+/// The warning for a piece placed where the hero can't get to (part 74's map said so).
+pub fn out_of_reach(p: &Placed) -> String {
+    format!("piece {} at {} is where the hero can't get to (--level-reach WORLD, or world_reach, shows where he can)", p.id, words(p.at))
 }
 
 #[cfg(test)]

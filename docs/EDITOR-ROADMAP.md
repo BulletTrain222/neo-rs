@@ -563,11 +563,15 @@ scenario, Check.cmd, docs, a commit, no push. And:
 74. **Where the hero can go (AI, world).** A map of what the hero can reach by walking, jumping, climbing and doors.
     It names pieces the hero has to reach but can't, and places that trap him. A picture tints what can be reached.
     Checked by: a world with an island across deep water, then the same world with a platform to the island.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 74: `--level-reach`, MCP `world_reach`; the solver uses it;
+    R-0362 asks for the jump and reach distances).
 75. **A player bot (AI).** The autopilot (play/autopilot.rs) given goals: finish quest Q, reach point P, win the
     fight at F, open every chest. `--level-playtest WORLD GOAL` plays headless at full speed. It answers with what it
     did, how long it took, where it got stuck, and pictures of that place.
     Checked by: the bot finishes the quest of the part 58 rebuild, and reports being stuck in a world made
     impossible.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 75: `--level-playtest`, `--solve`, MCP `playtest`; it found
+    the rebuild's swords out of reach and its bandits too strong for a new hero).
 76. **Text that fits (AI, story).** Every line is measured with the game's font against the game's text box. Long
     lines are split or flagged. Speakers must exist, choices must lead somewhere, and no line is left empty.
     Checked by: unit tests with long and short lines.
@@ -577,6 +581,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     (from the campaign's order and the items on the way). The money there is to find against the prices to pay.
     Time trials against the bot's own time.
     Checked by: warnings on a world with a wave that is too strong and a shop nobody can afford.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 77: `--level-balance`, MCP `balance`; time trials against
+    the bot; R-0361 asks about enemy attack timing).
 78. **The level report, and tests kept with a world (AI).** One report per world: its pieces and quests, the flags
     it sets and tests, its warnings, the solver's and the bot's answers, and pictures. A world can keep its own tests
     (scripts and goals) beside it, run again after every AI change.
@@ -597,6 +603,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     what is said) is compiled into the editor's quest, talk and event lines, and read back from them. An AI can read
     an existing quest as an outline and change it.
     Checked by: a round trip of the part 58 quest; the solver finishes the compiled quest.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 81: `--level-quest`, MCP `quest_read` and `quest_write`).
 82. **Characters with a voice (AI, story).** A sheet for each of the user's characters: who they are, how they talk,
     what they know, where they live. Conversation outlines (the branches and what each choice does) are compiled into
     talk trees (part 27) within the text limits of part 76.
@@ -625,6 +632,7 @@ All of this phase is this build's own: the game's minigames are fixed code.
     (fixed, from above, from the side, following) and what the controls do (move only, aim, nothing) until the
     minigame ends, then gives them back.
     Checked by: a script that presses buttons in a mode and checks the camera and the hero.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 87: the `button` trigger, the `mode` piece and action).
 88. **Score and lives (gameplay).** Lives, a score (the shown counters of `counter NAME`, made big and kept apart
     from the quest list), best scores kept in the save, random numbers and choices, and lists of pieces to pick from.
     Checked by: unit tests of lives and best scores; pictures of the HUD.

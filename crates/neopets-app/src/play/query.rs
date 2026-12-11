@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
 /// A ceiling above everything: the top surface.
-const TOP: f32 = 1.0e6;
+pub(super) const TOP: f32 = 1.0e6;
 /// The most floors a `height` lists.
 const FLOORS_MOST: usize = 16;
 /// How close under a floor another is the same ground for `height` (no body stands between them).
@@ -164,11 +164,11 @@ pub struct View<'a> {
     pub world: &'a World,
     other: Option<&'a World>,
     /// The hero's body against the solids, as the route search keeps it clear of them.
-    solids: RouteSolids,
+    pub(super) solids: RouteSolids,
     /// The placed objects' solid upright cylinders and the tree trunks (base, length, radius), with what each is.
     cylinders: Vec<(V3, f32, f32, Value)>,
     /// The placed objects and added models with solid volumes: pose, what it is, header.
-    posed: Vec<(OwnerPose, Value, &'a ObjectHeader)>,
+    pub(super) posed: Vec<(OwnerPose, Value, &'a ObjectHeader)>,
     /// The drawn placed objects: index and where they stand (their matrices' origins).
     objects: Vec<(usize, V3)>,
 }
@@ -243,7 +243,7 @@ impl Floor {
     }
 
     /// Where the hero can stand and walk on: not deadly, not deep water.
-    fn walkable(&self) -> bool {
+    pub(super) fn walkable(&self) -> bool {
         self.is != "deadly" && !matches!(self.water, Some(("deep", _)))
     }
 
