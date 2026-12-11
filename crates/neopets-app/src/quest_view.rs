@@ -19,6 +19,11 @@ pub struct QuestNoteText;
 /// How many quests the list shows at most (the newest), and how long a done quest stays on it (seconds of play).
 const SHOWN: usize = 5;
 const DONE_STAYS: f32 = 8.0;
+/// The list's box: at most this wide (its padding inside it), the padding, and its text's size, in Bevy's default
+/// font (text_fit.rs measures the counters' lines by these).
+pub(crate) const LIST_WIDTH: f32 = 360.0;
+pub(crate) const LIST_PADDING: f32 = 10.0;
+pub(crate) const LIST_FONT_PX: f32 = 19.0;
 
 /// What the list showed last, to rebuild its text only when it changes; and when each done quest was first seen
 /// done.
@@ -114,13 +119,13 @@ pub fn show_quests(
         None if !text.is_empty() => {
             commands
                 .spawn((
-                    Node { position_type: PositionType::Absolute, top: px(96), right: px(24), max_width: px(360), padding: UiRect::all(px(10)), border_radius: BorderRadius::all(px(6)), ..default() },
+                    Node { position_type: PositionType::Absolute, top: px(96), right: px(24), max_width: px(LIST_WIDTH), padding: UiRect::all(px(LIST_PADDING)), border_radius: BorderRadius::all(px(6)), ..default() },
                     BackgroundColor(Color::srgba(0.05, 0.05, 0.08, 0.55)),
                     GlobalZIndex(900),
                     QuestList,
                 ))
                 .with_children(|b| {
-                    b.spawn((Text::new(text.clone()), TextFont { font_size: bevy::text::FontSize::Px(19.0), ..default() }, TextColor(Color::srgb(1.0, 0.95, 0.75)), QuestListText));
+                    b.spawn((Text::new(text.clone()), TextFont { font_size: bevy::text::FontSize::Px(LIST_FONT_PX), ..default() }, TextColor(Color::srgb(1.0, 0.95, 0.75)), QuestListText));
                 });
         }
         None => {}

@@ -125,8 +125,10 @@ or `campaign`, and `most`: can it be finished, below); and for the names of the 
 below): `world_query` (`world`, `queries`: a list of queries, each answered as `--level-query --json` answers it, then
 `{world, answered, errors, loaded}`; the world is kept loaded for the next call until its level or land file
 changes); and for the game the user has open, through its live link (below): `live_state`, `live_picture`,
-`live_select`, `live_play`, `live_stop` and `live_read`. Its resources: `neopets://guide` (this guide) and
-`neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
+`live_select`, `live_play`, `live_stop` and `live_read`; and for the words a level shows (part 76, Text that fits
+below): `text_fit` (`text`, `where`, `button`, `speaker`: the answer `--level-text-fit` gives) and `fonts` (what
+each of the game's fonts draws). Its resources: `neopets://guide` (this guide) and `neopets://schema`
+(`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -453,6 +455,78 @@ still works on the files.
 - **The same commands as a script's**: what the link does in the editor goes through the script commands (`pick
   ID`, `pick also ID`, `focus`, `play`, `play here`, `play point ID`, `play at X Y Z [YAW]`, `editor`, `shot`), so
   it does just what they and the editor's own buttons do.
+
+### Text that fits
+
+Every word you write is shown somewhere: a `say`, a `text`, a conversation's node and a sign's words in the dialogue
+box, a `message` near the top of the screen, a `prompt` beside its button at the bottom, a question's two choices on
+the box's bottom row, a quest's words and steps in the journal, a `counter`'s label in the quest list. Before you
+write a long line, measure it:
+
+`neopets-app --level-text-fit "TEXT" [--where dialogue|prompt|choice|sign|message|journal|title|counter|name]
+[--button l1|l2|r1|r2|square|cross|circle|triangle] [--speaker NAME] [--json]`
+
+It lays the words out with the game's own fonts (read from the disc) and box sizes, exactly as the game draws them.
+`--where` is `dialogue` when left out; `--button` picks a prompt's button (`square` when left out) or a choice
+(`circle`, the first, on the right; `triangle`, the second, on the left). Write the words as in the level file: `\n`
+is a new line. Each `{NAME}` is measured as 999. With `--json` the answer is one line:
+
+`{"where": "dialogue", "fits": false, "measured": "...", "lines": ["line one", "line two", ...], "widths": [402, 377,
+...], "line_count": 9, "room": 410, "most_lines": 7, "pages": 2, "what_happens": "...", "too_long": "...", "split":
+["first piece", "second piece"], "empty": false, "missing": [{"char": "é", "shows": "?", "write": "e"}]}`
+
+- `lines` are the lines as the game breaks them (without the space a line ends at) and `widths` their widths in
+  pixels; `room` is the width a line has and `most_lines` how many the place shows.
+- `fits` is false when the words take more lines than the place shows, or a one-line place's words are wider than
+  its room. Then `too_long` says by how much and what happens, and either `split` gives the words cut into pieces that
+  each fit (ending at a sentence's end where one is near: put each in its own `say`, node or `message`) or `shorten`
+  gives a one-line place's words cut back at a word's end to what fits. `pages` is how many pieces it takes.
+- `missing` lists each character the place's font doesn't draw as written: what shows instead (`?`, nothing, or one
+  of the dialogue font's icons) and what to `write` instead.
+- `empty` is true for words that are only spaces.
+- A prompt's or a choice's answer has its `button`; `--speaker NAME` adds `"speaker": {...}`, the name measured over
+  the box; a sign's has `"board": {"lines": [...], "letter_height": H}`, the words on a plain board of size 1 (it
+  shrinks its letters to fit, so it always fits; H is in world units).
+- A failure is `{"error": "...", "fix": "..."}`.
+
+`neopets-app --level-text-fit --fonts --json` lists each of the game's fonts, one line each: `{"font": N, "used_for":
+"...", "line_height": H, "draws": "...", "lacks": "...", "latin1": "...", "composites": "...", "icons": [{"char": "@",
+"draws": "the Triangle button's icon"}, ...]}`: the plain letters and marks it draws and lacks, the Latin-1 ones it has
+a letter of its own for, the accented vowels the game draws as a vowel with an accent over it (this build doesn't draw
+those yet), and the dialogue font's icons.
+
+What each place does with words too long for it:
+
+- **dialogue** (`say`, `text`, a node, a sign when it is read): the box wraps the words at 410 pixels and grows a line
+  at a time; it never pages your words. With more than 7 lines its Next or Finish row is off the bottom of the
+  screen, so 7 is the most. A node with three or four choices lists them under its words, and they count too.
+- **message**: wrapped at 448 pixels; the first 3 lines show and the rest is cut.
+- **journal**: a quest's words, and each step as the journal shows it (`Step K of N: ...` after the quest's `about`,
+  with its rewards) are wrapped in the journal's row; a row shows as many lines as it has room for (18 at the top of
+  the page, fewer lower down) and the rest is cut. **title** is the quest's name over them, one line.
+- **prompt**: one line beside its button's icon, not wrapped: L1 and L2 have room for 72 pixels before the icons,
+  the others run to the right edge.
+- **choice**: one line each side of the box's bottom row, not wrapped.
+- **name**: the speaker's name over the box, one line.
+- **counter**: `LABEL: 3 / 10` in the quest list at the top right; a longer line wraps there onto two.
+
+Characters: the dialogue box, the message, the prompts and the signs show plain ASCII only (anything else, such as
+`é` or a curly quote, shows as `?`), and not all of it: the prompts' and choices' font has no `( ) / & #` and others
+(`--fonts` lists them). The journal takes Latin-1, but its accented vowels (`é`, `ü`) are not drawn by this build yet.
+In the dialogue box `@ # ^ ~ _ = $` are the Triangle, Circle, Cross, Square, SELECT and START buttons' icons and
+NeoPoints'.
+
+`--level-check` measures every line of the file the same way and warns, with the fix, of: words that don't fit where
+they are shown (the lines they take against the lines that show, and where to split them); a character the font
+doesn't draw; an empty `say`, `text`, quest, step, counter label or choice, and a node with no words, actions or
+choices; a `say` or node speaker who isn't one of the world's characters (an added character's name, its `name`, a
+`talk town` name, or `Tor` or `Roberta`; in your own worlds); and a choice that leads nowhere (to a node that says
+nothing, does nothing and ends the talk). Each warning has its fix on the next line (`    fix: ...`, such as where to split
+the words); in `--level-check --json` and the MCP server's `check` it is the problem's `fix`.
+
+In a script, `textbox` prints the open dialogue box's lines as it draws them now (`script: textbox N lines`, then
+`script: textbox line K: WORDS`, or `script: textbox closed`), and `textfit WHERE [BUTTON] WORDS` prints the same
+answer as `--level-text-fit` (`script: textfit {...}`).
 
 ### Buttons and modes (part 87)
 

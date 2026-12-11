@@ -3665,7 +3665,7 @@ pub struct Play {
     /// last named map area, the session snapshot and a Continue that wants it applied.
     pub world_keys: (Vec<u32>, Vec<u32>),
     pub growth: neopets_sim::save::Growth,
-    design: neopets_data::design::DesignTables,
+    pub(crate) design: neopets_data::design::DesignTables,
     save_points: neopets_sim::save::SavePoints,
     pub save_prompt: bool,
     pub save_open: bool,
@@ -4132,19 +4132,7 @@ impl Play {
         let hero_colour = design.hero_colour(0).unwrap_or([128; 3]);
         let box_labels = (design.label(0x10).unwrap_or_default(), design.label(0x11).unwrap_or_default());
         let labels: Vec<Vec<u8>> = (0..36).map(|i| design.label(i).unwrap_or_default()).collect();
-        let colour = |at: u32| words(at, 1).map(|v| v[0].to_le_bytes());
-        let prompts = w1(0x002D_CC40)?;
-        let box_words = BoxWords {
-            margin: w1(0x002D_CC18)? as i32,
-            width_term: w1(0x002D_CC1C)? as i32,
-            height_terms: (w1(0x002D_CC20)? as i32, w1(0x002D_CC24)? as i32),
-            prompt_x: ((prompts & 0xFFFF) as i32, (prompts >> 16) as i32),
-            wrap: w1(0x002D_CC44)? as i32,
-            anchor: w1(0x002D_CC48)? as i32,
-            name_colour: colour(0x0031_59F0)?,
-            body_colour: colour(0x0031_59F8)?,
-            prompt_colour: colour(0x0031_5A38)?,
-        };
+        let box_words = BoxWords::read(&boot_bytes)?;
         let monster_words = neopets_sim::hud::MonsterWords {
             divisor: f32::from_bits(w1(0x002D_D01C)?),
             max: w1(0x002D_D020)? as i32,
@@ -8621,7 +8609,7 @@ impl Play {
 
     /// The selected hero's name for the speaker rule (SPEC-0022).
     pub fn hero_name(&self) -> &'static [u8] {
-        if self.hero_index == 1 { b"Roberta" } else { b"Tor" }
+        HERO_NAMES[usize::from(self.hero_index == 1)].as_bytes()
     }
 
     /// SPEC-0053 3.2: a switch request to the other hero. Refused by the mode, a dead partner
@@ -30166,6 +30154,30 @@ fn attach_rotation(t: [f32; 3], angles: [f32; 3]) -> neopets_data::anim::Affine 
     let tr = neopets_data::anim::Affine { cols: neopets_data::anim::Affine::IDENTITY.cols, t };
     tr.mul(&rot(2, angles[2])).mul(&rot(1, angles[1])).mul(&rot(0, angles[0]))
 }
+
+impl BoxWords {
+    /// The words from the boot program (SPEC-0022 Box geometry constants, and the box's name, body and prompt
+    /// colours).
+    pub fn read(boot: &[u8]) -> Result<Self, String> {
+        let w1 = |at: u32| neopets_data::archive::boot_u32_table(boot, at, 1).map(|v| v[0]);
+        let colour = |at: u32| w1(at).map(u32::to_le_bytes);
+        let prompts = w1(0x002D_CC40)?;
+        Ok(Self {
+            margin: w1(0x002D_CC18)? as i32,
+            width_term: w1(0x002D_CC1C)? as i32,
+            height_terms: (w1(0x002D_CC20)? as i32, w1(0x002D_CC24)? as i32),
+            prompt_x: ((prompts & 0xFFFF) as i32, (prompts >> 16) as i32),
+            wrap: w1(0x002D_CC44)? as i32,
+            anchor: w1(0x002D_CC48)? as i32,
+            name_colour: colour(0x0031_59F0)?,
+            body_colour: colour(0x0031_59F8)?,
+            prompt_colour: colour(0x0031_5A38)?,
+        })
+    }
+}
+
+/// The heroes' names as the box shows them over the hero's lines (Tor, then Roberta).
+pub const HERO_NAMES: [&str; 2] = ["Tor", "Roberta"];
 
 /// The dialogue box's boot words (SPEC-0022 Box geometry constants; Dialogue box layout).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

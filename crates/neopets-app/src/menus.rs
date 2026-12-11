@@ -179,6 +179,23 @@ pub struct RowWords {
     pub text_colour: [u8; 4],
 }
 
+impl RowWords {
+    /// The words from the boot program (SPEC-0035 section 14.3: the wrap at 0x2DCDA8, the pulse at 0x2DCDB4 to
+    /// 0x2DCDBC, the bar width at 0x2DCDC0, the colours at 0x2DCDC8 and 0x2DCDD0).
+    pub fn read(boot: &[u8]) -> Result<Self, String> {
+        let w = neopets_data::archive::boot_u32_table(boot, 0x002D_CDA8, 11)?;
+        Ok(Self {
+            wrap: w[0] as i32,
+            pulse_min: f32::from_bits(w[3]),
+            pulse_max: f32::from_bits(w[4]),
+            pulse_step: f32::from_bits(w[5]),
+            bar_width: w[6] as f32,
+            title_colour: w[8].to_le_bytes(),
+            text_colour: w[10].to_le_bytes(),
+        })
+    }
+}
+
 /// The save and load picker's bar colour (section 7.1; a constant of the row drawer, not a data
 /// word).
 const PICKER_BAR: [u8; 3] = [78, 119, 174];
@@ -847,7 +864,7 @@ impl Flow {
     fn put_user_rows(&mut self) -> usize {
         self.map_data.quests.retain(|q| q.done != USER_ROW);
         let first = self.map_data.quests.len();
-        let latin = |t: &str| t.chars().map(|c| if c == '\n' { b'\n' } else { u8::try_from(u32::from(c)).unwrap_or(b'?') }).collect::<Vec<u8>>();
+        let latin = journal_bytes;
         for q in &self.user_quests {
             let (scene, x, z) = q.marker.filter(|_| !q.done).unwrap_or((i32::MIN, 0.0, 0.0));
             let stage = if q.done { 0 } else if q.side { 2 } else { 1 };
@@ -2645,8 +2662,19 @@ pub fn book_draws(fe: &Frontend, flow: &Flow) -> Vec<Draw> {
     out
 }
 
+/// A user's quest's words as the journal draws them: Latin-1 bytes (its fonts have the accented vowels), anything
+/// past Latin-1 a question mark.
+pub(crate) fn journal_bytes(t: &str) -> Vec<u8> {
+    t.chars().map(|c| if c == '\n' { b'\n' } else { u8::try_from(u32::from(c)).unwrap_or(b'?') }).collect()
+}
+
+/// The journal title node's font (key 0x34).
+pub(crate) fn title_font(fe: &Frontend) -> Option<usize> {
+    fe.label(fe.key(0x34)?).filter(|l| l.font >= 0).map(|l| l.font as usize)
+}
+
 /// The objective node's font (key 0x33) and its line height.
-fn objective_font(fe: &Frontend) -> Option<(usize, i32)> {
+pub(crate) fn objective_font(fe: &Frontend) -> Option<(usize, i32)> {
     let n = fe.key(0x33)?;
     let font = fe.label(n).filter(|l| l.font >= 0)?.font as usize;
     Some((font, fe.fonts.get(font).map_or(14, |f| f.line_height())))
@@ -2845,8 +2873,7 @@ fn journal_rows_into(fe: &Frontend, flow: &Flow, bars: &mut Vec<(usize, usize)>)
     let (Some(left), Some(right), Some(bar), Some(icons), Some(title), Some(objective)) = (node(0xD3), node(0x37), node(0x36), node(0xDD), node(0x34), node(0x33)) else {
         return out;
     };
-    let font_of = |n: usize| fe.label(n).filter(|l| l.font >= 0).map(|l| l.font as usize);
-    let (Some(title_font), Some((text_font, line))) = (font_of(title), objective_font(fe)) else { return out };
+    let (Some(title_font), Some((text_font, line))) = (title_font(fe), objective_font(fe)) else { return out };
     let w = &flow.rows;
     let d = &flow.map_data;
     let sprite = |n: usize, p: f32, width: Option<f32>, colour: Option<[u8; 4]>| {

@@ -1285,15 +1285,15 @@ fn hud_pass<const VIEW: u8>(
         match p.square_caption().filter(|_| shown) {
             Some(text) => {
                 if caption_image.as_ref().is_none_or(|c| c.0 != text) {
-                    if let Some((img, base)) = f.text_image(mem, 1, text, 0, p.box_words.prompt_colour) {
+                    if let Some((img, base)) = f.text_image(mem, 1, text, CAPTION_SPACING[4], p.box_words.prompt_colour) {
                         let (w, h) = (img.width, img.height);
                         *caption_image = Some((text.to_vec(), images.add(crate::rgba_image(w, h, img.rgba)), w, h, base));
                     }
                 }
                 if let Some((_, handle, w, h, base)) = caption_image.as_ref() {
-                    node.left = Val::Px(327.0 * s);
+                    node.left = Val::Px(CAPTION_CELLS[4].0 as f32 * s);
                     // With the button prompts at the window's bottom edge.
-                    node.top = Val::Px((395 - base) as f32 * s + oy);
+                    node.top = Val::Px((CAPTION_CELLS[4].1 - base) as f32 * s + oy);
                     node.width = Val::Px(*w as f32 * s);
                     node.height = Val::Px(*h as f32 * s);
                     image.image = handle.clone();
@@ -1329,23 +1329,11 @@ fn hud_pass<const VIEW: u8>(
             let key = (9000 + line.0, format!("{}{colour:?}", String::from_utf8_lossy(&text)));
             if !value_images.contains_key(&key) {
                 let drawn = if line.0 == 6 {
-                    let lines: Vec<(usize, usize)> = f
-                        .wrap(0, &text, 448, 0)
-                        .into_iter()
-                        .map(|(a, mut b)| {
-                            b = b.min(text.len());
-                            while b > a && matches!(text[b - 1], b' ' | b'\n') {
-                                b -= 1;
-                            }
-                            (a, b)
-                        })
-                        .filter(|(a, b)| b > a)
-                        .take(3)
-                        .collect();
+                    let lines: Vec<(usize, usize)> = message_lines(f, &text).into_iter().take(MESSAGE_LINES).collect();
                     let step = f.fonts.first().map_or(16, |g| g.line_height());
                     f.draw_lines(mem, 0, &text, &lines, step, usize::MAX, 0, colour)
                 } else {
-                    f.text_image(mem, 1, &text, -1, colour)
+                    f.text_image(mem, 1, &text, CAPTION_SPACING[0], colour)
                 };
                 if let Some((img, base)) = drawn {
                     let (w, h) = (img.width, img.height);
@@ -1356,10 +1344,10 @@ fn hud_pass<const VIEW: u8>(
                 Some((handle, w, h, base)) => {
                     let (x, y, edge) = match line.0 {
                         6 => (256.0 - *w as f32 / 2.0, 112, 0.0),
-                        7 => (207.0, 395, oy),
-                        8 => (207.0, 418, oy),
-                        9 => (327.0, 395, oy),
-                        _ => (327.0, 418, oy),
+                        _ => {
+                            let (x, y) = CAPTION_CELLS[[0, 1, 2, 3, 5][(line.0 - 7).min(4)]];
+                            (x as f32, y, oy)
+                        }
                     };
                     node.left = Val::Px(x * s);
                     node.top = Val::Px((y - base) as f32 * s + edge);
@@ -1717,6 +1705,65 @@ fn hash<T: std::hash::Hash>(v: T) -> u64 {
     h.finish()
 }
 
+/// The canvas the HUD and the box are laid out on (SPEC-0022 Dialogue box layout: 512 x 448).
+pub const CANVAS: [i32; 2] = [512, 448];
+/// The prompt row's icons are drawn this many pixels square, centred on their group's x and the row's baseline.
+pub const PROMPT_ICON: i32 = 32;
+
+/// The dialogue box's places for `l` wrapped lines of line height `h` (SPEC-0022 Dialogue box layout): the first
+/// baseline, the frame (left, top, width, height) and the prompt row's baseline. `sync_textbox` draws by it, and
+/// text_fit.rs measures against it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxLayout {
+    pub yb: i32,
+    pub frame: [i32; 4],
+    pub prompt_y: i32,
+}
+
+pub fn box_layout(w: &crate::play::BoxWords, h: i32, l: i32) -> BoxLayout {
+    let yb = 345 - 10 * l;
+    BoxLayout { yb, frame: [w.anchor - w.margin, yb - w.margin - h, w.wrap + w.margin + w.width_term, l * h + w.height_terms.1 + h + w.height_terms.0], prompt_y: yb + h * l + 1 }
+}
+
+/// A page's lines as the box wraps them (font 0 at the box's wrap width; SPEC-0022 Text layout rules 3 and 4): byte
+/// ranges of `page`, each with the break it consumed.
+pub fn box_lines(f: &Frontend, w: &crate::play::BoxWords, page: &[u8]) -> Vec<(usize, usize)> {
+    f.wrap(0, page, w.wrap, 0)
+}
+
+/// A prompt group's left x for its label `tw` pixels wide, the group about `x` (SPEC-0022 Dialogue box layout: gx = x -
+/// (tw + E/2) / 2): its icon is centred on it, its label starts E/2 to its right.
+pub fn prompt_group(x: i32, tw: i32) -> i32 {
+    x - (tw + PROMPT_ICON / 2) / 2
+}
+
+/// Part 50's screen message: its lines (font 0, wrapped at `MESSAGE_WRAP`), each without its trailing spaces and
+/// breaks, blank ones left out; the screen shows the first `MESSAGE_LINES`.
+pub const MESSAGE_WRAP: i32 = 448;
+pub const MESSAGE_LINES: usize = 3;
+
+pub fn message_lines(f: &Frontend, text: &[u8]) -> Vec<(usize, usize)> {
+    f.wrap(0, text, MESSAGE_WRAP, 0)
+        .into_iter()
+        .map(|(a, mut b)| {
+            b = b.min(text.len());
+            while b > a && matches!(text[b - 1], b' ' | b'\n') {
+                b -= 1;
+            }
+            (a, b)
+        })
+        .filter(|(a, b)| b > a)
+        .collect()
+}
+
+/// The six button prompts' caption cells by slot (l1, l2, r1, r2, square, cross; SPEC-0023 section 30: left-aligned
+/// at the cell's x, its baseline at the cell's y), and the column their icons are stacked about (section 33).
+pub const CAPTION_CELLS: [(i32, i32); 6] = [(207, 395), (207, 418), (327, 395), (327, 418), (327, 395), (327, 418)];
+pub const PROMPT_ICONS_X: i32 = 295;
+/// The captions' letter spacing as drawn by slot: -1 (section 30), and 0 for the Square caption, which this build
+/// draws as a plain label.
+pub const CAPTION_SPACING: [i32; 6] = [-1, -1, -1, -1, 0, -1];
+
 /// SPEC-0022 Dialogue box layout on the 512 x 448 canvas: with L wrapped lines of the page
 /// (font 0, wrap 410), the base line yb = 345 - 10 L; the frame (a nine-slice of the 64 x 64 box
 /// sprite, key 0x19, borders 15, 28, 14, 26) at (30, yb - 41), 446 wide and 21 L + 45 high, in
@@ -1806,14 +1853,15 @@ pub fn sync_textbox(
     let f: &Frontend = f;
     let w = p.box_words;
     let page = text.page();
-    let lines = f.wrap(0, page, w.wrap, 0);
+    let lines = box_lines(f, &w, page);
     let l = lines.len().max(1) as i32;
     let h = f.fonts.first().map_or(21, |ft| ft.line_height());
-    let yb = 345 - 10 * l;
+    let layout = box_layout(&w, h, l);
+    let yb = layout.yb;
     let complete = text.complete();
     let visible = text.visible();
-    let frame_h = (l * h + w.height_terms.1 + h + w.height_terms.0) as u32;
-    let frame_w = (w.wrap + w.margin + w.width_term) as u32;
+    let frame_h = layout.frame[3] as u32;
+    let frame_w = layout.frame[2] as u32;
     // A card box's prompts take the mouse (menu_view.rs `menu_mouse`): the right group is its
     // icon's button (Square for Next, Circle for the first answer), the left group Triangle.
     let right_button = match prompt {
@@ -1864,14 +1912,14 @@ pub fn sync_textbox(
         cache.key.retain(|(q, _)| q != part);
         cache.key.push((*part, *k));
     }
-    let py = yb + h * l + 1;
+    let py = layout.prompt_y;
     // A group's left gx = x - (tw + E/2) / 2 with E = 32; the icon is centred on (gx, y) (its
     // anchor is Medium in the spec; R-0018) and the text sits at gx + E/2.
     let group = |g: Option<(u32, &[u8], i32)>| {
         g.map(|(_, label, x)| {
             let tw = f.fonts.get(1).map_or(0, |ft| ft.measure(label, -1));
             let th = f.fonts.get(1).and_then(|ft| label.iter().rev().find_map(|&c| ft.glyph(c))).map_or(0, |g| g.height as i32);
-            (x - (tw + 16) / 2, th, !label.is_empty())
+            (prompt_group(x, tw), th, !label.is_empty())
         })
     };
     let (gr, gl) = (group(right), group(left));
@@ -1881,12 +1929,13 @@ pub fn sync_textbox(
             *vis = Visibility::Hidden;
             continue;
         };
+        let half = PROMPT_ICON / 2;
         let (x, y, show) = match (part, gr, gl) {
-            (BoxPart::Frame, _, _) => (w.anchor - w.margin, yb - w.margin - h, true),
+            (BoxPart::Frame, _, _) => (layout.frame[0], layout.frame[1], true),
             (BoxPart::Name, _, _) => (w.anchor + w.margin, yb - w.margin - h / 2 - base, !name.is_empty()),
             (BoxPart::Body, _, _) => (w.anchor, yb - base, true),
-            (BoxPart::Icon, Some((gx, _, _)), _) | (BoxPart::Icon2, _, Some((gx, _, _))) => (gx - 16, py - 16, complete),
-            (BoxPart::Label, Some((gx, th, any)), _) | (BoxPart::Label2, _, Some((gx, th, any))) => (gx + 16, py + 16 - th / 2 - base, complete && any),
+            (BoxPart::Icon, Some((gx, _, _)), _) | (BoxPart::Icon2, _, Some((gx, _, _))) => (gx - half, py - half, complete),
+            (BoxPart::Label, Some((gx, th, any)), _) | (BoxPart::Label2, _, Some((gx, th, any))) => (gx + half, py + half - th / 2 - base, complete && any),
             _ => (0, 0, false),
         };
         *vis = if show { Visibility::Inherited } else { Visibility::Hidden };

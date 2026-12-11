@@ -26,8 +26,69 @@ const BANNER_TICKS: u64 = 4 * 60;
 const PROGRESS_KEPT: usize = 200;
 
 /// The text box's font has the plain letters only; anything else shows as a question mark.
-pub(super) fn box_bytes(t: &str) -> Vec<u8> {
+pub(crate) fn box_bytes(t: &str) -> Vec<u8> {
     t.chars().map(|c| if c == '\n' || (' '..='~').contains(&c) { c as u8 } else { b'?' }).collect()
+}
+
+/// A conversation node's box text: its line, and with three or four choices the list under it, a line each, the first
+/// marked with the pointer (a dash: the game's font has no ">"; this build's own); with the byte where each choice's
+/// line starts. Two choices aren't listed (the game's own question shows them on its prompt row).
+pub(crate) fn talk_box_text(mut text: Vec<u8>, asks: &[(String, u32)]) -> (Vec<u8>, Vec<usize>) {
+    let mut marks = Vec::new();
+    if asks.len() == 2 {
+        return (text, marks);
+    }
+    for (k, (label, _)) in asks.iter().enumerate() {
+        if !text.is_empty() {
+            text.push(b'\n');
+        }
+        marks.push(text.len());
+        text.extend_from_slice(if k == 0 { b"- " } else { b"  " });
+        text.extend(box_bytes(label));
+    }
+    (text, marks)
+}
+
+/// A counter's line on the screen (the `counter` action): its label, what it shows and the most it is out of.
+pub(crate) fn counter_line(label: &str, shown: &str, of: Option<i32>) -> String {
+    format!("{label}: {shown}{}", of.map_or(String::new(), |n| format!(" / {n}")))
+}
+
+/// A user's quest's words in the journal (part 49): once done "Done" and the quest's rewards; under way the line about
+/// it, "Step K of N: " and the step's words (`words`, already filled in), the step's rewards and the quest's; a quest
+/// with no `quest` piece only its words (or "Done"). `fill` puts the values in, `item` names an item.
+pub(crate) fn journal_lines(def: Option<&le::UserQuest>, done: bool, step: u32, words: String, fill: &dyn Fn(&str) -> String, item: &dyn Fn(u32) -> String) -> Vec<String> {
+    let list = |p: &[le::Prize]| p.iter().filter_map(|x| prize_words(x, item)).collect::<Vec<_>>().join(", ");
+    let mut lines = Vec::new();
+    match def {
+        Some(d) if done => {
+            lines.push("Done".to_string());
+            let r = list(&d.rewards);
+            if !r.is_empty() {
+                lines.push(format!("Reward: {r}"));
+            }
+        }
+        Some(d) => {
+            if !d.about.is_empty() {
+                lines.push(fill(&d.about));
+            }
+            let at = d.steps.keys().position(|k| *k == step).map_or(0, |k| k + 1);
+            lines.push(format!("Step {at} of {}: {words}", d.steps.len()));
+            if let Some(s) = d.steps.get(&step) {
+                let r = list(&s.rewards);
+                if !r.is_empty() {
+                    lines.push(format!("Reward: {r}"));
+                }
+            }
+            let r = list(&d.rewards);
+            if !r.is_empty() {
+                lines.push(format!("Quest reward: {r}"));
+            }
+        }
+        None if done => lines.push("Done".to_string()),
+        None => lines.push(words),
+    }
+    lines
 }
 
 /// A user's quest made of steps as play keeps it (docs/EDITOR-ROADMAP.md part 49): the world whose level holds it,
@@ -73,6 +134,11 @@ pub fn quest_book(skip: u32) -> Vec<QuestDef> {
         }
     }
     out
+}
+
+/// An item's name from the design tables, or "item N".
+pub(crate) fn item_name(design: &neopets_data::design::DesignTables, id: u32) -> String {
+    u16::try_from(id).ok().and_then(|i| design.item_name(i)).map_or_else(|| format!("item {id}"), |n| n.iter().map(|&b| char::from(b)).collect())
 }
 
 /// A prize as the journal names it: NeoPoints, or an item's name (from the design tables) and how many; a story flag
@@ -1595,11 +1661,12 @@ impl Play {
                 le::Speaker::Hero => (self.hero_name().to_vec(), self.hero_colour),
                 le::Speaker::Named(n) => (box_bytes(n), partner.map_or(self.hero_colour, |c| c.colour)),
             };
-            let mut text = box_bytes(&le::fill(&node.text, |n| self.text_value(n)));
+            let text = box_bytes(&le::fill(&node.text, |n| self.text_value(n)));
             let asks = match &node.next {
                 le::NodeNext::Ask(c) => c.clone(),
                 _ => Vec::new(),
             };
+            let (text, marks) = talk_box_text(text, &asks);
             if text.is_empty() && asks.is_empty() {
                 // No line: its actions only.
             } else {
@@ -1610,16 +1677,8 @@ impl Play {
                     self.textbox.open_choice(&text);
                     self.choice_labels = Some((box_bytes(&asks[0].0), box_bytes(&asks[1].0)));
                 } else {
-                    // Three or four: a list under the line, the pointer (a dash: the game's font has no ">") on the first (this
-                    // build's own).
-                    for (k, (label, _)) in asks.iter().enumerate() {
-                        if !text.is_empty() {
-                            text.push(b'\n');
-                        }
-                        run.marks.push(text.len());
-                        text.extend_from_slice(if k == 0 { b"- " } else { b"  " });
-                        text.extend(box_bytes(label));
-                    }
+                    // Three or four: a list under the line, the pointer on the first (`talk_box_text`).
+                    run.marks = marks;
                     if !asks.is_empty() {
                         run.pick = Some(0);
                     }
@@ -1716,6 +1775,11 @@ impl Play {
         self.progress.quests.iter().map(|q| (q.name.clone(), self.quest_words(q), q.done)).collect()
     }
 
+    /// An item's name as the journal gives it (`item_name`).
+    fn item_words(&self, id: u32) -> String {
+        item_name(&self.design, id)
+    }
+
     /// A saved quest's words: the `quest` action's, else its step's (part 49), with the values put in.
     fn quest_words(&self, q: &le::Quest) -> String {
         let step = || self.quest_def(&q.name).and_then(|d| d.quest.steps.get(&q.step)).map(|s| s.text.clone());
@@ -1803,44 +1867,15 @@ impl Play {
     /// and how far along it is, the rewards to come; "Done" and the quest's rewards once done), whether it is a side
     /// quest, and its step's marker on the map (area, x, z) while it is under way.
     pub fn journal_quests(&self) -> Vec<crate::menus::UserQuestRow> {
-        let item = |id: u32| u16::try_from(id).ok().and_then(|i| self.design.item_name(i)).map_or_else(|| format!("item {id}"), |n| n.iter().map(|&b| char::from(b)).collect());
-        let list = |p: &[le::Prize]| p.iter().filter_map(|x| prize_words(x, &item)).collect::<Vec<_>>().join(", ");
+        let item = |id: u32| self.item_words(id);
+        let fill = |t: &str| le::fill(t, |n| self.text_value(n));
         self.progress
             .quests
             .iter()
             .map(|q| {
                 let def = self.quest_def(&q.name);
-                let mut lines = Vec::new();
-                let mut marker = None;
-                match def {
-                    Some(d) if q.done => {
-                        lines.push("Done".to_string());
-                        let r = list(&d.quest.rewards);
-                        if !r.is_empty() {
-                            lines.push(format!("Reward: {r}"));
-                        }
-                    }
-                    Some(d) => {
-                        if !d.quest.about.is_empty() {
-                            lines.push(le::fill(&d.quest.about, |n| self.text_value(n)));
-                        }
-                        let at = d.quest.steps.keys().position(|k| *k == q.step).map_or(0, |k| k + 1);
-                        lines.push(format!("Step {at} of {}: {}", d.quest.steps.len(), self.quest_words(q)));
-                        if let Some(s) = d.quest.steps.get(&q.step) {
-                            let r = list(&s.rewards);
-                            if !r.is_empty() {
-                                lines.push(format!("Reward: {r}"));
-                            }
-                        }
-                        let r = list(&d.quest.rewards);
-                        if !r.is_empty() {
-                            lines.push(format!("Quest reward: {r}"));
-                        }
-                        marker = d.markers.get(&q.step).and_then(|at| Some((self.quest_area(d)?, at[0], at[2])));
-                    }
-                    None if q.done => lines.push("Done".to_string()),
-                    None => lines.push(self.quest_words(q)),
-                }
+                let lines = journal_lines(def.map(|d| &d.quest), q.done, q.step, self.quest_words(q), &fill, &item);
+                let marker = def.filter(|_| !q.done).and_then(|d| d.markers.get(&q.step).and_then(|at| Some((self.quest_area(d)?, at[0], at[2]))));
                 crate::menus::UserQuestRow { name: q.name.clone(), objective: lines.join("\n"), done: q.done, side: def.is_some_and(|d| d.quest.side), marker }
             })
             .collect()
@@ -3073,7 +3108,7 @@ impl Play {
                     }
                     None => self.progress.value(name).to_string(),
                 };
-                format!("{label}: {shown}{}", of.map_or(String::new(), |n| format!(" / {n}")))
+                counter_line(label, &shown, *of)
             })
             .collect()
     }
