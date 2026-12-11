@@ -563,6 +563,8 @@ impl Play {
         }
         self.door_trip_step();
         self.load_trip_step();
+        // Part 104: a trip into or out of one of the user's interiors, and a walk across a joined edge.
+        self.house_step();
         // A user's held bars go once the hero is in another world (part 31).
         if self.user_bars.is_some_and(|p| p != self.world.pack) {
             self.bars = Default::default();
@@ -1164,8 +1166,8 @@ impl Play {
             // An area exit (docs/EDITOR-ROADMAP.md part 51): the trip with a door's fades (`door_go`); to another world
             // it ends the actions, as go does.
             Do::Exit { pack, point } => {
-                if self.door_trip.is_none() && self.load_trip.is_none() {
-                    self.door_go(Do::Go { pack, point });
+                if self.door_trip.is_none() && self.load_trip.is_none() && !self.house_trip_running() {
+                    self.door_go(Do::Go { pack, point }, None);
                 }
                 if pack != self.edit_pack() {
                     self.cut_lanes();
@@ -1819,7 +1821,7 @@ impl Play {
         true
     }
 
-    fn arrive_at(&mut self, l: [f32; 3], g: [f32; 3]) {
+    pub(super) fn arrive_at(&mut self, l: [f32; 3], g: [f32; 3]) {
         let y = self.ground_in(self.world.pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
         self.arrive(([l[0], y, l[2]], g));
         // Landing in an event area isn't walking into it.
@@ -2308,19 +2310,28 @@ impl Play {
     /// Go to one of the user's own worlds (a flat world of its own, `enter_flat`), keeping the game (story flags,
     /// items, Neopoints, quests): at entry point `point` when there is one, else at its start.
     pub fn enter_user_world(&mut self, pack: u32, point: Option<u32>) {
+        // Part 104: out of an interior at the door he came in by.
+        let next = self.arrive_next_take();
         // One built on a disc world's land (`base PACK`): main.rs loads that land (`LandTrip`), then `enter_land`.
         if let Some(base) = crate::level_editor::stored(pack).level.as_ref().and_then(|l| l.base) {
-            self.land_trip = Some(LandTrip { user: pack, base, point, at: None });
+            let at = next.map(|(p, f)| (p, neopets_sim::level_house::yaw_of(f)));
+            self.land_trip = Some(LandTrip { user: pack, base, point, at });
             return;
         }
+        // Part 104: a walk across a joined edge keeps his movement and camera.
+        let crossing = self.crossing_take();
         // A door's fade-in, started as the trip went (`door_trip_step`), goes on in the new world (part 51: the game's
-        // fades for the ways between the user's worlds).
+        // fades for the ways between the user's worlds); a house trip's dark stays until its fade-in (part 104).
         let fade = self.fade;
         self.enter_flat(pack);
-        if fade.step < 0.0 {
+        if fade.step < 0.0 || self.house_trip_running() {
             self.fade = fade;
         }
-        if let Some(p) = point {
+        if let Some((edge, loco, camera)) = crossing {
+            self.cross_arrive(edge, loco, camera);
+        } else if let Some((at, f)) = next {
+            self.arrive_at(at, f);
+        } else if let Some(p) = point {
             self.arrive_point(p);
         }
     }
@@ -2511,6 +2522,10 @@ impl Play {
     pub fn return_to_user_world(&mut self) {
         let Some((pack, at, yaw)) = self.progress.world else { return };
         if !is_user_world(pack) || (pack != super::race::RACE_WORLD && !crate::level_editor::has_level(pack)) {
+            return;
+        }
+        // Part 104: saved in one of the user's interiors, back outside the door he came in by.
+        if self.return_outside(pack) {
             return;
         }
         if let Some(base) = crate::level_editor::stored(pack).level.as_ref().and_then(|l| l.base) {
@@ -2973,11 +2988,11 @@ impl Play {
     /// level's own doors: standing in one shows "Enter" (or "Exit") until Square confirms, then the screen fades out
     /// and the trip starts (`door_trip_step`).
     pub(super) fn user_door_step(&mut self) {
-        if self.job.is_some() || self.door_trip.is_some() || self.load_trip.is_some() || self.door_prompt.is_some() || self.world.user_doors.is_empty() {
+        if self.job.is_some() || self.door_trip.is_some() || self.load_trip.is_some() || self.house_trip_running() || self.door_prompt.is_some() || self.world.user_doors.is_empty() {
             return;
         }
         let p = self.player.loco.position();
-        let found = self.world.user_doors.values().find(|d| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).cloned();
+        let found = self.world.user_doors.iter().find(|(_, d)| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).map(|(&id, d)| (id, d.clone()));
         // An area exit (part 51) starts as the hero walks into it, with no prompt and no press (SPEC-0006 Doors, step
         // 5: a door whose callback has context 0); not while he still stands in one he arrived in.
         // Part 59: the land's own door keeps its own prompt (SPEC-0006 Doors: the context its callback registered; 0
@@ -2987,17 +3002,17 @@ impl Play {
             _ => None,
         };
         let touch = |d: &le::Door| d.touch || context(d) == Some(0);
-        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(touch));
-        let Some(door) = found else { return };
+        let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(|(_, d)| touch(d)));
+        let Some((id, door)) = found else { return };
         if touch(&door) {
             if armed {
-                self.door_go(door.to);
+                self.door_go(door.to, Some(id));
             }
             return;
         }
         if self.confirm {
             self.confirm = false;
-            self.door_go(door.to);
+            self.door_go(door.to, Some(id));
         } else {
             self.door_prompt = Some(context(&door).unwrap_or(if door.exit { 26 } else { 13 }));
         }
@@ -3040,12 +3055,16 @@ impl Play {
         trip
     }
 
-    /// A user's door trip (or an area exit's): to a world of the disc as its doors load one (`start_load_trip`), else
-    /// the fade-out, a moment dark and the trip (`door_trip_step`).
-    fn door_go(&mut self, to: Do) {
+    /// A user's door trip (or an area exit's): to a world of the disc as its doors load one (`start_load_trip`), into
+    /// or out of one of the user's interiors as the game's interior jobs go (part 104, `house_go`; `door` the door
+    /// piece taken), else the fade-out, a moment dark and the trip (`door_trip_step`).
+    fn door_go(&mut self, to: Do, door: Option<u32>) {
         // The land's own door (part 59) goes as the game's door goes, with its own fades and loads.
         if let Do::LandDoor { door } = to {
             self.land_door(door as usize);
+            return;
+        }
+        if self.house_go(&to, door) {
             return;
         }
         if matches!(to, Do::Warp { pack, .. } | Do::Go { pack, .. } if self.trip_loads(pack)) {

@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5019,9 +5019,10 @@ def mcp_server(env):
     dry run, then the ground, a sketch with a hall of the catalogue's kit and plots, a path and lamps; a step it
     doesn't take and a disc world refused), and part 85's world_propose, proposal_read, world_change with propose
     and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into the level; one that
-    wouldn't go in refused), and part 102's world_copy and script_info (an editable copy of Meridell Village and its
-    script listed; a copy of a world of the user's and the script of a flat world refused), each answer checked; it
-    ends when its input ends. The files it made are taken away."""
+    wouldn't go in refused), part 104's world_interior (an interior made for a kit house's door, dry and then
+    written, a shed's door sent into it, two refused, and its check), and part 102's world_copy and script_info
+    (an editable copy of Meridell Village and its script listed; a copy of a world of the user's and the script of
+    a flat world refused), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5066,7 +5067,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear', 'world_interior'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5552,6 +5553,62 @@ def mcp_server(env):
         bad, lines, _ = tool(165, 'world_propose', {'world': world, 'ops': [{'op': 'move', 'id': 99999, 'to': [0, 0, 0]}]})
         if not bad or 'error' not in lines[0] or lines[-1].get('ok') is not False or lines[-1].get('proposed') is not False or os.path.exists(proposal_file):
             return f'world_propose of a move of a piece there isn\'t: {bad} {lines}'
+        # Part 104: houses you can enter. A kit house with a door piece in front of it written into a new world; its
+        # interior made dry (nothing written), then made (the interior's file, the door sent to its Entry, a point back
+        # out); a shed's door sent into it (into); a door there isn't and an into a world that isn't an interior
+        # refused; and the interior's check.
+        bad, lines, _ = tool(210, 'world_new', {'name': 'MCP houses'})
+        town = lines[0].get('world', 0) if lines else 0
+        if bad or not 91000 <= town <= 91999 or town in (world, place):
+            return f'world_new for the houses: {lines}'
+        made.append(town)
+        town_text = 'neo-rs level 1\nname "MCP houses"\nstart at 0 0 -30\n' + '\n'.join(house_lines(1, 0, 0, 0, town)) + '\n' + HOUSES_SHED.format(town=town) + '\n'
+        bad, lines, _ = tool(211, 'world_write', {'world': town, 'text': town_text})
+        if bad or lines[-1].get('errors') != 0 or not lines[-1].get('written'):
+            return f'world_write of the houses: {lines}'
+        town_file = os.path.join(folder, f'{town}.txt')
+        with open(town_file, encoding='utf-8') as f:
+            written = f.read()
+        bad, lines, _ = tool(212, 'world_interior', {'world': town, 'door': 8, 'dry': True}, 600)
+        a = lines[0] if lines else {}
+        if bad or len(lines) != 1 or a.get('ok') is not True or a.get('dry') is not True or a.get('written') is not False or a.get('made') is not True \
+                or a.get('size_from') != 'house' or (a.get('house') or {}).get('id') != 6 or a.get('back_at') != [0, 0, -9.6] or a.get('lamps', 0) < 1:
+            return f'world_interior dry: {bad} {lines}'
+        inside = a.get('interior', 0)
+        with open(town_file, encoding='utf-8') as f:
+            if f.read() != written or os.path.exists(os.path.join(folder, f'{inside}.txt')):
+                return 'a dry world_interior wrote'
+        bad, lines, _ = tool(213, 'world_interior', {'world': town, 'door': 8, 'name': 'MCP inside'})
+        a = lines[0] if lines else {}
+        if bad or a.get('ok') is not True or a.get('written') is not True or a.get('interior') != inside or a.get('errors') != 0 or len(a.get('files', [])) != 2:
+            return f'world_interior: {bad} {lines}'
+        made.append(inside)
+        with open(os.path.join(folder, f'{inside}.txt'), encoding='utf-8') as f:
+            room = f.read()
+        with open(town_file, encoding='utf-8') as f:
+            outside = f.read()
+        if '\ninterior\n' not in room or f'go {town} {a["back"]} exit' not in room or '"Entry"' not in room or f'door 8 go {inside} {a["entry"]} ' not in outside or '"Back from MCP inside"' not in outside:
+            return f'the interior and the outside after world_interior: {room[:600]} / {outside[-600:]}'
+        bad, lines, _ = tool(214, 'world_interior', {'world': town, 'door': 21, 'into': inside})
+        a = lines[0] if lines else {}
+        if bad or a.get('made') is not False or a.get('interior') != inside or a.get('written') is not True:
+            return f'world_interior into: {bad} {lines}'
+        with open(town_file, encoding='utf-8') as f:
+            outside = f.read()
+        if f'door 21 go {inside} ' not in outside:
+            return f'the shed\'s door after into: {outside[-600:]}'
+        bad, lines, _ = tool(215, 'world_interior', {'world': town, 'door': 99})
+        if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix'):
+            return f'world_interior of a door there isn\'t: {bad} {lines}'
+        bad, lines, _ = tool(216, 'world_interior', {'world': town, 'door': 21, 'into': place})
+        if not bad or not lines or 'isn\'t an interior' not in lines[0].get('error', '') or not lines[0].get('fix'):
+            return f'world_interior into a world that isn\'t an interior: {bad} {lines}'
+        with open(town_file, encoding='utf-8') as f:
+            if f.read() != outside:
+                return 'a refused world_interior changed the outside'
+        bad, lines, _ = tool(217, 'check', {'world': inside})
+        if bad or lines[-1].get('errors') != 0:
+            return f'check of the interior: {lines}'
         # Part 102: an editable copy of Meridell Village (its land and script; no window), its script listed, and a copy
         # of one of the user's worlds and the script of a world with none refused.
         bad, lines, _ = tool(220, 'world_copy', {'land': 1023}, 300)
@@ -8733,6 +8790,200 @@ SCENARIOS.append(("minigame templates (roadmap part 92): whack-a-mole, catching 
                   0, 91000, ['--py', 'minigame_templates'], {'NEOPETS_LEVELS_DIR': MINIGAME_LEVELS, 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'}, None))
 
 
+# Part 104, houses you can enter (docs/LEVEL-AI.md "Houses you can enter"): a village of two kit houses (the second
+# turned a quarter) and a shed, each with a door piece in front of its doorway; world 91005 joined to its south edge.
+# The interiors are made by --level-interior before the script runs: one sized to house A, one like the game interior
+# 1140 (sized for the script) for house B, and the shed's door sent into A's interior.
+HOUSES = os.path.join(LEVELS, 'houses')
+HOUSES_SHED = 'solid 20 box at 30 0 -10 size 6 4 6\ndoor 21 go {town} 0 at 30 0 -13 turn 180 0 0 size 3 4 1'
+
+
+def house_lines(first, cx, cz, yaw, town):
+    """A kit house (as `kit_house`'s) turned YAW about its middle at CX CZ, its pieces numbered from FIRST, and a door
+    piece FIRST+7 in its doorway (going to TOWN's point 0 until an interior is made for it)."""
+    (wt, wl, wp, w, h, t), (ft, fl, fp, fx, fy, fz), (rt, rl, rp, rx, ry, rz) = KIT_WALL, KIT_FLOOR, KIT_ROOF
+    width, depth = 2 * w + KIT_GAP, w
+    r = lambda v: f'{v:.3f}'.rstrip('0').rstrip('.')
+    a = math.radians(yaw)
+    at = lambda x, z: (cx + x * math.cos(a) + z * math.sin(a), cz - x * math.sin(a) + z * math.cos(a))
+    turn = lambda v: r((v + yaw + 180) % 360 - 180)
+
+    def add(i, piece, x, y, z, t0=0, size=None):
+        X, Z = at(x, z)
+        sz = '' if size is None else f' size {r(size[0])} {r(size[1])} {r(size[2])}'
+        return f'add {i} scenery {KIT_PACK} {piece[0]} {piece[1]} {piece[2]} at {r(X)} {r(y)} {r(Z)} turn {turn(t0)} 0 0{sz} solid box'
+    dx, dz = at(0, -depth / 2)
+    return [add(first, (wt, wl, wp), -(KIT_GAP + w) / 2, 0, -depth / 2),
+            add(first + 1, (wt, wl, wp), (KIT_GAP + w) / 2, 0, -depth / 2),
+            add(first + 2, (wt, wl, wp), 0, 0, depth / 2, 0, (width / w, 1, 1)),
+            add(first + 3, (wt, wl, wp), -width / 2, 0, 0, 90),
+            add(first + 4, (wt, wl, wp), width / 2, 0, 0, 90),
+            add(first + 5, (ft, fl, fp), 0, 0, 0, 0, (width / fx, 1, depth / fz)),
+            add(first + 6, (rt, rl, rp), 0, h, 0, 0, ((width + 2) / rx, 1, (depth + 2) / rz)),
+            f'door {first + 7} go {town} 0 at {r(dx)} 0 {r(dz)} turn {turn(180)} 0 0 size 3 4 1']
+
+
+TEST_LEVELS['houses'] = {
+    91000: '\n'.join(['name "Two houses"', 'start at 0 0 -30', 'join 91005 south'] + house_lines(1, 0, 0, 0, 91000)
+                     + house_lines(11, -40, 20, 90, 91000) + [HOUSES_SHED.format(town=91000)]),
+    91005: 'name "South field"\nground sand\nstart at 0 0 -590\njoin 91000 north\nsolid 1 box at 6 0 -575 size 3 3 3',
+}
+TOOL_FRESH['houses'] = ['91001.txt', '91001.land', '91002.txt', '91002.land', 'save.bin', 'save.bin.quests.txt']
+TOOL_RUNS['houses'] = [
+    ['--level-interior', '91000', '18', 'like', '1140', '--dry', '--json'],
+    ['--level-interior', '91000', '8', '--json'],
+    ['--level-interior', '91000', '18', 'like', '1140', 'size', '18', '14', '8', 'name', 'Like the house', '--json'],
+    ['--level-interior', '91000', '21', 'into', '91001', '--json'],
+]
+# In at each door, a step to the way out and out again; house B's interior again, the game saved there and loaded;
+# then a walk south across the joined edge and back.
+EDITOR_SCRIPTS['houses'] = """world open 91000
+wait 3
+play
+wait 2
+log STEP start
+hero
+interior trip
+hero to 0 0 -5.5
+wait 1
+pad SQUARE
+wait 2.5
+log STEP in_a
+hero
+interior trip
+shot private/shots/p104_inside_house.png
+hero to 0 0 4.2
+wait 1
+pad SQUARE
+wait 2
+log STEP out_a
+hero
+interior trip
+shot private/shots/p104_out_of_house.png
+hero to 30 0 -13.9
+wait 1
+pad SQUARE
+wait 2.5
+log STEP in_shed
+hero
+hero to 0 0 4.2
+wait 1
+pad SQUARE
+wait 2
+log STEP out_shed
+hero
+hero to -45.5 0 20
+wait 1
+pad SQUARE
+wait 2.5
+log STEP in_b
+hero
+shot private/shots/p104_inside_like.png
+hero to 0 0 6.2
+wait 1
+pad SQUARE
+wait 2
+log STEP out_b
+hero
+hero to -45.5 0 20
+wait 1
+pad SQUARE
+wait 2.5
+log STEP saved
+hero
+interior trip
+save 1
+wait 1
+load 1
+wait 8
+log STEP loaded
+hero
+interior trip
+hero to 0 0 596
+wait 1
+pad WALK_UP 1.5
+wait 1
+log STEP across
+hero
+shot private/shots/p104_joined.png
+pad WALK_DOWN 2
+wait 1
+log STEP back
+hero
+"""
+
+
+def houses_entered(out):
+    """Part 104: the interiors made, and the hero in and out of each door, landing in front of the one he took; the
+    save inside loaded outside its door; the joined edge crossed both ways."""
+    import json
+    remove_world_files_versions(HOUSES, 91000)
+    tools = re.findall(r'tool: (.*?) \(exit (\d+)\)\n(\{.*\})', out)
+    if len(tools) != 4 or any(e != '0' for _, e, _ in tools):
+        return f'the tools: {[(w, e) for w, e, _ in tools]} {out[:1500]}'
+    dry, a, b, shed = (json.loads(j) for _, _, j in tools)
+    if dry.get('size_from') != 'like' or dry.get('written') is not False or not all(20 <= v <= 80 for v in dry.get('size', [0, 0])[:2]):
+        return f'the dry interior like 1140: {dry}'
+    if a.get('interior') != 91001 or a.get('size_from') != 'house' or (a.get('house') or {}).get('id') != 6 or a.get('back_at') != [0, 0, -9.6] or a.get('size') != [21.9, 10, 9] or a.get('errors') != 0:
+        return f'house A\'s interior: {a}'
+    if b.get('interior') != 91002 or b.get('like') != 1140 or b.get('size_from') != 'size' or b.get('back_at') != [-49.6, 0, 20] or b.get('errors') != 0:
+        return f'house B\'s interior: {b}'
+    if shed.get('made') is not False or shed.get('interior') != 91001 or shed.get('errors') != 0:
+        return f'the shed\'s door: {shed}'
+    steps = end_steps(out)
+    want = ['start', 'in_a', 'out_a', 'in_shed', 'out_shed', 'in_b', 'out_b', 'saved', 'loaded', 'across', 'back']
+    if [k for k in want if k not in steps]:
+        return f'the steps printed: {sorted(steps)}'
+
+    def hero(step):
+        m = re.search(r'script: hero at (\S+) (\S+) (\S+) in world (\d+)', steps[step])
+        return (float(m.group(1)), float(m.group(3)), int(m.group(4))) if m else None
+
+    def near(step, x, z, w, by=0.3):
+        h = hero(step)
+        return h is not None and h[2] == w and abs(h[0] - x) < by and abs(h[1] - z) < by
+    lands = {'in_a': (0, 0, 91001), 'out_a': (0, -9.6, 91000), 'in_shed': (0, 0, 91001), 'out_shed': (30, -18, 91000),
+             'in_b': (0, 2, 91002), 'out_b': (-49.6, 20, 91000), 'saved': (0, 2, 91002), 'loaded': (-49.6, 20, 91000)}
+    for step, (x, z, w) in lands.items():
+        if not near(step, x, z, w):
+            return f'step {step}: the hero at {hero(step)}, not at {x} {z} in world {w}'
+    if not re.search(r'script: interior trip none \| inside true \| came in world 91000 door 18 front', steps['saved']):
+        return f'the door he came in by, kept: {re.findall(r"script: interior trip.*", steps["saved"])}'
+    if not re.search(r'script: interior trip none \| inside false \| came in none \| fade 0', steps['loaded']) or 'script: loading slot 1' not in steps['saved']:
+        return f'the load: {re.findall(r"script: (?:interior trip|loading|slot).*", out)}'
+    for door in (8, 21, 18):
+        if not re.search(rf'HOUSE out of 9100[12] to 91000 on tick \d+: .* at door {door}', out):
+            return f'no way out by door {door}: {re.findall(r"HOUSE .*", out)}'
+    ins = re.findall(r'HOUSE in to (\d+) point 1 on tick (\d+)', out)
+    made = re.findall(r'HOUSE trip to (\d+) made on tick (\d+)', out)
+    if [p for p, _ in ins] != ['91001', '91001', '91002', '91002'] or not ins:
+        return f'the trips in: {ins}'
+    # SPEC-0026 Enter interior: the hero is placed once the 18-frame fade has covered the screen.
+    first_in, first_made = int(ins[0][1]), int(next(t for p, t in made if p == '91001'))
+    if first_made - first_in != 18:
+        return f'in on tick {first_in}, placed on tick {first_made} (not 18 later)'
+    h = hero('across')
+    if not h or h[2] != 91005 or not -600 < h[1] < -570 or not re.search(r'JOIN across the south edge of 91000 into 91005', out):
+        return f'the walk across the south edge: {h} {re.findall(r"JOIN .*", out)}'
+    h = hero('back')
+    if not h or h[2] != 91000 or not 560 < h[1] < 600 or not re.search(r'JOIN across the north edge of 91005 into 91000', out):
+        return f'the walk back: {h} {re.findall(r"JOIN .*", out)}'
+    shots = ('p104_inside_house.png', 'p104_out_of_house.png', 'p104_inside_like.png', 'p104_joined.png')
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in shots):
+        return 'no pictures inside and outside'
+    return None
+
+
+SCENARIOS.append(("houses you can enter: a village's two kit houses and a shed, an interior made for each house by --level-interior (one "
+                  "sized to the house, one like the game interior 1140) and the shed's door sent into the first; the hero walked in "
+                  "and out of each door, landing in front of the one he took, the game saved inside and loaded outside its door, and "
+                  "a walk across a joined edge and back (the level editor's roadmap part 104)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 104); SPEC-0026 Enter and Leave interior (the fades, "
+                  "the placement once covered, the landing 5 out from the door); SPEC-0006 World swap for the joined edge; SPEC-0025 "
+                  "for the save in an interior resuming outside",
+                  0, 91000, ['--level-script', 'houses'],
+                  {'NEOPETS_LEVELS_DIR': HOUSES, 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_SAVE_FILE': os.path.join(HOUSES, 'save.bin')},
+                  houses_entered))
 # Part 102 (an editable copy of a game world): Meridell Village (1023) copied in one step with its characters
 # (`--level-copy 1023 91000 --import`: the game runs hidden), its script listed (`--level-script-info`), a character
 # and a talk and quest of the user's added (Oscar from Bogshot, who asks only once the game's chase scene has set flag

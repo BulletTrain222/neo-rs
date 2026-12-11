@@ -1349,6 +1349,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
     Verified: unit tests; scenarios "winning and losing" (a win, a loss, a retry, a best kept across a save and load); pictures of both screens.
 92. **Minigame templates** (roadmap part 92, built 2026-12-11; this build's own). Eight templates in `templates/` (whack-a-mole, catching what falls, target shooting, a maze, following a pattern, hide and seek, a race, defending a post), each a mode with a camera, score, timer, win and loss, prizes and retry, with blanks for speed, counts, time and prizes. The guide lists the words they were missing.
     Verified: unit test; scenario "minigame templates" (each made, checked, and played to a win and a loss).
+104. **Houses you can enter** (roadmap part 104, built 2026-12-11; mostly this build's own; neopets-sim level_house.rs, play/houses.rs, level_interior.rs). A world marked `interior` entered by a door of an outside world, with the game's fade, and left at the door used; `--level-interior OUTSIDE DOOR [like PACK] [size W D H]` makes one in a step, sized from the house, with kit walls, floor, ceiling and lamps; MCP `world_interior`; script `interior`. `join WORLD EDGE` walks from one flat world into the next.
+    Verified: unit tests; scenario "houses you can enter" (in and out of three doors, a save inside, a joined edge); pictures.
 
 ## Toward the whole game
 

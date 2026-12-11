@@ -110,7 +110,7 @@ fn fail(error: impl Into<String>, fix: impl Into<String>) -> Failed {
 }
 
 /// The world's settings a `set` with no id changes.
-pub const WORLD_FIELDS: [&str; 11] = ["name", "ground", "sky", "sun", "ambient", "music", "light", "haze", "base", "start", "terrain"];
+pub const WORLD_FIELDS: [&str; 13] = ["name", "ground", "sky", "sun", "ambient", "music", "light", "haze", "base", "start", "terrain", "interior", "join"];
 
 /// What `add` adds (the words after `add ID`); every other kind of piece is its line's first word.
 const THINGS: [&str; 4] = ["model", "character", "item", "scenery"];
@@ -710,10 +710,18 @@ fn set_world(e: &mut Edits, field: &str, value: &Value) -> Result<Done, Failed> 
                     level.keep_script = false;
                     level.script_off = Default::default();
                 }
+                // Part 104: not an interior; no world joined at any edge.
+                "interior" => level.interior = false,
+                "join" => level.joins.clear(),
                 "start" => e.start = None,
                 "terrain" => e.terrain = None,
                 _ => return Err(fail(format!("a world always has a {field}"), format!("set {field} to another value instead"))),
             }
+            Ok(done)
+        }
+        // Part 104: `interior` stands alone.
+        Value::Flag(true) if field == "interior" => {
+            e.level.get_or_insert_with(Default::default).interior = true;
             Ok(done)
         }
         Value::Flag(true) | Value::Each(_) => Err(fail(format!("{field} takes words, not {}", value_text(value)), "give its words as the value, as the file writes them after the keyword")),
@@ -1223,7 +1231,7 @@ fn owner(line: &str) -> Owner {
     match (k, id) {
         (k, Some(id)) if le::PIECE_WORDS.contains(&k) => Owner::Piece(id),
         ("name" | "editor" | "node" | "step" | "animname", Some(id)) => Owner::Piece(id),
-        ("name" | "ground" | "sky" | "sun" | "ambient" | "music" | "light" | "haze" | "base" | "terrain" | "layer" | "start", _) => Owner::World,
+        ("name" | "ground" | "sky" | "sun" | "ambient" | "music" | "light" | "haze" | "base" | "terrain" | "layer" | "start" | "interior" | "join", _) => Owner::World,
         ("group", _) => Owner::Group,
         _ => Owner::Other,
     }

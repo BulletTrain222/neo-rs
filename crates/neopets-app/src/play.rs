@@ -26,6 +26,7 @@ pub mod minigames;
 pub mod puzzles;
 pub(crate) mod place;
 pub(crate) mod layout;
+pub(crate) mod houses;
 pub(crate) mod query;
 pub(crate) mod reach;
 pub mod quests;
@@ -3610,6 +3611,15 @@ pub struct Play {
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
     door_trip: Option<(neopets_sim::level_edit::Action, u32)>,
+    /// Part 104: a trip into or out of one of the user's interiors under way (play/houses.rs).
+    house_trip: Option<houses::HouseTrip>,
+    /// Part 104: where the next of the user's worlds entered puts the hero instead of its point (the door he came in
+    /// by, leaving an interior): his place and facing.
+    arrive_next: Option<([f32; 3], [f32; 3])>,
+    /// Part 104: a walk across a joined edge of a user's flat world under way (the edge), and an edge whose joined
+    /// world can't be walked into (not looked at again until he is back inside the edges).
+    crossing: Option<neopets_sim::level_edit::Edge>,
+    join_refused: Option<neopets_sim::level_edit::Edge>,
     /// A user's trip to another world of the disc, loading it as the game's doors load one (play/quests.rs).
     load_trip: Option<quests::LoadTrip>,
     /// The user's chests opened this visit and the tick each opened; the drop of the one opening (drop point, the
@@ -4627,6 +4637,10 @@ impl Play {
             spawned_by: HashMap::new(),
             event_wait: 0,
             door_trip: None,
+            house_trip: None,
+            arrive_next: None,
+            crossing: None,
+            join_refused: None,
             load_trip: None,
             chest_open: HashMap::new(),
             chest_drop: None,
@@ -16429,7 +16443,7 @@ impl Play {
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
-        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() {
+        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() || self.house_trip.is_some() {
             input = HeroInput::default();
         }
         if let Some((t, face, last)) = self.hero_walk {
@@ -30573,7 +30587,8 @@ const HERO_SOUND_OWNER: u64 = 0x4845_524F << 32;
 /// probe as its ground step, 2.5 above the feet).
 fn followed(loco: &Locomotion, world: &World) -> Followed {
     let p = loco.position();
-    let ground_kind = world.probe(p[0], p[2], p[1] + 2.5).kind;
+    // Part 104: a user's flat world's floor has no ground kind of its own: its interiors take the interior camera.
+    let ground_kind = world.probe(p[0], p[2], p[1] + 2.5).kind.or_else(|| world.user_ground_kind());
     // SPEC-0033 Behavior 7: the camera follows the drawn copy, whose height lags the world
     // height (so the 0.1 ground-constraint steps on a slope do not shake it).
     let shown = [p[0], loco.follow.shown, p[2]];

@@ -715,7 +715,7 @@ fn bookie_at(track: &Track) -> [f32; 2] {
 pub fn world_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
-    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None, keep_script: false, script_off: Default::default(), sun: None, ambient: None }), ..Default::default() };
+    let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None, keep_script: false, script_off: Default::default(), sun: None, ambient: None, interior: false, joins: Default::default() }), ..Default::default() };
     // The hero arrives outside the fence at the line, beside the bookie, facing the track.
     let stand = track.beside(-2.5, FENCE_OUT + 5.5);
     let n = track.outward(-2.5);

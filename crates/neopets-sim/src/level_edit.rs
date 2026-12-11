@@ -5721,11 +5721,19 @@ pub struct NewLevel {
     /// and the ground and the models (`Lighting`); None for the game's own lights and the colours as made.
     pub sun: Option<Sun>,
     pub ambient: Option<[u8; 3]>,
+    /// Part 104 (`interior`): the world is an inside (a house's, an inn's). A door of another world into it takes the
+    /// hero in as the game's doors take him into its interiors (SPEC-0026 Loading screen and transition fades: Enter
+    /// interior), and a door of it out to a world that isn't one brings him back out at the door he came in by
+    /// (Leave interior).
+    pub interior: bool,
+    /// Part 104 (`join WORLD EDGE`): the user's worlds beyond this one's edges, edge to edge, that the hero walks into
+    /// as the game's worlds swap when he walks off one onto its neighbour (SPEC-0006 World swap). A flat world only.
+    pub joins: BTreeMap<Edge, u32>,
 }
 
 impl Default for NewLevel {
     fn default() -> Self {
-        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None, keep_script: false, script_off: ScriptOff::default(), sun: None, ambient: None }
+        NewLevel { name: String::new(), ground: 1, sky: 1, music: None, light: None, haze: None, base: None, keep_script: false, script_off: ScriptOff::default(), sun: None, ambient: None, interior: false, joins: BTreeMap::new() }
     }
 }
 
@@ -5745,6 +5753,73 @@ impl ScriptOff {
         self.triggers.is_empty() && self.characters.is_empty()
     }
 }
+
+/// An edge of a user's flat world (part 104's `join`): north is -z, south +z, east +x and west -x, as part 83's sides.
+/// Each edge is `USER_FLOOR_HALF` from the world's middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Edge {
+    North,
+    South,
+    East,
+    West,
+}
+
+impl Edge {
+    pub const ALL: [Edge; 4] = [Edge::North, Edge::South, Edge::East, Edge::West];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Edge::North => "north",
+            Edge::South => "south",
+            Edge::East => "east",
+            Edge::West => "west",
+        }
+    }
+
+    pub fn from_word(w: &str) -> Option<Edge> {
+        Edge::ALL.into_iter().find(|e| e.word() == w)
+    }
+
+    /// The edge of the world beyond that meets this one.
+    pub fn opposite(self) -> Edge {
+        match self {
+            Edge::North => Edge::South,
+            Edge::South => Edge::North,
+            Edge::East => Edge::West,
+            Edge::West => Edge::East,
+        }
+    }
+
+    /// Where the middle of the world joined at this edge is, in this world's frame (x, z): the two floors meet edge to
+    /// edge, so it is twice `USER_FLOOR_HALF` away.
+    pub fn offset(self) -> [f32; 2] {
+        let d = 2.0 * USER_FLOOR_HALF;
+        match self {
+            Edge::North => [0.0, -d],
+            Edge::South => [0.0, d],
+            Edge::East => [d, 0.0],
+            Edge::West => [-d, 0.0],
+        }
+    }
+
+    /// The edge a point at (x, z) is past, if any (the farther past when past two, east and west first on a tie).
+    pub fn past(x: f32, z: f32) -> Option<Edge> {
+        let (ox, oz) = (x.abs() - USER_FLOOR_HALF, z.abs() - USER_FLOOR_HALF);
+        if ox <= 0.0 && oz <= 0.0 {
+            return None;
+        }
+        Some(if ox >= oz {
+            if x > 0.0 { Edge::East } else { Edge::West }
+        } else if z > 0.0 {
+            Edge::South
+        } else {
+            Edge::North
+        })
+    }
+}
+
+/// The words a `join` line takes for its edge.
+pub const EDGE_WORDS: [&str; 4] = ["north", "south", "east", "west"];
 
 /// The disc world whose sky a `sky` setting names (one above `SKIES`), else None (a dome by its number).
 pub fn sky_world(sky: u32) -> Option<u32> {
@@ -6077,6 +6152,12 @@ impl Edits {
             }
             for (r, o) in &level.script_off.characters {
                 let _ = writeln!(s, "script character {r} {o} off");
+            }
+            if level.interior {
+                s.push_str("interior\n");
+            }
+            for (edge, w) in &level.joins {
+                let _ = writeln!(s, "join {w} {}", edge.word());
             }
             if let Some(sun) = &level.sun {
                 let _ = writeln!(s, "sun {}", sun.text());
@@ -7216,6 +7297,22 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                     }
                 }
                 _ => return Err("script is followed by trigger N off or character REGION RECORD off".into()),
+            }
+        }
+        // Part 104: the world is an inside, entered from another world's door as the game enters its interiors.
+        "interior" => {
+            c.end()?;
+            edits.level.get_or_insert_with(NewLevel::default).interior = true;
+        }
+        // Part 104: the user's world beyond one of this one's edges, edge to edge.
+        "join" => {
+            let pack: u32 = c.number("the user's world beyond the edge")?;
+            let w = c.bare("an edge (north, south, east or west)")?;
+            c.end()?;
+            let edge = Edge::from_word(&w).ok_or_else(|| format!("\"{w}\" isn't an edge (north, south, east or west)"))?;
+            let level = edits.level.get_or_insert_with(NewLevel::default);
+            if let Some(was) = level.joins.insert(edge, pack) {
+                return Err(format!("the world's {} edge joins world {was} already", edge.word()));
             }
         }
         "terrain" => {
@@ -10308,6 +10405,9 @@ pub struct Progress {
     pub campaign: bool,
     /// Part 88: the best kept for each value a `best NAME` action names, by world and name (this build's own).
     pub best: BTreeMap<(u32, String), i32>,
+    /// Part 104: the door the hero came into one of the user's interiors by: its world, its piece and the side of it he
+    /// stood on (1 its front, the way its turn faces; -1 its back). The interior's way out brings him back there.
+    pub came_in: Option<(u32, u32, i8)>,
 }
 
 /// The first line of a progress file.
@@ -10315,7 +10415,7 @@ pub const PROGRESS_HEADER: &str = "neo-rs progress 1";
 
 impl Progress {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty() && !self.campaign && self.best.is_empty()
+        self.values.is_empty() && self.quests.is_empty() && self.ran.is_empty() && self.world.is_none() && self.dead.is_empty() && self.sold.is_empty() && self.games.is_empty() && self.maps.is_empty() && self.taken.is_empty() && self.stats.is_empty() && !self.campaign && self.best.is_empty() && self.came_in.is_none()
     }
 
     /// The best kept for value `name` in world `world` (part 88), if one is.
@@ -10430,6 +10530,9 @@ impl Progress {
         if let Some((pack, at, yaw)) = self.world {
             let _ = writeln!(s, "world {pack} at {} {} {} turn {yaw}", at[0], at[1], at[2]);
         }
+        if let Some((pack, door, side)) = self.came_in {
+            let _ = writeln!(s, "camein {pack} {door} {}", if side < 0 { "back" } else { "front" });
+        }
         if self.campaign {
             s.push_str("campaign\n");
         }
@@ -10496,6 +10599,15 @@ impl Progress {
                     return Err("expected \"turn\"".into());
                 }
                 self.world = Some((pack, at, c.float("the heading")?));
+            }
+            "camein" => {
+                let (pack, door) = (c.number("the world")?, c.number("the door")?);
+                let side = match c.bare("front or back")?.as_str() {
+                    "front" => 1,
+                    "back" => -1,
+                    w => return Err(format!("a door's side is front or back, not \"{w}\"")),
+                };
+                self.came_in = Some((pack, door, side));
             }
             "campaign" => self.campaign = true,
             w => return Err(format!("unknown line \"{w}\"")),
@@ -10947,6 +11059,8 @@ pub const LINE_FORMS: &[Form] = &[
     fm("haze own", "world", "haze R G B STRENGTH [depth DEPTH] [tint R G B STRENGTH]", &[], "haze 120 130 140 0.5 depth 40000", "the world's own haze"),
     fm("start", "world", "start at X Y Z [turn YAW PITCH ROLL]", &[], "start at 0 0 -20 turn 180 0 0", "where the hero arrives (left out: 0 0 0 facing +z)"),
     fm("base", "world", "base PACK [script]", &[fd("PACK", "world", "the disc world whose land, buildings, scenery and doors the world is built on")], "base 1023 script", "the world is built on disc world PACK's land instead of a flat floor; script: it keeps that world's own level script, characters and doors (an editable copy)"),
+    fm("interior", "world", "interior", &[], "interior", "the world is an inside (a house's): a door of another world into it takes the hero in with the game's interior fades and camera, and its doors out bring him back to the door he came in by"),
+    fm("join", "world", "join WORLD north|south|east|west", &[fd("WORLD", "world", "the user's world beyond that edge (its own join names this one on the opposite edge)")], "join 91001 east", "the user's world beyond one of this flat world's edges (600 from its middle): the hero walks across into it with no fade, as the game's worlds swap"),
     fm("script trigger", "world", "script trigger N off", &[fd("N", "whole", "the land's script trigger (--level-script-info PACK)")], "base 1023 script
 script trigger 17 off", "the land's trigger N doesn't run (an event of yours can take its place; a world with base PACK script)"),
     fm("script character", "world", "script character REGION RECORD off", &[fd("REGION", "whole", "the character's region (--level-script-info PACK)"), fd("RECORD", "whole", "its record")], "base 1023 script
@@ -11386,6 +11500,46 @@ pub fn layer_word(p: &Piece) -> &'static str {
 /// hills in a disc world. `pack` is the world the file is for (`go` and doors to it name its points), `user_world`
 /// whether it is one of the user's. What only the disc knows (its worlds, lines, characters, items, chests) is
 /// for the app to check.
+/// Part 104's settings in one file: `interior` and `join` are a user's world's; a world joined at its edges is a flat
+/// one that isn't an interior, joined to another; an interior has a door out. (`neopets-app`'s check looks at the
+/// other worlds: that a joined world joins back, that a way out leads to a world that isn't an interior.)
+fn house_problems(text: &str, edits: &Edits, pack: u32, user_world: bool, out: &mut Vec<Problem>) {
+    let Some(level) = edits.level.as_ref() else { return };
+    let line_of = |word: &str| text.lines().position(|l| l.trim_start() == word || l.trim_start().starts_with(&format!("{word} "))).map_or(1, |k| k + 1);
+    let mut err = |line: usize, message: String| out.push(Problem { line, error: true, message });
+    if !user_world {
+        if level.interior {
+            err(line_of("interior"), "interior is a setting of the user's own worlds: a world of the disc is an interior or not as the game made it".into());
+        }
+        if !level.joins.is_empty() {
+            err(line_of("join"), "join is a setting of the user's own worlds: the disc's worlds have their own neighbours".into());
+        }
+        return;
+    }
+    for (edge, &w) in &level.joins {
+        let line = text
+            .lines()
+            .position(|l| {
+                let v: Vec<&str> = l.split_whitespace().collect();
+                v.len() == 3 && v[0] == "join" && v[1] == w.to_string() && v[2] == edge.word()
+            })
+            .map_or(1, |k| k + 1);
+        if w == pack {
+            err(line, format!("the world's {} edge joins the world itself", edge.word()));
+        } else if level.base.is_some() {
+            err(line, "a world on a disc world's land has no edges to join (join is for the user's flat worlds, whose floors end 600 from their middle)".into());
+        } else if level.interior {
+            err(line, "an interior has no edges to join: join its outside world instead".into());
+        }
+    }
+    if level.interior {
+        let out_door = edits.pieces.values().any(|p| matches!(p, Piece::Door(d) if matches!(d.to, Action::Go { pack: p, .. } if p != pack) || matches!(d.to, Action::LandDoor { .. })));
+        if !out_door {
+            out.push(Problem { line: line_of("interior"), error: false, message: "no door of this interior goes to another world, so the hero can't leave it: add door ID go OUTSIDE POINT exit at its way out (--level-interior makes one)".into() });
+        }
+    }
+}
+
 pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
     let (edits, mut out) = check_inner(text, pack, user_world);
     talk_named(&edits, &mut out);
@@ -11398,6 +11552,7 @@ pub fn check(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>) {
         }
     }
     group_problems(text, &edits, &mut out);
+    house_problems(text, &edits, pack, user_world, &mut out);
     // Part 102: the land's script switched off in parts only where it is kept.
     if let Some(level) = edits.level.as_ref().filter(|l| !l.keep_script && !l.script_off.is_empty()) {
         let line = text.lines().position(|l| l.trim_start().starts_with("script ")).map_or(1, |k| k + 1);

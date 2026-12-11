@@ -84,6 +84,7 @@ mod quest_outline;
 mod level_report;
 mod world_tests;
 mod templates;
+mod level_interior;
 mod story_notes;
 mod talk_outline;
 mod proposal;
@@ -326,7 +327,10 @@ fn load_game_with(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
         keys.get(neopets_sim::save::reverse(ids, key as u32)).copied()
     };
     let (t, e) = (pack_of(0), pack_of(1));
-    let current = e.or(t).unwrap_or(old.world.pack);
+    // A load made in one of the user's worlds (it isn't on the disc; part 104: a save in a user's interior loaded
+    // there) starts from the game's first world: the progress below takes the hero back into the user's world.
+    let here = if (old.world.pack as usize) < index.len() { old.world.pack } else { PLAY_PACK };
+    let current = e.or(t).unwrap_or(here);
     if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
         println!("      save load: keys {} and {}, T {t:?}, E {e:?}", slot.key(0), slot.key(1));
     }
@@ -417,6 +421,7 @@ fn carry_over(old: &play::Play, play: &mut play::Play) {
     play.cheats = old.cheats;
     play.progress = old.progress.clone();
     play.carry_once(old);
+    play.carry_house(old);
 }
 
 /// Developer menu boss fight: a new game in the boss's world with its start flags (the stage
