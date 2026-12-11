@@ -346,6 +346,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
     ("Group the picked  Ctrl+G", Hit::CreateGroup),
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
+    ("Editable copy of this world", Hit::CreateCopy),
     ("Campaign: start in this world", Hit::CampaignStart),
     ("Campaign: add this world", Hit::CampaignWorld),
     ("Map picture of this world (plays)", Hit::MapPicture),
@@ -355,6 +356,7 @@ const CREATE_MENU: &[(&str, Hit)] = &[
 const FILE_MENU: &[(&str, Hit)] = &[
     ("New world", Hit::CreateWorld),
     ("New world on this land", Hit::CreateLand),
+    ("Editable copy of this world", Hit::CreateCopy),
     ("Open world...  Ctrl+O", Hit::FileOpen),
     ("Save  Ctrl+S", Hit::FileSave),
     ("Save as new world  Ctrl+Shift+S", Hit::FileSaveAs),
@@ -462,6 +464,8 @@ pub(crate) enum Hit {
     /// The + menu's new world on the current world's land, with its characters and items (docs/EDITOR-ROADMAP.md part
     /// 26).
     CreateLand,
+    /// Part 102: an editable copy of the world of the game the editor is in (its script kept, its characters brought in).
+    CreateCopy,
     WorldName,
     WorldGround,
     WorldSky,
@@ -499,6 +503,8 @@ pub(crate) enum Hit {
     WorldMusic,
     WorldLight,
     WorldHaze,
+    /// Part 102: whether a world on a land keeps the land's own script (`base PACK script`).
+    WorldScript,
     /// The World section's sun and ambient light, typed (part 52).
     WorldSun,
     Rename,
@@ -703,6 +709,9 @@ pub(crate) enum Txt {
     WorldMusic,
     WorldLight,
     WorldHaze,
+    WorldScript,
+    /// Part 102: what the land's script does (`script_info`), under the Script row.
+    WorldScriptList,
     WorldSun,
     SolidSeen,
     DoorBy,
@@ -1505,6 +1514,12 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         label(r, "Haze");
                         button(r, "", Hit::WorldHaze, Some(Txt::WorldHaze));
                     });
+                    // Part 102: the land's own script, kept or not, and what it does.
+                    t.spawn(line()).with_children(|r| {
+                        label(r, "Script");
+                        button(r, "", Hit::WorldScript, Some(Txt::WorldScript));
+                    });
+                    t.spawn((Text::new(""), font(11.0), TextColor(DIM), Txt::WorldScriptList));
                     t.spawn(line()).with_children(|r| {
                         label(r, "Sun");
                         field(r, None, Hit::WorldSun, Txt::WorldSun);
@@ -4791,6 +4806,18 @@ pub fn ui_input(
         Hit::WorldMusic => next_music(&mut ed, play, &win, rev),
         Hit::WorldLight => next_light(&mut ed, play, &win, rev),
         Hit::WorldHaze => next_haze(&mut ed, play, &win, rev),
+        Hit::WorldScript => match ed.edits.level.as_ref().and_then(|l| l.base) {
+            Some(b) => {
+                let keep = !ed.edits.level.as_ref().is_some_and(|l| l.keep_script);
+                world_change(&mut ed, play, |l, _| l.keep_script = keep);
+                ed.say(if keep {
+                    format!("World {b}'s own script is kept: its characters, talk, doors and story events run as in the game, from the next time the world is entered (Play)")
+                } else {
+                    format!("World {b}'s script is left out: only its land, from the next time the world is entered")
+                });
+            }
+            None => ed.say("Only a world on a land of the game has a script to keep: File, Editable copy of this world makes one"),
+        },
         Hit::Rename => {
             if let Some(g) = ed.group.filter(|_| !matches!(ed.ev_typing, Some((EvField::Name, _)))) {
                 commit_ev_typing(&mut ed, play);
@@ -4820,6 +4847,10 @@ pub fn ui_input(
         }
         Hit::CreateLand => {
             super::new_land_world(&mut ed, play);
+            ui.menu = false;
+        }
+        Hit::CreateCopy => {
+            super::new_copy_world(&mut ed, play, None, true);
             ui.menu = false;
         }
         Hit::WorldName => ev_click(&mut ed, play, EvField::WorldName),
@@ -5131,6 +5162,7 @@ fn steps_back(h: Hit) -> bool {
             | Hit::WorldMusic
             | Hit::WorldLight
             | Hit::WorldHaze
+            | Hit::WorldScript
             | Hit::WorldGround
             | Hit::WorldSky
             | Hit::EvShape
@@ -5959,6 +5991,19 @@ pub fn ui_show(
                 None => ("None".to_string(), TEXT),
                 Some(k) => (win.lights.iter().find(|(m, _)| *m == k).map_or(format!("World {k}"), |(_, area)| format!("Like {area}")), TEXT),
             },
+            Txt::WorldScript => match ed.edits.level.as_ref().and_then(|l| l.base.map(|b| (b, l.keep_script))) {
+                Some((b, true)) => (format!("World {b}'s own, kept"), TEXT),
+                Some((b, false)) => (format!("Left out (world {b}'s land only)"), TEXT),
+                None => ("None (a world of your own)".to_string(), DIM),
+            },
+            Txt::WorldScriptList => match ed.edits.level.as_ref().filter(|l| l.keep_script).and_then(|l| l.base) {
+                Some(b) => match crate::script_info::read_soon(b) {
+                    Some(Ok(s)) => (crate::script_info::editor_lines(&s, ed.pack, &ed.edits).join("\n"), DIM),
+                    Some(Err(e)) => (format!("Its script couldn't be read: {e}"), DIM),
+                    None => ("Reading its script...".to_string(), DIM),
+                },
+                None => (String::new(), DIM),
+            },
             Txt::WorldHaze => match ed.edits.level.as_ref().and_then(|l| l.haze) {
                 None | Some(neopets_sim::level_edit::Haze::Off) => ("None".to_string(), TEXT),
                 Some(neopets_sim::level_edit::Haze::From(k)) => (win.hazes.iter().find(|(m, _)| *m == k).map_or(format!("World {k}"), |(_, area)| format!("Like {area}")), TEXT),
@@ -6489,7 +6534,7 @@ pub fn ui_show(
             Hit::Pivot | Hit::Space | Hit::Play | Hit::PlayHere | Hit::PointPlay | Hit::Step | Hit::Close | Hit::Reset | Hit::Floor | Hit::Copy | Hit::Delete => pressed(false),
             Hit::ClipCopy | Hit::ClipCut | Hit::ClipPaste | Hit::PrefabSave | Hit::WorldExport => pressed(false),
             Hit::EvShape | Hit::EvOnce | Hit::ActKind(_) | Hit::ActDel(_) | Hit::ActAdd | Hit::TestKind(_) | Hit::TestOp(_) | Hit::TestDel(_) | Hit::TestAdd | Hit::CreateEventWhen | Hit::CreatePoint | Hit::CreateWorld | Hit::WorldGround | Hit::WorldSky | Hit::WorldStart => pressed(false),
-            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::OwnWays | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::SolidSeen => pressed(false),
+            Hit::PathLook | Hit::PathLoop | Hit::PathAdd | Hit::PathDel | Hit::Walks | Hit::Emerge | Hit::OwnWays | Hit::WorldMusic | Hit::WorldLight | Hit::WorldHaze | Hit::WorldScript | Hit::SolidSeen => pressed(false),
             Hit::DoorBy | Hit::DoorPrompt | Hit::ChestBack | Hit::ChestOn | Hit::ChestGives | Hit::BreakOnce | Hit::HillShape | Hit::WaterKind | Hit::WaterBack | Hit::WaterLook | Hit::WaterFlow | Hit::CutBack | Hit::CamAlign | Hit::CamView | Hit::BossFight | Hit::BossNear | Hit::BossBack | Hit::BossKit | Hit::ChestShot | Hit::ChestShot2 | Hit::BreakAfter | Hit::BreakElement => pressed(false),
             Hit::SolidShape | Hit::CutObjects | Hit::CutBoxes | Hit::PaintLook | Hit::PaintEdge | Hit::ModelSolid | Hit::KitSnap | Hit::Favourite => pressed(false),
             // Greyed out with nothing to undo or redo.

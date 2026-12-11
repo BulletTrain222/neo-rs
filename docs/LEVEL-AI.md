@@ -35,6 +35,9 @@ game has raised for now (the x4 of some Meridell shops before the Black Knight) 
 are yours to move, change or delete like any other. Its chests, save points and breakables come with the land
 itself.
 
+To keep the game's own level script too, so its characters talk, its doors open and its story runs as in the game
+beside your pieces: `neopets-app --level-copy 1023` (An editable copy of a game world, below).
+
 Pieces to reuse (part 33): a prefab is a file in the levels folder's `prefabs` folder (private/levels/prefabs),
 and the editor's clipboard is `clipboard.txt` beside the levels. Both are copied pieces' text: a first line
 `neo-rs pieces 1`, then `from WORLD` (the world they were copied from), `middle X Y Z` (a prefab's is 0 0 0, its
@@ -148,7 +151,8 @@ below): `talk_read` (`world`, `character`: a character's talks as outlines, with
 plots from a sketch, paths between places and things scattered by rules, all or none); and changes to look at first
 (part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
 proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
-`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`). Its resources:
+`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and an editable copy of a game
+world (part 102, below): `world_copy` (`land`, `world`, `import`, `show`) and `script_info` (`world`). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -703,7 +707,8 @@ outline, so you can change it and write it again.
   `--allow-disc` lets it write a disc world's file of changes; otherwise only your worlds (91000 to 91999).
 - In a script: `quest read NAME` and `quest write {JSON}` (the outline on one line; `"world": N` for another world
   than the one being edited), each answer printed as `quest {...}`. The MCP server's tools: `quest_read` (`world`,
-  `name`) and `quest_write` (`world`, `outline`, `allow_disc`).
+  `name`) and `quest_write` (`world`, `outline`, `allow_disc`). A quest whose steps are in several worlds: Quests
+  across worlds below (`campaign` or `worlds`).
 
 The outline is a JSON object (keys in any order):
 
@@ -1284,20 +1289,20 @@ it prints the report's head, then each section, one JSON object a line, and noth
   "warnings", "text_warnings", "finished" (null: no quests), "solver_findings", "fights": {VERDICT: N},
   "balance_warnings", "unreached", "traps" (the pieces out of reach and the places that trap him, null when no map
   was made), "tests", "tests_passed", "tests_failed"}, "markdown", "json", "pictures": [FILES]}`;
-- for each world `{"section": "world", "world", "name", "file", "base", "start", "summary"}`, `{"section":
-  "pieces", "world", "count", "kinds": {KIND: N}, "pieces": [{"id", "kind", "name", "at"}]}`, `{"section":
-  "quests", "world", "quests": [{"id", "name", "side", "about", "reward", "steps": [{"step", "text", "marker",
-  "reward"}], "started", "done", "reached"}]}`, `{"section": "flags", "world", "flags": [{"flag", "uses", "set",
-  "cleared", "tested", "game", "note", "meaning"}], "values": [{"value", "uses", "set", "tested", "shown", "note",
-  "meaning"}]}`, `{"section": "check", "world", "errors", "warnings", "summary", "notes", "problems": [...]}` (each
-  problem as `--level-check --json` has it, and `from`), `{"section": "text", "world", "warnings": [...]}`,
-  `{"section": "reach", "world", "checked": true, "from", "places", "area", "ways", "pieces", "reached",
+- for each world `{"section": "world", "world", "name", "file", "base", "start", "summary"}`, `{"section": "pieces",
+  "world", "count", "kinds": {KIND: N}, "pieces": [{"id", "kind", "name", "at"}]}`, `{"section": "quests", "world",
+  "quests": [{"id", "name", "side", "about", "reward", "steps": [{"step", "text", "marker", "reward", "world",
+  "pieces"}], "started", "done", "reached"}]}` (each step's world and the pieces that move it on there; a quest across
+  worlds also has `worlds` and `giver`, Quests across worlds below), `{"section": "flags", "world", "flags": [{"flag",
+  "uses", "set", "cleared", "tested", "game", "note", "meaning"}], "values": [{"value", "uses", "set", "tested",
+  "shown", "note", "meaning"}]}`, `{"section": "check", "world", "errors", "warnings", "summary", "notes", "problems":
+  [...]}` (each problem as `--level-check --json` has it, and `from`), `{"section": "text", "world", "warnings":
+  [...]}`, `{"section": "reach", "world", "checked": true, "from", "places", "area", "ways", "pieces", "reached",
   "unreached", "traps", "problems": [...], "picture"}` (`--level-reach --json`'s head and its `unreached` and `trap`
   lines, and its picture's line; `"checked": false` and `why` when the world couldn't be loaded), `{"section":
-  "picture", "world", "file", "width",
-  "height", "grid", "pieces"}` (as `--level-shot WORLD grid` has them) and `{"section": "tests", "world", "file",
-  "kept", "tests", "unreadable", "ran"}` (with `--tests` also `passed`, `failed` and `results`, each as
-  `--level-test` answers it);
+  "picture", "world", "file", "width", "height", "grid", "pieces"}` (as `--level-shot WORLD grid` has them) and
+  `{"section": "tests", "world", "file", "kept", "tests", "unreadable", "ran"}` (with `--tests` also `passed`,
+  `failed` and `results`, each as `--level-test` answers it);
 - then `{"section": "solve", ...}` (`--level-solve --json`'s first line, with `way`, `quests`, `findings` and
   `notes` lists of its other lines) and `{"section": "balance", "worlds", "start", "fights", "prices", "trials",
   "findings", "notes"}` (`--level-balance --json`'s lines).
@@ -2193,6 +2198,239 @@ Checked by the scenario "houses you can enter": an outside world with two kit ho
 by a script and landing in front of the door he took, a save inside and its load outside that door, and a walk
 across a joined edge and back.
 
+### Quests across worlds
+
+Part 124 (this build's own, not the game's; docs/EDITOR-ROADMAP.md "Next, from 2026-12-11"): one quest outline
+(Quests as outlines above) whose giver and steps are in different worlds, as the original game's quests go from
+one area to another: given in a village, something fetched on a farm, a wolf chased from a wood, then back to the
+giver. It is compiled into every world it touches, all or none across the files, and read back as one outline.
+
+How it is kept: **declared once**. The quest's `quest` line and all its `step` lines are in one world's level, its
+home (the giver's world, unless the outline says `"home"`). A step done in another world says so on its line,
+`step 5 2 "Chase the wolf from the wood" in 91002 marker 2`, and its marker is a piece of that world. The talks and
+events that start the quest and move it on are in the worlds where they happen, each testing and moving it by its
+name (`if step "The mayor's hay" = 2 do step "The mayor's hay" next`). Nothing new runs them: the game already
+reads every level's quest lines when a world is entered, so the journal knows the quest's words and steps wherever
+the hero is, and the saved game keeps its step by its name. There is no copy of the quest in each world to fall
+out of step with the others, and a quest written by hand this way (Quests and the journal below: `in WORLD`) is
+read back as one outline too.
+
+- `neopets-app --level-quest campaign read "NAME" [--json]` reads the quest across the campaign's worlds
+  (`campaign.txt`, A campaign below); `--level-quest campaign write FILE.json|-` writes one. Worlds' numbers with
+  commas instead of `campaign` (`--level-quest 91000,91001,91002 read "NAME"`) give the worlds without a campaign.
+  `--allow-disc` lets a world of the disc's file of changes be written, as before.
+- In a script: `quest campaign read NAME` and `quest campaign write {JSON}` (or the numbers with commas for
+  `campaign`); `quest write {JSON}` with `"campaign": true` or `"worlds": [...]` in the outline does the same. Each
+  answer is printed as `quest {...}`.
+- The MCP server: `quest_read` and `quest_write` with `campaign: true` or `worlds: [...]` instead of `world`.
+
+The outline is part 81's, with:
+
+- `home`: the world whose level holds the quest's line and steps. Left out: the giver's world, else the first
+  step's.
+- `"world": N` on the `giver`, on each step and on each piece in `make`: the world it is in (left out: the home).
+  Its pieces, its marker and the names it gives are looked for in that world, and its talk or event is written
+  there. A step's marker may be named: it is written as its id in that world.
+- `kept`: each a piece's lines as before (the home's), or `{"world": N, "lines": "..."}` for lines of the quest's
+  own in another world.
+
+Compiling is all or none across the files: each world's part is compiled as part 81 compiles a quest (the other
+worlds first, then the home, whose step lines take the others' markers' ids), and a mistake in any of them refuses
+the whole outline, each refusal `{"error", "fix", "part", "world"}`, then `{"outline", "ok": false, "worlds",
+"written": false}`, every file as it was. When every world's part is right, a version of each file it changes is
+kept (part 64), each new text is written beside its file, and only then is each renamed over its file; if one
+can't be, those already renamed are put back. Writing over the quest replaces its own pieces in every world it is
+in (a step moved to another world leaves the old one; its old pieces there are taken away), and leaves the rest of
+each world alone. The answer:
+
+```json
+{"outline": "The mayor's hay", "ok": true, "home": 91000, "id": 5, "worlds": [91000, 91001, 91002],
+ "written": true, "replaced": false,
+ "files": [{"world": 91000, "file": ".../91000.txt", "written": true, "version": "...", "giver": 6,
+            "steps": [{"step": 3, "id": 7, "counts": []}], "made": [], "reused": [], "kept": [], "removed": [],
+            "errors": 0},
+           {"world": 91001, "file": ".../91001.txt", "written": true, "steps": [{"step": 1, "id": 4, "counts": []}],
+            "made": [], "reused": [], "kept": [], "removed": [], "errors": 0},
+           {"world": 91002, "...": "..."}],
+ "warnings": [], "errors": 0, "finished": true}
+```
+
+then the solver's lines across the worlds (the campaign's from its start; worlds given, from the first given), as
+`--level-solve campaign` gives them. Warnings that only say a world's part has its quest line in another world are
+left out.
+
+A read gives the outline with `home`, `world` on the giver and every step, and `from`: `{"home", "id", "worlds"
+(those looked in), "by_world": [{"world", "parts": [{"part", "ids"}], "kept", "refs"}]}`, each world that holds
+something of the quest. The giver is the first found (the home's first); a second giver, and a quest line of the
+same name in another world, are kept as they are, with their world. Without `--json` the outline is printed as
+text, each part with "(in world N)".
+
+The journal and the map: the quest is in the journal in every world, the step's words as always. A step done in
+another world adds a line under them, "In Farm", or "In Wood (on the way: Village)" when the way there goes
+through another world. Its marker is on the map of the world it is in (a world of yours on its map page, part 51;
+a disc world's on the game's). In another world, the marker is put at the way there: the door, or the event or
+talk whose actions go, exit or warp toward that world, or toward the first world on the shortest way there through
+the worlds' doors and trips. When no way there is known (none leads toward it) there is no marker in that world,
+only the "In ..." line. A world of yours shows the markers on its map page only when it has a map picture.
+
+The solver (part 73) solves the campaign's worlds together, as it always has: a quest across worlds is one quest.
+When it sticks, its finding names the step it can't reach and that step's world ("can't reach step 2 ("Chase the
+wolf from the wood") in world 91002: ..."), and is put in the world of the piece that would move it on. When nothing
+would, it is put in the world of the step it is stuck on, where that belongs: "... nothing moves it to step 2",
+world 91001, the fix "move it on with `step "The mayor's hay" next` in the actions of whatever ends step 1 (step 1
+is done in world 91001)". The report (part 78) lists the quest once, in its home's quests, with `worlds` (those
+holding its parts), `giver` (`{world, id}`), each step's `world` and the `pieces` that do it there; its Markdown
+says "Across worlds 91000, 91001, 91002; given in world 91000 (piece 6)" and "(in world N)" on each step.
+
+A worked example. Three worlds of a campaign (`world 91000`, `world 91001`, `world 91002`, `start 91000`): a village
+with the mayor (`add 2 character 914 0 at 4 0 8`, named "Mayor") and doors to the farm and the wood, a farm with hay
+(`add 2 item 153 at 6 0 6`, "Hay") and a door back, a wood with a wolf (`add 2 character 700 1 at 0 0 20`, "Wolf")
+and a door back. The outline (on one line in a script):
+
+```json
+{"quest": "The mayor's hay", "about": "The mayor needs hay and a safe road.", "reward": "money 100",
+ "giver": {"world": 91000, "who": "Mayor", "say": ["Fetch me hay from the farm?"]},
+ "steps": [
+   {"world": 91001, "text": "Fetch the hay at the farm", "marker": "Hay", "needs": {"pickup": "Hay"}},
+   {"world": 91002, "text": "Chase the wolf from the wood", "marker": "Wolf", "needs": {"defeat": "Wolf"}},
+   {"world": 91000, "text": "Bring the hay to the mayor", "marker": "Mayor",
+    "needs": {"talk": "Mayor", "bring": [[153, 1]]}, "say": ["Thank you!"]}]}
+```
+
+`--level-quest campaign write mayor.json` writes into the village:
+
+```text
+quest 5 "The mayor's hay" about "The mayor needs hay and a safe road." reward money 100 at 4 2 8
+step 5 1 "Fetch the hay at the farm" in 91001 marker 2
+step 5 2 "Chase the wolf from the wood" in 91002 marker 2
+step 5 3 "Bring the hay to the mayor" marker 2
+talk 6 2 at 4 2.5 8 if quest "The mayor's hay" new
+node 6 1 "Mayor" "Fetch me hay from the farm?" do step "The mayor's hay" 1
+talk 7 2 at 4 2.5 8 if item 153 >= 1 and step "The mayor's hay" = 3
+node 7 1 "Mayor" "Thank you!" do take 153 1; step "The mayor's hay" next
+```
+
+into the farm `event 4 pickup 2 at 6 0 6 if step "The mayor's hay" = 1 do step "The mayor's hay" next`, and into
+the wood `event 4 defeat 2 at 0 0 20 if step "The mayor's hay" = 2 do step "The mayor's hay" next`. The solver
+finishes it from the village, through the doors. In play, after talking to the mayor the journal in the village
+says "Step 1 of 3: Fetch the hay at the farm / In Farm" with the marker at the door to the farm; on the farm the
+marker is on the hay (each on its world's map page once the world has a map picture). `--level-quest campaign read
+"The mayor's hay" --json` gives the outline back (the pieces by id), and writing that back changes no file.
+
+Checked by the scenario "quests across worlds" (`python scripts/scenarios.py "quests across worlds"`): the three
+worlds built with the tools, the quest written and read back across them, a mistake in one world's part refused
+with every file unchanged, the solver's answer, and a script that plays it through the doors with a save in the
+wood and a load there, the journal read in each world.
+
+What it doesn't do yet: a quest's line and its steps are always in one level (the home), not split over worlds;
+the journal's way there is the first door or trip found toward the world (by its id), not the nearest one to the
+hero; a world of the disc on the way is looked through only by its file of changes; and a solve of worlds given
+without a campaign starts in the first world given.
+
+### An editable copy of a game world
+
+A world of yours can be a copy of one of the game's that keeps the game's own level script (part 102): the
+characters stand, walk and talk as they do in the game, its signs read, its doors open, its story's scenes play and
+set their flags, and your own pieces, events, talks and quests run beside all that. It is a world on that world's
+land (`base PACK`, below) with the word `script`: `base 1023 script`. The script is this build's own (written from
+the specs, as the game's worlds run here); nothing of the game's program is copied into your file.
+
+Make one in one step:
+
+- `neopets-app --level-copy 1023` writes a new world (the first free number; `--level-copy 1023 91005` gives it
+  one) named "Copy of Meridell Village": the land, its script kept, its start where the game puts the hero coming
+  in, its music the land's own. No window; a few seconds.
+- `--level-copy 1023 --import` also brings in as pieces the land's characters that its script knows and that stand
+  there when the world has just started (in Meridell Village the guards, two knights and two villagers;
+  `add ID character REGION RECORD at ... own`, each standing in for the land's own, below), and its entry records as
+  points named "Entry N"; the game runs hidden for about 20 seconds. A character brought in stands there for good
+  (the zones no longer bring it in and take it away). Its items, shops and doors aren't brought in: the script and
+  the land bring those as the game does.
+- `--json` prints `{"world", "land", "name", "file", "kept", "pieces", "characters", "points"}`. The MCP server's
+  `world_copy` (`land`, `world`, `import`) and the script command `world copy [WORLD] [import]` do the same, and in
+  the editor, in a world of the game, the + and File menus' "Editable copy of this world" (with its characters).
+
+What runs, and what wins:
+
+- The land's script runs from the world's start as it runs in the game: what its start shows and hides by the
+  story's flags, its triggers (signs, scenes, the zones that bring the walkers of a district in and out), its
+  characters' talk, its yes-or-no questions and its doors. The story's flags are the saved game's: a copy played
+  after the chase in the village has been seen doesn't start it again, as the game doesn't.
+- Your events run beside it. Where your event's area is where one of the land's triggers is, both run when the hero
+  walks in, the land's first (the check warns only of the triggers the player sees run, a sign or a scene, not of
+  the zones that bring a district's walkers in). Your events can test and set the game's story flags (`if flag 127 on`, `do flag 300
+  on`), so a quest of yours can wait for the game's scene or start one.
+- A door of the game opens where it opens in the game: into a house and back out into your copy, or out to the
+  game's world next door (from there the way back is the game's own village, not your copy). A door of yours put
+  where one of the game's is takes it over (`door ID ...` or `door ID land N`, below). A door of yours into an
+  interior of yours (Houses you can enter, above) takes the hero in and its door out brings him back in front of it
+  in the copy; one going to point 0 of the copy itself puts him at its start. (Checked by the scenario "the doors of
+  an editable copy".)
+- `object N hide` hides a placed object whatever the script does with it (your hide wins); `object N at ...` puts
+  it there to start with, but the script's moves take it from there.
+- `talk ID town "NAME"` (below) gives one of the land's characters a talk of yours in place of the script's (yours
+  is asked first); for one you stand in for, `talk ID CHARACTER` with your piece's id.
+
+Taking parts over:
+
+- `neopets-app --level-script-info 91000` (or `--level-script-info 1023` for the game's world itself; `--json` for
+  data; the MCP server's `script_info`; the script command `scriptinfo`) lists the script: a first line `{world,
+  land, area, kept, samples, triggers, characters, objects, flags, doors, found}`; each trigger `{trigger, routine,
+  at, shape, size, does, reads, sets, clears, characters, objects, lines, scene, hero_to, off}`; each door and the
+  other parts of the script (`init`, `activate`, `enter`, `update`, `entity setup`, `answer R`) `{door|hook, does,
+  reads, sets, clears, characters, objects, lines, scene}`; each character it can act on `{character (its entity),
+  region, record, name, at, talk, says, used_by [{by, how}], off, taken_by}`; each placed object it acts on
+  `{object, at, used_by, hidden, moved}`; each story flag `{flag, read_by, set_by, cleared_by}`. It is found by
+  running the script with 16 sets of story flags: a flag it reads only in a state those don't make isn't listed.
+  The editor's Inspector (nothing picked) has a Script row (click: keep the script or leave it out) and the same in
+  short under it.
+- `script trigger N off`: the land's trigger N doesn't run (the sign says nothing, the scene doesn't start).
+- `script character REGION RECORD off`: the land's character isn't brought in (what the script does with it then
+  does nothing).
+- A character of yours with `own` that is one of the land's (its region and record are in the listing) stands in
+  for it: the land's isn't brought in, and the script's talk and moves for it reach yours. Move it, rename it or
+  give it a `walks` path of yours; the script still walks it in its scenes.
+
+`--level-check` warns where your changes and the script clash, each with its fix: a trigger or character switched off
+that the land hasn't, a switched-off character the script uses, a character of yours that stands in for one the
+script moves but stands far from where the script expects it (while the script moves it, the script wins), one of
+the land's characters added without `own` (a second one the script doesn't reach), two of yours standing in for
+the same one, an object hidden or moved that the script shows or moves (the hide wins), and an event area where one
+of the land's signs or scenes is.
+
+An example: a new quest in a copy of Meridell Village. Make the copy (`--level-copy 1023 91000 --import`), look at
+its script (`--level-script-info 91000`: trigger 17 starts the chase of the thief, and reads flag 127, which its
+scene sets; trigger 15 is the sign by the south gate; Guardsman Darol is region 1026 record 0), then add to the file:
+
+```
+add 30 character 724 0 at -15 27.5 545 turn 180 0 0
+talk 31 30 if flag 127 on
+node 31 1 "Oscar" "The thief ran right past me! Help me find my bucket?" ask "I'll look" 2 "Not now" 0
+node 31 2 hero "Leave it to me." do step "The Lost Bucket" 1
+quest 32 "The Lost Bucket" side about "Oscar's bucket was taken in the chase." reward money 50
+step 32 1 "Find the bucket"
+event 33 box at -30 26 560 size 4 6 4 if step "The Lost Bucket" = 1 do done "The Lost Bucket"
+script trigger 15 off
+object 0 hide
+```
+
+and in the line the copy wrote for Darol (`add 1 character 1026 0 at ... own`) put him at `22 27.6 597`. Oscar (a
+character of another world, so a second character, not a stand-in) asks only after the game's chase scene has set
+flag 127; the quest ends where the bucket fell. The sign by the gate says nothing; Darol is the game's own, taken
+over: he stands where you put him and still says the lines of his talk in the game, for the story's flags as they
+are. Being yours, he stays there all the time: in the game the guards are gone for a while after the chase, in the
+copy Darol isn't. `--level-check 91000` warns that the
+script's start shows object 0 (your hide wins); a line `add 40 character 1025 0 at 100 27.5 500 own` would add a
+warning that the chase walks Heermedjet (the script wins while it moves him), with the fix `script trigger 17 off`.
+Play it: `world open 91000`, `play`, `hero to -218.7 21.8 609.5` (the chase starts), `pad SQUARE` through its
+scene, then `hero by "Oscar"`, `pad SQUARE`, `textbox`, `pad CIRCLE` (the first of two choices), `pad SQUARE`.
+
+Checked by the scenario "an editable copy of a game world": this example, made in one step and played by a script
+beside the game's own village (the chase's scene shows the game's lines and sets flags 7 and 127, Sir Aldwin,
+brought in by the import and so standing in for the land's, says after it what he says in the game, Darol stands
+where he was put, the sign is dark only in the copy, Oscar's talk and quest run, the check's warnings), with a
+picture of each.
+
 ### Scroll bars and kept undo steps (bug reports 406 and 407)
 
 **Scroll bars**: the editor's Hierarchy, the Project panel's folders and tiles, and the Inspector each have a scroll
@@ -2271,6 +2509,12 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   its middle; north is -z, east +x). Walking past that edge takes the hero into it with no fade, his walk and camera
   carried on. Give that world the join back on its opposite edge (`--level-check` warns when it hasn't one). Not on a
   world with `base` or an `interior` (errors).
+- `base PACK script` (part 102): the same, keeping world PACK's own level script too: an editable copy of a world
+  of the game, whose characters, talk, doors, story events and flags run as in the game beside your pieces (see
+  "An editable copy of a game world" above; `--level-copy PACK` writes one).
+- `script trigger N off` and `script character REGION RECORD off` (only with `base PACK script`): the land's
+  trigger N doesn't run, and the land's character REGION RECORD isn't brought in (`--level-script-info WORLD` lists
+  both).
 
 ### A disc world's own things
 
@@ -3120,13 +3364,16 @@ or rewards of its own to copy.
   journal names the NeoPoints and items to come ("Quest reward: 50 NP, Speckled Negg"), not the flags.
 - `at` is only where the editor shows it.
 
-`step QUEST N "WORDS" [marker ID] [reward money N | reward item ITEM [N] | reward flag N]...`:
+`step QUEST N "WORDS" [in WORLD] [marker ID] [reward money N | reward item ITEM [N] | reward flag N]...`:
 - `QUEST` is the quest's id, `N` the step's number (1 to 99). The step lines come after their quest's line. The
   steps go in their numbers' order; numbers may skip.
 - `"WORDS"`: what to do, shown in the journal as "Step 2 of 3: WORDS" (`\n` a new line, `{NAME}` a value).
+- `in WORLD` (part 124): the step is done in world WORLD, not this one (a quest across worlds: Quests across worlds
+  above). Its marker is then a piece of that world, and the journal says where it is done.
 - `marker ID`: the piece the step points to (a point, an added character or item, a chest, ...): its place is the
   step's marker on the map. The map is a disc world's: a marker shows in a world of the disc, or in one of yours
-  built on a disc world's land (`base`); a flat world of yours has no map, so its markers don't show.
+  built on a disc world's land (`base`); a flat world of yours shows it on its map page when it has a map picture
+  (A campaign below), and has no map otherwise.
 - `reward ...`: given when the step is done (the quest moves past it), and listed under it in the journal
   ("Reward: 20 NP").
 
@@ -3492,7 +3739,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `world open N`: the user's world N, opened in the editor. `world warp N [ENTRY]`: world N of the disc (before
   `editor`). `editor`: opens the editor in the world the hero is in. `world new`: a new user's world (in the
   editor). `world land` (in the editor, in a world of the disc): a new user's world built on its land, with its
-  characters and items brought in (as `--level-import`), opened.
+  characters and items brought in (as `--level-import`), opened. `world copy [WORLD] [import]` (part 102; in the
+  editor, in a world of the disc): an editable copy of it that keeps its script (as `--level-copy`), opened.
+- `scriptinfo` (part 102): prints the current world's land's script, a line each (as `--level-script-info`).
+  `hero by "NAME"`: puts the hero beside the character of that name standing here (the nearest of them), facing it,
+  to talk (`pad SQUARE`).
 - `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
   its start, and its `enter` events run); `editor` goes back to the editor. `play here` (in the editor) plays from
   where the editor's camera looks: the hero stands on the ground there, facing the camera's way. `play point ID`
@@ -3629,7 +3880,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   rejected, cleared or its panel clicked (Changes to look at first above).
 - `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
   and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
-  above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.
+  above has them; each answer printed as `quest {...}`. An open editor reads the file again at once. `quest campaign
+  read NAME` and `quest campaign write {JSON}` (or worlds' numbers with commas for `campaign`; part 124): a quest
+  across worlds, as "Quests across worlds" above has it.
 - `notes [campaign|WORLD] [read]`, `notes [campaign|WORLD] set|add|remove WORDS...` and `notes [campaign|WORLD]
   write [JSON]` (part 84): the story notes the world being edited is in read, or changed (The story notes above);
   each answer printed as `notes {...}`.
@@ -3706,7 +3959,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", meaning "...", note "..."` and
   `value NAME = N: level "...", meaning "...", note "..."`; `meaning` the story notes', part 84). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
 - `quests` (in play): prints each quest of the saved game (`quest "NAME" under way|done step N`) and the journal's
-  rows of yours (their words and marker). The journal and the map in a picture: `pad RIGHT` opens the journal,
+  rows of yours (their words and marker); and for each one under way whose step is done in another world (part
+  124), `way "NAME" step N in world W: piece ID of world HERE leads to world NEXT` (the marker's door or trip), or
+  `... no way there from world HERE`. The journal and the map in a picture: `pad RIGHT` opens the journal,
   `pad LEFT` the map.
 - The Hierarchy (part 43): `hierarchy` prints its rows, one `row DEPTH KIND ID "NAME"` each (the world at depth 0,
   KIND `world`, `object`, `scenery`, `group` or the piece's line word), with `hide` or `lock` for the row's own,
