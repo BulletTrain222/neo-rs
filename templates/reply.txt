@@ -1,0 +1,37 @@
+neo-rs template 1
+# A delivery that comes back with an answer (part 125; docs/LEVEL-AI.md, How the game's quests are shaped): someone
+# sends the hero to another world with a thing, and the one it is for sends an answer back with him. A few of the
+# game's quests go somewhere and back with what was found or said like this; the step back names the first person
+# again. A quest across worlds (part 124), made with --level-make reply campaign [with] NAME=VALUE ... (or the worlds'
+# numbers with commas instead of campaign). Its numbers are examples from the catalogue, checked when it is made.
+about "A delivery that comes back with an answer: a thing taken to someone in another world, and their answer brought back to the sender."
+blank home whole default 91000 min 91000 max 91999 "the world the sender is in"
+blank away whole default 91002 min 91000 max 91999 "the world the one it is for is in"
+blank sender character default 724 0 "who sends it (--level-catalog character)"
+blank sender_name text default "Young Pell" "the sender's name (a piece of that name already in the home world is used instead)"
+blank receiver character default 724 1 "who it is for"
+blank receiver_name text default "Mistress Ivy" "their name"
+blank gift item default 154 "what is taken (--level-catalog item)"
+blank answer item default 152 "what comes back as the answer"
+blank pay whole default 80 min 0 max 10000 "the Neopoints when the answer is brought back"
+blank quest text default "Word from the wood" "the quest's name"
+blank x number default 0 min -550 max 550 "where the two stand in their worlds: about this x"
+blank z number default 24 min -550 max 550 "and this z"
+outline
+{"quest": "{quest}", "side": true, "about": "{sender_name} is waiting for an answer from {receiver_name}.", "reward": ["money {pay}"],
+"make": [
+{"world": {home}, "line": "add _ character {sender} at {x} 0 {z} turn 180 0 0", "name": "{sender_name}"},
+{"world": {away}, "line": "add _ character {receiver} at {x} 0 {z} turn 180 0 0", "name": "{receiver_name}"}
+],
+"giver": {"world": {home}, "who": "{sender_name}",
+"say": ["Will you give this {gift.name} to {receiver_name}?", "And bring me back the answer?"],
+"ask": [{"choice": "Yes", "say": ["I'll wait right here."], "accept": true}, "Not now"],
+"do": ["give {gift} 1"]},
+"steps": [
+{"world": {away}, "text": "Give the {gift.name} to {receiver_name}", "marker": "{receiver_name}",
+"needs": {"talk": "{receiver_name}", "bring": [[{gift}, 1]]},
+"say": ["From {sender_name}? Then here is my answer.", "Take it back, and quickly."], "do": ["give {answer} 1"]},
+{"world": {home}, "text": "Bring {receiver_name}'s answer to {sender_name}", "marker": "{sender_name}",
+"needs": {"talk": "{sender_name}", "bring": [[{answer}, 1]]},
+"say": ["An answer! What does it say?", "Thank you. Here, for your trouble."]}
+]}

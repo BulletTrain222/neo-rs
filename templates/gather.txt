@@ -1,0 +1,59 @@
+neo-rs template 1
+# Gathering from three places (part 125; docs/LEVEL-AI.md, How the game's quests are shaped): someone asks for so
+# many of a thing from each of three places, one place a step and its count shown in the journal, then for them all
+# brought back. The game's gatherings go place by place like this, a count in each step's words, and end where they
+# began. A quest across worlds (part 124), made with --level-make gather campaign [with] NAME=VALUE ... (or the
+# worlds' numbers with commas instead of campaign). Its numbers are examples from the catalogue, checked when made.
+about "Gathering from three places: so many of a thing found in each of three worlds, one place a step, then brought back to the one who asked."
+blank home whole default 91000 min 91000 max 91999 "the world it is given in, and brought back to"
+blank first whole default 91002 min 91000 max 91999 "the first place they are found (a world of the campaign)"
+blank second whole default 91001 min 91000 max 91999 "the second place"
+blank third whole default 91000 min 91000 max 91999 "the third place (it may be the home world)"
+blank first_name text default "the farm" "what the first place is called in the lines"
+blank second_name text default "the mill" "what the second place is called"
+blank third_name text default "the orchard" "what the third place is called"
+blank giver character default 724 2 "who asks (--level-catalog character)"
+blank giver_name text default "Granny Mott" "the asker's name (a piece of that name already in the home world is used instead)"
+blank thing item default 157 "what is gathered (--level-catalog item)"
+blank each whole default 2 min 1 max 6 "how many are found in each place"
+blank pay whole default 90 min 0 max 10000 "the Neopoints when they are all brought back"
+blank quest text default "Starberries for the pie" "the quest's name"
+blank x number default -12 min -550 max 550 "where the asker stands, and the things lie, in each world: about this x"
+blank z number default 12 min -550 max 550 "and this z"
+let all = each * 3
+outline
+{"quest": "{quest}", "side": true, "about": "{giver_name} needs {all} of them, from three places.", "reward": ["money {pay}"],
+"make": [
+{"world": {home}, "line": "add _ character {giver} at {x} 0 {z} turn 180 0 0", "name": "{giver_name}"},
+repeat each
+{"world": {first}, "line": "add _ item {thing} at {x + 3 * n} 0 {z + 6}", "name": "{quest}: first place {n}"},
+{"world": {second}, "line": "add _ item {thing} at {x + 3 * n} 0 {z + 6}", "name": "{quest}: second place {n}"},
+{"world": {third}, "line": "add _ item {thing} at {x - 3 * n} 0 {z + 9}", "name": "{quest}: third place {n}"},
+end
+],
+"giver": {"world": {home}, "who": "{giver_name}",
+"say": ["For my pie I need {all} of these: {thing.name}.", "There are some at {first_name}, {second_name} and {third_name}. Will you look?"],
+"ask": [{"choice": "Yes", "say": ["Bless you. Start at {first_name}."], "accept": true}, "Not now"]},
+"steps": [
+{"world": {first}, "text": "Gather {thing.name} at {first_name} ({{gather{uid}a}}/{each})", "marker": "{quest}: first place 1",
+"needs": {"pickup": [
+repeat each
+"{quest}: first place {n}",
+end
+], "count": "gather{uid}a"}},
+{"world": {second}, "text": "Gather {thing.name} at {second_name} ({{gather{uid}b}}/{each})", "marker": "{quest}: second place 1",
+"needs": {"pickup": [
+repeat each
+"{quest}: second place {n}",
+end
+], "count": "gather{uid}b"}},
+{"world": {third}, "text": "Gather the last of them at {third_name} ({{gather{uid}c}}/{each})", "marker": "{quest}: third place 1",
+"needs": {"pickup": [
+repeat each
+"{quest}: third place {n}",
+end
+], "count": "gather{uid}c"}},
+{"world": {home}, "text": "Bring them all to {giver_name}", "marker": "{giver_name}",
+"needs": {"talk": "{giver_name}", "bring": [[{thing}, {all}]]},
+"say": ["All {all} of them! Now for that pie.", "Here, take this for your trouble."]}
+]}

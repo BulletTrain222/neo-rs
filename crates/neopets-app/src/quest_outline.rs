@@ -806,7 +806,7 @@ impl Scope {
     }
 
     /// Its worlds, in order and once each, and the campaign when it is one.
-    fn worlds(&self) -> Result<(Vec<u32>, Option<Campaign>), (String, String)> {
+    pub(crate) fn worlds(&self) -> Result<(Vec<u32>, Option<Campaign>), (String, String)> {
         match self {
             Scope::Worlds(w) => {
                 let mut out = Vec::new();

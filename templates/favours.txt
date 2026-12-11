@@ -1,0 +1,46 @@
+neo-rs template 1
+# A chain of favours (part 125; docs/LEVEL-AI.md, How the game's quests are shaped): one person sends the hero to a
+# second, who will part with what is wanted only for something a third has. Each step names someone new, as the
+# game's quests hand on from one person to the next, and the chain comes back the way it went. A quest across worlds
+# (part 124), made with --level-make favours campaign [with] NAME=VALUE ... (or the worlds' numbers with commas
+# instead of campaign). Its numbers are examples from the catalogue, checked when it is made.
+about "A chain of favours across three worlds: someone wants a thing a second person has, who wants a thing a third has, and back again."
+blank home whole default 91000 min 91000 max 91999 "the world the first person is in"
+blank second whole default 91001 min 91000 max 91999 "the world the second person is in"
+blank third whole default 91002 min 91000 max 91999 "the world the third person is in"
+blank asker character default 724 3 "the first person, who wants the thing (--level-catalog character)"
+blank asker_name text default "Ned the Carter" "the first person's name (a piece of that name already in its world is used instead)"
+blank keeper character default 750 2 "the second person, who has the thing"
+blank keeper_name text default "Bess the Baker" "the second person's name"
+blank helper character default 914 0 "the third person, who has what the second wants"
+blank helper_name text default "Old Silas" "the third person's name"
+blank wanted item default 106 "what the first person wants (--level-catalog item)"
+blank swap item default 147 "what the second person wants for it"
+blank pay whole default 120 min 0 max 10000 "the Neopoints at the end"
+blank quest text default "One good turn" "the quest's name"
+blank x number default 12 min -550 max 550 "where each person stands in their world: about this x"
+blank z number default -12 min -550 max 550 "and this z"
+outline
+{"quest": "{quest}", "about": "{asker_name} wants something {keeper_name} has.", "reward": ["money {pay}"],
+"make": [
+{"world": {home}, "line": "add _ character {asker} at {x} 0 {z} turn 180 0 0", "name": "{asker_name}"},
+{"world": {second}, "line": "add _ character {keeper} at {x} 0 {z} turn 180 0 0", "name": "{keeper_name}"},
+{"world": {third}, "line": "add _ character {helper} at {x} 0 {z} turn 180 0 0", "name": "{helper_name}"}
+],
+"giver": {"world": {home}, "who": "{asker_name}",
+"say": ["{keeper_name} has something I need before the fair: {wanted.name}.", "Will you ask for it?"],
+"ask": [{"choice": "Yes", "say": ["Good. Say I sent you."], "accept": true}, "Not now"]},
+"steps": [
+{"world": {second}, "text": "Ask {keeper_name} for the {wanted.name}", "marker": "{keeper_name}",
+"needs": {"talk": "{keeper_name}"},
+"say": ["The {wanted.name}? I'd trade it for {swap.name}.", "{helper_name} has some. Ask there."]},
+{"world": {third}, "text": "Get the {swap.name} from {helper_name}", "marker": "{helper_name}",
+"needs": {"talk": "{helper_name}"},
+"say": ["For {keeper_name}? Take this one, then.", "Say it's the best I have."], "do": ["give {swap} 1"]},
+{"world": {second}, "text": "Bring the {swap.name} to {keeper_name}", "marker": "{keeper_name}",
+"needs": {"talk": "{keeper_name}", "bring": [[{swap}, 1]]},
+"say": ["Just what I wanted!", "Here's the {wanted.name}, as I said."], "do": ["give {wanted} 1"]},
+{"world": {home}, "text": "Bring the {wanted.name} to {asker_name}", "marker": "{asker_name}",
+"needs": {"talk": "{asker_name}", "bring": [[{wanted}, 1]]},
+"say": ["You got it! And all for {swap.name}?", "Here, you've earned this."]}
+]}

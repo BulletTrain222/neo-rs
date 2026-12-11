@@ -1,0 +1,33 @@
+neo-rs template 1
+# An errand between two villages (part 125; docs/LEVEL-AI.md, How the game's quests are shaped): someone in one world
+# gives the hero something to take to someone in another world, who pays on delivery. A delivery is the commonest kind
+# of side step in the game's journal; most side quests are one or two steps. A quest across worlds (part 124), made
+# with --level-make errand campaign [with] NAME=VALUE ... (or the worlds' numbers with commas instead of campaign).
+# Its numbers are examples from the catalogue (--level-catalog), checked when it is made.
+about "An errand between two villages: someone gives the hero something to take to someone in another world, who pays for it."
+blank home whole default 91000 min 91000 max 91999 "the world it is given in (a village of the campaign)"
+blank away whole default 91001 min 91000 max 91999 "the world it is taken to (another village)"
+blank sender character default 724 0 "who sends it (--level-catalog character)"
+blank sender_name text default "Mother Hale" "the sender's name (a piece of that name already in the home world is used instead of a new one)"
+blank receiver character default 724 1 "who it is for"
+blank receiver_name text default "Tamsin the Weaver" "the receiver's name (one of that name already in the away world is used instead)"
+blank thing item default 156 "what is taken (--level-catalog item)"
+blank pay whole default 60 min 0 max 10000 "the Neopoints paid on delivery"
+blank quest text default "A basket to deliver" "the quest's name"
+blank x number default 12 min -550 max 550 "where the two stand in their worlds: about this x"
+blank z number default 12 min -550 max 550 "and this z"
+outline
+{"quest": "{quest}", "side": true, "about": "{sender_name} has something for {receiver_name}.", "reward": ["money {pay}"],
+"make": [
+{"world": {home}, "line": "add _ character {sender} at {x} 0 {z} turn 180 0 0", "name": "{sender_name}"},
+{"world": {away}, "line": "add _ character {receiver} at {x} 0 {z} turn 180 0 0", "name": "{receiver_name}"}
+],
+"giver": {"world": {home}, "who": "{sender_name}",
+"say": ["This {thing.name} is for {receiver_name}, in the next village.", "Will you take it?"],
+"ask": [{"choice": "Yes", "say": ["Thank you! Mind you don't drop it."], "accept": true}, "Not now"],
+"do": ["give {thing} 1"]},
+"steps": [
+{"world": {away}, "text": "Take the {thing.name} to {receiver_name}", "marker": "{receiver_name}",
+"needs": {"talk": "{receiver_name}", "bring": [[{thing}, 1]]},
+"say": ["For me? From {sender_name}? How kind.", "Here, this is for your trouble."]}
+]}

@@ -142,7 +142,8 @@ put their pieces, nothing written; the world kept loaded as for `world_query`); 
 `campaign`, and `bot`, `picture`, `tests`, `out`: the level report below, written as files, its lines and pictures)
 and `world_test` (`world`, `text`, `run`: the tests a world keeps, below, written and run); and templates (part 80,
 below): `template_list` (the templates and their blanks) and `template_make` (`world`, `template`, `at`, `turn`,
-`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer); and the story
+`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer; part 125's quest
+templates across worlds with `campaign` or `worlds` instead of `world` and `at`); and the story
 notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in) and `notes_write` (`world` or
 `campaign`, `changes` or `text`: entries added or changed, all or none); and characters with a voice (part 82,
 below): `talk_read` (`world`, `character`: a character's talks as outlines, with its sheet) and `talk_write`
@@ -1383,14 +1384,15 @@ its value, works out its sums and repeated lines, and puts the pieces into a wor
 ids (the world's next free ones, as a prefab's paste gives them): a whole working quest, fight, shop or place in one
 call, which you then change as any other lines.
 
-Sixteen come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few
+Twenty-one come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few
 things lying round them), `escort` (someone walks to a safe place while the hero stays near), `arena` (an arena of
 waves: walls, a gate that shuts behind the hero and opens when the last wave falls, a weapon outside it), `shop` (a
 shop with its keeper: a counter with three things for sale), `square` (a village square: paving, a fountain, lamps,
 townsfolk who talk, a sign), `trial` (a time trial: a gate, a finish, a prize), `hunt` (a treasure hunt: chests round
 a sign, each with a piece of the treasure) and `door` (a locked door and its key: a walled room with a chest inside);
-and part 92's eight minigames (Minigame templates, below): `whack`, `catch`, `targets`, `maze`, `pattern`, `seek`,
-`race` and `defend`. Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is
+part 92's eight minigames (Minigame templates, below): `whack`, `catch`, `targets`, `maze`, `pattern`, `seek`,
+`race` and `defend`; and part 125's five quests across worlds (Quest templates across worlds, below): `errand`,
+`gather`, `favours`, `opening` and `reply`. Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is
 used instead of the game's).
 
 - `neopets-app --level-templates [--json]` lists them: with `--json` one line each, `{"template", "file", "about",
@@ -1469,6 +1471,63 @@ event 2 when if value ring{uid} >= {count} do text "All {count} of them! You hav
   than 0 holds).
 - A template holds pieces only: no world lines (`name "..."`, `ground`, `sky`, `start`). A quest's name the world
   already has is refused (give the template's quest blank another name).
+
+#### Quest templates across worlds
+
+A template of pieces goes into one world, so it can't make a quest whose steps are done in other worlds: the talks
+and events that move those steps on are lines of the other worlds' levels. Part 124's outlines can (Quests across
+worlds, below), so part 125's quest templates are outlines with blanks: an outline template. After its `about`,
+`blank` and `let` lines it has the line `outline`, then the quest's outline as JSON (the outline `quest_write` and
+`--level-quest campaign write` take), with `{SUM}` in it as a piece template has them; `repeat` and `if` blocks work
+the same. Filled in, it is written over the worlds as that outline is, all or none across the files, and the solver
+answers across them.
+
+- `--level-make TEMPLATE campaign [with] NAME=VALUE ... [--allow-disc] [--json]` makes one over your campaign's worlds
+  (`campaign.txt`), or `--level-make TEMPLATE W1,W2,... ...` over the worlds given (no `at`: each piece made says
+  its world and place). A blank of type `whole` names each world a part is in (`home`, `away`, `first`), and the
+  outline's parts name them: `"world": {home}`. The quest's line is in the outline's `home`, or the giver's world. A
+  piece template is refused here, and an outline template in `--level-make TEMPLATE WORLD at ...` is made over that
+  one world.
+- In the outline, a value inside a JSON string goes in as its words (JSON-escaped); elsewhere it is written as JSON: a
+  number as a number, a thing's numbers as a number or a list (`"look": {giver}` gives `[914, 0]`), other words as a
+  string. A `{` with a quote, a colon or another `{` before its `}` is the JSON's own object (`{"world": {home}}`),
+  and `{{`, `}}` in a string are braces of the text's own (`"Found {{got}} of {count}"`). A comma a `repeat` leaves
+  before a `]` or a `}` is taken away. Each JSON string stays on one line. The blanks are filled in against the
+  first world's level (a `piece` blank names one of its pieces).
+- The answer, with `--json`: `{"template", "ok": true, "worlds", "outline" (the quest's name), "home", "blanks",
+  "written", "errors", "finished", "all_finished"}`, then `quest_write`'s lines (`{"outline", "ok", "home", "id",
+  "worlds", "files", ...}` and the solver's lines across the worlds). `finished`: the solver finishes this quest (its
+  own line); `all_finished`: one way finishes every quest of the worlds together, a search that grows with each quest
+  and may stop at its bound (100000 states) when there are several, though each can be finished. Refused: the template's mistakes `{"error", "fix", "blank",
+  "line"}`, or the outline's refusals `{"error", "fix", "part", "world"}` and its `{"outline", "ok": false, ...}`,
+  then `{"template", "ok": false, "worlds", "written": false}`, exit code 1, and no file changed.
+- In a script, `template make TEMPLATE campaign [with] NAME=VALUE ...` (or worlds with commas); the MCP server's
+  `template_make` with `campaign: true` or `worlds: [...]` instead of `world` and `at`. `--level-templates --json`
+  marks an outline template `"outline": true`. The editor's Templates folder lists them but doesn't drop them into
+  one world: make them with `--level-make`.
+
+The five that come with the game are shaped as the game's own quests are (How the game's quests are shaped, below;
+each is written with this build's own people and words). Each blank has a default, so each is made with none given
+over a campaign whose worlds are 91000, 91001, 91002 and, for `opening`, 91003; give the worlds of yours:
+
+- `errand` (an errand between two villages): `home` and `away`; a sender gives the hero a thing, and the one it is
+  for (in `away`) takes it and pays. One step, a delivery: the commonest shape of a side quest.
+- `gather` (gathering from three places): `home`, `first`, `second` and `third` (`third` may be `home`); `each` of a
+  thing in each place, a step a place with its count in the journal's words, then all of them brought back. Four
+  steps.
+- `favours` (a chain of favours): `home`, `second`, `third`; one person wants what a second has, who trades it for
+  what a third gives, and back the way it went: each step names someone new. Four steps.
+- `opening` (opening a new area): `home`, `fetch` and `area`; the way into `area` (an event area in `home` that
+  takes the hero to point 0 of `area`, the world's start, once the quest is on its last step, and says it is shut
+  before) opens when the keeper is brought a thing from someone in `fetch`; the last step is going in. A way back is
+  made in `area`. Three steps, the story's shape: what it gives is the way on.
+- `reply` (a delivery that comes back with an answer): `home` and `away`; a thing taken to someone in `away`, who
+  gives an answer to bring back. Two steps, there and back.
+
+Their names (people, the quest, `{quest}: first place 1`) are blanks, and a person of that name already in a world is
+used instead of a new one (an outline's `make` does that), so two makes of one template need other names. A
+`{{...}}` value's name has `{uid}` in it (a number of the make's own). Text of a quest's name inside a level line of
+the outline (the `opening` way's `if step "{quest}"`) is put in as JSON-escaped words, so keep a quote out of it.
 
 ### The story notes
 
@@ -2569,6 +2628,14 @@ that fits (above) checks that they fit the box.
 
 `--level-game-quests --summary` gives the counts these words come from, and `--level-game-quests side` (or a word of a
 name) lists quests to look at; read them for their shape, and write your own.
+
+**Templates of those shapes.** Five quest templates across worlds (Quest templates across worlds, above) are written in
+these shapes, with this build's own people and words: `errand` (one delivery to another village, the commonest side
+quest), `gather` (so many of a thing from each of three places, the count in the step's words, then back), `favours`
+(one person hands on to the next and back, each step naming someone new), `opening` (the story's shape: a keeper's
+errand that opens the way into a new world, the last step going in) and `reply` (somewhere and back with an answer).
+Make one over your campaign with `--level-make NAME campaign`, then change its words and people to fit the story
+notes.
 
 ## The world
 

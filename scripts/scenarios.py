@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused; part 125's game_quests (the summary, side quests only, a side that isn't true or false refused)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused; part 125's game_quests (the summary, side quests only, a side that isn't true or false refused) and template_make with worlds (the errand over part 124's village and farm, finished; a template of pieces over worlds and world with worlds refused)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5024,8 +5024,9 @@ def mcp_server(env):
     worlds (a quest across three worlds joined by doors; one with a mistake in one world's part refused, every file
     as it was; campaign with none refused), part 102's world_copy and script_info (an editable copy of Meridell
     Village and its script listed; a copy of a world of the user's and the script of a flat world refused), and part
-    125's game_quests (the summary alone, side quests only, a side that isn't true or false refused), each answer
-    checked; it ends when its input ends. The files it made are taken away."""
+    125's game_quests (the summary alone, side quests only, a side that isn't true or false refused) and template_make
+    with worlds (the errand quest template made over two of part 124's worlds and finished; a template of pieces over
+    worlds, and world and worlds both, refused), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5422,11 +5423,11 @@ def mcp_server(env):
             a = ask(n, 'tools/call', {'name': name, 'arguments': {}})
             if 'error' not in a and not a.get('result', {}).get('isError'):
                 return f'{name} with no world: {a}'
-        # Part 80: the templates listed (the sixteen that come with the game), the fetch quest made into the world with
+        # Part 80: the templates listed (the twenty-one that come with the game), the fetch quest made into the world with
         # two to find (the solver finishing it), then refused: a value of the wrong type (its blank named, the file as
         # it was) and a template there isn't.
         bad, lines, _ = tool(110, 'template_list', {})
-        if bad or sorted(l.get('template') for l in lines) != TEMPLATE_NAMES or not all(l.get('blanks') for l in lines):
+        if bad or sorted(l.get('template') for l in lines) != SHIPPED_TEMPLATES or not all(l.get('blanks') for l in lines):
             return f'template_list: {lines}'
         bad, lines, _ = tool(111, 'template_make', {'world': world, 'template': 'fetch', 'at': [0, 0, -30], 'turn': 180, 'values': {'count': 2, 'reward': 20, 'quest': 'MCP errand'}}, 600)
         head = lines[0] if lines else {}
@@ -5621,6 +5622,24 @@ def mcp_server(env):
         a = ask(202, 'tools/call', {'name': 'game_quests', 'arguments': {'side': 'yes'}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'game_quests with side "yes": {a}'
+        # Part 125, a quest template across worlds: the errand made over part 124's village and farm (template_make
+        # with worlds) and finished by the solver, the wood as it was; a template of pieces over worlds refused with
+        # every file as it was; world and worlds both given refused.
+        untemplated = {w: level_of(w) for w in across}
+        bad, lines, _ = tool(203, 'template_make', {'worlds': [v, fm], 'template': 'errand', 'values': {'home': v, 'away': fm, 'quest': 'MCP basket', 'pay': 25}}, 600)
+        head = lines[0] if lines else {}
+        if bad or head.get('template') != 'errand' or head.get('ok') is not True or head.get('worlds') != [v, fm] or head.get('outline') != 'MCP basket' or head.get('home') != v \
+                or head.get('finished') is not True or head.get('errors') != 0 or head.get('blanks', {}).get('pay') != '25' or not any(l.get('outline') == 'MCP basket' and l.get('files') for l in lines[1:]):
+            return f'template_make with worlds: {bad} {lines[:3]}'
+        templated = {w: level_of(w) for w in across}
+        if templated[wd] != untemplated[wd] or templated[v] == untemplated[v] or '"MCP basket"' not in templated[v] or '"Tamsin the Weaver"' not in templated[fm]:
+            return f'the files after template_make with worlds: {templated}'
+        bad, lines, _ = tool(204, 'template_make', {'worlds': [v, fm], 'template': 'fetch'})
+        if not bad or 'puts pieces into one world' not in lines[0].get('error', '') or lines[-1].get('ok') is not False or lines[-1].get('written') is not False or any(level_of(w) != templated[w] for w in across):
+            return f'template_make of a template of pieces with worlds: {bad} {lines}'
+        a = ask(205, 'tools/call', {'name': 'template_make', 'arguments': {'world': v, 'worlds': [v, fm], 'template': 'errand'}})
+        if 'error' not in a and not a.get('result', {}).get('isError'):
+            return f'template_make with world and worlds: {a}'
         # Part 104: houses you can enter. A kit house with a door piece in front of it written into a new world; its
         # interior made dry (nothing written), then made (the interior's file, the door sent to its Entry, a point back
         # out); a shed's door sent into it (into); a door there isn't and an into a world that isn't an interior
@@ -8185,6 +8204,9 @@ SCENARIOS.append(("put it by something (roadmap part 79): a ring of 8 lamps roun
 # panel's Templates folder, the treasure hunt put in by the script, and the world solved.
 TEMPLATE_LEVELS = os.path.abspath(os.path.join(LEVELS, 'templates'))
 TEMPLATE_NAMES = ['arena', 'catch', 'defend', 'door', 'escort', 'fetch', 'hunt', 'maze', 'pattern', 'race', 'seek', 'shop', 'square', 'targets', 'trial', 'whack']
+# Part 125's five quest templates across worlds (outline templates), made over a campaign, not into one world.
+QUEST_TEMPLATE_NAMES = ['errand', 'favours', 'gather', 'opening', 'reply']
+SHIPPED_TEMPLATES = sorted(TEMPLATE_NAMES + QUEST_TEMPLATE_NAMES)
 TEMPLATE_QUESTS = {'arena': 'The arena', 'door': 'The locked door', 'escort': 'Safe passage', 'fetch': 'Lost and found', 'hunt': 'Treasure hunt', 'trial': 'Beat the clock'}
 TEST_LEVELS['templates'] = {
     91000: 'name "Hector\'s field"\nground grass\nstart at 0 0 0\nadd 1 character 914 0 at 6 0 4 turn 180 0 0\nname 1 "Hector"',
@@ -8256,10 +8278,11 @@ def templates_made(env):
         return None
 
     try:
-        # The list: the sixteen that come with the game, each with its blanks.
+        # The list: the twenty-one that come with the game (part 125's five quests across worlds among them), each with
+        # its blanks.
         code, out, err = run('--level-templates', '--json')
         lines = jl(out)
-        if code != 0 or [l.get('template') for l in lines] != TEMPLATE_NAMES or any(not l.get('blanks') or not l.get('about') or 'error' in l for l in lines):
+        if code != 0 or [l.get('template') for l in lines] != SHIPPED_TEMPLATES or any(not l.get('blanks') or not l.get('about') or 'error' in l for l in lines):
             return f'--level-templates --json: {code} {out[:600]} {err[-300:]}'
         giver = next((b for b in next(l for l in lines if l['template'] == 'fetch')['blanks'] if b['name'] == 'giver'), {})
         if giver.get('type') != 'character' or giver.get('default') != '914 0' or giver.get('piece') != 1 or giver.get('needed') is not False or not giver.get('about'):
@@ -8324,7 +8347,7 @@ def templates_made(env):
         code, out, _ = run('--level-templates', '--json')
         lines = jl(out)
         names = [l.get('template') for l in lines]
-        if names[:2] != ['broken', 'need'] or names[2:] != TEMPLATE_NAMES or 'error' not in lines[0] or lines[0].get('line') != 4 or 'error' in lines[1]:
+        if names[:2] != ['broken', 'need'] or names[2:] != SHIPPED_TEMPLATES or 'error' not in lines[0] or lines[0].get('line') != 4 or 'error' in lines[1]:
             return f'the list with the user\'s templates: {lines[:3]}'
         need = next((b for b in lines[1]['blanks'] if b['name'] == 'words'), {})
         if need.get('needed') is not True or 'default' in need:
@@ -8357,20 +8380,20 @@ def templates_made(env):
 
 
 PY_DRIVERS['templates'] = templates_made
-SCENARIOS.append(("templates (roadmap part 80): the sixteen that come with the game listed with their blanks, each made with its defaults in a fresh world, checked "
+SCENARIOS.append(("templates (roadmap part 80): the twenty-one that come with the game listed with their blanks, the sixteen of pieces each made with its defaults in a fresh world, checked "
                   "and its quest finished by the solver; the fetch quest made with a piece of the world (Hector) standing in for its giver and played through "
                   "by the player bot, as the treasure hunt is; the locked door turned a quarter; values of the wrong type, a blank it hasn't, a piece and a "
                   "thing that aren't, and a needed blank left out refused with their blank and fix and the file left as it was; a user's templates listed "
                   "first (one with a mistake, with its line)",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91000, ['--py', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS}, None))
-SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the sixteen, the script's template place puts the "
+SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the twenty-one, the script's template place puts the "
                   "treasure hunt in with its defaults and the world can be finished; a template it hasn't, the script's template list, and a refused template make",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91001, ['--level-script', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS},
                   lambda out: (has(r'add window: hunt \| template: A treasure hunt')(out) or has(r'add window: fetch \| template: ')(out)
                                or has(r'script: template hunt put \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\] into world 91001')(out)
                                or has(r'script: world 91001: can be finished')(out) or has(r'script: quest "Treasure hunt" \(quest 2 in world 91001\): can be finished')(out)
                                or has(r"script: template nothing: there's no template of that name")(out)
-                               or count(r'script: template \{"about"', 16)(out)
+                               or count(r'script: template \{"about"', 21)(out)
                                or has(r'script: template \{"blank":"count","error":[^\n]*"fix"')(out) or has(r'script: template \{"ok":false,"template":"fetch","world":91001,"written":false\}')(out))))
 
 
@@ -9824,6 +9847,144 @@ SCENARIOS.append(("the game's quests (roadmap part 125): --level-game-quests lis
                   "areas, worlds, characters and joins, then the survey and what isn't known; checked for the answer's shape (fields, kinds, flags, chains joined, counts), "
                   "the story and side filters, a word of a name, the summary alone, the text form, a refused word, and the script's gamequests",
                   "this build's own level tools (docs/EDITOR-ROADMAP.md part 125), from SPEC-0049 Quest rows and SPEC-0058 (the game's quests read at run time)", 0, 0, ['--py', 'gamequests'], {'NEOPETS_LEVELS_DIR': GAME_QUESTS}, None))
+
+
+# Part 125, quest templates across worlds: a test campaign of four worlds made with the tools (two villages and a farm
+# joined by doors, and a high meadow no door leads to), then the five quest templates that come with the game made
+# over it with their defaults (--level-make NAME campaign), each written into the worlds its parts are in and finished
+# by the solver, the opening quest's way leading into the meadow; an errand of the user's own values in the text form,
+# a reply made by the script's template make, and three refused makes (a template of pieces, a blank's value out of its
+# range, a world the outline names outside the worlds given) with every file as it was.
+QUEST_TEMPLATES = os.path.abspath(os.path.join(LEVELS, 'questtemplates'))
+QT_OPS = {
+    91000: [{'op': 'add', 'line': 'point 1 at 0 0 4'}, {'op': 'add', 'line': 'door 2 go 91001 1 touch at 30 0 0 size 2 4 6'}, {'op': 'add', 'line': 'door 3 go 91002 1 touch at -30 0 0 size 2 4 6'}],
+    91001: [{'op': 'add', 'line': 'point 1 at 0 0 4'}, {'op': 'add', 'line': 'door 2 go 91000 1 touch at -30 0 0 size 2 4 6'}],
+    91002: [{'op': 'add', 'line': 'point 1 at 0 0 4'}, {'op': 'add', 'line': 'door 2 go 91000 1 touch at 30 0 0 size 2 4 6'}],
+    91003: [{'op': 'add', 'line': 'point 1 at 0 0 4'}],
+}
+QT_CAMPAIGN = 'neo-rs campaign 1\nname "Two villages and a meadow"\nworld 91000\nworld 91001\nworld 91002\nworld 91003\nstart 91000\n'
+# Each template, its quest's default name, and the worlds it writes into with its defaults.
+QT_MADE = [('errand', 'A basket to deliver', [91000, 91001]), ('gather', 'Starberries for the pie', [91000, 91001, 91002]),
+           ('favours', 'One good turn', [91000, 91001, 91002]), ('opening', 'The shut way', [91000, 91001, 91003]), ('reply', 'Word from the wood', [91000, 91002])]
+QT_SCRIPT = ('template make reply campaign with quest="A second answer" sender_name="Old Bram" receiver_name="Widow Fenn" home=91001 away=91002 gift=57 answer=58 pay=5' + chr(10)
+             + 'template make fetch campaign' + chr(10))
+
+
+def quest_templates(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    worlds = [91000, 91001, 91002, 91003]
+    names = ['campaign.txt', 'catalog.txt', 'save.bin', 'save.bin.quests.txt', 'qt-script.txt']
+    names += [f'{w}{e}' for w in worlds for e in ('.txt', '.land', '.map.png', '.map.txt')]
+
+    def clean():
+        for n in names:
+            if os.path.exists(os.path.join(folder, n)):
+                os.remove(os.path.join(folder, n))
+        for w in worlds:
+            remove_world_files_versions(folder, w)
+
+    def run(*args, given=None, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def texts():
+        out = {}
+        for w in worlds:
+            with open(os.path.join(folder, f'{w}.txt'), encoding='utf-8') as f:
+                out[w] = f.read()
+        return out
+
+    clean()
+    try:
+        # The four worlds, made and joined with the tools, and the campaign.
+        for w, name in zip(worlds, ('East village', 'West village', 'Farm', 'High meadow')):
+            code, out, err = run('--level-new', name)
+            if code != 0 or out.split()[:1] != [str(w)]:
+                return f'--level-new {name}: {code} {out[:200]} {err[-200:]}'
+        for w in worlds:
+            code, out, err = run('--level-op', str(w), '-', given=json.dumps(QT_OPS[w]))
+            if code != 0:
+                return f'--level-op {w}: {code} {[l for l in out.splitlines() if "error" in l][:2]} {err[-200:]}'
+        with open(os.path.join(folder, 'campaign.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(QT_CAMPAIGN)
+        code, out, err = run('--campaign-check')
+        if code != 0 or '0 errors' not in out:
+            return f'--campaign-check: {code} {out[-400:]} {err[-200:]}'
+        # The list marks the five as quests across worlds.
+        code, out, err = run('--level-templates', '--json')
+        listed = {l.get('template'): l for l in jl(out)}
+        if code != 0 or sorted(n for n, l in listed.items() if l.get('outline') is True) != QUEST_TEMPLATE_NAMES or any(not listed[n].get('blanks') or any(b.get('needed') for b in listed[n]['blanks']) for n in QUEST_TEMPLATE_NAMES):
+            return f'--level-templates --json\'s quest templates: {code} {[listed.get(n) for n in QUEST_TEMPLATE_NAMES]} {err[-200:]}'
+        # Each made over the campaign with its defaults: written into its worlds alone, and finished by the solver.
+        for name, quest, into in QT_MADE:
+            before = texts()
+            code, out, err = run('--level-make', name, 'campaign', '--json', wait=900)
+            lines = jl(out)
+            head = lines[0] if lines else {}
+            if code != 0 or head.get('template') != name or head.get('ok') is not True or head.get('worlds') != worlds or head.get('outline') != quest or head.get('home') != 91000 \
+                    or head.get('written') is not True or head.get('errors') != 0 or head.get('finished') is not True or (name == 'errand' and head.get('all_finished') is not True):
+                return f'--level-make {name} campaign: {code} {lines[:3]} {err[-300:]}'
+            outline = lines[1] if len(lines) > 1 else {}
+            if outline.get('ok') is not True or outline.get('home') != 91000 or not outline.get('files'):
+                return f'--level-make {name} campaign, the outline\'s answer: {lines[1:3]}'
+            after = texts()
+            changed = [w for w in worlds if after[w] != before[w]]
+            if changed != into or f'"{quest}"' not in after[91000] or any(not after[w].startswith(before[w].rstrip('\n')) for w in worlds):
+                return f'--level-make {name} campaign changed {changed}, not {into} (or a world\'s own lines): {after}'
+        made = texts()
+        if 'exit 91003 0' not in made[91000] or 'door ' not in made[91003] or 'go 91000 0' not in made[91003]:
+            return f'the opening quest\'s way into the meadow and back: {made[91000][-600:]} {made[91003]}'
+        # Refused: a template of pieces over the campaign, a blank's value out of its range, and a world the outline
+        # names that isn't one of those given (the outline's refusal, with its world); every file as it was.
+        for args, want in ((['fetch', 'campaign'], lambda ls: 'puts pieces into one world' in ls[0].get('error', '')),
+                           (['errand', 'campaign', 'with', 'home=5'], lambda ls: any(l.get('blank') == 'home' and l.get('fix') for l in ls)),
+                           (['errand', '91000,91002', 'with', 'away=91001', 'quest=Nowhere', 'sender_name=Nobody', 'receiver_name=No one'], lambda ls: any(l.get('world') == 91001 and l.get('part') and l.get('fix') for l in ls) and any(l.get('outline') == 'Nowhere' and l.get('ok') is False for l in ls))):
+            code, out, err = run('--level-make', *args, '--json', wait=900)
+            lines = jl(out)
+            if code != 1 or not lines or not want(lines) or lines[-1].get('ok') is not False or lines[-1].get('written') is not False or lines[-1].get('template') != args[0]:
+                return f'--level-make {" ".join(args)} refused: {code} {lines} {err[-300:]}'
+            if texts() != made:
+                return f'the refused --level-make {" ".join(args)} changed a file'
+        # An errand of the user's own, given in the farm and taken to the west village, in the text form.
+        code, out, err = run('--level-make', 'errand', 'campaign', 'with', 'quest=Wool for the loom', 'sender_name=Farmer Ash', 'receiver_name=Old Wenna', 'home=91002', 'away=91001', 'thing=147', 'pay=15', wait=900)
+        if code != 0 or 'template errand made the quest "Wool for the loom" across worlds [91000,91001,91002,91003] (its line in world 91002), and it can be finished' not in out or 'pay=15' not in out:
+            return f'--level-make errand with values, as text: {code} {out[:800]} {err[-300:]}'
+        # The script's template make: a second reply, and a template of pieces over the campaign refused.
+        with open(os.path.join(folder, 'qt-script.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(QT_SCRIPT)
+        code, out, err = run('--level-script', os.path.join(folder, 'qt-script.txt'), wait=900)
+        said = [json.loads(l[len('script: template '):]) for l in out.splitlines() if l.startswith('script: template {')]
+        if not any(x.get('template') == 'reply' and x.get('ok') is True and x.get('outline') == 'A second answer' and x.get('home') == 91001 and x.get('finished') is True for x in said) \
+                or not any(x.get('template') == 'fetch' and x.get('ok') is False for x in said):
+            return f'the script\'s template make: {said} {out[-400:]} {err[-300:]}'
+        # The solver across the campaign: every quest finished (each its own way: one way through all seven together is a
+        # search that stops at its bound first; with seven quests in four worlds each quest's own search needs a bound
+        # above the 100000 states it takes by default); the campaign checks.
+        code, out, err = run('--level-solve', 'campaign', '--json', '--most', '1000000', wait=1500)
+        a = jl(out)
+        done = {x.get('quest'): x.get('done') for x in a if x.get('quest')}
+        quests = [q for _, q, _ in QT_MADE] + ['Wool for the loom', 'A second answer']
+        if not a or any(done.get(q) is not True for q in quests):
+            return f'--level-solve campaign: {code} {done} {out[:600]} {err[-200:]}'
+        code, out, err = run('--campaign-check')
+        if code != 0 or '0 errors' not in out:
+            return f'--campaign-check after the quests: {code} {out[-400:]} {err[-200:]}'
+        return None
+    finally:
+        clean()
+
+
+PY_DRIVERS['questtemplates'] = quest_templates
+SCENARIOS.append(("quest templates across worlds (roadmap part 125): a test campaign of four worlds (two villages and a farm joined by doors, a meadow no door leads to); "
+                  "the five quest templates that come with the game (errand, gather, favours, opening, reply) listed as outlines and each made over it with its defaults, "
+                  "written into its worlds alone and finished by the solver (the opening quest's way into the meadow); an errand with the user's values in the text form, "
+                  "a reply by the script's template make; a template of pieces, a value out of range and a world outside those given refused with every file as it was",
+                  "this build's own level tools (docs/EDITOR-ROADMAP.md part 125; the quests' shapes from part 125's survey of SPEC-0049's quest rows)", 0, 0, ['--py', 'questtemplates'], {'NEOPETS_LEVELS_DIR': QUEST_TEMPLATES}, None))
 
 
 def main():

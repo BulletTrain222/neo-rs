@@ -728,18 +728,20 @@ pub(crate) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "template_make",
-        description: "Fill in a template (template_list lists them) and put it into a world: the quickest way to add a whole working quest, fight, shop or place. Its pieces go about the point at (the template's 0 0 0), turned by turn degrees, with new ids (the world's next free ones); values gives the blanks (by name; a blank left out takes its default): a number, words, a catalogue thing's numbers (\"914 0\" or [914, 0]) or its name (the catalogue's or the user's own, part 71), or a piece already in the world by its id or Hierarchy name (\"piece 12\", or a name) for a blank that may stand in for one of the template's pieces (that piece isn't made, the template's lines name the world's). All or none: a missing blank, a value of the wrong type, a name that names nothing or two things, or a line the level checker refuses is answered with each {error, fix, blank, line} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Templates. Returns one JSON object a line: {template, ok, world, written, at, turn, ids (the new pieces), made [{id, piece (its id in the template), kind, name}], stand_ins [{piece, id, blank}], blanks {name: value as filled in}, warnings, errors (the world's error count after it), finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written.",
+        description: "Fill in a template (template_list lists them) and put it into a world: the quickest way to add a whole working quest, fight, shop or place. Its pieces go about the point at (the template's 0 0 0), turned by turn degrees, with new ids (the world's next free ones); values gives the blanks (by name; a blank left out takes its default): a number, words, a catalogue thing's numbers (\"914 0\" or [914, 0]) or its name (the catalogue's or the user's own, part 71), or a piece already in the world by its id or Hierarchy name (\"piece 12\", or a name) for a blank that may stand in for one of the template's pieces (that piece isn't made, the template's lines name the world's). All or none: a missing blank, a value of the wrong type, a name that names nothing or two things, or a line the level checker refuses is answered with each {error, fix, blank, line} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Templates. Returns one JSON object a line: {template, ok, world, written, at, turn, ids (the new pieces), made [{id, piece (its id in the template), kind, name}], stand_ins [{piece, id, blank}], blanks {name: value as filled in}, warnings, errors (the world's error count after it), finished (whether the solver finishes the world's quests), file, version}, then the solve tool's lines on the world as written. A quest across worlds (part 125: a template template_list marks outline: true, such as errand, gather, favours, opening and reply, shaped as the game's own quests are): give campaign: true (the user's campaign's worlds) or worlds: [...] instead of world and at; its outline is filled in (its world blanks name the worlds each part is in) and written over those worlds as quest_write writes one, all or none across the files, and the answer is {template, ok, worlds, outline (the quest's name), home, blanks, written, errors, finished (the solver finishes this quest), all_finished (one way finishes every quest of the worlds; with several that search may stop at its bound)}, then quest_write's lines (its files and the solver's lines across the worlds); refused, quest_write's refusals {error, fix, part, world} or the template's {error, fix, blank, line}, then {template, ok: false, worlds, written: false}.",
         schema: || {
             object(
                 &[
-                    ("world", world_prop("the world's number")),
+                    ("world", world_prop("the world's number (a template of pieces)")),
+                    ("campaign", json!({"type": "boolean", "description": "a quest across worlds (an outline template): written over the user's campaign's worlds"})),
+                    ("worlds", json!({"type": "array", "items": {"type": "integer"}, "description": "a quest across worlds (an outline template): written over these worlds (the first holds the quest's line unless the outline says)"})),
                     ("template", json!({"type": "string", "description": "the template's name, as template_list gives it"})),
                     ("at", json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z]: where the template's 0 0 0 goes (world_query's height gives the ground's y)"})),
                     ("turn", json!({"type": "number", "description": "degrees the template is turned about the up axis (0 when left out)"})),
                     ("values", json!({"type": "object", "description": "the blanks' values by name: {\"giver\": \"Lucy\", \"count\": 4, \"item\": [153]}", "additionalProperties": {"type": ["string", "number", "array"]}})),
                     ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
                 ],
-                &["world", "template", "at"],
+                &["template"],
             )
         },
         run: template_make,
@@ -1704,8 +1706,27 @@ fn value_words(name: &str, v: &Value) -> Result<String, Fail> {
 /// Part 80: a template filled in and put into a world (`templates::make`), the solver's answer after it; a make
 /// refused is the tool's failure, with every answer.
 fn template_make(server: &mut Server, args: &Value) -> Done {
-    let pack = need(arg_u32(args, "world")?, "world")?;
     let template = need(arg_str(args, "template")?, "template")?.to_string();
+    // Part 125: a quest across worlds, over the campaign's worlds or those given.
+    if let Some(span) = quest_scope(args)? {
+        if args.get("world").is_some_and(|v| !v.is_null()) {
+            return Err(Fail::Params("give world (a template of pieces) or campaign / worlds (a quest across worlds), not both".into()));
+        }
+        let values = match args.get("values") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Object(m)) => m.iter().map(|(k, v)| value_words(k, v).map(|w| (k.clone(), w))).collect::<Result<Vec<_>, Fail>>()?,
+            Some(v) => return Err(Fail::Params(format!("values is an object of the blanks' values, not {v}"))),
+        };
+        let allow_disc = arg_bool(args, "allow_disc")?;
+        let cat = server.catalog().map_err(|e| fail(format!("the catalogue can't be read: {e}"), "check that private/iso-path.txt names the game's ISO"))?;
+        let lookup = crate::templates::CatLookup::with(cat);
+        let atlas = lt::SolveAtlas::of(Some(&*cat));
+        let a = crate::templates::MakeArgs { template, world: None, span: Some(span), at: [0.0; 3], turn: 0.0, values, allow_disc };
+        let answers = crate::templates::make_span(&a, &lookup, &atlas);
+        let ok = answers.iter().any(|a| a.get("template").is_some() && a.get("ok") == Some(&Value::Bool(true)));
+        return if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) };
+    }
+    let pack = need(arg_u32(args, "world")?, "world (or campaign: true, or worlds, for a quest across worlds)")?;
     let at = match args.get("at") {
         Some(Value::Array(a)) if a.len() == 3 && a.iter().all(Value::is_number) => [0, 1, 2].map(|k| a[k].as_f64().unwrap_or(0.0) as f32),
         None | Some(Value::Null) => return Err(Fail::Params("at is needed".into())),
@@ -1724,7 +1745,7 @@ fn template_make(server: &mut Server, args: &Value) -> Done {
     let cat = server.catalog().map_err(|e| fail(format!("the catalogue can't be read: {e}"), "check that private/iso-path.txt names the game's ISO"))?;
     let lookup = crate::templates::CatLookup::with(cat);
     let atlas = lt::SolveAtlas::of(Some(&*cat));
-    let a = crate::templates::MakeArgs { template, world: Some(pack), at, turn, values, allow_disc };
+    let a = crate::templates::MakeArgs { template, world: Some(pack), span: None, at, turn, values, allow_disc };
     let answers = crate::templates::make(pack, &a, &lookup, &atlas);
     let ok = answers.iter().any(|a| a.get("template").is_some() && a.get("ok") == Some(&Value::Bool(true)));
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
