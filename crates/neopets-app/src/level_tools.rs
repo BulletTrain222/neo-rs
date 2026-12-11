@@ -44,6 +44,11 @@
 //!   play/autopilot/playbot.rs): the player bot plays the world headless at full speed toward its goals (with
 //!   `--solve`, following part 73's way through), and answers with what it did, the goals it reached and when, and
 //!   where it got stuck and why, with a picture from above each place it got stuck.
+//! - `--level-balance WORLD|FILE|campaign [FILE] [--json] [--no-bot]`: fair fights and prices (docs/EDITOR-ROADMAP.md
+//!   part 77; `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the
+//!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
+//! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
+//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
 //! - `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]`: where the hero can go (part 74;
 //!   play/reach.rs): the places he gets to from the world's ways in by walking, jumping, climbing, riding and doors,
 //!   the pieces he has to get to but can't (with the fix), the places that trap him, and a picture of it.
@@ -107,6 +112,8 @@ pub fn run() -> Option<i32> {
         "--level-live" => crate::level_editor::live_link::command(rest),
         "--level-text-fit" => crate::text_fit::cli(rest),
         "--level-playtest" => playtest_command(rest),
+        "--level-balance" => crate::level_balance::command(rest),
+        "--level-quest" => crate::quest_outline::run(rest),
         "--level-reach" => reach(rest),
         _ => return None,
     })
@@ -334,6 +341,20 @@ pub(crate) fn check_level(
             fixes.insert((line, f.message.clone()), f.fix.clone());
             problems.push(le::Problem { line, error: false, message: f.message.clone() });
         }
+    }
+    // Part 77: fights far too strong for what the hero has by then (or trivially weak where they end a quest), and
+    // prices out of reach when a fight needs what they buy, each on its piece's line with its fix (a price above all
+    // the NeoPoints there are is part 73's, said once).
+    if crate::level_balance::judges(&edits) {
+        let b = crate::level_balance::world(pack, &edits, &SolveAtlas::of(cat.ok()));
+        let lines = le::piece_lines(text);
+        for f in b.findings.iter().filter(|f| f.world == pack) {
+            let line = f.id.and_then(|i| lines.get(&i).copied()).unwrap_or(0);
+            if fixes.insert((line, f.message.clone()), f.fix.clone()).is_none() {
+                problems.push(le::Problem { line, error: false, message: f.message.clone() });
+            }
+        }
+        notes.extend(b.notes.iter().filter(|n| n.message.contains("weren't judged")).map(|n| n.message.clone()));
     }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {

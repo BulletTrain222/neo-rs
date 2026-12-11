@@ -52,7 +52,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Go { pack, point } | Action::Exit { pack, point } => f(Ref::Go(pack, point)),
         Action::Warp { pack, .. } => f(Ref::Warp(pack)),
         Action::Show(t) | Action::Hide(t) | Action::Fight(t) | Action::Break(t) | Action::Home { who: t, .. } => f(Ref::Id(t)),
-        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } => f(Ref::Id(id)),
+        Action::Spawn { id, .. } | Action::Shop { id, .. } | Action::Glide { id, .. } | Action::Hazard { id, .. } | Action::Effect { id, .. } | Action::Game { id, .. } | Action::Mode { id, .. } => f(Ref::Id(id)),
         // Part 45: a mover; an added model's clip (a disc world's placed object is its own number).
         Action::Mover { id, .. } | Action::Animate { id, object: false, .. } => f(Ref::Id(id)),
         // Part 53: the puzzle pieces, and a point a block is put on.
@@ -123,7 +123,7 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Switched { id: t, .. } | Trigger::Dug(t) => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Switched { id: t, .. } | Trigger::Dug(t) | Trigger::Button { mode: Some(t), .. } => f(Ref::Id(t)),
                 _ => {}
             }
             for t in &mut e.tests {

@@ -310,6 +310,10 @@ pub struct World {
     /// time (docs/EDITOR-ROADMAP.md part 51; `Play::user_map`); whether the user's area exits (`touch` doors) may start:
     /// the hero has stood in none since he came (`Play::user_door_step`).
     pub user_map_icons: std::collections::BTreeMap<u32, neopets_sim::level_edit::MapIcon>,
+    /// The level's mode pieces here, by id, and the one on (part 87; play/quests.rs `mode_step`): its id and the way a
+    /// follow camera faces (degrees, eased after the hero's facing). Kept with the world, so leaving it ends the mode.
+    pub user_modes: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mode>,
+    pub mode_on: Option<(u32, f32)>,
     pub user_map_rect: Option<([f32; 4], u64)>,
     pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
@@ -612,6 +616,8 @@ impl World {
             user_paths: Default::default(),
             user_doors: Default::default(),
             user_map_icons: Default::default(),
+            user_modes: Default::default(),
+            mode_on: None,
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -842,6 +848,8 @@ impl World {
             user_paths: Default::default(),
             user_doors: Default::default(),
             user_map_icons: Default::default(),
+            user_modes: Default::default(),
+            mode_on: None,
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -1532,6 +1540,7 @@ impl World {
         self.user_doors = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Door(x) = p { Some((id, x.clone())) } else { None }).collect();
         // Part 51: the map icons, and the world's map picture if it has one.
         self.user_map_icons = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::MapIcon(x) = p { Some((id, x.clone())) } else { None }).collect();
+        self.user_modes = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mode(x) = p { Some((id, *x)) } else { None }).collect();
         self.read_map_picture();
         self.user_chests = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Chest(x) = p { Some((id, *x)) } else { None }).collect();
         self.user_digs = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Dig(x) = p { Some((id, *x)) } else { None }).collect();
@@ -3025,6 +3034,10 @@ pub struct Play {
     pub exorbitant: Vec<u8>,
     /// An attack press waiting for the next tick.
     pub attack_latch: bool,
+    /// Part 87: the level's `button` triggers' presses waiting for the next tick and the buttons held this frame, a bit
+    /// each (bindings::TRIGGER_INPUTS).
+    pub button_latch: u16,
+    pub buttons_held: u16,
     pub rope: neopets_sim::rope::Rope,
     /// The world the rope manager belongs to (a world change resets it).
     rope_pack: u32,
@@ -4426,6 +4439,8 @@ impl Play {
             foliage: HashMap::new(),
             plants_built: HashMap::new(),
             attack_latch: false,
+            button_latch: 0,
+            buttons_held: 0,
             // The user's choice (not the spec's 0.2): the marker stays twice its resting size
             // while it is on a target.
             rope: Default::default(),
@@ -7434,6 +7449,11 @@ impl Play {
                 let c = &self.others[0].camera;
                 let (f, e) = (c.focus, c.eye);
                 (e, [f[0] - e[0], f[1] - e[1], f[2] - e[2]], [0.0, 1.0, 0.0], self.follow_focal)
+            }
+            // Part 87: a mode's camera, over the hero's own (a scripted shot wins over it).
+            None if self.mode_view().is_some() => {
+                let v = self.mode_view().unwrap_or(neopets_sim::level_edit::ModeView { eye: [0.0; 3], axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], focal: self.follow_focal });
+                (v.eye, v.axes[2], v.axes[1], v.focal)
             }
             None => {
                 let f = self.player.camera.focus;
@@ -11010,7 +11030,8 @@ impl Play {
 
     pub fn hero_items(&self) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
         let mut out = Vec::new();
-        if self.player.loco.state == hero_states::DEAD {
+        // (Nor while a mode hides the hero: part 87.)
+        if self.player.loco.state == hero_states::DEAD || self.mode_hides_hero() {
             return out;
         }
         let cloak = self.wears_cloak(self.hero_index);
@@ -15972,7 +15993,13 @@ impl Play {
             );
             self.recorder.note(row);
         }
-        self.player.l1_held = input.guard;
+        // Part 87: a mode's controls take the hero switch and the right stick's aim from the hero (its guard goes with
+        // the rest of his input, below).
+        let mode_controls = self.mode_now().is_some_and(|m| m.controls.is_some());
+        if mode_controls {
+            (self.l1_latch, self.r1_latch, self.switch_latch) = (false, false, false);
+        }
+        self.player.l1_held = input.guard && !mode_controls;
         self.player.rope_y = -neopets_sim::camera::converter_a(pad.right_y);
         // This build's mouse look: a mouse moved up or down counts as the right stick pushed that
         // way for aim mode (SPEC-0036 Right-stick aim mode), as when the mouse was a stick push
@@ -15984,6 +16011,9 @@ impl Play {
         // the aim view's mode changes are printed.
         if std::env::var("NEOPETS_TRACE_AIM").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(self.ticks) {
             self.player.rope_y = 87.5;
+        }
+        if mode_controls {
+            self.player.rope_y = 0.0;
         }
         self.ticks += 1;
         // The hit flashes run down one frame a tick (60 ticks a second).
@@ -16109,7 +16139,11 @@ impl Play {
             self.atmos_out = self.atmos_sel.select(self.world.pack, &self.world.atmos, eye, &|f| flags.contains(&f));
             self.haze_zones_step(eye);
         }
-        let (forward, left) = self.player.camera.rows();
+        // The stick walks the hero by the camera's ways on the screen: the follow camera's, or a mode's (part 87).
+        let (forward, left) = match self.mode_view() {
+            Some(v) => neopets_sim::level_edit::screen_rows(v.axes[1], v.axes[2]),
+            None => self.player.camera.rows(),
+        };
         // The interaction chooser shows the prompt posted on the previous tick and sets the
         // confirm flag on a Square press edge.
         // An open dialogue box takes Square to close it, and holds the hero in place.
@@ -16217,6 +16251,23 @@ impl Play {
         // Whinny races (play/race.rs): the betting screen takes the pad, and the hero waits
         // through a race.
         self.race_input(&mut input);
+        // Part 87: a mode on leaves the hero only what its controls do (`le::mode_input`): an aim mode's stick turns him
+        // where he stands; with its controls the D-pad's quick items, Triangle's item and L3's HUD wait too. Its
+        // buttons reach its `button` triggers all the same (events_step), and the text box above had its own.
+        if let Some(m) = self.mode_now() {
+            let raw = input;
+            input = neopets_sim::level_edit::mode_input(&input, m.controls, m.hold);
+            if m.controls.is_some() {
+                self.panel_latch = Default::default();
+                self.l3_latch = false;
+            }
+            let free = !(self.held || self.world.user_lock || self.dialogue_open || self.fade.moving());
+            if m.controls == Some(neopets_sim::level_edit::ModeControls::Aim) && free {
+                if let Some(way) = neopets_sim::level_edit::aim_way(raw.side, raw.forward, (forward, left)) {
+                    self.player.loco.steer_toward(way, 0.3);
+                }
+            }
+        }
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
@@ -23264,7 +23315,8 @@ impl Play {
         };
         // The hero is first; a caster with no hulls has nothing to cast.
         let mut casters: Vec<Option<&Character>> = vec![None];
-        let mut distances = vec![if self.shadow_hulls[self.hero_index.min(1)].is_empty() { f32::MAX } else { far(self.player.loco.position()) }];
+        // (A mode that hides the hero hides his shadow too: part 87.)
+        let mut distances = vec![if self.shadow_hulls[self.hero_index.min(1)].is_empty() || self.mode_hides_hero() { f32::MAX } else { far(self.player.loco.position()) }];
         for c in self.characters.iter().filter(|c| c.pack == self.world.pack && !c.inactive && !c.model.shadow.is_empty()) {
             casters.push(Some(c));
             distances.push(far(c.position));
@@ -26040,7 +26092,8 @@ impl Play {
         // scene had moved. Another player's own view (Cutscenes: Player 1's view) is not hidden.
         // NEOPETS_CAMERA_IN_SCENES=follow: the stick reaches it, as before; =skip: the spec's rule
         // (diagnostics, for measuring).
-        let hidden = if self.net_follow { self.net_cut.is_some() } else { self.scene_camera() && (!self.coop_running || self.coop_scene_full) };
+        // A mode's camera (part 87) hides it too, so it is as it was when the mode ends.
+        let hidden = if self.net_follow { self.net_cut.is_some() } else { (self.scene_camera() && (!self.coop_running || self.coop_scene_full)) || self.mode_view().is_some() };
         if hidden {
             match std::env::var("NEOPETS_CAMERA_IN_SCENES").as_deref() {
                 Ok("follow") => {}

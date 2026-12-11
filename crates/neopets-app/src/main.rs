@@ -71,12 +71,14 @@ mod sign_view;
 mod quest_view;
 mod race_view;
 mod level_tools;
+mod level_balance;
 mod mcp;
 mod thing_names;
 mod level_op;
 mod text_fit;
 mod map_shot;
 mod ai_pics;
+mod quest_outline;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1254,7 +1256,7 @@ fn main() {
                 (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze),
                 (show_sim, show_browser),
-                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
+                (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, mode_hides_hero, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
             )
                 .chain(),
         );
@@ -1709,6 +1711,13 @@ fn step_sim(
         // The attack button (Circle or R2): its press edge, kept for the next tick when this
         // frame runs none.
         play.play.attack_latch |= vpad.pressed(bindings::CIRCLE) || vpad.pressed(bindings::R2);
+        // Part 87: the level's button triggers (by the game's actions on the buttons, as the player bound them), their
+        // presses kept for the next tick when this frame runs none.
+        {
+            let (pressed, held) = bindings::trigger_buttons(&vpad);
+            play.play.button_latch |= pressed;
+            play.play.buttons_held = held;
+        }
         // The quick-item panel (SPEC-0021): the D-pad for its directions and Triangle; Cross
         // and Circle are the jump and attack edges.
         {
@@ -1851,6 +1860,7 @@ fn step_sim(
             if std::mem::take(&mut m.ate_click) {
                 let p = &mut play.play;
                 (p.attack_latch, p.square_latch, p.jump_latch) = (false, false, false);
+                p.button_latch = 0;
             }
         }
         // The left stick's direction bits join the rising-edge and held words (never the
@@ -1889,6 +1899,7 @@ fn step_sim(
             let p = &mut play.play;
             (p.jump_latch, p.square_latch, p.attack_latch, p.l1_latch, p.r1_latch, p.r3_latch, p.l3_latch) = (false, false, false, false, false, false, false);
             p.panel_latch = Default::default();
+            (p.button_latch, p.buttons_held) = (0, 0);
         }
         let r3_held = r3_held && !dev.blocks_input();
         // With no tick this frame the menu edges wait for the next one.
@@ -2115,6 +2126,7 @@ fn step_sim(
                     play.play.panel_latch = Default::default();
                     play.play.attack_latch = false;
                     (play.play.l1_latch, play.play.r1_latch, play.play.switch_latch) = (false, false, false);
+                    (play.play.button_latch, play.play.buttons_held) = (0, 0);
                 }
                 // SPEC-0021 Panel visibility item 5 (R-0195): the Select and Start openers run the HUD reset.
                 if frozen && !play.play.menu_open {
@@ -2172,6 +2184,7 @@ fn step_sim(
                 (p.jump_latch, p.square_latch, p.attack_latch, p.r3_latch, p.l3_latch) = (false, false, false, false, false);
                 (p.l1_latch, p.r1_latch, p.switch_latch) = (false, false, false);
                 p.panel_latch = Default::default();
+                (p.button_latch, p.buttons_held) = (0, 0);
             }
             input.jump = std::mem::take(&mut play.play.jump_latch);
             input.square = std::mem::take(&mut play.play.square_latch);
@@ -6018,6 +6031,25 @@ struct ShowcaseMarker(u32);
 /// A focus-hero item's drawn root, by its resource.
 #[derive(Component)]
 pub(crate) struct HeroItemRoot(u32);
+
+/// Part 87: a mode's `hide` (the level editor's mode pieces): the hero's model hidden while it is on, and shown again
+/// as it ends (only then: the map and AI pictures hide him for their own shots); not in the open editor. His held
+/// items and his shadow go with it (`Play::hero_items`, `Play::shadow_volume`).
+fn mode_hides_hero(state: Option<Res<PlayState>>, dev: Res<dev_menu::DevMenu>, mut heroes: Query<&mut Visibility, With<HeroRoot>>, mut hiding: Local<bool>) {
+    let want = state.is_some_and(|s| s.play.mode_hides_hero()) && !dev.editor_open;
+    if want {
+        for mut v in &mut heroes {
+            if *v != Visibility::Hidden {
+                *v = Visibility::Hidden;
+            }
+        }
+    } else if *hiding {
+        for mut v in &mut heroes {
+            *v = Visibility::Visible;
+        }
+    }
+    *hiding = want;
+}
 
 /// The focus hero's held items' drawn matrices this frame, by display resource (the saved
 /// weapon and shield transforms that the Mote glow takes; SPEC-0046 Hero-item effect matrices).

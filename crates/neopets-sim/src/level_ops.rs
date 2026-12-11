@@ -1228,7 +1228,7 @@ fn problem_key(p: &Problem) -> (bool, String) {
 }
 
 /// The problems of `after` that `before` didn't have.
-fn fresh(before: &[Problem], after: &[Problem]) -> Vec<Problem> {
+pub fn fresh(before: &[Problem], after: &[Problem]) -> Vec<Problem> {
     let mut count: BTreeMap<(bool, String), usize> = BTreeMap::new();
     for p in before {
         *count.entry(problem_key(p)).or_default() += 1;
