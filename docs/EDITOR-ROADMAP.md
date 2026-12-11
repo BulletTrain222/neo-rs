@@ -613,14 +613,17 @@ scenario, Check.cmd, docs, a commit, no push. And:
     what they know, where they live. Conversation outlines (the branches and what each choice does) are compiled into
     talk trees (part 27) within the text limits of part 76.
     Checked by: a three-branch conversation compiled and talked through by a script.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 82: `--level-talk`, MCP `talk_read` and `talk_write`).
 83. **Laying out a place (AI, world).** Paths between points; scattering by rules (not on paths, near water, kept
     apart); rooms and streets from a sketch; and ground from a description ("a valley north to south with a river in
     it") made into a heightmap (part 32).
     Checked by: pictures of a laid-out village; the bot walks every path.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 83: `--level-layout`, MCP `world_layout`).
 84. **The story notes (AI, story).** A notes file for each campaign: the story so far, its places and characters,
     its flags and what they mean, and a style for names and lines. An AI reads it before writing and adds to it
     after, so quests in different worlds fit together.
     Checked by: the flag browser (part 49) shows the meanings from the notes.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 84: `--level-notes`, MCP `notes_read` and `notes_write`).
 85. **Changes to look at first (AI, workflow).** An AI's changes can come as a proposal: new pieces see-through,
     changed ones outlined, removed ones crossed out, listed in a panel with Accept and Reject for each or for all.
     What is accepted is one undo step.
@@ -645,9 +648,11 @@ All of this phase is this build's own: the game's minigames are fixed code.
 89. **Things that come and go (gameplay).** Items, models, characters and effects spawned by an event, each with a
     lifetime. Simple movers by rule: fall, bounce, follow a path, chase the hero, run away.
     Checked by: a trace of things spawned, moving and gone after their lifetime.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 89).
 90. **Hits and touches (gameplay).** A trigger when one piece touches another (the hero, a thrown thing, a target).
     The hero's attacks and shots are counted on targets.
     Checked by: a trace of a target hit three times.
+    Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 90).
 91. **Winning and losing (gameplay).** An end screen with the score, a retry, prizes by score and the game's own
     sounds.
     Checked by: pictures of a win and a loss.

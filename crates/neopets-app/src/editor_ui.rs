@@ -3097,7 +3097,7 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
     match field {
         EvField::WorldName | EvField::WorldSun | EvField::Name | EvField::PathWidth | EvField::CamFov | EvField::PointSound | EvField::LookSettings | EvField::Copies | EvField::DoorWorld | EvField::DoorWhere | EvField::ChestA | EvField::ChestB | EvField::TalkWho | EvField::Node(_) | EvField::Anim(_) | EvField::RowName(_) | EvField::Step(_) | EvField::FlagNote(_) | EvField::ValueNote(_) => None,
         EvField::Target => match &e.trigger {
-            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) => Some((t.to_string(), Typed::Count)),
+            Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) | Trigger::Gone(t) => Some((t.to_string(), Typed::Count)),
             Trigger::Town(n) | Trigger::Timer(n) | Trigger::Out(n) => Some((n.clone(), Typed::Words)),
             Trigger::Cleared { id, wave } => Some((format!("{id}{}", wave.map_or(String::new(), |w| format!(" {w}"))), Typed::Words)),
             Trigger::Bought(t) => Some((t.map_or(String::new(), |t| t.to_string()), Typed::Count)),
@@ -3110,6 +3110,9 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Petpet(k) => Some((k.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             // Part 87: the button's words after `button`.
             t @ Trigger::Button { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("button ").to_string(), Typed::Words)),
+            // Part 90: a touch's two sides and within; a hit's piece and times.
+            t @ Trigger::Touch { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("touch ").to_string(), Typed::Words)),
+            t @ Trigger::HitPiece { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("hit ").to_string(), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -3345,12 +3348,27 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                     }
                     Err(_) => Some("A button (jump, attack, talk, items, guard, run, l2, r2, l3, r3, up, down, left, right), then hold SECONDS and mode ID if wanted: jump hold 2 mode 5"),
                 },
+                // Part 90: the two sides (hero or a piece), then within R if wanted; the piece, then times N if wanted.
+                (t @ Trigger::Touch { .. }, _) => match neopets_sim::level_edit::touch_trigger(&text) {
+                    Ok(x) => {
+                        *t = x;
+                        None
+                    }
+                    Err(_) => Some("The two sides, each hero or a piece's id, then within R if wanted: hero 30 within 1"),
+                },
+                (t @ Trigger::HitPiece { .. }, _) => match neopets_sim::level_edit::hit_piece_trigger(&text) {
+                    Ok(x) => {
+                        *t = x;
+                        None
+                    }
+                    Err(_) => Some("The piece's id, then times N (1 to 1000) if wanted: 20 times 3"),
+                },
                 // Part 54: a petpet's kind, or nothing for any petpet.
                 (Trigger::Petpet(k), v) => {
                     *k = v.ok().and_then(|n| u8::try_from(n).ok()).filter(|n| *n <= 9);
                     if text.trim().is_empty() || k.is_some() { None } else { Some("A petpet's kind (a hero's is 0, 1, 3, 6 or 7), or nothing for any petpet") }
                 }
-                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x) | Trigger::Dug(x), Ok(v)) => {
+                (Trigger::Talk(x) | Trigger::Pickup(x) | Trigger::Defeat(x) | Trigger::Locked(x) | Trigger::Broken(x) | Trigger::Enters(x) | Trigger::Dug(x) | Trigger::Gone(x), Ok(v)) => {
                     *x = v;
                     None
                 }
@@ -3627,6 +3645,14 @@ fn action_text(ed: &Editor, play: &crate::play::Play, win: &crate::level_add::Ad
         // Part 91: a mode ended won or lost.
         (EvAction::Finish { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Finish { won, .. }, true) => ((if *won { "won (its end screen)" } else { "lost (its end screen)" }).to_string(), false),
+        // Part 89: a copy of a piece, and the spawn's words; copies taken away.
+        (EvAction::SpawnCopy(x), false) => (format!("{}  {}", x.id, thing_name(ed, play, win, x.id)), false),
+        (EvAction::SpawnCopy(x), true) => {
+            let w = neopets_sim::level_edit::spawn_copy_words(x);
+            if w.is_empty() { ("where it stands, for good".to_string(), true) } else { (w.trim().to_string(), false) }
+        }
+        (EvAction::Despawn(None), false) => ("every thing spawned".to_string(), false),
+        (EvAction::Despawn(Some(t)), false) => (format!("{t}  {}", thing_name(ed, play, win, *t)), false),
         // Part 45: a mover worked; a model's (or the level's object's) own clip.
         (EvAction::Mover { id, .. }, false) => (format!("{id}  {}", thing_name(ed, play, win, *id)), false),
         (EvAction::Mover { go, wait, .. }, true) => (
@@ -3888,6 +3914,7 @@ fn action_two(a: &EvAction) -> bool {
             | EvAction::Or
             | EvAction::Best(_)
             | EvAction::Pick(_)
+            | EvAction::Despawn(_)
     )
 }
 
@@ -3951,6 +3978,10 @@ fn test_texts(t: &Test) -> [String; 3] {
         // Part 88.
         Test::Best { name, than: None } => [format!("{name} now"), "beats".into(), "its best".into()],
         Test::Best { name, than: Some((op, n)) } => [format!("{name}'s best"), op.word().into(), n.to_string()],
+        // Part 89.
+        Test::Spawned { id: None, op, n } => ["things spawned".into(), op.word().into(), n.to_string()],
+        Test::Spawned { id: Some(t), op, n } => [format!("copies of {t}"), op.word().into(), n.to_string()],
+        Test::Hits { id, op, n } => [format!("hits on {id}"), op.word().into(), n.to_string()],
     }
 }
 
@@ -6270,7 +6301,7 @@ pub fn ui_show(
             }).to_string(), TEXT),
             Txt::EvTarget => match (&ed.ev_typing, event.map(|e| e.trigger.clone())) {
                 (Some((EvField::Target, text)), _) => (typing_shown(text), Color::WHITE),
-                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
+                (_, Some(Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) | Trigger::Gone(t))) => (format!("{t}  {}", thing_name(ed, play, &win, t)), TEXT),
                 (_, Some(Trigger::Town(n))) if n.is_empty() => ("(type the townsfolk's name)".to_string(), DIM),
                 (_, Some(Trigger::Town(n))) => (n, TEXT),
                 (_, Some(Trigger::Timer(n))) => (format!("timer {n}"), TEXT),
@@ -6291,6 +6322,8 @@ pub fn ui_show(
                 (_, Some(Trigger::Petpet(Some(k)))) => (format!("kind {k}"), TEXT),
                 // Part 87: the button, its hold and its mode, as typed (jump hold 2 mode 5).
                 (_, Some(t @ Trigger::Button { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("button ").to_string(), TEXT),
+                (_, Some(t @ Trigger::Touch { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("touch ").to_string(), TEXT),
+                (_, Some(t @ Trigger::HitPiece { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("hit ").to_string(), TEXT),
                 // Part 63: which wave, said plainly against the spawner's own waves.
                 (_, Some(Trigger::Cleared { id, wave })) => {
                     let waves = match ed.edits.pieces.get(&id) {
@@ -6556,7 +6589,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_) | Trigger::Button { .. } | Trigger::Out(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_) | Trigger::Button { .. } | Trigger::Out(_) | Trigger::Gone(_) | Trigger::Touch { .. } | Trigger::HitPiece { .. })),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),

@@ -3,7 +3,7 @@
 //! text, the ids they name among themselves changed to match where they are put, and a whole world of the user's in
 //! one file.
 
-use crate::level_edit::{Action, BlockDo, ChestShot, Clip, Edits, GameKind, HazardEnd, Piece, PuzzleKind, TalkWho, Test, Trigger, HEADER};
+use crate::level_edit::{Action, BlockDo, ChestShot, Clip, Edits, GameKind, HazardEnd, MoveRule, Moves, Piece, PuzzleKind, SpawnAt, TalkWho, Test, Trigger, HEADER};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -85,6 +85,18 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
         Action::Checkpoint(p) | Action::Drop(p) => f(Ref::Id(p)),
         // Part 88: the list a pick picks from.
         Action::Pick(t) => f(Ref::Id(t)),
+        // Part 89: the piece a spawn copies, where it comes, the list it joins and the way it follows; a despawn's.
+        Action::SpawnCopy(x) => {
+            f(Ref::Id(&mut x.id));
+            if let Some(SpawnAt::Piece(p)) = &mut x.at {
+                f(Ref::Id(p));
+            }
+            opt(&mut x.list, f);
+            if let Some(Moves { rule: MoveRule::Follow(way), .. }) = &mut x.moves {
+                way.iter_mut().for_each(|p| f(Ref::Id(p)));
+            }
+        }
+        Action::Despawn(t) => opt(t, f),
         // A dig site's map (part 48): this world's dig, or another world's (as a go names its point).
         Action::Map { world: None, dig } => f(Ref::Id(dig)),
         Action::Map { world: Some(w), dig } => f(Ref::Go(w, dig)),
@@ -129,7 +141,7 @@ fn action_refs(a: &mut Action, f: &mut dyn FnMut(Ref)) {
 }
 
 fn test_refs(t: &mut Test, f: &mut dyn FnMut(Ref)) {
-    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. } | Test::Dig { id, .. } = t {
+    if let Test::Alive { id, .. } | Test::Hp { id, .. } | Test::Near { id, .. } | Test::Score { id, .. } | Test::Switch { id, .. } | Test::Gate { id, .. } | Test::Facing { id, .. } | Test::Dig { id, .. } | Test::Spawned { id: Some(id), .. } | Test::Hits { id, .. } = t {
         f(Ref::Id(id));
     }
 }
@@ -144,7 +156,15 @@ pub fn refs(p: &mut Piece, f: &mut dyn FnMut(Ref)) {
         }
         Piece::Event(e) => {
             match &mut e.trigger {
-                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Switched { id: t, .. } | Trigger::Dug(t) | Trigger::Button { mode: Some(t), .. } => f(Ref::Id(t)),
+                Trigger::Talk(t) | Trigger::Locked(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Broken(t) | Trigger::Cleared { id: t, .. } | Trigger::Bought(Some(t)) | Trigger::Enters(t) | Trigger::Won(t) | Trigger::Lost(t) | Trigger::Switched { id: t, .. } | Trigger::Dug(t) | Trigger::Button { mode: Some(t), .. } | Trigger::Gone(t) | Trigger::HitPiece { id: t, .. } => f(Ref::Id(t)),
+                // Part 90: a touch's pieces.
+                Trigger::Touch { a, b, .. } => {
+                    for s in [a, b] {
+                        if let crate::level_edit::Toucher::Piece(t) = s {
+                            f(Ref::Id(t));
+                        }
+                    }
+                }
                 _ => {}
             }
             for t in &mut e.tests {

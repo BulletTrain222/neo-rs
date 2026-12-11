@@ -1,19 +1,26 @@
 //! The level editor's flag browser (docs/EDITOR-ROADMAP.md part 49; this build's own tool): a third tab along the
 //! bottom, beside the Project and the Timeline. It lists the game's story flags (0 to 742) with whether each is on
 //! in the game now, what the disc's quest rows say of it (SPEC-0049's glosses, read from the disc at run time:
-//! "done T", "start T"), where this level uses it, and the user's own note; and beside them the level's values with
-//! their numbers now, their uses and the user's notes. The notes are the user's, kept in their levels folder
-//! (`flags.txt`), not in the source.
+//! "done T", "start T"), where this level uses it, what it means in the story notes (part 84: the campaign's notes, or
+//! the world's own, story_notes.rs) and the user's own note; and beside them the level's values with their numbers
+//! now, their uses, their meanings and the user's notes. The notes are the user's, kept in their levels folder
+//! (`flags.txt`, and the story notes' files), not in the source.
 
 use super::*;
 use neopets_sim::level_edit::{FlagNotes, Uses};
+
+/// The story notes' meanings' colour (part 84): a pale gold, apart from the user's own notes.
+const MEANING: Color = Color::srgb(0.93, 0.85, 0.55);
 
 /// The flag rows and the value rows a page shows.
 const FROWS: usize = 9;
 const VROWS: usize = 9;
 const ROW: f32 = 22.0;
 /// The values' column's width.
-const VALUES_W: f32 = 470.0;
+const VALUES_W: f32 = 560.0;
+/// The story notes' meanings' columns' widths (part 84).
+const MEANING_W: f32 = 200.0;
+const VALUE_MEANING_W: f32 = 140.0;
 /// The game's story flags (`save::FLAGS`: 0 to 742).
 const FLAGS: u32 = neopets_sim::save::FLAGS as u32;
 
@@ -52,6 +59,9 @@ pub(crate) enum FlText {
     Now(usize),
     ValueUses(usize),
     ValueNote(usize),
+    /// What the story notes say a flag or a value means (part 84).
+    Meaning(usize),
+    ValueMeaning(usize),
 }
 
 /// The flag browser's state, kept in the editor.
@@ -71,6 +81,22 @@ pub(crate) struct Fl {
     pub(crate) uses: Uses,
     /// The disc's quest rows (for the glosses), read once.
     quests: Vec<neopets_sim::mappage::Quest>,
+    /// Part 84: the story notes the world being edited is in (its campaign's, or its own), their file, and when and for
+    /// which world they were last looked for (again each second, so that an AI's change shows).
+    pub(crate) story: Option<neopets_sim::story_notes::Notes>,
+    pub(crate) story_file: Option<PathBuf>,
+    story_looked: Option<(u32, std::time::Instant)>,
+}
+
+/// The story notes of world `pack` looked for again (part 84), at most once a second.
+fn load_story(fl: &mut Fl, pack: u32) {
+    if fl.story_looked.is_some_and(|(p, at)| p == pack && at.elapsed().as_secs_f32() < 1.0) {
+        return;
+    }
+    fl.story_looked = Some((pack, std::time::Instant::now()));
+    let whose = crate::story_notes::of_world(pack);
+    fl.story = crate::story_notes::load(&whose);
+    fl.story_file = Some(whose.file());
 }
 
 /// The file of the user's notes on the flags and values: beside the levels, as theirs.
@@ -130,10 +156,12 @@ fn work_out(ed: &mut Editor, play: &crate::play::Play) {
         ed.fl.quests = play.map_tables().0;
     }
     ed.fl.uses = ed.edits.uses();
+    load_story(&mut ed.fl, ed.pack);
     let fl = &mut ed.fl;
+    let meant = fl.story.as_ref().map(|n| n.meanings.clone()).unwrap_or_default();
     fl.rows = match fl.mode {
         0 => {
-            let mut v: Vec<u32> = fl.uses.flags.keys().chain(fl.notes.flags.keys()).copied().filter(|f| *f < FLAGS).collect();
+            let mut v: Vec<u32> = fl.uses.flags.keys().chain(fl.notes.flags.keys()).chain(meant.flags.keys()).copied().filter(|f| *f < FLAGS).collect();
             v.sort_unstable();
             v.dedup();
             v
@@ -141,7 +169,7 @@ fn work_out(ed: &mut Editor, play: &crate::play::Play) {
         1 => (0..FLAGS).filter(|f| play.state.flag(*f as u16)).collect(),
         _ => (0..FLAGS).collect(),
     };
-    let mut values: Vec<String> = fl.uses.values.keys().chain(fl.notes.values.keys()).chain(play.progress.values.keys()).cloned().collect();
+    let mut values: Vec<String> = fl.uses.values.keys().chain(fl.notes.values.keys()).chain(meant.values.keys()).chain(play.progress.values.keys()).cloned().collect();
     values.sort();
     values.dedup();
     fl.values = values;
@@ -293,6 +321,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         head_cell(r, Some(34.0), "Now");
                         head_cell(r, Some(210.0), "The disc's quest rows (game)");
                         head_cell(r, None, "This level");
+                        head_cell(r, Some(MEANING_W), "What it means (story notes)");
                         head_cell(r, Some(200.0), "Your note (click to type)");
                     });
                     for k in 0..FROWS {
@@ -307,6 +336,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                             text_cell(r, Some(34.0), FlText::On(k), DIM);
                             text_cell(r, Some(210.0), FlText::Gloss(k), DIM);
                             text_cell(r, None, FlText::Uses(k), TEXT);
+                            text_cell(r, Some(MEANING_W), FlText::Meaning(k), MEANING);
                             note_field(r, Some(200.0), FlHit::Note(k), FlText::Note(k));
                         });
                     }
@@ -317,6 +347,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                         head_cell(r, Some(100.0), "Value");
                         head_cell(r, Some(44.0), "Now");
                         head_cell(r, Some(140.0), "This level");
+                        head_cell(r, Some(VALUE_MEANING_W), "Means (story notes)");
                         head_cell(r, None, "Your note");
                     });
                     for k in 0..VROWS {
@@ -330,6 +361,7 @@ pub(crate) fn spawn(commands: &mut Commands) {
                             text_cell(r, Some(100.0), FlText::Value(k), TEXT);
                             text_cell(r, Some(44.0), FlText::Now(k), TEXT);
                             text_cell(r, Some(140.0), FlText::ValueUses(k), TEXT);
+                            text_cell(r, Some(VALUE_MEANING_W), FlText::ValueMeaning(k), MEANING);
                             note_field(r, None, FlHit::ValueNote(k), FlText::ValueNote(k));
                         });
                     }
@@ -423,6 +455,8 @@ pub fn fl_show(
                 },
                 None => (String::new(), TEXT),
             },
+            FlText::Meaning(k) => (flag(k).and_then(|f| fl.story.as_ref()?.flag(f).map(str::to_string)).unwrap_or_default(), MEANING),
+            FlText::ValueMeaning(k) => (value(k).and_then(|v| fl.story.as_ref()?.value(v).map(str::to_string)).unwrap_or_default(), MEANING),
             FlText::Value(k) => (value(k).cloned().unwrap_or_default(), TEXT),
             FlText::Now(k) => (value(k).map_or(String::new(), |v| play.progress.value(v).to_string()), TEXT),
             FlText::ValueUses(k) => (value(k).map_or(String::new(), |v| uses(fl.uses.values.get(v))), TEXT),
@@ -443,25 +477,42 @@ pub fn fl_show(
     }
 }
 
-/// A level script's `flags print`: the listed flags and values, each with the game's gloss, its uses and the note.
+/// A level script's `flags print`: the listed flags and values, each with the game's gloss, its uses, its meaning in the
+/// story notes (part 84) and the note.
 pub(crate) fn report(ed: &mut Editor, play: &crate::play::Play) -> Vec<String> {
+    // The story notes read again now (an AI's change just made shows).
+    ed.fl.story_looked = None;
     work_out(ed, play);
     let fl = &ed.fl;
-    let mut out = vec![format!("flags: {} listed ({}), {} values; notes in {}", fl.rows.len(), mode_words(fl.mode), fl.values.len(), notes_path().display())];
+    let story = match (&fl.story, &fl.story_file) {
+        (Some(_), Some(f)) => crate::level_tools::shown(f),
+        _ => "none".to_string(),
+    };
+    let mut out = vec![format!("flags: {} listed ({}), {} values; notes in {}; story notes {story}", fl.rows.len(), mode_words(fl.mode), fl.values.len(), notes_path().display())];
+    let meaning = |f: Option<u32>, v: Option<&str>| {
+        let n = fl.story.as_ref();
+        match (f, v) {
+            (Some(f), _) => n.and_then(|n| n.flag(f)).unwrap_or_default().to_string(),
+            (None, Some(v)) => n.and_then(|n| n.value(v)).unwrap_or_default().to_string(),
+            _ => String::new(),
+        }
+    };
     for f in fl.rows.iter().take(64) {
         out.push(format!(
-            "flag {f} {}: game \"{}\", level \"{}\", note \"{}\"",
+            "flag {f} {}: game \"{}\", level \"{}\", meaning \"{}\", note \"{}\"",
             if play.state.flag(*f as u16) { "on" } else { "off" },
             neopets_sim::mappage::flag_gloss(&fl.quests, *f as i32).unwrap_or_default(),
             fl.uses.flags.get(f).map_or(String::new(), |u| u.join("; ")),
+            meaning(Some(*f), None),
             fl.notes.flags.get(f).cloned().unwrap_or_default()
         ));
     }
     for v in &fl.values {
         out.push(format!(
-            "value {v} = {}: level \"{}\", note \"{}\"",
+            "value {v} = {}: level \"{}\", meaning \"{}\", note \"{}\"",
             play.progress.value(v),
             fl.uses.values.get(v).map_or(String::new(), |u| u.join("; ")),
+            meaning(None, Some(v)),
             fl.notes.values.get(v).cloned().unwrap_or_default()
         ));
     }

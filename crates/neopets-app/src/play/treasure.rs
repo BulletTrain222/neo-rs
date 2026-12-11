@@ -156,6 +156,10 @@ impl Play {
     /// find or targets game's things, which its start brings back.
     pub(super) fn keep_taken(&mut self, picked: Vec<(u32, u32)>) {
         for (pack, id) in picked {
+            // Part 89: a thing spawned is never kept.
+            if neopets_sim::spawned::is_copy(id) {
+                continue;
+            }
             let Some(w) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack) else { continue };
             let game = w.user_games.values().any(|g| matches!(&g.kind, le::GameKind::Find { things, .. } | le::GameKind::Targets { things, .. } if things.contains(&id)));
             if !game {

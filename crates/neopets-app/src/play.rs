@@ -25,12 +25,15 @@ mod encounter;
 pub mod minigames;
 pub mod puzzles;
 pub(crate) mod place;
+pub(crate) mod layout;
 pub(crate) mod query;
 pub(crate) mod reach;
 pub mod quests;
 pub(crate) mod race;
 mod riding;
 mod shops;
+pub mod spawns;
+pub mod touches;
 pub mod story;
 pub mod treasure;
 mod user_nav;
@@ -325,6 +328,23 @@ pub struct World {
     pub list_picks: std::collections::BTreeMap<u32, u32>,
     /// Part 91: a minigame's end screen while it is up (quests.rs `EndScreen`): the level waits under it.
     pub end_screen: Option<quests::EndScreen>,
+    /// Part 89: the things spawned here (play/spawns.rs), the copy each piece's last gone, pickup or defeat was of
+    /// (for its event's actions), and where the copies that went last stood.
+    pub spawned: neopets_sim::spawned::Spawned,
+    pub spawn_by: std::collections::BTreeMap<u32, u32>,
+    pub gone_places: std::collections::VecDeque<(u32, [f32; 3])>,
+    /// Part 90 (play/touches.rs): the hits counted this visit on each piece (its copies' with it) and on each thing (a
+    /// piece or a copy); the things each player's melee attack under way has hit, and the tick each player's shots and
+    /// powers last met each thing (an attack hits a thing once, a shot once each time it comes into it); the `hit`
+    /// events their counts ran for this tick (the event, the piece it names, the thing hit); the things each `touch`
+    /// event's sides touch now; and the thing each touch or hit event ran by this tick (the piece named, the thing).
+    pub piece_hits: std::collections::BTreeMap<u32, u32>,
+    pub thing_hits: std::collections::BTreeMap<u32, u32>,
+    pub piece_blows: std::collections::BTreeSet<(usize, u32)>,
+    pub shot_met: std::collections::BTreeMap<(usize, u32), u64>,
+    pub struck: Vec<(u32, u32, u32)>,
+    pub touching: std::collections::BTreeMap<u32, std::collections::BTreeSet<(u32, u32)>>,
+    pub event_by: std::collections::BTreeMap<u32, (u32, u32)>,
     pub user_map_rect: Option<([f32; 4], u64)>,
     pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
@@ -634,6 +654,16 @@ impl World {
             user_lists: Default::default(),
             list_picks: Default::default(),
             end_screen: None,
+            spawned: Default::default(),
+            spawn_by: Default::default(),
+            gone_places: Default::default(),
+            piece_hits: Default::default(),
+            thing_hits: Default::default(),
+            piece_blows: Default::default(),
+            shot_met: Default::default(),
+            struck: Vec::new(),
+            touching: Default::default(),
+            event_by: Default::default(),
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -871,6 +901,16 @@ impl World {
             user_lists: Default::default(),
             list_picks: Default::default(),
             end_screen: None,
+            spawned: Default::default(),
+            spawn_by: Default::default(),
+            gone_places: Default::default(),
+            piece_hits: Default::default(),
+            thing_hits: Default::default(),
+            piece_blows: Default::default(),
+            shot_met: Default::default(),
+            struck: Vec::new(),
+            touching: Default::default(),
+            event_by: Default::default(),
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -1514,6 +1554,9 @@ impl World {
             .collect();
         self.anim_names = edits.anim_names.clone();
         self.added = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Added(a) = p { Some((id, a.clone())) } else { None }).collect();
+        // Part 89: the things spawned go with the pieces they copied (the added things and effects are the file's again).
+        self.spawned = Default::default();
+        self.spawn_by.clear();
         // Part 45: the movers (a run kept while its mover stays as it was), where their things rest, and the added
         // models' clips (kept while the model stays).
         let mut movers: std::collections::BTreeMap<u32, neopets_sim::level_edit::Mover> = edits.pieces.iter().filter_map(|(&id, p)| if let Piece::Mover(m) = p { Some((id, m.clone())) } else { None }).collect();
@@ -27360,6 +27403,10 @@ impl Play {
                 *self.world.effect_plays.entry(id).or_default() += 1;
             }
             self.effects.release(h);
+            // Part 89: a burst spawned with no time of its own is let go once played.
+            if neopets_sim::spawned::is_copy(id) && self.world.spawned.get(id).is_none() {
+                self.world.user_effects.remove(&id);
+            }
         }
         let listener = self.camera_listener();
         let running: Vec<(u32, neopets_sim::level_edit::Effect)> = self.world.user_effects.iter().filter(|(_, e)| !e.once).map(|(&id, e)| (id, *e)).collect();

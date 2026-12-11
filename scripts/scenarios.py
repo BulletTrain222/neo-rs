@@ -3151,8 +3151,8 @@ def quests_traced(out):
     a three-step quest goes from its start to its reward, in order, each step's rewards given as it is passed and the
     quest's at the end (NeoPoints counted, the item tested by an event, the flag turned on), the journal's rows say
     where it stands and where its marker is, and the side quest stays under way."""
-    for p in [r'script: flag 600 off: game "[^"]*", level "quest 4 step 3 gives it", note "Lucy has her negg back"',
-              r'script: value found = 0: level "quest 4 shows it; event 7 adds to it", note "Neggs found for Lucy"',
+    for p in [r'script: flag 600 off: game "[^"]*", level "quest 4 step 3 gives it", meaning "", note "Lucy has her negg back"',
+              r'script: value found = 0: level "quest 4 shows it; event 7 adds to it", meaning "", note "Neggs found for Lucy"',
               r'script: row \d+ quest 11 "Quest 11 \\?"Cat hunt\\?" \(2 steps\)"',
               r'Quest 9 is called "Side job" already']:
         if not re.search(p, out):
@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5012,10 +5012,14 @@ def mcp_server(env):
     high out of reach with its fix, then its picture), part 79's world_place and world_change with a place, part
     78's world_test (tests written on the wave's world again, one failing; a line that can't be read refused) and
     report (its sections, files and pictures), and part 80's template_list and template_make (the fetch quest made
-    and finished, a wrong value and a template there isn't refused), and part 85's world_propose, proposal_read,
-    world_change with propose and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into
-    the level; one that wouldn't go in refused), each answer checked; it ends when its input ends.
-    The files it made are taken away."""
+    and finished, a wrong value and a template there isn't refused), and part 84's notes_read and notes_write (the
+    world's own notes, none at first, a list with a change refused, then written and read back), and part 82's
+    talk_write and talk_read (a character added, a conversation of two choices written for her and read back with her
+    sheet; one going to a part there isn't refused), and part 83's world_layout (a place laid out in a new world: a
+    dry run, then the ground, a sketch with a hall of the catalogue's kit and plots, a path and lamps; a step it
+    doesn't take and a disc world refused), and part 85's world_propose, proposal_read, world_change with propose
+    and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into the level; one that
+    wouldn't go in refused), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5060,7 +5064,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'world_propose', 'proposal_read', 'proposal_clear'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5435,6 +5439,87 @@ def mcp_server(env):
         bad, lines, _ = tool(113, 'template_make', {'world': world, 'template': 'no such template', 'at': [0, 0, 0]})
         if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix'):
             return f'template_make of a template there isn\'t: {bad} {lines}'
+        # Part 84: the story notes of the world (in no campaign here: its own), none at first, then written (one list
+        # refused, nothing written) and read back.
+        notes_file = os.path.join(folder, f'{world}.notes.md')
+        made_files.append(notes_file)
+        bad, lines, _ = tool(140, 'notes_read', {'world': world})
+        if bad or len(lines) != 1 or lines[0].get('notes') != world or lines[0].get('of') != 'world' or lines[0].get('exists') is not False or lines[0].get('worlds') != [world]:
+            return f'notes_read with none: {bad} {lines}'
+        bad, lines, _ = tool(141, 'notes_write', {'world': world, 'changes': [{'character': 'Lucy', 'line': 'Asks the hero for her things.'}, {'flag': 900, 'meaning': 'too high'}]})
+        if not bad or lines[0].get('change') != 1 or not lines[0].get('fix') or lines[-1].get('ok') is not False or os.path.exists(notes_file):
+            return f'notes_write refused: {bad} {lines}'
+        bad, lines, _ = tool(142, 'notes_write', {'world': world, 'changes': [{'character': 'Lucy', 'line': 'Asks the hero for her things.'}, 'set flag 300 the errand is done', {'story': 'Lucy lost her things.', 'add': True}]})
+        if bad or lines[0].get('ok') is not True or lines[0].get('made') is not True or len(lines[0].get('done', [])) != 3 or not os.path.exists(notes_file):
+            return f'notes_write: {bad} {lines}'
+        bad, lines, _ = tool(143, 'notes_read', {'world': world})
+        if bad or lines[0].get('exists') is not True or lines[0].get('flags') != [{'flag': 300, 'meaning': 'the errand is done'}] or lines[0].get('characters') != [{'name': 'Lucy', 'line': 'Asks the hero for her things.', 'who': '', 'talks': '', 'knows': '', 'lives': None}] or lines[0].get('story') != 'Lucy lost her things.':
+            return f'notes_read after notes_write: {bad} {lines}'
+        # Part 82: Lucy put in the world (world_change), a conversation of two choices written for her as an outline,
+        # read back with her sheet, and one with a choice going to a part there isn't refused (the file as it was).
+        bad, lines, _ = tool(144, 'world_change', {'world': world, 'ops': [{'op': 'add', 'kind': 'character', 'character': [1026, 3], 'at': [4, 0, 4], 'name': 'Lucy'}]})
+        lucy = lines[0].get('id') if lines else None
+        if bad or not lines[0].get('ok') or not isinstance(lucy, int) or lines[-1].get('written') is not True:
+            return f'world_change adding Lucy: {bad} {lines}'
+        bad, lines, _ = tool(145, 'talk_write', {'world': world, 'outline': {'talk': lucy, 'say': ['Have you seen my things?'], 'ask': [{'choice': 'Yes', 'say': ['Oh, thank you!'], 'do': [{'flag': 300}]}, {'choice': 'No'}]}})
+        head = lines[0] if lines else {}
+        if bad or head.get('ok') is not True or head.get('written') is not True or head.get('nodes') != 2 or head.get('errors') != 0:
+            return f'talk_write: {bad} {lines}'
+        bad, lines, _ = tool(146, 'talk_read', {'world': world, 'character': str(lucy)})
+        if bad or len(lines) != 1 or lines[0].get('id') != head.get('talk') or [c.get('choice') for c in lines[0].get('ask', [])] != ['Yes', 'No'] or lines[0].get('sheet', {}).get('line') != 'Asks the hero for her things.':
+            return f'talk_read: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            talked = f.read()
+        bad, lines, _ = tool(147, 'talk_write', {'world': world, 'outline': {'talk': lucy, 'if': ['flag 300 on'], 'say': ['Thanks again.'], 'ask': [{'choice': 'Bye', 'go': 'farewell'}, {'choice': 'Stay'}]}})
+        if not bad or not lines or lines[0].get('part') is None or 'farewell' not in lines[0].get('error', '') or not lines[0].get('fix') or lines[-1].get('ok') is not False:
+            return f'talk_write refused: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != talked:
+                return 'the refused talk_write changed the file'
+        # Part 83: a place laid out in a new world. A dry run (one step, given as an object) writes nothing; then the
+        # ground (a hill to the north), a sketch of a street with a hall of Market Town's kit (the catalogue's, by the
+        # world's number; its door toward the street) and plots along the street, a path from a plot to the hall's
+        # door and lamps by the street, every plot reached and the file written. A step it doesn't take and a disc
+        # world refused, nothing written.
+        bad, lines, _ = tool(150, 'world_new', {'name': 'MCP layout'})
+        place = lines[0].get('world', 0) if lines else 0
+        if bad or not 91000 <= place <= 91999 or place == world:
+            return f'world_new for the layout: {lines}'
+        made.append(place)
+        place_file = os.path.join(folder, f'{place}.txt')
+        with open(place_file, encoding='utf-8') as f:
+            fresh = f.read()
+        sketch = {'step': 'sketch', 'at': [0, -24], 'cell': 4, 'grid': ['..###..', '..#D#..', '-------', '.......', '.......'], 'kit': KIT_PACK, 'plots': {'size': [8, 8]}}
+        bad, lines, _ = tool(151, 'world_layout', {'world': place, 'steps': sketch, 'dry': True}, 600)
+        if bad or len(lines) != 2 or lines[0].get('kind') != 'sketch' or lines[-1].get('dry') is not True or lines[-1].get('written') is not False:
+            return f'world_layout dry: {bad} {lines}'
+        with open(place_file, encoding='utf-8') as f:
+            if f.read() != fresh:
+                return 'the dry world_layout changed the file'
+        steps = [{'step': 'ground', 'describe': 'hill north', 'cell': 4}, sketch,
+                 {'step': 'path', 'from': 'Plot 1', 'to': 'Room 1', 'look': 'dirt', 'width': 2},
+                 {'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 3, 'seed': 5, 'area': [-14, -30, 14, -16], 'near': [['Street 1', 3]], 'apart': 6, 'size': 0.5, 'path_gap': 0.5, 'tries': 1000}]
+        bad, lines, _ = tool(152, 'world_layout', {'world': place, 'steps': steps}, 900)
+        head = lines[-1] if lines else {}
+        if bad or len(lines) != 5 or not all(l.get('ok') for l in lines) or head.get('written') is not True or head.get('errors') != 0 or head.get('unreached_plots') != 0 or not head.get('land'):
+            return f'world_layout: {bad} {lines}'
+        sk = lines[1]
+        if len(sk.get('rooms', [])) != 1 or sk['rooms'][0].get('door') != 'south' or not sk.get('plots') or len(sk.get('streets', [])) != 1 or lines[3].get('placed') != 3:
+            return f'world_layout\'s sketch and lamps: {lines[1:]}'
+        with open(place_file, encoding='utf-8') as f:
+            laid = f.read()
+        if f'scenery {KIT_PACK} ' not in laid or '"Plot 1"' not in laid or '"Street 1"' not in laid or laid.count('\nlamp ') != 3 or 'terrain 4' not in laid:
+            return f'the file after world_layout: {laid[:1500]}'
+        made_files.append(os.path.join(folder, f'{place}.land'))
+        bad, lines, _ = tool(153, 'world_layout', {'world': place, 'steps': [{'step': 'dig', 'at': [0, 0]}]})
+        if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix') or lines[-1].get('written') is not False:
+            return f'world_layout with a step it doesn\'t take: {bad} {lines}'
+        bad, lines, _ = tool(154, 'world_layout', {'world': 1023, 'steps': [{'step': 'path', 'from': [0, 0], 'to': [5, 5]}]})
+        if not bad or not lines or not lines[0].get('error') or not lines[0].get('fix'):
+            return f'world_layout on a disc world: {bad} {lines}'
+        with open(place_file, encoding='utf-8') as f:
+            if f.read() != laid:
+                return 'a refused world_layout changed the file'
         # Part 85: changes to look at first. A proposal of three (a point, its move, a lamp; the move needs the point),
         # nothing written; read back; replaced by world_change's propose; cleared; and one that wouldn't go in refused.
         with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
@@ -6215,6 +6300,291 @@ SCENARIOS.append(("quests as outlines (roadmap part 81): the rebuilt village's q
 SCENARIOS.append(("quests as outlines (roadmap part 81): the editor's script command quest read gives the open world's quest as one JSON line, and a quest it hasn't as an error with its fix",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 81; not in the original game)", 0, 91000, ['--level-script', 'outline'], {'NEOPETS_LEVELS_DIR': OUTLINES},
                   both(has(r'script: quest \{"about":"Sir Aldwin[^\n]*"giver":\{[^\n]*"needs":\{"talk":6\}[^\n]*"quest":"The broken sword"'), has(r'script: quest \{"error":"the world has no quest line named \\"No such quest\\"","fix":"give one of its quests\' names exactly: \\"The broken sword\\""\}'))))
+
+
+# Part 84, the story notes: a campaign of two worlds (the bell's world sets flag 300 and tests 301; the mill's tests
+# 300 and sets 302) and a world in no campaign. The campaign's notes read before there are any, written an entry at a
+# time and as a list of changes (one refused, nothing written), read back as the file and as JSON; a world in the
+# campaign writes to the campaign's notes, the lone world to its own; --level-check warns of flag 301 (tested, no
+# meaning) and not of 300 once there are notes, and of none before; the report gives each flag's meaning; the flag
+# browser shows the meanings (its picture taken, its flags print checked), and the script's notes command reads and
+# changes them. Every file it made is then taken away.
+NOTES = os.path.abspath(os.path.join(LEVELS, 'notes'))
+TEST_LEVELS['notes'] = {
+    91000: 'name "Bell tower"\nstart at 0 0 0\nevent 1 enter once do flag 300 on; set rung 1\nevent 2 when if flag 301 on do heal',
+    91001: 'name "Mill"\nstart at 0 0 0\nevent 1 enter if flag 300 on do flag 302 on',
+    91002: 'name "Lone isle"\nstart at 0 0 0\nevent 1 enter do flag 5 on',
+}
+TEST_CAMPAIGNS['notes'] = 'neo-rs campaign 1\nname "Reed Tales"\nworld 91000\nworld 91001\nstart 91000\n'
+
+
+def story_notes(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    notes = os.path.join(folder, 'campaign.notes.md')
+    lone = os.path.join(folder, '91002.notes.md')
+    changes = os.path.join(folder, 'notes-changes.json')
+    script = os.path.join(folder, 'notes-script.txt')
+    shot = os.path.join(folder, 'notes-flags.png')
+    out_dir = os.path.join(folder, 'notes-report')
+    made = [notes, lone, changes, script, shot] + [os.path.join(out_dir, f'91000{e}') for e in ('.md', '.json', '-grid.png', '-reach.png')]
+
+    def run(*args, given=None, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def file_text(path):
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+
+    for f in made:
+        if os.path.exists(f):
+            os.remove(f)
+    try:
+        # Before there are notes: empty, what the campaign's worlds use unnoted, and no warning from the check.
+        code, out, err = run('--level-notes', 'campaign', '--json')
+        n = jl(out)
+        if code != 0 or len(n) != 1 or n[0].get('exists') is not False or n[0].get('worlds') != [91000, 91001] or n[0].get('unnoted', {}).get('flags') != [300, 301, 302] or n[0].get('unnoted', {}).get('values') != ['rung']:
+            return f'--level-notes campaign --json with none: {code} {out[:400]} {err[-300:]}'
+        code, out, err = run('--level-check', '91000', '--json')
+        if any('story notes' in p.get('message', '') for p in jl(out)):
+            return f'--level-check warned of the notes with none: {out[:400]}'
+        # An entry at a time: the campaign's, then world 91000's (the campaign's too).
+        code, out, err = run('--level-notes', 'campaign', 'set', 'flag', '300', 'the bell is rung')
+        a = jl(out)
+        if code != 0 or not a or a[0].get('ok') is not True or a[0].get('made') is not True or a[0].get('done') != ['flag 300\'s meaning set'] or not os.path.exists(notes):
+            return f'set flag 300: {code} {out[:400]} {err[-300:]}'
+        code, out, err = run('--level-notes', '91000', 'set', 'character', 'Lucy', '"The baker\'s daughter, worried about her neggs."')
+        a = jl(out)
+        if code != 0 or a[0].get('notes') != 'campaign' or a[1].get('characters') != [{'name': 'Lucy', 'line': 'The baker\'s daughter, worried about her neggs.', 'who': '', 'talks': '', 'knows': '', 'lives': None}]:
+            return f'world 91000\'s character: {code} {out[:400]}'
+        # A list of changes with one refused: nothing written, and the refusal says which.
+        before = file_text(notes)
+        good = [{'story': 'The hero came to find the bell ringer.', 'add': True}, {'place': 91001, 'line': 'The old mill north of the tower.'}, {'value': 'rung', 'meaning': 'how many times the bell rang'}, 'set flag 302 "the mill wheel turns"']
+        with open(changes, 'w', encoding='utf-8') as f:
+            json.dump(good + [{'flag': 900, 'meaning': 'past the last flag'}], f)
+        code, out, err = run('--level-notes', 'campaign', 'write', changes)
+        a = jl(out)
+        if code != 1 or not a or a[0].get('change') != 4 or 'flag 900' not in a[0].get('error', '') or '0 to 742' not in a[0].get('fix', '') or a[-1].get('ok') is not False or file_text(notes) != before:
+            return f'a list with a refused change: {code} {out[:400]}'
+        code, out, err = run('--level-notes', 'campaign', 'write', '-', given=json.dumps(good))
+        a = jl(out)
+        if code != 0 or a[0].get('ok') is not True or len(a[0].get('done', [])) != 4 or a[0].get('made') is not False:
+            return f'a list of changes: {code} {out[:400]} {err[-300:]}'
+        n = a[1]
+        if [f['flag'] for f in n.get('flags', [])] != [300, 302] or n.get('values') != [{'value': 'rung', 'meaning': 'how many times the bell rang'}] or n.get('places') != [{'world': 91001, 'name': 'Mill', 'line': 'The old mill north of the tower.'}] or n.get('unnoted') != {'flags': [301], 'values': []}:
+            return f'the notes after the list: {n}'
+        # The file as it is, Markdown with its sections.
+        code, text, err = run('--level-notes', 'campaign')
+        for want in ['<!-- neo-rs notes 1 -->', '## The story so far\n\nThe hero came to find the bell ringer.', '- world 91001 "The old mill north of the tower."', '- character "Lucy" "The baker\'s daughter, worried about her neggs."', '## Flags and values\n\n- flag 300 "the bell is rung"\n- flag 302 "the mill wheel turns"\n- value rung "how many times the bell rang"']:
+            if want not in text:
+                return f'the notes file has no {want!r}: {text}'
+        # The lone world keeps its own.
+        code, out, err = run('--level-notes', '91002', 'set', 'flag', '5', 'the isle is reached')
+        a = jl(out)
+        if code != 0 or a[0].get('notes') != 91002 or not os.path.exists(lone) or 'flag 5' in file_text(notes):
+            return f'the lone world\'s notes: {code} {out[:300]}'
+        code, out, err = run('--level-notes', '91000', 'set', 'colour', 'red')
+        a = jl(out)
+        if code != 1 or not a[0].get('error') or 'set flag N TEXT' not in a[0].get('fix', ''):
+            return f'words that aren\'t a change: {code} {out[:300]}'
+        # The check: flag 301 is tested with no meaning (its fix the command to write one); 300 has one.
+        code, out, err = run('--level-check', '91000', '--json')
+        warned = [p for p in jl(out) if 'story notes' in p.get('message', '')]
+        if len(warned) != 1 or 'story flag 301 is tested' not in warned[0].get('message', '') or warned[0].get('line') != 5 or '--level-notes campaign set flag 301' not in warned[0].get('fix', '') or warned[0].get('level') != 'warning':
+            return f'the check\'s notes warnings: {warned} {out[:400]}'
+        # The report: each flag's meaning, and the notes' file.
+        code, out, err = run('--level-report', '91000', '--json', '--no-bot', '--no-picture', '--out', out_dir)
+        by = {l.get('section'): l for l in jl(out)}
+        fl = {f.get('flag'): f.get('meaning') for f in by.get('flags', {}).get('flags', [])}
+        if code != 0 or fl != {300: 'the bell is rung', 301: None} or by['flags'].get('values', [{}])[0].get('meaning') != 'how many times the bell rang' or not by['flags'].get('story_notes', '').endswith('campaign.notes.md'):
+            return f'the report\'s meanings: {code} {by.get("flags")} {err[-300:]}'
+        md = file_text(os.path.join(out_dir, '91000.md'))
+        if '| Meaning (story notes) |' not in md or '| the bell is rung |' not in md:
+            return f'the report\'s Markdown: {md[:600]}'
+        # The flag browser and the script's notes command.
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('world open 91000\nwait 6\neditor\nwait 3\nflags\nwait 1\nnotes\nnotes set flag 301 "the bell rope is mended"\nnotes 91002 set flag 5 "x\nflags print\n'
+                    f'wait 2\nshot {shot}\nwait 1\n')
+        code, out, err = run('--level-script', script, wait=400)
+        said = [l for l in out.splitlines() if l.startswith('script: ')]
+        reads = [json.loads(l[len('script: notes '):]) for l in said if l.startswith('script: notes {')]
+        if len(reads) != 4 or reads[0].get('notes') != 'campaign' or [f['flag'] for f in reads[0].get('flags', [])] != [300, 302] or reads[1].get('done') != ['flag 301\'s meaning set'] or reads[2].get('unnoted') != {'flags': [], 'values': []} or not reads[3].get('error'):
+            return f'the script\'s notes: {reads} {out[-600:]} {err[-300:]}'
+        rows = {l[len('script: '):].split(':')[0]: l for l in said if l.startswith('script: flag ') or l.startswith('script: value ')}
+        if 'story notes' not in ''.join(l for l in said if l.startswith('script: flags: ')) or 'meaning "the bell is rung"' not in rows.get('flag 300 off', rows.get('flag 300 on', '')) or 'meaning "the bell rope is mended"' not in rows.get('flag 301 off', '') or 'meaning "the mill wheel turns"' not in rows.get('flag 302 off', ''):
+            return f'flags print: {said}'
+        if not [r for k, r in rows.items() if k.startswith('value rung') and 'meaning "how many times the bell rang"' in r]:
+            return f'flags print\'s values: {said}'
+        if not os.path.exists(shot):
+            return f'the flag browser\'s picture wasn\'t taken: {out[-400:]}'
+        with open(shot, 'rb') as f:
+            bad = png_problem(f.read())
+        if bad:
+            return f'the flag browser\'s picture: {bad}'
+        return None
+    finally:
+        # (NEOPETS_SCEN_KEEP=1 keeps the flag browser's picture, to look at.)
+        for f in made:
+            if os.path.exists(f) and not (f == shot and os.environ.get('NEOPETS_SCEN_KEEP')):
+                os.remove(f)
+        if os.path.isdir(out_dir) and not os.listdir(out_dir):
+            os.rmdir(out_dir)
+        # The version the editor kept as it opened the world.
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['notes'] = story_notes
+SCENARIOS.append(("story notes (roadmap part 84): a campaign's notes read before there are any, written an entry at a time and as a list (one change refused, nothing written), "
+                  "read back as Markdown and JSON, a lone world's own; the check warns of a flag tested with no meaning, the report gives each flag's meaning, "
+                  "and the flag browser shows them (its flags print, its picture) while the script's notes command reads and changes them",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 84; not in the original game)", 0, 91000, ['--py', 'notes'], {'NEOPETS_LEVELS_DIR': NOTES}, None))
+
+
+# Part 82, characters with a voice: Lucy (the guardsman's look, named in the Hierarchy) and a quest of hers. A
+# conversation of three choices written as an outline (the first sets a flag and goes on to a part, the second gives
+# an item and money and goes there too, the third starts her quest), then talked through in a script, each choice
+# picked in turn and its effect checked; read back and written back unchanged; a line too long refused with its
+# pieces as the fix (and nothing written), then accepted split; her sheet in the story notes read with her talk. The
+# files it made are then taken away.
+VOICE = os.path.abspath(os.path.join(LEVELS, 'voice'))
+TEST_LEVELS['voice'] = {91000: 'name "Voice"\nstart at 0 0 0\nadd 1 character 1026 3 at 0 0 2.5 turn 180 0 0\nname 1 "Lucy"\n'
+                                'quest 2 "Lucy\'s neggs" side about "Find her neggs." reward money 10\nstep 2 1 "Find the neggs"'}
+VOICE_OUTLINE = {
+    'talk': 'Lucy',
+    'say': ['Hello, love.', 'What will it be?'],
+    'ask': [
+        {'choice': 'The bell', 'say': ["I'll ring it for you."], 'do': [{'flag': 300}], 'go': 'thanks'},
+        {'choice': 'A negg', 'do': [{'give': 153}, {'money': 25}], 'go': 'thanks'},
+        {'choice': 'Work', 'say': [['hero', 'Any work going?'], 'Find my neggs!'], 'do': [{'quest': "Lucy's neggs"}]},
+    ],
+    'parts': [{'part': 'thanks', 'say': ['There you are.'], 'do': [{'add': 'thanked'}]}],
+}
+
+
+def characters_with_a_voice(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    notes = os.path.join(folder, '91000.notes.md')
+    script = os.path.join(folder, 'voice-script.txt')
+    made = [notes, script]
+
+    def run(*args, given=None, wait=600, more=None):
+        r = subprocess.run([exe, *args], env=dict(env, **(more or {})), capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def text_of():
+        with open(level, encoding='utf-8') as f:
+            return f.read()
+
+    for f in made:
+        if os.path.exists(f):
+            os.remove(f)
+    try:
+        # Her sheet first, in the world's own notes.
+        code, out, err = run('--level-notes', '91000', 'write', '-', given=json.dumps([{'character': 'Lucy', 'line': "The baker's daughter.", 'who': 'Nineteen; bakes while her mother is ill.', 'talks': 'Quick and warm; calls the hero love.', 'knows': 'Where the neggs went.', 'lives': 91000}]))
+        if code != 0:
+            return f'the sheet: {code} {out[:300]} {err[-300:]}'
+        # The outline compiled.
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(VOICE_OUTLINE))
+        a = jl(out)
+        head = a[0] if a else {}
+        if code != 0 or head.get('ok') is not True or head.get('written') is not True or head.get('replaced') is not False or head.get('nodes') != 7 or head.get('parts') != [{'part': 'start', 'node': 1}, {'part': 'thanks', 'node': 7}] or head.get('errors') != 0:
+            return f'the outline written: {code} {out[:500]} {err[-300:]}'
+        talk = head['talk']
+        text = text_of()
+        for want in [f'talk {talk} 1 at 0 2.5 2.5', f'node {talk} 2 "Lucy" "What will it be?" ask "The bell" 3 "A negg" 4 "Work" 5', f'node {talk} 4 none "" then 7 do give 153 1; money 25',
+                     f'node {talk} 6 "Lucy" "Find my neggs!" do step "Lucy\'s neggs" 1', f'node {talk} 7 "Lucy" "There you are." do add thanked 1']:
+            if want not in text:
+                return f'no {want!r} in the world:\n{text}'
+        # Read back (with her sheet), and written back unchanged.
+        code, out, err = run('--level-talk', '91000', 'read', 'Lucy', '--json')
+        a = jl(out)
+        if code != 0 or len(a) != 1 or a[0].get('id') != talk or a[0].get('speaker') != 'Lucy' or [c.get('choice') for c in a[0].get('ask', [])] != ['The bell', 'A negg', 'Work'] or a[0].get('sheet', {}).get('talks') != 'Quick and warm; calls the hero love.' or a[0].get('from', {}).get('nodes') != 7:
+            return f'read back: {code} {out[:600]} {err[-300:]}'
+        if a[0]['ask'][1].get('do') != ['give 153 1', 'money 25'] or a[0]['ask'][1].get('go') != 'node 7' or [p.get('part') for p in a[0].get('parts', [])] != ['node 7']:
+            return f'read back, the second choice: {a[0]}'
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(a[0]))
+        b = jl(out)
+        if code != 0 or not b or b[0].get('ok') is not True or b[0].get('written') is not False or b[0].get('replaced') is not True or text_of() != text:
+            return f'written back over itself: {code} {out[:400]}'
+        code, words, err = run('--level-talk', '91000', 'read', 'Lucy')
+        if code != 0 or 'choice "A negg":' not in words or 'goes to node 7' not in words:
+            return f'read as text: {code} {words[:400]}'
+        # A line too long: refused with its pieces, nothing written; then split.
+        long = dict(VOICE_OUTLINE, say=['Hello, love. ' * 20 + 'And what will it be today, now that you are here at last?', 'What will it be?'], **{'if': ['flag 9 on']})
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(long))
+        a = jl(out)
+        if code != 1 or not a or a[0].get('part') != 'start' or 'doesn\'t fit in the dialogue box' not in a[0].get('error', '') or not a[0].get('fix', '').startswith('say it in ') or a[-1].get('ok') is not False or text_of() != text:
+            return f'a line too long: {code} {out[:500]}'
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(dict(long, split=True)))
+        a = jl(out)
+        if code != 0 or a[0].get('ok') is not True or a[0].get('talk') == talk or len(a[0].get('split', [])) != 1 or len(a[0]['split'][0].get('into', [])) < 2:
+            return f'a line too long, split: {code} {out[:500]}'
+        with open(level, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        # Talked through: each choice picked in turn, its effect looked at after it.
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('world open 91000\nwait 6\nplay at 0 0 0 0\nwait 4\n'
+                    'pad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\n'
+                    'holds flag 300 on and value thanked = 1 and item 153 < 1\n'
+                    'pad SQUARE\nwait 2\npad SQUARE\nwait 2\npad WALK_DOWN 0.3\nwait 1\npad SQUARE\nwait 2\npad SQUARE\nwait 2\n'
+                    'holds item 153 >= 1 and money >= 25 and value thanked = 2 and quest "Lucy\'s neggs" new\n'
+                    'pad SQUARE\nwait 2\npad SQUARE\nwait 2\npad WALK_DOWN 0.3\nwait 1\npad WALK_DOWN 0.3\nwait 1\npad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\n'
+                    'holds step "Lucy\'s neggs" = 1 and value thanked = 2\n')
+        code, out, err = run('--level-script', script, wait=400, more={'NEOPETS_TRACE_EVENTS': '1'})
+        holds = [json.loads(l[len('script: holds '):]) for l in out.splitlines() if l.startswith('script: holds {')]
+        # (A line of holds answers each of its tests.)
+        if len(holds) != 9 or not all(h.get('holds') is True for h in holds):
+            talks = [l for l in (out + err).splitlines() if 'TALK' in l]
+            return f'talked through: {holds} {talks[-30:]} {out[-600:]} {err[-300:]}'
+        trace = out + err
+        steps = [rf'TALK {talk} starts', rf'TALK {talk} node 2 answered Some\(0\)', r'Flag \{ flag: 300, on: true \}', rf'TALK {talk} ends', rf'TALK {talk} starts', rf'TALK {talk} node 2 answered Some\(1\)',
+                 r'Give \{ item: 153, n: 1 \}', r'Money\(25\)', rf'TALK {talk} ends',
+                 rf'TALK {talk} starts', rf'TALK {talk} node 2 answered Some\(2\)', rf'TALK {talk} ends']
+        at = 0
+        for p in steps:
+            m = re.compile(p).search(trace, at)
+            if not m:
+                return f'no {p} after the one before: {[l for l in trace.splitlines() if "TALK" in l][-30:]}'
+            at = m.end()
+        return None
+    finally:
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        remove_world_files_versions(folder, 91000)
+
+
+def remove_world_files_versions(folder, pack):
+    """A scenario's kept versions of a world it wrote (its level file stays, written again at each run)."""
+    versions = os.path.join(folder, 'versions', str(pack))
+    if os.path.isdir(versions):
+        for f in os.listdir(versions):
+            os.remove(os.path.join(versions, f))
+        os.rmdir(versions)
+    if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+        os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['voice'] = characters_with_a_voice
+SCENARIOS.append(("characters with a voice (roadmap part 82): a three-choice conversation written as an outline, talked through in a script with each choice picked "
+                  "and its effect checked (a flag, an item and money, a quest started; two choices going on to the same part), read back with the character's sheet "
+                  "and written back unchanged, and a line too long refused with its pieces as the fix, then split",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 82; not in the original game)", 0, 91000, ['--py', 'voice'], {'NEOPETS_LEVELS_DIR': VOICE}, None))
 
 
 # Part 78, the level report and tests kept with a world: the rebuilt village (world 91000, as "can it be finished" has
@@ -7488,6 +7858,549 @@ SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel'
                                or has(r"script: template nothing: there's no template of that name")(out)
                                or count(r'script: template \{"about"', 8)(out)
                                or has(r'script: template \{"blank":"count","error":[^\n]*"fix"')(out) or has(r'script: template \{"ok":false,"template":"fetch","world":91001,"written":false\}')(out))))
+
+
+# Part 83 (laying out a place): a village laid out in a fresh world of the user's in one layout (--level-layout): the
+# ground from a description (a wide valley north to south with a river in it, hills to the east, a low hill to the
+# northwest, a deep lake to the southwest), a sketch of two streets crossing with a hall of Market Town's kit (its
+# walls, floor and roof; its door toward the street) and plots along the streets, paths between two plots, from the
+# hall's door across the river, and round the lake, trees scattered (kept off the paths, out of the plots and away
+# from the water, on gentle ground, apart) and lamps along the street. Then: part 74's map says the hero gets to every
+# plot (the layout's answer, and --level-reach), part 75's bot walks along every path, and the grid picture
+# and a picture from above the village are taken (and looked at). A dry run first writes nothing; the trees' step
+# again gives the same places from the same seed; a layout whose last step can't go in writes nothing; a word a
+# description doesn't take is refused with the words it takes.
+LAYOUT = os.path.join(LEVELS, 'layout')
+TEST_LEVELS['layout'] = {91000: 'name "Laid out"\nground grass\nstart at -6 0 -24 turn 0 0 0',
+                         91001: 'name "Layout editor"\nground grass\nstart at 0 0 -10 turn 0 0 0'}
+# The script's layout in the editor: a path and lamps beside it laid out in the open world (its answers printed, the
+# file written and read again), then a step it doesn't take and a line that isn't JSON refused.
+EDITOR_SCRIPTS['layout'] = '''world open 91001
+wait 3
+layout {"steps": [{"step": "path", "from": [0, 0], "to": [30, 20], "name": "Mill path", "look": "gravel"}, {"step": "scatter", "thing": {"kind": "lamp"}, "count": 3, "seed": 2, "area": [-10, -10, 40, 30], "near": [["Mill path", 3]], "apart": 6, "size": 0.5}]}
+wait 3
+shot private/shots/p83_layout.png
+layout {"steps": [{"step": "dig", "at": [0, 0]}]}
+layout this isn't JSON
+'''
+LAYOUT_KIT = {'wall': {'scenery': [KIT_PACK, KIT_WALL[0], KIT_WALL[1], KIT_WALL[2]], 'size': list(KIT_WALL[3:])},
+              'floor': {'scenery': [KIT_PACK, KIT_FLOOR[0], KIT_FLOOR[1], KIT_FLOOR[2]], 'size': list(KIT_FLOOR[3:])},
+              'roof': {'scenery': [KIT_PACK, KIT_ROOF[0], KIT_ROOF[1], KIT_ROOF[2]], 'size': list(KIT_ROOF[3:])}}
+# The Farm Road pine (the 'trees' level's foliage).
+LAYOUT_TREE = {'kind': 'plants', 'world': 934, 'key': 4}
+LAYOUT_TREES = {'step': 'scatter', 'thing': LAYOUT_TREE, 'count': 30, 'seed': 7, 'area': [-70, -60, 30, 60], 'apart': 7, 'size': 2, 'slope': 18, 'water': {'away': 4}}
+LAYOUT_LAKE = (-100, 100, 14)
+LAYOUT_STEPS = [
+    {'step': 'ground', 'describe': 'valley north-south wide, river in it at 40 0, hills east, hill northwest low, lake southwest radius 14 deep', 'cell': 4},
+    {'step': 'sketch', 'at': [-6, 0], 'cell': 4, 'street': {'look': 'cobbles', 'width': 4},
+     'grid': ['........|........'] * 4 + ['--------+--------'] + ['........|........'] * 4,
+     'rooms': [{'rect': [2, 6, 18, 18]}], 'kit': LAYOUT_KIT, 'roof': True,
+     'plots': {'size': [10, 10], 'gap': 2, 'every': 13}},
+    {'step': 'path', 'from': 'Plot 2', 'to': 'Plot 4', 'via': [[-26, 24]], 'look': 'dirt', 'width': 2},
+    {'step': 'path', 'from': 'Room 1', 'to': [52, 20], 'look': 'gravel', 'width': 2.5},
+    {'step': 'path', 'from': [-70, 100], 'to': [-130, 100], 'look': 'dirt', 'width': 2, 'name': 'Lake path'},
+    LAYOUT_TREES,
+    {'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 6, 'seed': 3, 'area': [-40, -18, 28, 18], 'near': [['Street 1', 3]], 'apart': 12, 'size': 0.5, 'path_gap': 0.5, 'tries': 1000},
+]
+
+
+def laying_out_a_place(env):
+    """Part 83: the village laid out (LAYOUT_STEPS) in the 'layout' world, each step's answer and the file checked;
+    then where the hero can go, the bot along the paths and the pictures. Its files are taken away after (the
+    pictures kept with NEOPETS_SCEN_KEEP_PICTURES)."""
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    made = [os.path.join(folder, f) for f in ('layout.json', 'layout-again.json', 'layout-bad.json', 'layout-grid.png', 'layout-view.png')]
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe] + list(args), env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+        return r.returncode, lines, r.stdout + r.stderr
+
+    def write(f, v):
+        with open(f, 'w', encoding='utf-8', newline='\n') as h:
+            json.dump(v, h)
+
+    def read(f):
+        with open(f, encoding='utf-8') as h:
+            return h.read()
+
+    try:
+        before = read(level)
+        write(made[0], {'steps': LAYOUT_STEPS})
+        # A dry run: every step would go in; nothing written.
+        code, lines, text = run('--level-layout', '91000', made[0], '--dry')
+        if code != 0 or len(lines) != len(LAYOUT_STEPS) + 1 or not all(l.get('ok') for l in lines) or lines[-1].get('dry') is not True or lines[-1].get('written') is not False:
+            return f'the dry run: exit {code}: {text[-1500:]}'
+        if read(level) != before or os.path.exists(os.path.join(folder, '91000.land')):
+            return 'the dry run wrote the world'
+        # The layout, written.
+        code, lines, text = run('--level-layout', '91000', made[0])
+        if code != 0 or len(lines) != len(LAYOUT_STEPS) + 1 or not all(l.get('ok') for l in lines):
+            return f'the layout: exit {code}: {text[-2000:]}'
+        ground, sketch, p1, p2, p3, trees, lamps, summary = lines
+        if summary.get('written') is not True or not summary.get('land') or summary.get('errors') != 0 or not summary.get('version'):
+            return f'the summary: {summary}'
+        # The ground: the valley, the river (waded) and the lake (deep), the start on the valley's floor.
+        shapes = [s['shape'] for s in ground.get('shapes', [])]
+        if shapes != ['valley', 'river', 'hill', 'hill', 'hill', 'hill', 'lake'] or ground.get('cell') != 4 or ground['shapes'][-1].get('at') != list(LAYOUT_LAKE[:2]):
+            return f'the ground\'s shapes: {ground}'
+        rivers = [w for w in ground['water'] if w['name'] == 'River']
+        lake = [w for w in ground['water'] if w['name'] == 'Lake']
+        if len(rivers) < 6 or any(w['deep'] for w in rivers) or len(lake) != 1 or not lake[0]['deep'] or ground.get('lowest', 0) > -9 or ground.get('highest', 0) < 10:
+            return f'the ground\'s water and heights: {ground}'
+        if abs(ground.get('start', [0, 0, 0])[1] + 12) > 0.2:
+            return f'the start isn\'t on the valley\'s floor: {ground.get("start")}'
+        # The sketch: two streets, the hall (its door north, toward the street), the plots facing the streets.
+        if [s['street'] for s in sketch['streets']] != ['Street 1', 'Street 2'] or len(sketch['rooms']) != 1 or sketch['rooms'][0]['door'] != 'north' or len(sketch['rooms'][0]['ids']) < 8:
+            return f'the sketch\'s streets and room: {sketch}'
+        plots = sketch['plots']
+        if len(plots) < 5 or [p['plot'] for p in plots] != [f'Plot {k + 1}' for k in range(len(plots))] or sketch.get('levelled') is not True:
+            return f'the sketch\'s plots: {plots}'
+        for p in plots:
+            x, y, z = p['at']
+            if p['facing'] not in (0, 180) or abs(abs(z) - 9) > 0.01:
+                return f'a plot not facing the street 2 back from it: {p}'
+        # Part 74: the hero gets to every plot.
+        reached = summary.get('plots', [])
+        if len(reached) != len(plots) or not all(r.get('reached') is True for r in reached) or summary.get('unreached_plots') != 0:
+            return f'the plots the hero gets to: {reached}'
+        # The paths: ends on the ground; the lake path round the lake, never over its water.
+        for p in (p1, p2, p3):
+            if p.get('points', 0) < 2 or p.get('tight') or p.get('length', 0) <= 0:
+                return f'a path: {p}'
+        if p2.get('wading', 0) <= 0:
+            return f'the path from the hall over the river doesn\'t wade it: {p2}'
+        cx, cz, r = LAYOUT_LAKE
+        file = read(level)
+
+        def points(id):
+            """A path's points in the world, from its line in the file."""
+            line = next((l for l in file.splitlines() if l.startswith(f'path {id} ')), '')
+            if ' at ' not in line or ' points ' not in line:
+                return []
+            at = [float(v) for v in line.split(' at ')[1].split()[:3]]
+            pts = [float(v) for v in line.split(' points ')[1].split()]
+            return [[round(at[i] + pts[k + i], 2) for i in range(3)] for k in range(0, len(pts) - 2, 3)]
+
+        # (Its water's edge is 11.5 from its middle: the bed is 0.3 deep there.)
+        way = [(q[0], q[2]) for q in points(p3['id'])]
+        lake_line = way
+        along = [(a[0] + (b[0] - a[0]) * t / 20, a[1] + (b[1] - a[1]) * t / 20) for a, b in zip(way, way[1:]) for t in range(21)]
+        if len(way) < 3 or any(math.hypot(x - cx, z - cz) < 11 for x, z in along):
+            return f'the lake path goes over the lake: {lake_line}'
+        if p3['length'] < 60 + 4:
+            return f'the lake path is no longer than straight across: {p3}'
+        # Trees: apart, their solid trunks (and the hero's width) off the paths, out of the plots and the hall, away
+        # from the water; lamps by the street.
+        if trees.get('placed') != 30 or lamps.get('placed') != 6 or abs(trees.get('footprint', 0) - 2 * (5.5 + 1.175)) > 0.01:
+            return f'the scatters: {trees} {lamps}'
+        spots, r = trees['at'], trees['footprint'] / 2
+
+        def off_box(a, x0, z0, x1, z1):
+            return math.hypot(max(x0 - a[0], a[0] - x1, 0), max(z0 - a[2], a[2] - z1, 0))
+
+        for i, a in enumerate(spots):
+            if any(math.hypot(a[0] - b[0], a[2] - b[2]) < 7 - 0.01 for b in spots[i + 1:]):
+                return f'two trees closer than 7: {a}'
+            if any(off_box(a, p['at'][0] - 5, p['at'][2] - 5, p['at'][0] + 5, p['at'][2] + 5) < r - 0.01 for p in plots):
+                return f"a tree's trunk in a plot: {a}"
+            if off_box(a, -40, 0, 28, 0) < 2 + 1 + r - 0.01 or off_box(a, -6, -18, -6, 18) < 2 + 1 + r - 0.01:
+                return f"a tree's trunk on a street: {a}"
+            if off_box(a, 2, 6, 18, 18) < r - 0.01:
+                return f"a tree's trunk in the hall: {a}"
+        for a in lamps['at']:
+            if not 2 + 0.75 - 0.01 <= abs(a[2]) <= 2 + 3 + 0.01:
+                return f'a lamp not beside the street: {a}'
+        if 'terrain 4' not in file or file.count('\nlamp ') != 6 or '"Plot 1"' not in file or '"Room 1"' not in file or '"Lake path"' not in file or '\nplants ' not in file:
+            return f'the file after the layout: {file[:1500]}'
+        # The same seed, the same places: the trees' step again (dry) on the world as it is now.
+        write(made[1], {'steps': [LAYOUT_TREES], 'dry': True, 'reach': False})
+        code, again, text = run('--level-layout', '91000', made[1])
+        # (The same places across; heights within the land file's rounding.)
+        same = len(again[0].get('at', [])) == len(spots) and all(a[0] == b[0] and a[2] == b[2] and abs(a[1] - b[1]) < 0.05 for a, b in zip(again[0]['at'], spots)) if again else False
+        if code != 0 or len(again) != 2 or not same:
+            return f'the trees again from the same seed: exit {code}: {text[-800:]}'
+        # All or none: a layout whose second step can't go in (lamps in the lake: every place is in its water) writes
+        # nothing.
+        write(made[2], {'steps': [{'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 2, 'area': [-40, -18, 28, 18]},
+                                  {'step': 'scatter', 'thing': {'kind': 'lamp'}, 'count': 3, 'area': {'round': [cx, cz], 'radius': 5}}]})
+        code, bad, text = run('--level-layout', '91000', made[2])
+        if code != 1 or len(bad) != 3 or 'error' not in bad[1] or bad[1].get('step') != 1 or 'no place' not in bad[1]['error'] or bad[0].get('written') is not False or bad[2].get('written') is not False or read(level) != file:
+            return f'a layout with a step that can\'t go in: exit {code}: {text[-800:]}'
+        write(made[2], {'steps': [{'step': 'ground', 'describe': 'a mountain north'}]})
+        code, bad, text = run('--level-layout', '91000', made[2])
+        if code != 1 or 'mountain' not in bad[0].get('error', '') or 'valley' not in bad[0].get('fix', '') or bad[0].get('step') != 0:
+            return f'a word a description doesn\'t take: exit {code}: {text[-800:]}'
+        # Part 74 on the world as written.
+        code, reach, text = run('--level-reach', '91000', '--json')
+        if code != 0 or not reach:
+            return f'--level-reach: exit {code}: {text[-800:]}'
+        # Part 75's bot walks every path the layout made, the streets too: along each from one end to the other, to
+        # each of its points in turn and places on it between them (8 apart at most), with no fall and no stop.
+        goals = []
+        for id in [s['id'] for s in sketch['streets']] + [p1['id'], p2['id'], p3['id']]:
+            way = points(id)
+            if len(way) < 2:
+                return f'path {id} has no points in the file'
+            along = [way[0]]
+            for a, b in zip(way, way[1:]):
+                n = max(1, math.ceil(math.hypot(b[0] - a[0], b[2] - a[2]) / 8))
+                along += [[a[i] + (b[i] - a[i]) * t / n for i in range(3)] for t in range(1, n + 1)]
+            for q in along:
+                goals += ['reach'] + [str(round(v, 2)) for v in q]
+        code, play, text = run('--level-playtest', '91000', *goals, '--ticks', '72000', '--json', wait=1800)
+        last = play[-1] if play else {}
+        stops = [l for l in play if 'stuck' in l]
+        if code != 0 or last.get('ended') != 'all goals reached' or last.get('reached') != len(goals) // 4 or last.get('deaths') != 0 or stops:
+            return f'the bot along the paths: exit {code}: {stops} {text[-1500:]}'
+        # The pictures: the grid from above (each plot's point on it) and the village from the south, above.
+        code, shot, text = run('--level-shot', '91000', 'grid', '-140', '-60', '60', '130', made[3], '--json')
+        line = shot[-1] if shot else {}
+        dots = {q['id']: q.get('px') for q in line.get('pieces', [])}
+        if code != 0 or line.get('kind') != 'grid' or any(not dots.get(p['id']) for p in plots):
+            return f'the grid picture: exit {code}: {text[-800:]}'
+        with open(made[3], 'rb') as f:
+            problem = png_problem(f.read(), line.get('width'), line.get('height'))
+        if problem:
+            return f'the grid picture: {problem}'
+        code, _, text = run('--level-shot', '91000', '-6', '40', '75', '-6', '-8', '0', made[4])
+        if code != 0 or not os.path.exists(made[4]):
+            return f'the picture of the village: exit {code}: {text[-800:]}'
+        with open(made[4], 'rb') as f:
+            problem = png_problem(f.read())
+        return f'the picture of the village: {problem}' if problem else None
+    finally:
+        keep = os.environ.get('NEOPETS_SCEN_KEEP_PICTURES')
+        for f in made:
+            if os.path.exists(f) and not (keep and f.endswith('.png')):
+                os.remove(f)
+        if os.path.exists(os.path.join(folder, '91000.land')):
+            os.remove(os.path.join(folder, '91000.land'))
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+        stuck = os.path.join(folder, 'playtest')
+        if os.path.isdir(stuck):
+            for f in os.listdir(stuck):
+                if f.startswith('91000-stuck-'):
+                    os.remove(os.path.join(stuck, f))
+            if not os.listdir(stuck):
+                os.rmdir(stuck)
+
+
+PY_DRIVERS['layout'] = laying_out_a_place
+SCENARIOS.append(("laying out a place (roadmap part 83): a village laid out in a fresh world in one layout: the ground from a description (a valley "
+                  "north to south with a river in it, hills east, a low hill northwest, a deep lake southwest), a sketch of two streets with a hall of Market "
+                  "Town's kit and plots along them, paths between plots, from the hall over the river and round the lake, trees and lamps scattered by rules; "
+                  "every plot reached (part 74), the bot along every path from end to end (part 75), the grid picture and one from above; a dry run, the same seed "
+                  "again, a layout with a step that can't go in and a word a description doesn't take, each writing nothing",
+                  "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 83, docs/LEVEL-AI.md Laying out a place; not in the original game)",
+                  0, 91000, ['--py', 'layout'], {'NEOPETS_LEVELS_DIR': os.path.abspath(LAYOUT)}, None))
+SCENARIOS.append(("laying out a place (roadmap part 83) in the editor: the script's layout puts a path and lamps beside it into the open world "
+                  "(each step's answer and the summary printed, the file written); a step it doesn't take and a line that isn't JSON refused",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 83; not in the original game)", 0, 91001, ['--level-script', 'layout'],
+                  {'NEOPETS_LEVELS_DIR': os.path.abspath(LAYOUT)},
+                  lambda out: (has(r'script: layout \{"ends":\[\[0\.0,0\.0,0\.0\],\[30\.0,0\.0,20\.0\]\],"id":\d+,"ids":\[\d+\],"kind":"path",[^\n]*"ok":true')(out)
+                               or has(r'script: layout \{"apart":6\.0,[^\n]*"kind":"scatter","ok":true,"placed":3,')(out)
+                               or has(r'script: layout \{[^\n]*"errors":0,[^\n]*"ok":true,[^\n]*"world":91001,"written":true\}')(out)
+                               or has(r'script: layout \{"error":"[^\n]*dig[^\n]*"fix":"[^\n]*"step":0\}')(out)
+                               or has(r'script: layout \{"error":"the layout isn\'t JSON[^\n]*"fix"')(out))))
+
+
+# Part 89 (things that come and go): a hidden model, item, character and effect copied by events. Coming into the
+# world turns mode 2 on (its score the value gone). Jump drops a copy of model 3 from 12 up (5 seconds, falling at 6 a
+# second at most), brings a copy of character 5 that chases the hero (20 seconds) and a copy of item 4 that runs from
+# him; when the model's copy goes, its gone event scores and puts a copy of effect 6 where it went (4 seconds). Square, while fewer than 4 copies of
+# 3 stand, spawns one bouncing at the hero and one following points 7 and 8. The attack takes the item's copies away
+# and wins the mode; the end screen's retry takes every copy away.
+TEST_LEVELS['spawns'] = {91000: 'name "Falling things"\nground grass\nstart at 0 0 0\n'
+                                'mode 2 camera fixed controls none score gone at 0 6 -14 turn 0 12 0\n'
+                                'add 3 model 909 14 at 0 -50 0 hide\n'
+                                'add 4 item 50 at 0 -50 0 hide\n'
+                                'add 5 character 1026 3 at 0 -50 0 hide\n'
+                                'effect 6 113 off at 0 -50 0\n'
+                                'point 7 at -6 0 12\npoint 8 at 6 0 12\n'
+                                'event 1 enter do set gone 0; counter gone "Gone" score; mode 2 on\n'
+                                'event 10 button jump mode 2 do spawn 3 at -5 12 10 for 5 fall speed 6; spawn 5 at 12 0 20 for 20 chase speed 3; spawn 4 at 3 0 5 flee speed 4\n'
+                                'event 11 gone 3 do add gone 1; spawn 6 at 3 for 4\n'
+                                'event 12 button talk mode 2 if spawned 3 < 4 do spawn 3 at hero for 5 bounce; spawn 3 at 7 follow 7 8 speed 2\n'
+                                'event 13 button attack mode 2 do despawn 4; mode 2 win'}
+EDITOR_SCRIPTS['spawns'] = """world open 91000
+wait 4
+play
+wait 3
+test panel off
+log STEP start
+spawned
+mode
+pad JUMP
+wait 0.5
+log STEP falling
+spawned
+shot private/shots/p89_falling.png
+wait 1.7
+log STEP landed
+spawned
+characters
+shot private/shots/p89_landed.png
+wait 1.5
+log STEP gone
+spawned
+score
+wait 3
+log STEP later
+spawned
+hero
+pad TALK
+wait 0.4
+log STEP more
+spawned
+shot private/shots/p89_more.png
+pad ATTACK
+wait 1.5
+log STEP won
+spawned
+end
+pad CIRCLE
+wait 1
+log STEP retry
+spawned
+end
+mode
+score
+"""
+
+SPAWN_RE = re.compile(r'(\d+) of (\d+) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (for good|[\d.]+s left)(?: (fall|bounce|follow|chase|flee)( landed)?)?(?: in (\d+))?')
+
+
+def spawned_things(step):
+    """The copies a script's `spawned` printed in a step: (id, source, [x, y, z], left, mover, landed), or None when
+    it printed none."""
+    m = re.search(r'script: (spawned none|spawned (\d+): (.*))', step)
+    if not m:
+        return None
+    if m.group(1) == 'spawned none':
+        return []
+    out = []
+    for part in m.group(3).split('; '):
+        s = SPAWN_RE.fullmatch(part.strip())
+        if not s:
+            return None
+        out.append({'id': int(s.group(1)), 'source': int(s.group(2)), 'at': [float(s.group(k)) for k in (3, 4, 5)], 'left': s.group(6),
+                    'mover': s.group(7), 'landed': bool(s.group(8))})
+    return out
+
+
+def things_come_and_go(out):
+    """Part 89: copies spawned by an event (a falling model, a chasing character, a running item), the model's landing
+    and its going after its lifetime (its gone event scoring and putting an effect where it went, that effect gone
+    after its second), a bouncer and a follower, the attack's despawn, and the retry taking every copy away."""
+    steps = end_steps(out)
+    names = ['start', 'falling', 'landed', 'gone', 'later', 'more', 'won', 'retry']
+    if not set(names) <= set(steps):
+        return f'the steps printed: {sorted(steps)}'
+    s = {k: spawned_things(steps[k]) for k in names}
+    if any(v is None for v in s.values()):
+        return f'a spawned line is missing or unread: {[k for k, v in s.items() if v is None]} {re.findall(r"script: spawned.*", out)[:4]}'
+    if s['start'] != [] or not re.search(r'script: mode 2 on', steps['start']):
+        return f'things before the jump, or the mode off: {s["start"]}'
+    of = lambda k, src: [t for t in s[k] if t['source'] == src]
+    fall, chase, flee = of('falling', 3), of('falling', 5), of('falling', 4)
+    if len(fall) != 1 or len(chase) != 1 or len(flee) != 1 or len(s['falling']) != 3:
+        return f'the jump didn\'t spawn one of each: {s["falling"]}'
+    f = fall[0]
+    if f['id'] < 3000000000 or f['mover'] != 'fall' or f['landed'] or not (0.5 < f['at'][1] < 11) or abs(f['at'][0] + 5) > 0.01 or abs(f['at'][2] - 10) > 0.01:
+        return f'the model\'s copy isn\'t falling from 12 at -5 10: {f}'
+    lf = of('landed', 3)
+    if len(lf) != 1 or not lf[0]['landed'] or abs(lf[0]['at'][1]) > 0.05:
+        return f'the model\'s copy didn\'t land on the ground: {lf}'
+    ch0, ch1 = chase[0], of('landed', 5)
+    d = lambda t: math.hypot(t['at'][0], t['at'][2])
+    # (At 3 a second for the time between: the seconds it has left say how long that was.)
+    went = lambda a, b: 3 * (float(a['left'][:-6]) - float(b['left'][:-6]))
+    if ch0['mover'] != 'chase' or len(ch1) != 1 or abs((d(ch0) - d(ch1[0])) - went(ch0, ch1[0])) > 0.5:
+        return f'the character\'s copy didn\'t chase the hero at 3 a second: {ch0} then {ch1}'
+    # The character itself, brought in and put where its copy is.
+    near = [c for c in re.findall(r'script: character ".*?" at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) \(added\)', steps['landed'])
+            if math.dist([float(c[0]), float(c[2])], [ch1[0]['at'][0], ch1[0]['at'][2]]) < 1.5]
+    if not near:
+        return f'no added character where the chasing copy is: {re.findall(r"script: character.*", steps["landed"])} {ch1}'
+    fl = of('landed', 4)
+    if flee[0]['mover'] != 'flee' or len(fl) != 1 or not (11.5 < d(fl[0]) < 12.5):
+        return f'the item\'s copy didn\'t run from the hero until 12 off: {flee} then {fl}'
+    if of('gone', 3):
+        return f'the model\'s copy didn\'t go after its 5 seconds: {s["gone"]}'
+    puff = of('gone', 6)
+    if len(puff) != 1 or math.dist(puff[0]['at'], [-5, 0, 10]) > 0.05 or not puff[0]['left'].endswith('s left'):
+        return f'the gone event put no effect where the copy went: {s["gone"]}'
+    if not re.search(rf'GONE copy {f["id"]} of 3 on tick', out) or not re.search(r'script: score Gone 1 ', steps['gone']):
+        return f'no GONE trace, or the gone event didn\'t score: {re.findall(r"script: score.*", steps["gone"])}'
+    if of('later', 6) or len(of('later', 5)) != 1 or len(of('later', 4)) != 1:
+        return f'the effect\'s copy didn\'t go after its second, or the others went: {s["later"]}'
+    more = of('more', 3)
+    bounce = [t for t in more if t['mover'] == 'bounce']
+    follow = [t for t in more if t['mover'] == 'follow']
+    # (At the hero's feet as he stood: the chaser may have pushed him from where he started.)
+    h = re.findall(r'script: hero at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+)', steps['later'])
+    if not h or len(bounce) != 1 or not (0 <= bounce[0]['at'][1] <= 2.1) or math.dist([bounce[0]['at'][0], bounce[0]['at'][2]], [float(h[-1][0]), float(h[-1][2])]) > 2.0:
+        return f'no copy bouncing at the hero: {more} {h}'
+    # The follower came with the bouncer: the bouncer's seconds left say how long it has gone at 2 a second.
+    gone_by = 5 - float(bounce[0]['left'][:-6])
+    if len(follow) != 1 or abs(follow[0]['at'][0] - (-6 + 2 * gone_by)) > 0.3 or abs(follow[0]['at'][2] - 12) > 0.05:
+        return f'no copy following from point 7 toward 8 at 2 a second: {more}'
+    if of('won', 4) or not of('won', 3) or not re.search(r'script: end mode 2 won', steps['won']):
+        return f'the attack didn\'t take the item\'s copies away and win: {s["won"]} {re.findall(r"script: end.*", steps["won"])}'
+    if s['retry'] != [] or not re.search(r'script: end none', steps['retry']) or not re.search(r'script: mode 2 on', steps['retry']):
+        return f'the retry didn\'t take every copy away: {s["retry"]} {re.findall(r"script: (?:end|mode).*", steps["retry"])}'
+    if not re.search(r'script: score Gone 0 ', steps['retry']):
+        return f'the retry didn\'t run the mode\'s event again: {re.findall(r"script: score.*", steps["retry"])}'
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in ('p89_falling.png', 'p89_landed.png', 'p89_more.png')):
+        return 'no pictures of the things spawned'
+    return None
+
+
+SCENARIOS.append(("things that come and go: copies spawned by an event (a falling model landing and going after its lifetime, its "
+                  "gone event scoring and putting an effect where it went, a character chasing the hero, an item running from "
+                  "him, a bouncer and a follower), a despawn, and every copy taken away by the end screen's retry (the level "
+                  "editor's roadmap part 89)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 89: minigames anyone can make; the game's "
+                  "minigames are fixed code, nothing here is the game's)",
+                  0, 91000, ['--level-script', 'spawns'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'spawns'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
+                  things_come_and_go))
+
+
+# Part 90 (hits and touches): a frame in front of the hero (model 909 14) and a hidden one to copy. The hero is
+# given a weapon (item 100, as the minigames scenario's `--give 100`: without one the game takes no attack). Three
+# of his attacks hit the frame: each runs `hit 20` (a blow counted on the HUD) and the third `hit 20 times 3`, which
+# hides it and drops two copies of model 30, one onto the hero's head (`touch hero 30` catches it: it scores, through
+# part 88's counter, and goes) and one beside him (it lands, and its going after its time ends the game won). The end
+# screen's retry forgets the hits.
+TEST_LEVELS['hits'] = {91000: 'name "Hits and touches"\nground grass\nstart at 0 0 0\n'
+                              'mode 2 camera fixed score caught at 0 6 -14 turn 0 12 0\n'
+                              'add 20 model 909 14 at 0 0 3\n'
+                              'add 30 model 909 14 at 0 -50 0 hide\n'
+                              'event 1 enter do set caught 0; set blows 0; set missed 0; counter caught "Caught" score; counter blows "Blows"; mode 2 on\n'
+                              'event 21 hit 20 times 3 do hide 20; spawn 30 at 0 12 0 for 8 fall speed 6; spawn 30 at 6 12 0 for 6 fall speed 6\n'
+                              'event 22 hit 20 do add blows 1\n'
+                              'event 32 touch hero 30 do add caught 1; despawn 30\n'
+                              'event 33 gone 30 if hits 20 >= 3 do add missed 1; mode 2 win'}
+EDITOR_SCRIPTS['hits'] = """world open 91000
+wait 4
+play
+wait 3
+test panel off
+give 100
+wait 0.5
+log STEP start
+hits
+score
+pad ATTACK 0.1
+wait 1.5
+log STEP one
+hits
+test watch
+shot private/shots/p90_hit.png
+pad ATTACK 0.1
+wait 1.5
+log STEP two
+hits
+test watch
+pad ATTACK 0.1
+log STEP three
+hits
+spawned
+shot private/shots/p90_falling.png
+wait 1.9
+log STEP caught
+hits
+spawned
+score
+test watch
+shot private/shots/p90_caught.png
+wait 3
+log STEP missed
+spawned
+score
+end
+pad CIRCLE
+wait 1
+log STEP retry
+hits
+spawned
+score
+end
+"""
+
+HITS_RE = re.compile(r'script: hits (.*?) \| touching (.*)')
+
+
+def hits_seen(step):
+    """The `hits` line's counts ({piece: n}) and its touching words, or None."""
+    m = HITS_RE.search(step)
+    if not m:
+        return None
+    counts = {} if m.group(1) == 'none' else {int(k): int(v) for k, v in (w.split('=') for w in m.group(1).split())}
+    return counts, m.group(2).strip()
+
+
+def hits_and_touches(out):
+    """Part 90: three attacks on the frame, each a blow counted (`hit 20`) and the third running `hit 20 times 3`
+    (not before it); its two falling copies, the one that touches the hero caught (scoring through the counter, and
+    the despawn taking that copy, not the other), the other gone after its time (its gone event's `hits 20 >= 3`
+    holding, which wins); the retry forgetting the hits."""
+    steps = end_steps(out)
+    names = ['start', 'one', 'two', 'three', 'caught', 'missed', 'retry']
+    if not set(names) <= set(steps):
+        return f'the steps printed: {sorted(steps)}'
+    h = {k: hits_seen(steps[k]) for k in ['start', 'one', 'two', 'three', 'caught', 'retry']}
+    if any(v is None for v in h.values()):
+        return f'a hits line is missing: {[k for k, v in h.items() if v is None]} {re.findall(r"script: hits.*", out)[:4]}'
+    if h['start'][0] != {} or h['one'][0] != {20: 1} or h['two'][0] != {20: 2} or h['three'][0] != {20: 3}:
+        return f'the attacks weren\'t each one hit on 20: {[(k, h[k][0]) for k in ["start", "one", "two", "three"]]}'
+    hit_lines = re.findall(r'HIT piece 20: (\d+) on tick (\d+)', out)
+    if [int(n) for n, _ in hit_lines] != [1, 2, 3]:
+        return f'the HIT traces: {hit_lines}'
+    # The counted blows on the HUD's second counter, and the times event only on the third.
+    ran = lambda e: [int(t) for t in re.findall(rf'EVENT {e} of 91000 ran on tick (\d+)', out)]
+    if len(ran(22)) != 3 or len(ran(21)) != 1 or ran(21)[0] < int(hit_lines[2][1]):
+        return f'event 22 ran {ran(22)}, event 21 ran {ran(21)} (once, after hit 3 on tick {hit_lines[2][1]})'
+    if not re.search(r'Blows.*\b2\b', steps['two']):
+        return f'the Blows counter after two: {re.findall(r"script: watch.*", steps["two"])}'
+    falling = spawned_things(steps['three'])
+    if falling is None or len([t for t in falling if t['source'] == 30 and t['mover'] == 'fall']) != 2:
+        return f'the third hit didn\'t drop two copies: {falling}'
+    touch = re.findall(r'TOUCH event 32: hero with (\d+) on tick (\d+)', out)
+    over_head = [t for t in falling if abs(t['at'][0]) < 0.01]
+    if len(touch) != 1 or not over_head or int(touch[0][0]) != over_head[0]['id']:
+        return f'the copy over his head didn\'t touch him once: {touch} {falling}'
+    left = spawned_things(steps['caught'])
+    if left is None or len(left) != 1 or abs(left[0]['at'][0] - 6) > 0.01:
+        return f'the caught copy wasn\'t taken away, or the other was: {left}'
+    if not re.search(r'script: score Caught 1 ', steps['caught']):
+        return f'the catch didn\'t score: {re.findall(r"script: score.*", steps["caught"])}'
+    if spawned_things(steps['missed']) != [] or not re.search(r'script: end mode 2 won', steps['missed']):
+        return f'the other copy didn\'t go and win: {re.findall(r"script: (?:spawned|end).*", steps["missed"])}'
+    if h['retry'] != ({}, 'none') or not re.search(r'script: score Caught 0 ', steps['retry']):
+        return f'the retry didn\'t forget the hits: {h["retry"]} {re.findall(r"script: score.*", steps["retry"])}'
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in ('p90_hit.png', 'p90_falling.png', 'p90_caught.png')):
+        return 'no pictures of the hits and the catch'
+    return None
+
+
+SCENARIOS.append(("hits and touches: three of the hero's attacks on a target each counted, the third running its "
+                  "hit 20 times 3 event; a falling copy that touches the hero caught and scored through part 88's "
+                  "counter, the other landing and going; the retry forgetting the hits (the level editor's roadmap "
+                  "part 90)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 90: minigames anyone can make; the game's "
+                  "minigames are fixed code, nothing here is the game's)",
+                  0, 91000, ['--level-script', 'hits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hits'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
+                  hits_and_touches))
 
 
 # Part 85: changes to look at first. A field with two boxes, an entry point and Hector; a proposal of six changes made

@@ -1082,15 +1082,34 @@ fn fought(edits: &Edits) -> BTreeSet<u32> {
         .collect()
 }
 
+/// The hidden added things a level only copies somewhere else (part 89's `spawn ID at ...`, never `show ID`, nor
+/// copied where ID stands by a `spawn ID` with no `at`): kept out of the way, they are never got to, their copies are,
+/// and those come where the spawns put them as he plays.
+fn copied_only(edits: &Edits) -> BTreeSet<u32> {
+    let (mut elsewhere, mut here) = (BTreeSet::new(), BTreeSet::new());
+    for (_, a) in actions(edits) {
+        match a {
+            Action::SpawnCopy(x) if x.at.is_some() => elsewhere.insert(x.id),
+            Action::SpawnCopy(x) => here.insert(x.id),
+            Action::Spawn { id, .. } | Action::Show(id) => here.insert(*id),
+            _ => false,
+        };
+    }
+    elsewhere.retain(|id| !here.contains(id) && matches!(edits.pieces.get(id), Some(Piece::Added(a)) if a.hidden));
+    elsewhere
+}
+
 /// The pieces of a level the hero has to get to: its items, the characters he talks to or defeats, its chests, dig
 /// sites, doors, the events' areas he walks into, bosses, the breakables with something in them or that the story
-/// waits on, and the spawners whose waves it waits on.
+/// waits on, and the spawners whose waves it waits on. Not a hidden thing only copied elsewhere (`copied_only`).
 pub fn needs(edits: &Edits) -> Vec<Need> {
     let talked = talked_to(edits);
     let fought = fought(edits);
+    let copied = copied_only(edits);
     let mut out = Vec::new();
     for (&id, p) in &edits.pieces {
         let wanted = match p {
+            Piece::Added(_) if copied.contains(&id) => false,
             Piece::Added(a) => match a.thing {
                 Thing::Item { .. } => true,
                 Thing::Character { .. } => talked.contains(&id) || fought.contains(&id),
@@ -1746,6 +1765,19 @@ add 4 item 41 at 10 0 -10
         let m = map(&format!("{ISLAND}solid 5 box at 0 0 7 size 4 1 4\nmover 6 slide 0 0 18 3 things 5 at 0 0 7\n"));
         assert!(lost(&m).is_empty(), "{:#?}", m.answers());
         assert!(m.links.get("ride").is_some_and(|n| *n > 0), "{:?}", m.links);
+    }
+
+    #[test]
+    fn a_hidden_thing_only_copied_elsewhere_is_not_needed() {
+        // Part 89: item 4 kept under the floor, hidden, and copied at 0 0 5: not needed (its copies are). The same
+        // item also shown, or also copied where it stands, is.
+        let base = "neo-rs level 1\nstart at 0 0 0\nadd 4 item 41 at 0 -50 0 hide\nevent 9 enter do spawn 4 at 0 0 5 for 5\n";
+        let m = map(base);
+        assert!(m.needs.iter().all(|(n, _)| n.id != 4) && lost(&m).is_empty(), "{:#?}", m.answers());
+        for more in ["event 10 enter do show 4\n", "event 10 enter do spawn 4 for 5\n"] {
+            let m = map(&format!("{base}{more}"));
+            assert_eq!(lost(&m), vec![4], "{more}: {:#?}", m.answers());
+        }
     }
 
     #[test]

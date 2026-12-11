@@ -504,7 +504,46 @@ pub enum Trigger {
     /// Value `name` runs out (part 88; this build's own, for minigames): an action (`set`, `add`, `random`) or a life
     /// lost while a mode with `lives NAME` is on takes it from above 0 to 0 or below.
     Out(String),
+    /// A copy of an added thing or effect, by the piece's id, goes because its time ran out (part 89; this build's own):
+    /// not when a `despawn` takes it, nor when it is picked up or defeated (`pickup` and `defeat` see those). In the
+    /// event's actions the piece's id means that copy.
+    Gone(u32),
+    /// Two things come to touch (part 90; this build's own): on each side the hero (any player in the world) or a
+    /// piece (an added thing, effect, point or block, with each copy a spawn made of it; a list: any of its pieces),
+    /// within `within_cm` hundredths of a unit across. It runs as they meet, and again only after they have been apart.
+    /// In the event's actions `b`'s id (`a`'s, when `b` is the hero) means the piece that touched.
+    Touch { a: Toucher, b: Toucher, within_cm: Option<u32> },
+    /// A piece (an added model, character, item or scenery, with each copy of it; a list: any of its pieces) hit by
+    /// the hero's blows (part 90; this build's own): it runs at each one's `times`th hit, and again at every `times`
+    /// more. In the event's actions the piece's id means the one hit.
+    HitPiece { id: u32, times: u32 },
 }
+
+/// One side of a `touch` trigger (part 90): the hero, or a piece by its id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toucher {
+    Hero,
+    Piece(u32),
+}
+
+impl Toucher {
+    /// The piece's id (None for the hero).
+    pub fn piece(self) -> Option<u32> {
+        match self {
+            Toucher::Hero => None,
+            Toucher::Piece(id) => Some(id),
+        }
+    }
+
+    pub fn word(self) -> String {
+        self.piece().map_or_else(|| "hero".to_string(), |id| id.to_string())
+    }
+}
+
+/// The pieces a `touch` touches with (part 90): those with a place in play.
+pub const TOUCHABLE: [&str; 7] = ["model", "character", "item", "scenery", "effect", "point", "block"];
+/// The pieces a `hit PIECE` and `hits` count blows on (part 90): the added things.
+pub const HITTABLE: [&str; 4] = ["model", "character", "item", "scenery"];
 
 /// The buttons a `button` trigger names (part 87): the game's action on each, as the control bindings name them
 /// (bindings.rs: "Jump", "Attack", "Use, talk", "Item panel", "Guard", "Run", the other shoulder buttons, the sticks'
@@ -710,6 +749,11 @@ pub enum Test {
     /// Part 88 (this build's own): the best this world keeps for value `name` (`best NAME`; 0 while none is kept)
     /// against a number (`than` Some), or (`than` None, `best NAME beaten`) value `name` now above it.
     Best { name: String, than: Option<(Op, i32)> },
+    /// Part 89 (this build's own): how many copies of an added thing or effect a `spawn` made stand now (`id` None:
+    /// every thing spawned).
+    Spawned { id: Option<u32>, op: Op, n: i32 },
+    /// Part 90 (this build's own): how many times the hero's blows have hit an added thing and its copies this visit.
+    Hits { id: u32, op: Op, n: i32 },
 }
 
 /// The kinds of petpet a hero can have (SPEC-0047 G1: the kinds whose wild petpets join him; one of kind 8 reads as
@@ -977,7 +1021,89 @@ pub enum Action {
     /// `mode ID win`, `mode ID lose` (part 91): mode piece `id`, while it is on, ends won or lost: its score's best kept,
     /// the prizes its score reaches given, and its end screen up (the score, the best, a retry).
     Finish { id: u32, won: bool },
+    /// `spawn PIECE [at X Y Z|at THING|at hero] [for SECONDS] [as LIST] [fall|bounce|chase|flee|follow WAY ...] [speed
+    /// SPEED]` (part 89; this build's own, for minigames): a copy of an added thing or an effect comes, for a time,
+    /// moving by a rule (`SpawnCopy`). A bare `spawn ID` is `Spawn`: a spawner starts, and an added thing or effect is
+    /// copied where it stands, for good.
+    SpawnCopy(SpawnCopy),
+    /// `despawn ID|all` (part 89): a thing spawned goes; an added thing's or effect's id: every copy of it; `all`
+    /// (None): every thing spawned.
+    Despawn(Option<u32>),
 }
+
+/// A spawn of a copy (part 89; this build's own, for minigames): of added thing or effect `id`, at a place (`at`;
+/// None: where the piece stands), for `seconds` (None: until a `despawn`), joining list `list` (`as LIST`: one of its
+/// pieces while it stands, and its pick), moved by a rule (`moves`; None: it stands, a character acting as the piece
+/// does).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpawnCopy {
+    pub id: u32,
+    pub at: Option<SpawnAt>,
+    pub seconds: Option<f32>,
+    pub list: Option<u32>,
+    pub moves: Option<Moves>,
+}
+
+/// Where a copy comes (part 89): a place in the world, where a piece of the level is now (a point, an added thing or
+/// a copy, an effect), or the hero's feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SpawnAt {
+    Place([f32; 3]),
+    Piece(u32),
+    Hero,
+}
+
+/// A copy's mover by rule (part 89; spawned.rs moves it): the rule, and its speed in units a second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moves {
+    pub rule: MoveRule,
+    pub speed: f32,
+}
+
+/// The movers by rule (part 89): `fall` (with gravity, no faster than its speed, landing on the ground), `bounce`
+/// (falls and leaves the ground again at its speed each time it lands), `follow` (through a path's points, round
+/// again if the path loops, or through points, stopping at the last), `chase` (straight at the hero along the ground)
+/// and `flee` (away from him while he is within 12, along the ground).
+#[derive(Clone, Debug, PartialEq)]
+pub enum MoveRule {
+    Fall,
+    Bounce,
+    Follow(Vec<u32>),
+    Chase,
+    Flee,
+}
+
+impl MoveRule {
+    /// Its word on a spawn's line.
+    pub fn word(&self) -> &'static str {
+        match self {
+            MoveRule::Fall => "fall",
+            MoveRule::Bounce => "bounce",
+            MoveRule::Follow(_) => "follow",
+            MoveRule::Chase => "chase",
+            MoveRule::Flee => "flee",
+        }
+    }
+
+    /// Its speed when the line gives none (units a second; this build's own).
+    pub fn speed(&self) -> f32 {
+        match self {
+            MoveRule::Fall => 15.0,
+            MoveRule::Bounce => 10.0,
+            MoveRule::Follow(_) => 3.0,
+            MoveRule::Chase => 4.0,
+            MoveRule::Flee => 5.0,
+        }
+    }
+}
+
+/// The movers' words (part 89), a copy's lifetime and a mover's speed.
+pub const MOVE_WORDS: [&str; 5] = ["fall", "bounce", "follow", "chase", "flee"];
+/// The pieces a spawn copies (`piece_word`'s words), and those a copy may come at.
+pub const SPAWNABLE: [&str; 5] = ["model", "character", "item", "scenery", "effect"];
+pub const SPAWN_PLACES: [&str; 7] = ["point", "model", "character", "item", "scenery", "effect", "block"];
+pub const SPAWN_SECONDS: (f32, f32) = (0.1, 600.0);
+pub const MOVE_SPEEDS: (f32, f32) = (0.1, 100.0);
 
 /// Where a `counter` shows its value (part 88): a line at the top of the quest list (`List`, the default), the HUD's
 /// score, big at the top of the screen and apart from the quest list (`Score`), or the HUD's lives (`Lives`).
@@ -2711,6 +2837,66 @@ fn read_button(c: &mut Cursor) -> Result<Trigger, String> {
         }
     }
     Ok(Trigger::Button { button, hold_ms, mode })
+}
+
+/// One side of a `touch` (part 90): `hero` or a piece's id.
+fn read_toucher(c: &mut Cursor) -> Result<Toucher, String> {
+    if c.peek_bare() == Some("hero") {
+        c.at += 1;
+        return Ok(Toucher::Hero);
+    }
+    Ok(Toucher::Piece(c.number("hero or a piece's id")?))
+}
+
+/// `touch A B [within R]`'s words after `touch` (part 90).
+fn read_touch(c: &mut Cursor) -> Result<Trigger, String> {
+    let (a, b) = (read_toucher(c)?, read_toucher(c)?);
+    if a == Toucher::Hero && b == Toucher::Hero {
+        return Err("a touch names a piece on one side at least: touch hero ID".into());
+    }
+    let within_cm = if c.peek_bare() == Some("within") {
+        c.at += 1;
+        let r = c.float("how far apart they may be")?;
+        if !(0.0..=crate::touch::TOUCH_WITHIN_MOST).contains(&r) {
+            return Err(format!("a touch's within is 0 to {}", crate::touch::TOUCH_WITHIN_MOST));
+        }
+        Some((r * 100.0).round() as u32)
+    } else {
+        None
+    };
+    Ok(Trigger::Touch { a, b, within_cm })
+}
+
+/// `hit PIECE [times N]`'s words after `hit` (part 90).
+fn read_hit_piece(c: &mut Cursor) -> Result<Trigger, String> {
+    let id = c.number("the piece's id")?;
+    let times = if c.peek_bare() == Some("times") {
+        c.at += 1;
+        let n: u32 = c.number("how many hits")?;
+        if !(1..=crate::touch::HIT_TIMES_MOST).contains(&n) {
+            return Err(format!("a hit's times is 1 to {}", crate::touch::HIT_TIMES_MOST));
+        }
+        n
+    } else {
+        1
+    };
+    Ok(Trigger::HitPiece { id, times })
+}
+
+/// A `touch` trigger from its words after `touch` (part 90; the editor's typed target: `hero 30 within 1`).
+pub fn touch_trigger(text: &str) -> Result<Trigger, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let t = read_touch(&mut c)?;
+    c.end()?;
+    Ok(t)
+}
+
+/// A `hit PIECE` trigger from its words after `hit` (part 90; the editor's typed target: `20 times 3`).
+pub fn hit_piece_trigger(text: &str) -> Result<Trigger, String> {
+    let mut c = Cursor { words: words(text)?, at: 0 };
+    let t = read_hit_piece(&mut c)?;
+    c.end()?;
+    Ok(t)
 }
 
 /// A `button` trigger from its words after `button` (the editor's typed target: `jump hold 2 mode 5`).
@@ -6381,6 +6567,9 @@ pub fn trigger_text(t: &Trigger) -> String {
             mode.map_or(String::new(), |m| format!(" mode {m}"))
         ),
         Trigger::Out(name) => format!("out {name}"),
+        Trigger::Gone(t) => format!("gone {t}"),
+        Trigger::Touch { a, b, within_cm } => format!("touch {} {}{}", a.word(), b.word(), within_cm.map_or(String::new(), |cm| format!(" within {}", cm as f32 / 100.0))),
+        Trigger::HitPiece { id, times } => if *times == 1 { format!("hit {id}") } else { format!("hit {id} times {times}") },
     }
 }
 
@@ -6412,6 +6601,8 @@ pub fn test_text(t: &Test) -> String {
         Test::Players { op, n } => format!("players {} {n}", op.word()),
         Test::Best { name, than: Some((op, n)) } => format!("best {name} {} {n}", op.word()),
         Test::Best { name, than: None } => format!("best {name} beaten"),
+        Test::Spawned { id, op, n } => format!("spawned {} {} {n}", id.map_or("all".to_string(), |t| t.to_string()), op.word()),
+        Test::Hits { id, op, n } => format!("hits {id} {} {n}", op.word()),
     }
 }
 
@@ -6585,6 +6776,10 @@ pub fn action_text(a: &Action) -> String {
         Action::Break(id) => format!("break {id}"),
         Action::Spawn { id, on: true } => format!("spawn {id}"),
         Action::Spawn { id, on: false } => format!("spawn {id} off"),
+        // Part 89: a copy (all its words left out, it is written as a bare spawn, which copies the same way).
+        Action::SpawnCopy(x) => format!("spawn {}{}", x.id, spawn_copy_words(x)),
+        Action::Despawn(Some(t)) => format!("despawn {t}"),
+        Action::Despawn(None) => "despawn all".into(),
         Action::Shop { id, on: true } => format!("shop {id}"),
         Action::Shop { id, on: false } => format!("shop {id} off"),
         Action::Fade { out, seconds, colour, wait } => format!(
@@ -7670,6 +7865,20 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             c.at += 1;
                             (Trigger::Out(value_name(&mut c)?), Shape::Box)
                         }
+                        // Part 89: a copy's time run out, by the piece it copies.
+                        Some("gone") => {
+                            c.at += 1;
+                            (Trigger::Gone(c.number("the piece's id")?), Shape::Box)
+                        }
+                        // Part 90: two things touching, and a piece's hits.
+                        Some("touch") => {
+                            c.at += 1;
+                            (read_touch(&mut c)?, Shape::Box)
+                        }
+                        Some("hit") if c.words.get(c.at + 1).is_some_and(|w| matches!(w, Word::Bare(n) if n.parse::<u32>().is_ok())) => {
+                            c.at += 1;
+                            (read_hit_piece(&mut c)?, Shape::Box)
+                        }
                         Some("died") => {
                             c.at += 1;
                             let spare = c.peek_bare() == Some("spare");
@@ -7701,7 +7910,7 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                             (trigger, shape)
                         }
                         _ => {
-                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, button, out, enter, when or timer".to_string())?;
+                            let shape = c.shape().map_err(|_| "an event is a box, cylinder, leave, enters, hit, press, talk, pickup, defeat, locked, broken, cleared, bought, died, won, lost, used, switched, dug, petpet, button, out, gone, touch, enter, when or timer".to_string())?;
                             if shape == Shape::Ramp {
                                 return Err("an event area is a box or a cylinder".into());
                             }
@@ -8087,6 +8296,18 @@ fn read_test(c: &mut Cursor) -> Result<Test, String> {
             }
             Ok(Test::Best { name, than: Some((op(c)?, c.number("the number")?)) })
         }
+        // Part 89: how many copies stand, of a piece or of all.
+        "spawned" => {
+            let id = if c.peek_bare() == Some("all") {
+                c.at += 1;
+                None
+            } else {
+                Some(c.number("the piece's id (or all)")?)
+            };
+            Ok(Test::Spawned { id, op: op(c)?, n: c.number("the number")? })
+        }
+        // Part 90: how many times the hero's blows have hit a piece.
+        "hits" => Ok(Test::Hits { id: c.number("the piece's id")?, op: op(c)?, n: c.number("the number")? }),
         w => Err(format!("\"{w}\" isn't a test (flag, value, item, money, quest, alive, hp, near, hero, chance, time, movie, clock, score, mote, dig, switch, gate, facing, petpet or players)")),
     }
 }
@@ -8116,6 +8337,122 @@ fn read_who(c: &mut Cursor, what: &str) -> Result<Option<u32>, String> {
     } else {
         c.number(what).map(Some)
     }
+}
+
+/// The words a spawn of a copy may have after its piece (part 89).
+const SPAWN_WORDS: [&str; 9] = ["at", "for", "as", "fall", "bounce", "follow", "chase", "flee", "speed"];
+
+/// A spawn of a copy after its piece's id (part 89): `[at X Y Z|at THING|at hero] [for SECONDS] [as LIST]
+/// [fall|bounce|chase|flee|follow WAY ...] [speed SPEED]`, in any order.
+fn read_spawn_copy(c: &mut Cursor, id: u32) -> Result<SpawnCopy, String> {
+    let mut s = SpawnCopy { id, at: None, seconds: None, list: None, moves: None };
+    let mut speed = None;
+    while let Some(w) = c.peek_bare().filter(|w| SPAWN_WORDS.contains(w)).map(str::to_string) {
+        c.at += 1;
+        let once = |had: bool| if had { Err(format!("a spawn has one {w}")) } else { Ok(()) };
+        match w.as_str() {
+            "at" => {
+                once(s.at.is_some())?;
+                s.at = Some(if c.peek_bare() == Some("hero") {
+                    c.at += 1;
+                    SpawnAt::Hero
+                } else {
+                    let first = c.bare("a place (X Y Z), a piece's id or hero")?;
+                    if next_number(c) {
+                        let x: f32 = first.parse().map_err(|_| format!("a place's X should be a number, not \"{first}\""))?;
+                        let (y, z) = (c.float("a place's Y")?, c.float("a place's Z")?);
+                        if !x.is_finite() {
+                            return Err("a place's X isn't a usable number".into());
+                        }
+                        SpawnAt::Place([x, y, z])
+                    } else {
+                        SpawnAt::Piece(first.parse().map_err(|_| format!("at takes X Y Z, a piece's id or hero, not \"{first}\""))?)
+                    }
+                });
+            }
+            "for" => {
+                once(s.seconds.is_some())?;
+                let t = c.float("its seconds")?;
+                if !(SPAWN_SECONDS.0..=SPAWN_SECONDS.1).contains(&t) {
+                    return Err(format!("a spawned thing lasts {} to {} seconds", SPAWN_SECONDS.0, SPAWN_SECONDS.1));
+                }
+                s.seconds = Some(t);
+            }
+            "as" => {
+                once(s.list.is_some())?;
+                s.list = Some(c.number("the list's id")?);
+            }
+            "speed" => {
+                once(speed.is_some())?;
+                let v = c.float("its speed")?;
+                if !(MOVE_SPEEDS.0..=MOVE_SPEEDS.1).contains(&v) {
+                    return Err(format!("a mover's speed is {} to {} units a second", MOVE_SPEEDS.0, MOVE_SPEEDS.1));
+                }
+                speed = Some(v);
+            }
+            rule => {
+                if s.moves.is_some() {
+                    return Err("a spawn has one mover (fall, bounce, follow, chase or flee)".into());
+                }
+                let rule = match rule {
+                    "fall" => MoveRule::Fall,
+                    "bounce" => MoveRule::Bounce,
+                    "chase" => MoveRule::Chase,
+                    "flee" => MoveRule::Flee,
+                    _ => {
+                        let mut way = Vec::new();
+                        while next_whole(c) {
+                            way.push(c.number("a path's or point's id")?);
+                        }
+                        if way.is_empty() || way.len() > PATH_POINTS {
+                            return Err(format!("follow names a path, or 1 to {PATH_POINTS} points"));
+                        }
+                        MoveRule::Follow(way)
+                    }
+                };
+                s.moves = Some(Moves { speed: rule.speed(), rule });
+            }
+        }
+    }
+    match (&mut s.moves, speed) {
+        (Some(m), Some(v)) => m.speed = v,
+        (None, Some(_)) => return Err("speed goes with a mover: fall, bounce, follow, chase or flee".into()),
+        _ => {}
+    }
+    Ok(s)
+}
+
+/// A spawn of a copy's words after `spawn ID` (part 89), as its line writes them.
+pub fn spawn_copy_words(s: &SpawnCopy) -> String {
+    let mut out = String::new();
+    match s.at {
+        Some(SpawnAt::Place([x, y, z])) => {
+            let _ = write!(out, " at {x} {y} {z}");
+        }
+        Some(SpawnAt::Piece(p)) => {
+            let _ = write!(out, " at {p}");
+        }
+        Some(SpawnAt::Hero) => out.push_str(" at hero"),
+        None => {}
+    }
+    if let Some(t) = s.seconds {
+        let _ = write!(out, " for {t}");
+    }
+    if let Some(l) = s.list {
+        let _ = write!(out, " as {l}");
+    }
+    if let Some(m) = &s.moves {
+        let _ = write!(out, " {}", m.rule.word());
+        if let MoveRule::Follow(way) = &m.rule {
+            for p in way {
+                let _ = write!(out, " {p}");
+            }
+        }
+        if m.speed != m.rule.speed() {
+            let _ = write!(out, " speed {}", m.speed);
+        }
+    }
+    out
 }
 
 fn read_action(c: &mut Cursor) -> Result<Action, String> {
@@ -8681,7 +9018,11 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
         "fight" => Ok(Action::Fight(c.number("the boss fight's id")?)),
         "break" => Ok(Action::Break(c.number("the breakable's id")?)),
         "spawn" => {
-            let id = c.number("the spawner's id")?;
+            let id = c.number("the spawner's or thing's id")?;
+            // Part 89: a copy, with where, how long, its list or its mover after it.
+            if c.peek_bare().is_some_and(|w| SPAWN_WORDS.contains(&w)) {
+                return read_spawn_copy(c, id).map(Action::SpawnCopy);
+            }
             let on = if c.peek_bare() == Some("off") {
                 c.at += 1;
                 false
@@ -8689,6 +9030,14 @@ fn read_action(c: &mut Cursor) -> Result<Action, String> {
                 true
             };
             Ok(Action::Spawn { id, on })
+        }
+        // Part 89: a copy, a piece's copies or every one taken away.
+        "despawn" => {
+            if c.peek_bare() == Some("all") {
+                c.at += 1;
+                return Ok(Action::Despawn(None));
+            }
+            Ok(Action::Despawn(Some(c.number("the copy's or piece's id (or all)")?)))
         }
         "shop" => {
             let id = c.number("the shop's id")?;
@@ -9567,6 +9916,12 @@ pub enum Happening {
     ModeOn(u32),
     /// A value ran out: it went from above 0 to 0 or below (part 88; `Trigger::Out`).
     Out(String),
+    /// A copy of that piece went because its time ran out (part 89; `Trigger::Gone`, by the piece copied).
+    Gone(u32),
+    /// A `touch` event's two sides came to touch (part 90), by the event's id.
+    Touched(u32),
+    /// A `hit PIECE` event's piece reached its count of hits (part 90), by the event's id.
+    Struck(u32),
 }
 
 /// The events of one world in play. An area event runs when the hero walks in (not again until he has left and
@@ -9696,6 +10051,11 @@ impl EventRun {
                 }
                 // Part 88: a value run out.
                 Trigger::Out(ref n) => happened.iter().any(|h| matches!(h, Happening::Out(m) if m == n)) && !spent && ok(id, e),
+                // Part 89: a copy's time run out.
+                Trigger::Gone(t) => happened.contains(&Happening::Gone(t)) && !spent && ok(id, e),
+                // Part 90: the game tells which touch and hit events their things met for (by the event's id).
+                Trigger::Touch { .. } => happened.contains(&Happening::Touched(id)) && !spent && ok(id, e),
+                Trigger::HitPiece { .. } => happened.contains(&Happening::Struck(id)) && !spent && ok(id, e),
                 // Set off by the death hook (`died`), not here.
                 Trigger::Died { .. } => false,
                 // Run as he walks out of the area he was in (from the first step, or after he walked in); in co-op as any
@@ -10620,6 +10980,9 @@ event 1 button jump mode 2 do add presses 1", "a button is pressed, or held SECO
     fm("when", "world", "when", &[], "event 1 when if value gong >= 3 do text \"Done\"", "its tests come true"),
     fm("timer", "world", "timer NAME", &[], "event 1 timer bell do text \"Time\"", "timer NAME runs out (a timer action starts it)"),
     fm("out", "world", "out NAME", &[], "event 1 out lives do text \"No lives left\"", "value NAME runs out: an action or a lost life takes it from above 0 to 0 or below (this build's own)"),
+    fm("touch", "world", "touch A|hero B|hero [within R]", &[fd("A", "id", "a piece: an added thing, effect, point or block (with its copies), or a list of them"), fd("B", "id", "the other piece, as A (in the actions B, else A, means the one that touched)"), fd("R", "number", "how far apart across they may be and still touch").range(0.0, 50.0).or(0.0)], "event 1 touch hero 3 do add caught 1", "the two come to touch (again only after they have been apart); in the actions the piece means the one that touched (this build's own)"),
+    fm("hit piece", "world", "hit PIECE [times N]", &[fd("PIECE", "id", "an added model, character, item or scenery (with its copies), or a list of them"), fd("N", "whole", "the hits it takes").range(1.0, 1000.0).or(1.0)], "event 1 hit 3 times 3 do hide 3", "the hero's blows have hit the piece N times (and again at each N more); in the actions PIECE means the one hit (this build's own)"),
+    fm("gone", "world", "gone ID", &[fd("ID", "id", "an added thing or effect a spawn copies")], "event 1 gone 3 do add missed 1", "a copy of piece ID goes because its time ran out; in the actions ID means that copy (this build's own)"),
 ];
 
 /// Every test, the words after `if` or `and` (`read_test` reads no other first word).
@@ -10649,6 +11012,8 @@ pub const TEST_FORMS: &[Form] = &[
     fm("players", "test", "players OP N", &[], "players >= 2", "how many play in the world (1 alone, 2 to 4 in co-op)"),
     fm("best", "test", "best NAME OP N", &[fd("N", "whole", "a number (may be below 0)")], "best snaps > 10", "the best this world keeps for value NAME (0 while none is kept)"),
     fm("best beaten", "test", "best NAME beaten", &[], "best snaps beaten", "value NAME is now above the best kept for it (above 0 while none is kept)"),
+    fm("hits", "test", "hits PIECE OP N", &[fd("PIECE", "id", "an added model, character, item or scenery")], "hits 3 >= 2", "how many times the hero's blows have hit the piece and its copies this visit (this build's own)"),
+    fm("spawned", "test", "spawned ID|all OP N", &[fd("ID", "id", "an added thing or effect a spawn copies")], "spawned 3 >= 2", "how many copies of piece ID stand now (all: every thing spawned; this build's own)"),
 ];
 
 const QUEST_NAME: Field = fd("NAME", "text", "a quest's name");
@@ -10728,7 +11093,9 @@ pub const ACTION_FORMS: &[Form] = &[
     fm("move", "world", "move ID POINT [SECONDS] [wait]", &[fd("SECONDS", "number", "seconds (0: at once)").least(0.0).or(1.0)], "move 1 7 1.5 wait", "an added model or effect moves to a point's place and turn"),
     fm("break", "world", "break ID", &[], "break 15", "added breakable ID breaks"),
     fm("shop", "world", "shop ID [off]", &[], "shop 30 off", "a shop opens, or shuts"),
-    fm("spawn", "world", "spawn ID [off]", &[], "spawn 29", "a spawner starts, or stops"),
+    fm("spawn", "world", "spawn ID [off]", &[], "spawn 29", "a spawner starts, or stops; an added thing's or effect's id: a copy of it comes where it stands, for good"),
+    fm("spawn copy", "world", "spawn ID [at X Y Z|at PIECE|at hero] [for SECONDS] [as LIST] [fall|bounce|chase|flee|follow WAY ...] [speed SPEED]", &[fd("ID", "id", "the added model, character, item, scenery or effect copied"), fd("PIECE", "id", "where a point, an added thing, a copy or an effect stands (left out: where piece ID stands)"), fd("SECONDS", "number", "how long it stays (left out: until a despawn)").range(SPAWN_SECONDS.0 as f64, SPAWN_SECONDS.1 as f64), fd("LIST", "id", "a list line's id: the copy is one of its pieces while it stands, and its pick"), fd("WAY", "id", "a path piece's id, or points' ids (at most 64)"), fd("SPEED", "number", "units a second (fall 15, bounce 10, follow 3, chase 4, flee 5 if left out)").range(MOVE_SPEEDS.0 as f64, MOVE_SPEEDS.1 as f64)], "spawn 3 at 0 12 8 for 5 fall", "a copy of an added thing or effect comes, for a time, moving by a rule: falls, bounces, follows a path, chases the hero or runs from him (this build's own)"),
+    fm("despawn", "world", "despawn ID|all", &[fd("ID", "id", "a copy (the piece copied in a gone, pickup or defeat event's actions), or an added thing or effect: every copy of it")], "despawn all", "things spawned go: one, a piece's copies, or all (this build's own)"),
     fm("hazard", "world", "hazard ID [off]", &[], "hazard 31 off", "a hazard works, or stops"),
     fm("effect", "world", "effect ID start|stop", &[], "effect 33 start", "an effect starts, or stops"),
     fm("clock", "world", "clock up [LIMIT]|down LIMIT|stop|go|off", &[fd("LIMIT", "whole", "seconds")], "clock up 600", "the game's HUD clock"),
@@ -11216,6 +11583,28 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
     // Part 88: the values whose bests are kept, and those that run out (an `out` event's).
     let bests: std::collections::BTreeSet<&str> = events.iter().flat_map(|(_, e)| &e.actions).filter_map(|a| if let Action::Best(name) = a { Some(name.as_str()) } else { None }).collect();
     let outs: std::collections::BTreeSet<&str> = events.iter().filter_map(|(_, e)| if let Trigger::Out(n) = &e.trigger { Some(n.as_str()) } else { None }).collect();
+    // Part 89: the pieces a spawn copies for a time (a list's pieces with it), and the level's own pieces' ids, which
+    // stay below the copies'.
+    let mut timed: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    let mut copied: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    for a in events.iter().flat_map(|(_, e)| &e.actions) {
+        let (t, time) = match a {
+            Action::SpawnCopy(x) => (x.id, x.seconds.is_some()),
+            Action::Spawn { id: t, on: true } => (*t, false),
+            _ => continue,
+        };
+        let all: Vec<u32> = match edits.pieces.get(&t) {
+            Some(Piece::List(l)) => l.members.clone(),
+            _ => vec![t],
+        };
+        if time {
+            timed.extend(all.iter().copied());
+        }
+        copied.extend(all);
+    }
+    for &id in edits.pieces.keys().filter(|&&id| crate::spawned::is_copy(id)) {
+        err(&mut out, id, format!("id {id} is in the spawned things' ids ({} and up): give the piece an id below it", crate::spawned::SPAWNED_FIRST));
+    }
     // Part 88: only actions and tests follow a list's pick; a trigger, or another piece, names a piece itself.
     for (&id, p) in edits.pieces.iter().filter(|(_, p)| !matches!(p, Piece::List(_))) {
         let mut p = p.clone();
@@ -11223,6 +11612,10 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Piece::Event(e) => {
                 e.tests.clear();
                 e.actions.clear();
+                // Part 90: a touch and a hit may name a list (any of its pieces).
+                if matches!(e.trigger, Trigger::Touch { .. } | Trigger::HitPiece { .. }) {
+                    e.trigger = Trigger::Enter;
+                }
             }
             Piece::Talk(t) => {
                 t.tests.clear();
@@ -11331,6 +11724,21 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
             Trigger::Button { mode: Some(t), .. } if !is(t, &["mode"]) => {
                 err(&mut out, id, format!("event {id} counts its button only while mode {t} is on, but {} (a button's mode names a mode line)", what(t)))
             }
+            // Part 89: a copy's time runs out only when a spawn gives it one.
+            Trigger::Gone(t) if !is(t, &SPAWNABLE) => {
+                err(&mut out, id, format!("event {id} waits for a copy of {t} to go, but {} (gone names an added thing or effect a spawn copies)", what(t)))
+            }
+            // Part 90: a touch's pieces have a place in play; a hit's are added things.
+            Trigger::Touch { a, b, .. } if [a, b].iter().filter_map(|s| s.piece()).any(|t| !is(t, &TOUCHABLE)) => {
+                let t = [a, b].iter().filter_map(|s| s.piece()).find(|&t| !is(t, &TOUCHABLE)).unwrap_or(0);
+                err(&mut out, id, format!("event {id} waits for {t} to touch, but {} (a touch names the hero, an added thing, effect, point or block, or a list of them)", what(t)))
+            }
+            Trigger::HitPiece { id: t, .. } if !is(t, &HITTABLE) => {
+                err(&mut out, id, format!("event {id} counts the hits on {t}, but {} (hit names an added model, character, item or scenery, or a list of them)", what(t)))
+            }
+            Trigger::Gone(t) if !timed.contains(&t) => {
+                warn(&mut out, id, format!("event {id} waits for a copy of {t} to go when its time runs out, but no spawn of {t} gives it a time (spawn {t} for SECONDS)"))
+            }
             // Part 88: a value that runs out has to be set first.
             Trigger::Out(ref n) if !set.contains(n.as_str()) => {
                 warn(&mut out, id, format!("event {id} waits for value {n} to run out, but no event sets it (it stays 0, so it never runs out: set {n} 3 first)"))
@@ -11435,6 +11843,13 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Test::Petpet(Some(k)) if *k != PET_ANY && !PET_KINDS.contains(k) => {
                     warn(&mut out, id, format!("event {id} tests for a kind {k} petpet, but the hero never has one (a hero's petpet is kind 0, 1, 3, 6 or 7), so it never holds"))
                 }
+                // Part 89: copies of an added thing or effect.
+                Test::Spawned { id: Some(t), .. } if !is(*t, &SPAWNABLE) => {
+                    err(&mut out, id, format!("event {id} counts the copies of {t}, but {} (spawned names an added thing or effect a spawn copies, or all)", what(*t)))
+                }
+                Test::Hits { id: t, .. } if !is(*t, &HITTABLE) => {
+                    err(&mut out, id, format!("event {id} counts the hits on {t}, but {} (hits names an added model, character, item or scenery)", what(*t)))
+                }
                 // Part 88: a best nothing keeps stays 0.
                 Test::Best { name, .. } if !bests.contains(name.as_str()) => {
                     warn(&mut out, id, format!("event {id} tests the best of value {name}, but no event keeps it (best {name}), so it stays 0"))
@@ -11519,7 +11934,28 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 Action::Break(t) if !is(*t, &["breakable"]) => {
                     err(&mut out, id, format!("event {id} breaks {t}, but {} (break names an added breakable)", what(*t)))
                 }
-                Action::Spawn { id: t, .. } if !is(*t, &["spawner"]) => err(&mut out, id, format!("event {id} starts or stops spawner {t}, but {} (spawn names a spawner)", what(*t))),
+                // Part 89: a bare spawn of an added thing or effect copies it where it stands; off stops a spawner only.
+                Action::Spawn { id: t, on: true } if !is(*t, &["spawner"]) && !is(*t, &SPAWNABLE) => {
+                    err(&mut out, id, format!("event {id} starts spawner {t} or spawns a copy of it, but {} (spawn names a spawner, or an added model, character, item, scenery or effect to copy)", what(*t)))
+                }
+                Action::Spawn { id: t, on: false } if !is(*t, &["spawner"]) => {
+                    err(&mut out, id, format!("event {id} stops spawner {t}, but {} (spawn ... off stops a spawner; despawn {t} takes copies away)", what(*t)))
+                }
+                Action::SpawnCopy(x) if !is(x.id, &SPAWNABLE) => {
+                    err(&mut out, id, format!("event {id} spawns a copy of {}, but {} (spawn copies an added model, character, item, scenery or effect)", x.id, what(x.id)))
+                }
+                Action::SpawnCopy(SpawnCopy { at: Some(SpawnAt::Piece(p)), .. }) if !is(*p, &SPAWN_PLACES) => {
+                    err(&mut out, id, format!("event {id} spawns a thing at {p}, but {} (at names a point, an added thing or an effect; or give X Y Z or hero)", what(*p)))
+                }
+                Action::SpawnCopy(SpawnCopy { list: Some(l), .. }) if kind(*l) != Some("list") => {
+                    err(&mut out, id, format!("event {id} puts what it spawns in list {l}, but {} (as names a list line)", what(*l)))
+                }
+                Action::SpawnCopy(SpawnCopy { moves: Some(Moves { rule: MoveRule::Follow(way), .. }), .. }) if !(way.len() == 1 && is(way[0], &["path"])) && !way.iter().all(|p| is(*p, &["point"])) => {
+                    err(&mut out, id, format!("event {id}'s spawn follows {}, but follow names one path, or points", way.iter().map(|p| what(*p)).collect::<Vec<_>>().join("; ")))
+                }
+                Action::Despawn(Some(t)) if !is(*t, &SPAWNABLE) => {
+                    err(&mut out, id, format!("event {id} takes away the copies of {t}, but {} (despawn names an added thing or effect a spawn copies, or all)", what(*t)))
+                }
                 Action::Shop { id: t, .. } if !is(*t, &["shop"]) => err(&mut out, id, format!("event {id} opens or shuts shop {t}, but {} (shop names a shop line)", what(*t))),
                 Action::Hazard { id: t, .. } if !is(*t, &["hazard"]) => err(&mut out, id, format!("event {id} switches hazard {t}, but {} (hazard names a hazard line)", what(*t))),
                 Action::Mode { id: t, .. } if !is(*t, &["mode"]) => err(&mut out, id, format!("event {id} turns mode {t} on or off, but {} (mode names a mode line)", what(*t))),
@@ -11851,7 +12287,7 @@ fn check_inner(text: &str, pack: u32, user_world: bool) -> (Edits, Vec<Problem>)
                 let m = s.on.unwrap_or(0);
                 err(&mut out, id, format!("sign {id} puts its words on {m}, but {} (on names an added model or scenery: a sign of the disc)", what(m)))
             }
-            Piece::Effect(e) if e.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
+            Piece::Effect(e) if e.off && !copied.contains(&id) && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Effect { id, on: true }) => {
                 warn(&mut out, id, format!("effect {id} starts off and no event starts it, so it never plays (an action effect {id} start starts it)"))
             }
             Piece::Lamp(l) if l.off && !events.iter().flat_map(|(_, e)| &e.actions).any(|a| *a == Action::Show(id)) => {
@@ -12125,7 +12561,7 @@ event 5 cleared 2 3 do give 98 1
         let bad = "neo-rs level 1
 add 1 item 98
 spawner 2 character 1101 2 waves 2
-event 3 cleared 1 do spawn 1
+event 3 cleared 1 do spawn 1 off
 event 4 cleared 2 5 if alive 1 > 0 and hp 2 > 0 do heal
 event 5 cleared 2 do step \"Road\" next
 event 6 cleared 2 2 do done \"Road\"
@@ -12133,7 +12569,7 @@ event 6 cleared 2 2 do done \"Road\"
         let (_, problems) = check(bad, 91000, true);
         let said = |p: &str| problems.iter().any(|q| q.message.contains(p));
         assert!(said("event 3 waits for spawner 1's wave"), "{problems:?}");
-        assert!(said("event 3 starts or stops spawner 1"), "{problems:?}");
+        assert!(said("event 3 stops spawner 1"), "{problems:?}");
         assert!(said("wave 5 of spawner 2, which has only 2"), "{problems:?}");
         assert!(said("event 4 tests the health of 2"), "{problems:?}");
         assert!(said("event 4 counts the standing enemies of 1"), "{problems:?}");
@@ -12313,9 +12749,9 @@ cut 4 at 900 0 900 size 2 2 2
     /// Each kind of action, trigger and test, numbered: a new kind has to be numbered here (each match has them all,
     /// so it won't build until it is), then `the_schema_has_every_kind_the_parser_reads` asks for a form whose example
     /// makes it.
-    const ACTION_KINDS: usize = 86;
-    const TRIGGER_KINDS: usize = 25;
-    const TEST_KINDS: usize = 24;
+    const ACTION_KINDS: usize = 88;
+    const TRIGGER_KINDS: usize = 28;
+    const TEST_KINDS: usize = 26;
     fn action_kind(x: &Action) -> usize {
         match x {
             Action::Warp { .. } => 0,
@@ -12404,6 +12840,8 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Pick(_) => 83,
             Action::Best(_) => 84,
             Action::Finish { .. } => 85,
+            Action::SpawnCopy(_) => 86,
+            Action::Despawn(_) => 87,
         }
     }
     fn trigger_kind(x: &Trigger) -> usize {
@@ -12433,6 +12871,9 @@ cut 4 at 900 0 900 size 2 2 2
             Trigger::Petpet(_) => 22,
             Trigger::Button { .. } => 23,
             Trigger::Out(_) => 24,
+            Trigger::Gone(_) => 25,
+            Trigger::Touch { .. } => 26,
+            Trigger::HitPiece { .. } => 27,
         }
     }
     fn test_kind(x: &Test) -> usize {
@@ -12461,6 +12902,8 @@ cut 4 at 900 0 900 size 2 2 2
             Test::Petpet(_) => 21,
             Test::Players { .. } => 22,
             Test::Best { .. } => 23,
+            Test::Spawned { .. } => 24,
+            Test::Hits { .. } => 25,
         }
     }
 
@@ -13810,7 +14253,7 @@ event 11 enter once do flag 742 on
                         Test::Money { op, n } => op.holds(10, *n),
                         Test::Flag { .. } => true,
                         Test::Alive { op, n, .. } | Test::Hp { op, n, .. } => op.holds(0, *n),
-                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Petpet(_) | Test::Players { .. } | Test::Best { .. } => true,
+                        Test::HeroHp { .. } | Test::Near { .. } | Test::Hero(_) | Test::Chance(_) | Test::Time { .. } | Test::Movie { .. } | Test::Clock { .. } | Test::Score { .. } | Test::Mote { .. } | Test::Dig { .. } | Test::Petpet(_) | Test::Players { .. } | Test::Best { .. } | Test::Spawned { .. } | Test::Hits { .. } => true,
                         Test::Switch { .. } | Test::Gate { .. } | Test::Facing { .. } => true,
                     })
             }
@@ -16234,5 +16677,200 @@ event 6 when if value snaps >= 10 do mode 2 win
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(slots, vec![(7, p)]);
         assert!(!Progress::parse_slots("neo-rs progress 1\nslot 1\nbest 91000 9x 1\n").1.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod spawn_tests {
+    use super::*;
+
+    /// Part 89's words: a spawn of a copy with any of its parts in any order (written back in one order), a bare
+    /// spawn still a spawner's, despawn, the gone trigger and the spawned test; each reads back as it was written.
+    #[test]
+    fn spawns_read_and_written() {
+        let text = "neo-rs level 1\nstart at 0 0 0\nadd 3 model 120 0 at 0 -50 0\npoint 7 at 0 0 5\npoint 8 at 5 0 5\npath 9 dirt width 2 points 0 0 0 4 0 0\nlist 10 3\n\
+event 1 enter do spawn 3 for 5 at 1 12 2 fall; spawn 3 bounce speed 6 at hero as 10; spawn 3 at 7 follow 7 8; spawn 3 chase for 2.5; spawn 3 flee speed 8; spawn 3 follow 9\n\
+event 2 gone 3 if spawned 3 >= 2 and spawned all < 64 do despawn 3; despawn all; despawn 3000000000; spawn 3; spawn 3 off\n";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ev = |id: u32| match &edits.pieces[&id] {
+            Piece::Event(e) => e.clone(),
+            _ => unreachable!(),
+        };
+        let a = ev(1).actions;
+        let copy = |id, at, seconds, list, moves| Action::SpawnCopy(SpawnCopy { id, at, seconds, list, moves });
+        let mv = |rule: MoveRule, speed: f32| Some(Moves { rule, speed });
+        assert_eq!(a[0], copy(3, Some(SpawnAt::Place([1.0, 12.0, 2.0])), Some(5.0), None, mv(MoveRule::Fall, 15.0)));
+        assert_eq!(a[1], copy(3, Some(SpawnAt::Hero), None, Some(10), mv(MoveRule::Bounce, 6.0)));
+        assert_eq!(a[2], copy(3, Some(SpawnAt::Piece(7)), None, None, mv(MoveRule::Follow(vec![7, 8]), 3.0)));
+        assert_eq!(a[3], copy(3, None, Some(2.5), None, mv(MoveRule::Chase, 4.0)));
+        assert_eq!(a[4], copy(3, None, None, None, mv(MoveRule::Flee, 8.0)));
+        assert_eq!(a[5], copy(3, None, None, None, mv(MoveRule::Follow(vec![9]), 3.0)));
+        let e2 = ev(2);
+        assert_eq!(e2.trigger, Trigger::Gone(3));
+        assert_eq!(e2.tests, vec![Test::Spawned { id: Some(3), op: Op::Ge, n: 2 }, Test::Spawned { id: None, op: Op::Lt, n: 64 }]);
+        assert_eq!(e2.actions, vec![Action::Despawn(Some(3)), Action::Despawn(None), Action::Despawn(Some(3_000_000_000)), Action::Spawn { id: 3, on: true }, Action::Spawn { id: 3, on: false }]);
+        // Written in one order, and read back the same.
+        let written = action_text(&a[0]);
+        assert_eq!(written, "spawn 3 at 1 12 2 for 5 fall");
+        assert_eq!(action_text(&a[1]), "spawn 3 at hero as 10 bounce speed 6");
+        assert_eq!(action_text(&a[2]), "spawn 3 at 7 follow 7 8");
+        assert_eq!((trigger_text(&e2.trigger), test_text(&e2.tests[1])), ("gone 3".to_string(), "spawned all < 64".to_string()));
+        let back = edits.write();
+        assert_eq!(Edits::parse(&back).0.pieces, edits.pieces, "{back}");
+        // Words that won't read.
+        for bad in [
+            "spawn 3 for 0",
+            "spawn 3 for 601",
+            "spawn 3 speed 5",
+            "spawn 3 fall speed 0",
+            "spawn 3 fall bounce",
+            "spawn 3 for 2 for 3",
+            "spawn 3 at 1 2",
+            "spawn 3 at x",
+            "spawn 3 follow",
+            "spawn 3 as",
+            "despawn",
+            "despawn some",
+            "spawn 3 for 2 off",
+        ] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\nevent 1 enter do {bad}\n")).1.is_empty(), "{bad} read");
+        }
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 enter if spawned >= 1 do wait 1\n").1.is_empty());
+        assert!(!Edits::parse("neo-rs level 1\nevent 1 gone do wait 1\n").1.is_empty());
+    }
+
+    /// What check says of spawns: a piece that can't be copied, a bad place, list or way, a gone with no timed spawn,
+    /// and a piece whose id is in the copies' ids.
+    #[test]
+    fn spawns_checked() {
+        let says = |text: &str| {
+            check(&format!("neo-rs level 1\nstart at 0 0 0\nadd 3 model 120 0 at 0 -50 0\npoint 7 at 0 0 5\npath 9 dirt width 2 points 0 0 0 4 0 0\nlist 10 3\nspawner 11 character 1101 2 at 0 0 0\n{text}"), 91000, true)
+                .1
+                .iter()
+                .map(|p| p.message.clone())
+                .collect::<Vec<_>>()
+        };
+        let p = says("event 1 enter do spawn 3 for 5 fall as 10; spawn 3 at 7 follow 9; spawn 10 chase; spawn 3; spawn 11; despawn 3; despawn all\nevent 2 gone 3 if spawned 3 > 0 do despawn 3");
+        assert!(p.is_empty(), "{p:?}");
+        let p = says("event 1 enter do spawn 7 for 5; spawn 3 at 9; spawn 3 as 7; spawn 3 follow 7 9; spawn 9; spawn 3 off; despawn 7\nevent 2 gone 7 if spawned 9 > 0 do wait 1\nevent 4 gone 3 do wait 1");
+        for want in [
+            "spawns a copy of 7, but",
+            "spawns a thing at 9, but",
+            "puts what it spawns in list 7, but",
+            "spawn follows",
+            "starts spawner 9 or spawns a copy of it",
+            "stops spawner 3, but",
+            "takes away the copies of 7",
+            "waits for a copy of 7 to go, but",
+            "counts the copies of 9",
+            "no spawn of 3 gives it a time",
+        ] {
+            assert!(p.iter().any(|t| t.contains(want)), "no \"{want}\": {p:?}");
+        }
+        let p = says("point 3000000001 at 0 0 0");
+        assert!(p.iter().any(|t| t.contains("in the spawned things' ids")), "{p:?}");
+        // A gone trigger names a piece itself, not a list's pick.
+        let p = says("event 1 enter do spawn 10 for 2\nevent 2 gone 10 do wait 1");
+        assert!(p.iter().any(|t| t.contains("names list 10")), "{p:?}");
+    }
+
+    /// The AI guide's section on things that come and go, after "Winning and losing" and before "The world", with the
+    /// words it adds and its example level reading with no problem.
+    #[test]
+    fn the_ai_guide_has_things_that_come_and_go() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        let at = guide.find("### Things that come and go").expect("the section");
+        assert!(guide.find("### Winning and losing").unwrap() < at && at < guide.find("## The world").unwrap());
+        let section = &guide[at..guide.find("## The world").unwrap()];
+        for w in ["spawn ID [at X Y Z|at PIECE|at hero]", "for SECONDS", "as LIST", "fall", "bounce", "chase", "flee", "follow WAY", "despawn ID|all", "gone ID", "spawned ID OP N", "spawned", "at hero"] {
+            assert!(section.contains(&format!("`{w}")), "the section has no `{w}");
+        }
+        for w in ["all of this phase it is this build's own", "3000000000", "64", "not built"] {
+            assert!(section.contains(w), "the section doesn't say {w}");
+        }
+        let example = section.split("```").nth(1).expect("its example");
+        let (_, problems) = check(&format!("neo-rs level 1\nstart at 0 0 0\n{}", example.trim()), 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+
+    /// Part 90's words: the touch trigger (the hero or a piece each side, within), the hit trigger on a piece (times),
+    /// the hits test; an area's hit still the area's; each reads back as it was written.
+    #[test]
+    fn hits_and_touches_read_and_written() {
+        let text = "neo-rs level 1\nstart at 0 0 0\nadd 3 model 120 0 at 0 0 5\nadd 4 item 50 at 3 0 5\npoint 7 at 0 0 9\nlist 10 3 4\n\
+event 21 touch hero 3 do hide 3\nevent 22 touch 3 4 within 1.5 do wait 1\nevent 23 touch 10 hero do wait 1\nevent 24 hit 3 do wait 1\n\
+event 25 hit 10 times 3 if hits 3 >= 2 do wait 1\nevent 26 hit box at 0 1 5 size 1 2 1 do wait 1\n";
+        let (edits, errors) = Edits::parse(text);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ev = |id: u32| match &edits.pieces[&id] {
+            Piece::Event(e) => e.clone(),
+            _ => unreachable!(),
+        };
+        assert_eq!(ev(21).trigger, Trigger::Touch { a: Toucher::Hero, b: Toucher::Piece(3), within_cm: None });
+        assert_eq!(ev(22).trigger, Trigger::Touch { a: Toucher::Piece(3), b: Toucher::Piece(4), within_cm: Some(150) });
+        assert_eq!(ev(23).trigger, Trigger::Touch { a: Toucher::Piece(10), b: Toucher::Hero, within_cm: None });
+        assert_eq!(ev(24).trigger, Trigger::HitPiece { id: 3, times: 1 });
+        assert_eq!(ev(25).trigger, Trigger::HitPiece { id: 10, times: 3 });
+        assert_eq!(ev(25).tests, vec![Test::Hits { id: 3, op: Op::Ge, n: 2 }]);
+        assert_eq!(ev(26).trigger, Trigger::Hit);
+        let words: Vec<String> = (21..=25).map(|k| trigger_text(&ev(k).trigger)).collect();
+        assert_eq!(words, ["touch hero 3", "touch 3 4 within 1.5", "touch 10 hero", "hit 3", "hit 10 times 3"]);
+        assert_eq!(test_text(&ev(25).tests[0]), "hits 3 >= 2");
+        let back = edits.write();
+        assert_eq!(Edits::parse(&back).0.pieces, edits.pieces, "{back}");
+        // The editor's typed words after the trigger's word.
+        assert_eq!(touch_trigger("hero 30 within 1"), Ok(Trigger::Touch { a: Toucher::Hero, b: Toucher::Piece(30), within_cm: Some(100) }));
+        assert_eq!(hit_piece_trigger("20 times 3"), Ok(Trigger::HitPiece { id: 20, times: 3 }));
+        assert!(touch_trigger("hero hero").is_err() && touch_trigger("hero").is_err() && hit_piece_trigger("20 times").is_err() && hit_piece_trigger("20 3").is_err());
+        // Words that won't read.
+        for bad in ["touch hero hero", "touch 3", "touch 3 4 within 51", "touch 3 4 within", "touch 3 x", "hit 3 times 0", "hit 3 times 1001", "hit 3 times"] {
+            assert!(!Edits::parse(&format!("neo-rs level 1\nevent 21 {bad} do wait 1\n")).1.is_empty(), "{bad} read");
+        }
+        assert!(!Edits::parse("neo-rs level 1\nevent 21 enter if hits >= 1 do wait 1\n").1.is_empty());
+    }
+
+    /// What check says of hits and touches: a touch and a hit may name a list; a touch takes a point, a hit doesn't;
+    /// a piece that has no place in play is an error.
+    #[test]
+    fn hits_and_touches_checked() {
+        let says = |text: &str| {
+            check(&format!("neo-rs level 1\nstart at 0 0 0\nadd 3 model 120 0 at 0 0 5\nadd 4 item 50 at 3 0 5\npoint 7 at 0 0 9\nlist 10 3 4\nspawner 11 character 1101 2 at 0 0 0\n{text}"), 91000, true)
+                .1
+                .iter()
+                .map(|p| p.message.clone())
+                .collect::<Vec<_>>()
+        };
+        let p = says("event 21 touch hero 10 do despawn 10\nevent 22 hit 10 times 2 if hits 3 > 0 do wait 1\nevent 23 touch 7 3 within 2 do wait 1\nevent 25 hit 4 do hide 4");
+        assert!(p.is_empty(), "{p:?}");
+        let p = says("event 21 touch hero 11 do wait 1\nevent 22 hit 7 do wait 1\nevent 23 enter if hits 7 > 0 do wait 1\nevent 24 touch 12 3 do wait 1");
+        for want in ["event 21 waits for 11 to touch, but", "event 22 counts the hits on 7, but", "event 23 counts the hits on 7, but", "event 24 waits for 12 to touch, but there is no piece 12"] {
+            assert!(p.iter().any(|t| t.contains(want)), "no \"{want}\": {p:?}");
+        }
+        assert!(!p.iter().any(|t| t.contains("names list")), "{p:?}");
+    }
+
+    /// The AI guide's section on hits and touches, after "Things that come and go" and before "The world", with the
+    /// words it adds and its example level reading with no problem.
+    #[test]
+    fn the_ai_guide_has_hits_and_touches() {
+        let guide = include_str!("../../../docs/LEVEL-AI.md");
+        let at = guide.find("### Hits and touches").expect("the section");
+        assert!(guide.find("### Things that come and go").unwrap() < at && at < guide.find("## The world").unwrap());
+        let section = &guide[at..guide.find("## The world").unwrap()];
+        for w in ["touch A B [within R]", "hero", "hit PIECE [times N]", "hits PIECE OP N", "hits"] {
+            assert!(section.contains(&format!("`{w}")), "the section has no `{w}");
+        }
+        for w in ["all of phase 4", "this build's own", "part 39", "part 53", "MCP"] {
+            assert!(section.contains(w), "the section doesn't say {w}");
+        }
+        let example = section.split("```").nth(1).expect("its example");
+        let (_, problems) = check(&format!("neo-rs level 1\nstart at 0 0 0\n{}", example.trim()), 91000, true);
+        assert!(problems.is_empty(), "{problems:?}");
     }
 }

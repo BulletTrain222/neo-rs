@@ -139,10 +139,16 @@ put their pieces, nothing written; the world kept loaded as for `world_query`); 
 `campaign`, and `bot`, `picture`, `tests`, `out`: the level report below, written as files, its lines and pictures)
 and `world_test` (`world`, `text`, `run`: the tests a world keeps, below, written and run); and templates (part 80,
 below): `template_list` (the templates and their blanks) and `template_make` (`world`, `template`, `at`, `turn`,
-`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer); and changes to
-look at first (part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations
-kept as a proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose":
-true`), `proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`). Its resources:
+`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer); and the story
+notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in) and `notes_write` (`world` or
+`campaign`, `changes` or `text`: entries added or changed, all or none); and characters with a voice (part 82,
+below): `talk_read` (`world`, `character`: a character's talks as outlines, with its sheet) and `talk_write`
+(`world`, `outline`, `allow_disc`: a conversation compiled into the world's talk, all or none); and laying out a place
+(part 83, below): `world_layout` (`world`, `steps`, `dry`, `reach`: the ground from a description, rooms, streets and
+plots from a sketch, paths between places and things scattered by rules, all or none); and changes to look at first
+(part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
+proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
+`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -1250,10 +1256,10 @@ worlds together (its start world first; the levels folder's campaign.txt when no
 - **Pieces by kind** (how many of each, their ids and names), **the quests** and their steps (text, marker,
   rewards) with how far the solver gets in each, and **the story flags and values** the world uses: what sets,
   clears, tests or shows each (`event 4 sets it on`), the game's own words for a story flag of its quests, the
-  user's note on it (the flag browser's, `flags.txt`) and its meaning (`meaning`: the campaign's story notes give it
-  once roadmap part 84 is built; null until then).
+  user's note on it (the flag browser's, `flags.txt`) and its meaning (`meaning`: what the story notes, part 84,
+  say it means; null when they don't, or there are none).
 - **Problems**: `--level-check`'s errors and warnings, each with where it came from (`from`: `file`, `walk`,
-  `text`, `reach`, `solve` or `balance`), and the text that doesn't fit (part 76) apart.
+  `text`, `reach`, `solve`, `balance` or `notes`), and the text that doesn't fit (part 76) apart.
 - **Can it be finished**: `--level-solve`'s answer (the way through, each quest, the findings).
 - **Fair fights and prices**: `--level-balance`'s verdicts (the player bot through the time trials unless
   `--no-bot`).
@@ -1455,6 +1461,501 @@ event 2 when if value ring{uid} >= {count} do text "All {count} of them! You hav
   than 0 holds).
 - A template holds pieces only: no world lines (`name "..."`, `ground`, `sky`, `start`). A quest's name the world
   already has is refused (give the template's quest blank another name).
+
+### The story notes
+
+The story notes (part 84; this build's own, not the game's) are one file a campaign keeps of its story, so that the
+quests and lines written for one world fit those of the others: the story so far, its places (each world, a line),
+its characters (a name and a line each), its story flags and values with what each means, and a style for names and
+lines. Read them before writing a world's quests or lines, and add to them after: what a new story flag means, a new
+character, a paragraph of what happened.
+
+The campaign's notes are beside its campaign file in the levels folder: `campaign.notes.md` beside `campaign.txt`. A
+world of yours that the campaign doesn't hold keeps its own, beside its level file (`91003.notes.md`); a world the
+campaign holds is in the campaign's. The file is Markdown, to read as it is, with fixed headings:
+
+```text
+<!-- neo-rs notes 1 -->
+# The Reed Tales
+
+## The story so far
+
+The hero came to Reed Village to find his sister. She was last seen at the mill.
+
+## Places
+
+- world 91000 "A fishing village on the lake, where it starts."
+- world 91001 "The old mill north of the village."
+
+## Characters
+
+- character "Lucy" "The baker's daughter, worried about her neggs."
+
+## Flags and values
+
+- flag 300 "the mill's key is found"
+- value neggs "how many of Lucy's neggs the hero has found"
+
+## Style
+
+Short lines. Villagers say "aye"; nobody says "okay".
+```
+
+- The story so far and the style are free text (paragraphs). Places, Characters, and Flags and values are lists: a
+  line each, `- world WORLD "LINE"`, `- character "NAME" "LINE"`, `- flag N "MEANING"` and `- value NAME "MEANING"`;
+  a character's sheet (part 82: who they are, how they talk, what they know, where they live) is under its line,
+  indented (Characters with a voice below).
+  The flag and value lines are the flag browser's own lines (`flags.txt`, part 49) with `- ` before them: a line
+  moves from one file to the other as it is. A section of another heading is yours, kept as it is. A list's line
+  that can't be read is kept too, and said (`unreadable`, with a fix).
+- `neopets-app --level-notes WORLD|campaign` prints the notes (the file as it is; an empty one when there is none);
+  with `--json`, one line: `{"notes": "campaign"|WORLD, "of": "campaign"|"world", "file", "exists", "worlds",
+  "title", "story", "places": [{"world", "name", "line"}], "characters": [{"name", "line", "who", "talks", "knows",
+  "lives"}], "flags": [{"flag",
+  "meaning"}], "values": [{"value", "meaning"}], "style", "sections": [{"heading", "text"}], "unreadable": [{"line",
+  "text", "why", "fix"}], "unnoted": {"flags", "values"}}` (`worlds` the worlds they are about, the campaign's start
+  first; `name` a place's world's name; `unnoted` the story flags and values those worlds' levels use that the notes
+  give no meaning).
+- `neopets-app --level-notes WORLD|campaign set|add|remove WORDS...` adds or changes one entry and writes the file
+  (making it when there is none): `set flag 300 "the mill's key is found"`, `set value neggs "WORDS"`, `set place
+  91001 "WORDS"`, `set character "Sir Aldwin" "WORDS"` (`line` may come before the words; `who`, `talks`, `knows`
+  or `lives` there sets the sheet's), `add story WORDS` (a
+  paragraph after the rest), `set story WORDS` (all of it), `add style WORDS`, `set style WORDS`, `set title WORDS`,
+  `set section HEADING WORDS` (one of yours); `remove flag 300`, `remove value NAME`, `remove place WORLD`, `remove
+  character NAME`, `remove section HEADING`; a `set` with no words takes the entry away. A quoted text is one word;
+  unquoted, the words after the key are the text.
+- `neopets-app --level-notes WORLD|campaign write FILE.json|-` makes a list of changes, all or none: each `{"story":
+  TEXT, "add": true}` (no `add`: all of it), `{"style": TEXT, "add": true}`, `{"title": TEXT}`, `{"place": WORLD,
+  "line": TEXT}`, `{"character": NAME, "line": TEXT}` (and any of `"who"`, `"talks"`, `"knows"`, `"lives": WORLD`),
+  `{"character": NAME, "remove": true}`, `{"flag": N,
+  "meaning": TEXT}`, `{"value": NAME, "meaning": TEXT}`, `{"section": HEADING, "text": TEXT}`, or a string of the
+  words above (`"set flag 300 the mill's key is found"`); an empty text or `"remove": true` takes an entry away.
+  `{"text": "..."}` instead writes the whole file. The answer: `{"notes", "ok": true, "file", "written", "made",
+  "done": [what each change did]}` (`written` false: the file was already so; `made`: it was made), then the notes as
+  `--json` gives them. Refused (a flag past 742, a value's name a level can't use, more than one line where one is
+  wanted, a character the notes don't have): `{"error", "fix", "change": K}` (K the change refused, from 0), then
+  `{"notes", "ok": false, "written": false}`, exit code 1, and nothing written.
+- Only your worlds (91000 to 91999) and your campaign have notes; a guest in the host's game (co-op) writes none.
+- In a script: `notes [campaign|WORLD] [read]` (the notes the world being edited is in, unless named), `notes
+  [campaign|WORLD] set|add|remove WORDS...`, and `notes [campaign|WORLD] write [JSON]` (the list on one line), each
+  answer printed as `notes {...}`. The MCP server's tools: `notes_read` (`world`, or `campaign`) and `notes_write`
+  (`world` or `campaign`, and `changes` as the list above or `text`, the whole file).
+- Where the meanings show: the flag browser (the editor's Flags tab, part 49) has a column "What it means (story
+  notes)" beside your own notes, and the values a column "Means (story notes)", for the notes of the world being
+  edited (read again each second, so a change an AI makes shows); with them it lists the flags the notes give a
+  meaning, as it lists those you noted. Its script's `flags print` gives `meaning "..."` beside `note "..."`. The
+  level report (part 78) gives each flag's and value's `meaning` from the notes (and `story_notes`, their file), and
+  its Markdown a Meaning column.
+- `--level-check` (and `check`) warns of each story flag a world of yours sets, clears or tests that its notes give
+  no meaning, on the line that first uses it, with the `--level-notes ... set flag N` to write (`"from": "notes"`);
+  only when the world has notes, so a world with none is left alone. Values aren't warned of.
+
+### Characters with a voice
+
+A character of yours talks through a talk piece and its nodes (part 27). Instead of writing the nodes, write the
+conversation as an outline (part 82; this build's own, not the game's): what is said at its start, the choices the
+player makes, what each choice brings and does, and where each goes on to. The tool measures its words as the game
+shows them (Text that fits above), compiles it into the talk's lines all or none, and reads a talk back as an
+outline to change and write again. Give each character a sheet in the story notes first (at the end of this
+section): who they are, how they talk, what they know, where they live; read it before writing their lines.
+
+- `neopets-app --level-talk WORLD read CHARACTER --json` prints each talk with the character (its id, or its name in
+  the Hierarchy; `talk ID` for one talk, `town NAME` for a disc world's own townsfolk) as one JSON line: its outline,
+  with `from` (`{"world", "id", "nodes", "character": {"id", "name"}}`) and `sheet` (the character's sheet from the
+  story notes, when they have one). Without `--json` it prints each as text for people to read.
+- `neopets-app --level-talk WORLD write FILE.json` (or `-` for standard input) compiles an outline into the world.
+  `--allow-disc` lets it write a disc world's file of changes; otherwise only your worlds (91000 to 91999).
+- In a script: `talk read CHARACTER` and `talk write {JSON}` (the outline on one line; `"world": N` for another
+  world than the one being edited), each answer printed as `talk {...}`; an open editor reads the file again at once.
+  The MCP server's tools: `talk_read` (`world`, `character`) and `talk_write` (`world`, `outline`, `allow_disc`).
+
+The outline is a JSON object:
+
+```json
+{"talk": "Lucy", "if": ["flag 300 off"],
+ "say": ["Hello, love.", "What will it be?"],
+ "ask": [
+   {"choice": "The bell", "say": ["I'll ring it for you."], "do": [{"flag": 300}], "go": "thanks"},
+   {"choice": "A negg", "do": [{"give": 153}, {"set": "neggs", "to": 1}], "go": "thanks"},
+   {"choice": "Work", "say": [["hero", "Any work going?"], "Find my neggs!"], "do": [{"quest": "Lucy's neggs"}]}
+ ],
+ "parts": [{"part": "thanks", "say": ["There you are."], "do": [{"money": 10}]}]}
+```
+
+- `talk`: whom it is with: an added character's id or its name in the Hierarchy, or `{"town": "NAME"}`. `if`
+  (tests as the file writes them: it starts only while they hold), `once` (`true` the first time each visit, or
+  `"ever"`) and `at` (where the editor shows it; left out, above the character) are the talk's own. `speaker`: who
+  says the lines with no name of their own; left out, the character's name in the Hierarchy.
+- `id`: the talk piece it is. Left out, the character's talk with the same `if` is replaced (in any order), else a
+  new one is made; a read gives it.
+- `say`, `ask`, `do` and `go` are what is said at the start, then the choices, what is done and where it goes on.
+  A line is `"words"` (said by the speaker), `["NAME", "words"]` (`"hero"` the hero, `"none"` no name over the box)
+  or `{"speaker", "text", "emote", "hero", "do"}` (the character's and the hero's gestures, and actions run once the
+  line is read).
+- `ask`: 2 to 4 choices after the last line: two are the game's own question (the first on Circle, the second on
+  Triangle), three or four a list the stick picks from (Square takes it). Each is `{"choice": "WORDS", "say",
+  "ask", "do", "go"}`, or its words alone (it ends the talk). Its lines are said once it is taken, then its `do` is
+  run and it goes on to its `go`.
+- `do`: actions, run once the last line is read (as it is reached when there are no lines): each as the file writes
+  it (`"flag 300 on"`, `"text \"Thanks!\""`), or `{"flag": N}` (`"on": false` clears it), `{"set": NAME, "to": N}`,
+  `{"add": NAME, "by": N}` (1 when left out), `{"give": ITEM, "count": N}`, `{"take": ITEM, "count": N}`, `{"money":
+  N}`, `{"quest": NAME}` (starts the world's quest of that name on its first step), `{"quest": NAME, "step": N}` (or
+  `"next"`) and `{"quest": NAME, "done": true}`. A read gives each as the file writes it.
+- `go`: the part it goes on to: a part's name, `"start"` (the beginning again) or `"end"` (the default: it ends).
+- `parts`: named parts that choices and parts go to, each `{"part": "NAME", "say", "ask", "do", "go"}`, so that two
+  choices can lead to the same lines. A part no one goes to is said (a warning) and kept.
+- `split`: `true` lets a line too long for the dialogue box be said in several lines, each of them fitting (the
+  answer's `split` lists them). Without it a line too long is refused with its pieces as the fix.
+
+Its words are measured before anything is written (Text that fits above, with the disc's fonts): each line in the
+dialogue box (the line before three or four choices with its list under it), two choices' words beside their
+buttons, each speaker's name over the box. One that doesn't fit is refused: `{"error": "start.say[0] doesn't fit in
+the dialogue box: ...", "fix": "say it in 2 lines, \"...\", \"...\" (or give \"split\": true ...)", "part": "start",
+"line": "THE LINE"}`. Characters the font doesn't draw are warnings.
+
+The answer: `{"talk": ID, "ok": true, "world", "written", "replaced", "nodes", "parts": [{"part", "node"}], "split":
+[{"part", "line", "into"}], "warnings", "errors", "file", "version"}` (`written` false: the talk was already so;
+`parts` each part's first node, the start's 1; `version` the world as it was, kept). Refused (a choice that goes to a
+part there isn't, one choice, a character that isn't one, an action that can't be read, a quest the world hasn't, a
+line too long): each mistake `{"error", "fix", "part", "line"}`, then `{"talk", "ok": false, "world", "written":
+false}`, exit code 1, nothing written.
+
+A talk read back: its nodes from the first make the start; a node more than one way leads to (or none) is a part of
+its own, named `node N` (its node in the file); the rest are written in place under their choices. The last line's
+actions of each are its `do`; a node with no box that only does is its `do` alone. Written back as it is, nothing
+changes.
+
+A character's sheet is kept in the story notes (The story notes above), under its line in Characters, so that the
+notes an AI reads first have it too:
+
+```text
+- character "Lucy" "The baker's daughter, worried about her neggs."
+  - who "Nineteen; bakes for the village while her mother is ill."
+  - talks "Quick and warm; calls the hero love; never swears."
+  - knows "Where the mill's key is hidden; that the miller lies."
+  - lives 91000
+```
+
+`--level-notes WORLD|campaign set character NAME who|talks|knows|lives WORDS` sets one (`notes_write`: `{"character":
+"Lucy", "who": "...", "talks": "...", "knows": "...", "lives": 91000}`); `notes_read` gives each character's
+`{"name", "line", "who", "talks", "knows", "lives"}`, and `talk_read` the sheet of the character it reads.
+
+### Laying out a place
+
+Laying out a place (roadmap part 83; this build's own tool for AIs, not something of the original game's) puts a
+whole place into one of your worlds in a few big steps instead of piece by piece: the ground from a short
+description, rooms, streets and plots for houses from a sketch, paths between places that follow the ground, and
+trees, lamps and the like scattered by rules. Each step's pieces go in through the operations ("Changing a world by
+operations" above), each checked, on the world as the steps before left it; the layout is all or none, so nothing is
+written unless every step goes in.
+
+- `neopets-app --level-layout WORLD FILE.json|- [--dry]`: the layout from a file (or standard input):
+  `{"steps": [...]}` (or a list of steps, or one step), with `"dry": true` (or `--dry`) to try it without writing
+  and `"reach": false` to skip working out whether the hero gets to the plots. One JSON line for each step, then the
+  summary. Exit code 0 when it went in (or would, dry), 1 when it didn't, 2 when it can't be read. Only your worlds
+  (91000 to 91999). The world is loaded once, as `--level-query` loads it (some seconds), and each step reads it as
+  the steps before left it.
+- The MCP server's tool: `world_layout` (`world`, `steps`, `dry`, `reach`). In a script: `layout {JSON}` (the world
+  being edited, or `"world": N`; an open editor reads the file again at once), each answer printed as `layout {...}`.
+- Lay the ground first: the other steps put their pieces on the ground as it is when they run, and the ground step
+  doesn't move pieces already there (only the hero's start).
+
+A step is `{"step": "ground" | "sketch" | "path" | "scatter", ...}` with its keys; a key a step doesn't take is
+refused (a misspelt key isn't left out without a word). North is -z, east is +x; places on the ground are `[x, z]`.
+
+**`ground`**: the world's sculpted ground (part 32's heights, the `terrain` line and its land file) made from a
+description, with water in its rivers and lakes. Not in a world built on a disc world's land.
+
+- `describe`: words from a small fixed vocabulary, a comma (or `;`) between shapes, for example `"valley north-south,
+  river in it, hills east"`. It isn't free-form: any other word is refused with the words it takes. A part with no
+  shape of its own says more of the shape before it (`"lake south, deep"`).
+  - shapes: `valley`, `hill`, `hills` (three; `2 hills`, `two hills` up to 12), `ridge`, `plateau`, `river`,
+    `lake`, `flat`;
+  - how a line (a valley, a ridge, a river) runs: `north-south`, `east-west`, `northeast-southwest`,
+    `northwest-southeast` (or the other way round, or `north to south`); north-south when not said;
+  - where: `north`, `south`, `east`, `west`, `northeast`, `northwest`, `southeast`, `southwest` (the middle of that
+    third of the area), `middle`, `in it` (in the shape before: along its line, at its middle), `at X Z`; the
+    area's middle when not said; a line runs through its place from one side of the area to the other;
+  - size: `small` (or `narrow`), `medium`, `large` (or `wide`, `big`); height: `low` (0.6 times), `high` (1.6
+    times); a river's or a lake's water: `deep` (the game's deep water, which kills) or `shallow` (waded);
+  - numbers: `width N`, `radius N`, `length N`, `height N`, `depth N`; the words `a`, `an`, `the`, `and`, `with`,
+    `of`, `to`, `from`, `running`, `runs`, `goes` are left out.
+- `shapes` (instead of `describe`): `[{"shape", "run", "where", "at": [x, z], "size", "count", "width", "radius",
+  "length", "height", "depth", "deep"}]`, the same words as values.
+- `area`: `[x0, z0, x1, z1]` the shapes are laid out in (-150 -150 150 150 when left out; within 600 of the middle);
+  `cell`: how far apart the ground's points are (1, 2, 4 or 8; the world's own, else 4); `base`: the ground's height
+  where no shape is (0); `keep: true` adds the shapes to the heights there are (else they start from `base`);
+  `names`: the rivers' and lakes' names in order ("River" and "Lake" when left out).
+
+The rules (a shape's size is a share of the area's smaller side S, or units; small, medium, large):
+
+| shape | size | height or depth | how |
+| --- | --- | --- | --- |
+| `hill` | radius 0.1, 0.15, 0.22 of S | up 6, 12, 20 | a smooth bump (a half cosine), its top at its middle |
+| `ridge` | width 0.1, 0.15, 0.22 of S | up 6, 12, 20 | the same across its line |
+| `plateau` | radius 0.12, 0.18, 0.25 of S | up 4, 8, 12 | flat on top out to 0.6 of its radius, then falling |
+| `valley` | width 0.25, 0.35, 0.5 of S | down 4, 8, 12 | its bottom flat across 0.35 of its width |
+| `river` | width 10, 14, 22 | down 1.2, 1.6, 2 | its bed cut under the ground there, its banks gentle (below) |
+| `lake` | radius 0.06, 0.09, 0.13 of S | down 3, 4, 6 | a round bed cut under its rim, its banks as a river's |
+| `flat` | radius 0.15, 0.22, 0.3 of S | none | the ground drawn back to `base`, flat out to 0.7 of its radius |
+
+Several hills stand round their place, each 0.6 of the size and a little lower than the one before. The shapes are made
+in order, each on the ground the ones before made (so `river in it` is cut into the valley's floor), the rivers and
+lakes after all the others (a hill said after a river never fills its bed), and a river or a lake leaves the beds of
+those made before it as they are. A river's and a lake's bed is level across the middle, its banks a half cosine 4.4
+times its depth across (or half its width when narrower: about 20 degrees at their steepest), and the ground round it is
+drawn to the banks' tops wherever it is steeper than 20 degrees to them (cut down where higher, raised where lower), so
+the hero walks in and out. A river is cut in pieces of up to 50 units along it, each level: its water's surface is 0.3
+under the lowest of the ground along its middle there, its bed the depth under its banks; each piece is a sheet of water
+(`water ID wade flow 2 ...`, or `deep back 0` when deep). A lake's surface is 0.3 under the lowest ground round it, a
+square sheet over it. A river or a lake is deep (`deep back 0`: the hero is put back at his start) when its depth is
+more than 2.2 or it is said `deep`; a deep river needs a bridge. The hero's start is set on the new ground (and a
+warning given when it is in water). The answer: `{"step", "kind": "ground", "ok", "ids" (the water), "cell", "area",
+"shapes": [each worked out: "shape", "at", "run", "length", "width" or "radius", "height" or "depth", "deep"], "water":
+[{"id", "name", "at", "size", "turn", "deep"}], "lowest", "highest", "start"}`.
+
+**`sketch`**: rooms of a building kit's walls and floors (part 56), streets, and plots for houses along them.
+
+- `grid`: rows of characters (a list of strings, or one string with a line for each row), the first row the north
+  and the first column the west, each character a square `cell` units across (4), the grid's middle at `at` (`[x,
+  z]`, 0 0): `-` or `=` a street running east-west, `|` one running north-south, `+` where they cross, `#` a room,
+  `D` a room's door (on its outline), `P` a plot, `.` or a space open ground. A street is a run of street characters
+  two or more long along a row or a column, over its squares (on to the middle of the square past its end where a
+  street the other way is); runs side by side over the same squares are one street as wide as they are together,
+  else it is the cell wide (or `street`'s width). A room is each joined group of `#` and `D` (its box; a `D` on its
+  outline puts its door there), a plot each group of `P` (facing the street nearest it).
+- `rooms`: `[{"at": [x, z], "size": [w, d]}` or `{"rect": [x0, z0, x1, z1]}`, with `"door": "north" | "south" |
+  "east" | "west"` (or `{"side", "at"}`); at least 4 by 4; no door side: the side nearest a street (south with no
+  streets)]. `streets`: `[{"points": [[x, z], ...], "width", "look"}]`. `street`: `{"look", "width"}` for all of them
+  (cobbles, and the cell or 4, when left out).
+- `plots`: a list `[{"at": [x, z], "size": [w, d], "facing": a yaw or a side}]` (facing the nearest street when not
+  said), or a rule along the streets: `{"size": [w, d] (10 10), "gap": G (2), "every": E, "side": "both" | "left" |
+  "right", "most": N (40)}`: one plot every E units (its width and the gap when left out) along each straight piece
+  of each street, G back from the street's edge, on both sides (or only its left or right as it runs), facing it;
+  none where it would overlap a room, another plot or a street (with G round it).
+- `kit`: a disc world's number (its kit's first wall, floor and roof as `--level-catalog kits` lists them, most used
+  first), or `{"pack", "wall", "floor", "roof"}` (the Nth of each, from 1; `"floor": 0` none); the first world with a
+  wall and a floor when left out. Or each given whole, the catalogue not read: `{"wall": {"scenery": [PACK, TREE, LEAF,
+  PIECE], "size": [w, h, d]}, "floor": {"model": [PACK, OBJECT], "size": [...]}, "roof": {...}}` (the sizes at size 1,
+  as the catalogue's `kit` lines give them; floor and roof may be left out). `roof: true` puts the kit's roof on each
+  room. `mark`: `paint` (each plot's ground painted dirt, `paint ID dirt square`, and a point at its middle) or `point`
+  (the point only). `level: false` leaves sculpted ground under the rooms and plots as it is (else it is made level at
+  the height at each one's middle, a unit round it, and blended back into the ground over 6 more).
+
+A room is the kit's walls round its box, each side as few walls as cover it stretched along it to fit (`solid box`),
+a gap of 3.5 for its door, the floor stretched over the box (its top 0.4 or so over the ground), the roof on the
+walls, and a point 2 outside its door facing out, named "Room N" (its walls "Room N wall", and so on). A street is a
+path over the ground (a point every 8 units or less, each on the ground there) named "Street N"; a plot's point is
+named "Plot N" (its painted ground "Plot N ground"), facing its street, numbered on from the world's plots. The
+answer: `{"step", "kind": "sketch", "ok", "ids", "rooms": [{"room", "rect", "door", "door_at", "y", "ids"}],
+"streets": [{"street", "id", "from", "to", "width", "length"}], "plots": [{"plot", "id", "ground", "at", "size",
+"facing", "street"}], "levelled"}`.
+
+**`path`**: a path from `from` through `via` (a list) to `to`, each `[x, z]`, `[x, y, z]`, a piece's id, `"start"` (the
+hero's start) or a piece's name (`"Plot 2"`, `"Room 1"`, any case); `width` (2), `look` (dirt; or gravel, sand, stone,
+cobbles, planks, grass, snow), `name`, `fine` (the grid the way is found on, 1 unit; 0.5 to 4). The way is found on the
+ground (A* on a grid `fine` apart, within its ends' box and 40 or three quarters of the way more round it): only on
+ground the hero walks on (not deep water, not deadly ground, no steeper than 25.8 degrees, no step up or down over 1.5
+between spots), never across a wall, half the path's width clear of walls, solids and objects, and deep water and deadly
+ground kept half its width and 1 more away (so a hero a little off its middle doesn't step in); a step costs its length,
+more on a slope (1 + 3 times its rise over its run) and three times in wading water, so gentle, dry ground is taken
+first. Then the way is pulled straight where the straight line keeps to the same rules and costs no more, and has at
+most 64 points. An end where a path can't be is moved to the nearest spot within 12 that can (said in `moved`). When no
+way is found for the path's width, the hero's own (1 across) is tried: `tight: true` says the path passes somewhere
+closer to a wall or a solid than half its width. No way at all is refused with what is in the way. The answer: `{"step",
+"kind": "path", "ok", "ids", "id", "points", "ends": [from, to], "length", "steepest", "wading", "tight", "moved":
+[{"end", "asked", "to"}]}`.
+
+**`scatter`**: `count` (1 to 500) of a `thing` in an `area`, by rules, from a `seed`: the same rules and seed on the
+same world give the same places.
+
+- `thing`: an add operation's keys without its place: `{"kind": "lamp"}`, `{"kind": "scenery", "scenery": [PACK,
+  TREE, LEAF, PIECE], "solid": "box"}`, `{"kind": "model", "model": [PACK, OBJECT]}`, `{"kind": "item", "item": 153}`
+  and so on; or foliage, `{"kind": "plants", "world": PACK, "key": KEY}` (`--level-catalog foliage`): one plants
+  piece with a spot for each.
+- `area`: `[x0, z0, x1, z1]` or `{"round": [x, z], "radius": R}`. `seed`: a whole number (1).
+- `apart`: the least distance between them (their footprint `size` when left out); `size`: the footprint across (1).
+  A tree with a solid trunk (foliage key 4's trees) keeps the hero 5.5 times its scale and his own width (1.175) from
+  its middle, so its footprint is at least twice that (13.35 at scale 1, or at the most of `scale`): the paths, rooms
+  and plots it is kept off stay walkable.
+- `paths`: `"off"` (kept off every path, `path_gap` (1) from its edge; when left out) or `"any"`.
+- `water`: `{"near": D}` (water within D) or `{"away": D}` (no water within D); `slope`: the steepest ground in
+  degrees (25.8); `near` and `away`: `[[what, D], ...]`, each a piece's id or name (a path by its curve, anything
+  else by its place) or `[x, z]`: within D of each `near`, at least D from each `away`.
+- `turn`: `"random"` (from the seed) or a yaw; `scale`: `[least, most]` (from the seed); `lift`: how far over the
+  ground each is put (a lamp's light 3, else 0); `tries`: how many places are tried at most (40 for each asked);
+  `keep_out: false` lets them into the layout's rooms and plots (and the world's painted plots), else kept out.
+
+Places are drawn evenly over the area one after another (each draw takes four numbers of the seed's stream: x, z,
+yaw, scale), and each is tried against the rules in order: kept apart, kept out of rooms and plots, off paths, near
+and away, then the ground: walkable and not in water, the slope, and (for anything but plants) part 79's test of
+where a thing stands (dry, level-enough ground all round its footprint, clear of walls, solids and the level's
+pieces), then near or away from water, until `count` are found or the tries run out. Fewer than asked is a warning
+with how many each rule turned away; none at all is refused. The answer: `{"step", "kind": "scatter", "ok", "ids",
+"placed", "asked", "tried", "refused": {rule: n}, "footprint", "apart", "at": [[x, y, z], ...]}`.
+
+The summary: `{"summary": true, "ok", "world", "steps", "written", "dry", "file", "land", "version", "ids" (every
+piece made), "errors", "warnings" (the world's after it), "plots": [{"plot", "id", "at", "reached"}],
+"unreached_plots"}`: `reached` is part 74's map of where the hero can go ("Where the hero can go" above) from his
+start: whether a place on it is within 2.5 of the plot's middle (null when the map stopped short of it). `version` is
+the world as it was, kept as a version (File > Revert to saved brings it back). A step that can't be read is refused
+before the world is loaded; one that doesn't go in is `{"error", "fix", "step", "op"}` (`op` the operation of the
+step that was refused), the steps after it "not tried", and nothing is written.
+
+A village in a valley (the "laying out a place" scenario's, with the catalogue's kit for Market Town): a valley north
+to south with a river in it, hills to the east, a deep lake to the southwest; two streets crossing, a hall with its
+roof (its door toward the street), plots along the streets; a path between two plots, one from the hall's door over
+the river, one round the lake; pines (the Farm Road's foliage) and lamps by the street:
+
+```json
+{"steps": [
+  {"step": "ground", "cell": 4,
+   "describe": "valley north-south wide, river in it at 40 0, hills east, hill northwest low, lake southwest radius 14 deep"},
+  {"step": "sketch", "at": [-6, 0], "cell": 4, "street": {"look": "cobbles", "width": 4},
+   "grid": ["........|........", "........|........", "........|........", "........|........",
+            "--------+--------",
+            "........|........", "........|........", "........|........", "........|........"],
+   "rooms": [{"rect": [2, 6, 18, 18]}], "kit": 684, "roof": true,
+   "plots": {"size": [10, 10], "gap": 2, "every": 13}},
+  {"step": "path", "from": "Plot 2", "to": "Plot 4", "via": [[-26, 24]], "look": "dirt", "width": 2},
+  {"step": "path", "from": "Room 1", "to": [52, 20], "look": "gravel", "width": 2.5},
+  {"step": "path", "from": [-70, 100], "to": [-130, 100], "width": 2, "name": "Lake path"},
+  {"step": "scatter", "thing": {"kind": "plants", "world": 934, "key": 4}, "count": 30, "seed": 7,
+   "area": [-70, -60, 30, 60], "apart": 7, "size": 2, "slope": 18, "water": {"away": 4}},
+  {"step": "scatter", "thing": {"kind": "lamp"}, "count": 6, "seed": 3, "area": [-40, -18, 28, 18],
+   "near": [["Street 1", 3]], "apart": 12, "size": 0.5}
+]}
+```
+
+### Things that come and go (part 89)
+
+Things an event brings into the world for a while: copies of the level's added models, characters, items, scenery
+and effects, each with a lifetime, moving by a simple rule. Like all of this phase it is this build's own (the game's
+own minigames are fixed code with nothing like it); nothing in it is the original's.
+
+- **A copy**: `spawn ID [at X Y Z|at PIECE|at hero] [for SECONDS] [as LIST] [MOVER] [speed SPEED]` (the words after
+  ID in any order) makes a copy of added thing or effect ID: a new piece of the world with an id of its own (from
+  3000000000 up), drawn and played as ID is: a model or scenery drawn, an item to pick up, a character that stands
+  (or fights, as ID would), an effect running (a `once` effect plays once). It comes `at X Y Z`, `at hero` (his
+  feet) or `at PIECE` (where a point, an added thing, a copy or an effect stands now; in a `gone` event, where the
+  copy that went stood), else where ID stands. A hidden piece is the usual one to copy (`add 3 model 909 14 at 0 -50
+  0 hide`): the copy is never hidden. `for SECONDS` (0.1 to 600) is its lifetime; left out, it stays until a
+  `despawn`. A bare `spawn ID` of an added thing or effect is a copy where ID stands, for good.
+- **Movers**: `fall` drops it with gravity (25 units a second each second) no faster than SPEED (15 if left out),
+  landing on the ground or a solid under it and staying; `bounce` falls the same way and leaves the ground again at
+  SPEED (10) each time it lands, rising SPEED squared over 50; `chase` goes straight at the hero along the ground at
+  SPEED (4), keeping its height over the ground, facing him, and stops 1.5 from him (a character where its body meets
+  his, so as not to shove him along); `flee` runs straight away from him at SPEED (5) while he is within 12, and
+  stands once he is further; `follow WAY` goes through a path's points (`follow 9` with 9 a `path`: round again if
+  the path loops) or through points (`follow 7 8 10`, stopping at the last) at SPEED (3), facing the way it goes. A
+  chaser or runner doesn't go where there is no ground. A character copy is put on the ground where its mover takes
+  it (it doesn't fall or bounce) and slides there with no walk of its own; a copy with a mover has no walls.
+- **Lists**: `as LIST` puts the copy in list LIST while it stands and makes it the list's pick, so the actions and
+  tests that name the list mean the newest copy (`hide 20`, `near 20 2`, `despawn 20`). When it goes the list picks
+  the newest copy left in it, else picks again at random.
+- **Going**: a copy goes when its time runs out (then the trigger `gone ID` runs, ID being the piece copied, and in
+  its actions ID means the copy that went), when `despawn ID|all` takes it (`despawn ID` of a copy takes it; of a
+  piece, all of its copies; `despawn all` every thing spawned; no `gone` runs), when it is picked up or defeated
+  (ID's `pickup` and `defeat` events run, ID meaning the copy), when more than 64 stand (the oldest goes first; and
+  more than 16 characters), when the mode on is retried from its end screen (part 91), and when the hero leaves the
+  world. None is kept in the saved game, nor a pickup or defeat of one. The test `spawned ID OP N` counts the copies
+  of ID standing (`spawned all OP N` every thing spawned).
+- **Where the hero can go** (part 74): `--level-reach` and the level report leave out a hidden added thing the level
+  only copies somewhere else (`spawn ID at ...`, with no `show ID` and no `spawn ID` without `at`): it is kept out of
+  the way and never got to; its copies are, and they come where the spawns put them as he plays (not worked out
+  beforehand).
+- **Checks** (`--level-check`): an error for a spawn of a piece that isn't an added model, character, item, scenery
+  or effect, an `at` naming something else, an `as` naming no list, a `follow` that isn't one path or points, a
+  `spawn ID off` of a non-spawner, a `despawn`, `gone` or `spawned` naming no added thing or effect, a `gone` of a
+  list, and a piece whose id is 3000000000 or more; a warning for a `gone` of a piece no spawn gives a time.
+- **Things to dodge** (the scenario "things that come and go" plays this one): Jump drops a model from 12 up that
+  lands and goes after 5 seconds (a puff of effect 6 where it went, for 4), brings a character that chases the hero
+  for 20 seconds and an item that runs from him; Square bounces one at the hero and sends one along points 7 and 8;
+  the attack takes the item away and wins the mode, and the end screen's retry takes them all away.
+
+```
+mode 2 camera fixed controls none score gone at 0 6 -14 turn 0 12 0
+add 3 model 909 14 at 0 -50 0 hide
+add 4 item 50 at 0 -50 0 hide
+add 5 character 1026 3 at 0 -50 0 hide
+effect 6 113 off at 0 -50 0
+point 7 at -6 0 12
+point 8 at 6 0 12
+event 1 enter do set gone 0; counter gone "Gone" score; mode 2 on
+event 10 button jump mode 2 do spawn 3 at -5 12 10 for 5 fall speed 6; spawn 5 at 12 0 20 for 20 chase speed 3; spawn 4 at 3 0 5 flee speed 4
+event 11 gone 3 do add gone 1; spawn 6 at 3 for 4
+event 12 button talk mode 2 if spawned 3 < 4 do spawn 3 at hero for 5 bounce; spawn 3 at 7 follow 7 8 speed 2
+event 13 button attack mode 2 do despawn 4; mode 2 win
+```
+
+- **In a script**: `spawned` prints the copies standing, oldest first, as `spawned 2: 3000000000 of 3 at 0.0 0.0 10.0
+  1.2s left fall landed; 3000000001 of 5 at 9.6 0.0 16.0 6.8s left chase` (`for good` with no lifetime, `in LIST` for
+  a list's), or `spawned none`. With NEOPETS_TRACE_EVENTS the game prints `SPAWN copy`, `GONE copy` and `DESPAWN`
+  lines. `--level-schema` has the forms: the actions `spawn copy` and `despawn`, the trigger `gone` and the test
+  `spawned`.
+- **In the editor**: the Inspector's action "Spawn a copy" (the piece, then the words after it: `at 0 12 10 for 3
+  fall`), "Despawn" (a copy, a piece or `all`); the trigger "Spawned thing gone" (the piece); the test "Spawned" (the
+  piece or `all`, then a comparison and a number).
+- **Online** (part 57): the things spawned are the host's; a joiner doesn't see them (not built).
+- **MCP**: no tool of its own: `world_change` and `world_write` make the actions, trigger and test, `check` checks
+  them, `schema` has their forms.
+
+### Hits and touches (part 90)
+
+When one thing touches another, and the hero's blows counted on the things they meet. Like all of phase 4 (parts 85
+to 94, minigames anyone can make) it is this build's own: the game's own minigames are fixed code, and nothing here is
+the original's. It extends part 39's targets and part 53's hit switches: the same blows, met the same way, counted for
+the level's events too.
+
+- **Touches**: the trigger `touch A B [within R]` runs when A and B come to touch: once as they meet, and again only
+  after they have been apart (as they meet with its tests not holding, it waits for the next time). A and B are each
+  `hero` (any player in the world) or a piece's id: an added model, character, item or scenery, an effect, a point or
+  a block, with each copy a spawn made of it (part 89), or a list (any of its pieces, and the copies in it). Each
+  thing touches with an upright box standing where it is now: the hero his body's (2.35 across, 3.5 high), a
+  character its body's (its own width and height), anything else 2 across and 3 high. A hidden thing, an effect that
+  is off, or one picked up or gone touches nothing. Boxes 0.1 apart across still touch; `within R` (0 to 50) lets
+  them be R further apart. In the event's actions B's id (A's, when B is the hero) means the thing that touched: a
+  copy, or a list's piece (`touch hero 30 do despawn 30` takes away the copy he touched). Two pairs that meet on one
+  tick run it once.
+- **Hits on pieces**: the hero's blows (each attack meets a thing once however its swing goes, a combo being one
+  attack; each of Roberta's shots once as it passes through; a Mote power's reach), the ones part 39's targets and
+  part 53's hit switches take, are counted on the added things they meet, each in a box 2 across and 3 high standing
+  where it is (a hidden thing, or one picked up, is not hit). The trigger `hit PIECE [times N]` runs when one of
+  PIECE's things (PIECE, each copy of it, or for a list any of its pieces) has been hit N times (1 if left out; 1 to
+  1000), and again at each N more; in its actions PIECE means the one hit. The test `hits PIECE OP N` asks how many
+  times PIECE and its copies have been hit this visit (a list: its pick, as part 88's tests). The counts go when the
+  hero leaves the world and when the mode on is retried from its end screen (part 91).
+- **Checks** (`--level-check`): an error for a `touch` naming a piece that has no place in play (an added thing, an
+  effect, a point or a block, or a list of them), and for a `hit` or `hits` naming one that isn't an added model,
+  character, item or scenery; a `touch` and a `hit` may name a list (the triggers that may: any of its pieces).
+- **A target and a catch** (the scenario "hits and touches" plays this one, giving the hero a weapon first: as in the
+  game, he attacks only with one): the frame in front of the hero goes after three blows (`hit 20 times 3`), each
+  blow counted on the HUD; then two copies of model 30 fall, one onto the hero's head and one beside him: the one
+  that touches him is caught (it goes and scores), the other lands and goes after its time (a miss, which ends the
+  game won).
+
+```
+mode 2 camera fixed score caught at 0 6 -14 turn 0 12 0
+add 20 model 909 14 at 0 0 3
+add 30 model 909 14 at 0 -50 0 hide
+event 1 enter do set caught 0; set blows 0; set missed 0; counter caught "Caught" score; counter blows "Blows"; mode 2 on
+event 21 hit 20 times 3 do hide 20; spawn 30 at 0 12 0 for 8 fall speed 6; spawn 30 at 6 12 0 for 6 fall speed 6
+event 22 hit 20 do add blows 1
+event 32 touch hero 30 do add caught 1; despawn 30
+event 33 gone 30 if hits 20 >= 3 do add missed 1; mode 2 win
+```
+
+- **In a script**: `hits` prints the hits counted and the touches standing, as `hits 20=3 | touching event 32: hero
+  with 3000000000` (`hits none`, `touching none`). With NEOPETS_TRACE_EVENTS the game prints a `HIT piece` line for
+  each hit counted and a `TOUCH` line for each meeting. `--level-schema` has the forms: the triggers `touch` and `hit
+  piece` (`hit PIECE [times N]`) and the test `hits`.
+- **In the editor**: the Inspector's triggers "Touch" (its words: the two sides, as `hero 30`, then `within R` if
+  wanted) and "Piece hit" (the piece, then `times N` if wanted); the test "Hits" (the piece, a comparison and a
+  number).
+- **Online**: a joiner in the host's world runs no events of the level (part 57); the host counts the hits and touches.
+  Not tried online.
+- **MCP**: no tool of its own: `world_change` and `world_write` make the triggers and the test, `check` checks them,
+  `schema` has their forms.
 
 ### Changes to look at first
 
@@ -2119,6 +2620,11 @@ Triggers (what sets it off):
   SECONDS; with `mode`, only while that mode is on. See "Buttons and modes" above.
 - `out NAME` (part 88; this build's own): value NAME runs out: an action or a lost life takes it from above 0 to 0
   or below. See "Score and lives" above.
+- `gone ID` (part 89; this build's own): a copy of piece ID a spawn made goes because its time ran out; in its
+  actions ID means that copy. See "Things that come and go" above.
+- `touch A B [within R]` (part 90; this build's own): A and B (each `hero` or a piece, or a list) come to touch; in
+  its actions the piece means the one that touched. `hit PIECE [times N]`: the hero's blows have hit PIECE (or a copy
+  of it, or a list's piece) N times, and again at each N more. See "Hits and touches" above.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -2164,6 +2670,9 @@ Tests (all must hold):
   its own in another world isn't counted). `{players}` in a text shows it.
 - `best NAME OP N`, `best NAME beaten` (part 88): the best this world keeps for value NAME (0 while none is), or
   value NAME now above it. See "Score and lives" above.
+- `spawned ID|all OP N` (part 89): how many copies of piece ID (or of anything) a spawn made stand now. `hits PIECE
+  OP N` (part 90): how many times the hero's blows have hit PIECE and its copies this visit. See "Things that come and
+  go" and "Hits and touches" above.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and
@@ -2249,7 +2758,9 @@ Actions (in order):
 - `shop ID`, `shop ID off`: shop ID opens, or shuts (its items stay on show, but there is no Buy prompt).
 - `spawn ID`, `spawn ID off`: spawner ID starts (as when the hero walks in; one stopped carries on where it was), or
   stops bringing more (those standing stay; its wave isn't counted cleared until it is started again). One whose
-  waves are cleared doesn't start again.
+  waves are cleared doesn't start again. `spawn ID` of an added thing or effect copies it where it stands (part 89).
+- `spawn ID [at X Y Z|at PIECE|at hero] [for SECONDS] [as LIST] [fall|bounce|chase|flee|follow WAY ...] [speed SPEED]`,
+  `despawn ID|all` (part 89): things that come and go; see "Things that come and go".
 - `ride PATH SECONDS [up H] [look [ID]]`: the camera rides along path PATH from its first point to its last (round
   a loop) over SECONDS, H above it (2 if left out), facing the way it goes, or at the hero with `look` (`look ID`:
   at added model or character ID); the next actions wait until it ends. `camera off` gives the hero's camera back.
@@ -2436,8 +2947,8 @@ the level's last quest.
 The flag browser: the editor's Flags tab, beside the Project and the Timeline along the bottom, lists the game's
 story flags (0 to 742): whether each is on in the game now, what the disc's quest rows say of it ("done T" when it
 is the done flag of the game's quest T, "start T" when it starts it), where this level uses it ("event 6 tests it",
-"quest 3 step 2 gives it") and your own note on it; and beside them the level's values with their numbers now,
-their uses and your notes. Its button lists the flags this level uses or you noted, those on
+"quest 3 step 2 gives it"), what the story notes say it means (part 84, The story notes above) and your own note on
+it; and beside them the level's values with their numbers now, their uses, their meanings and your notes. Its button lists the flags this level uses or you noted, those on
 in the game now, or all; < and > turn its pages. Click a note to type it. The notes are yours, kept in the levels
 folder's `flags.txt` (`flag N "NOTE"` and `value NAME "NOTE"` lines), not in a level.
 
@@ -2909,11 +3420,21 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   again at once (one undo step). An operation's `"place"` (part 79) reads the world being played as it is now.
   `place WORDS` or `place {JSON}`: where a placement would put its pieces (as `--level-place`; nothing written),
   each answer printed as `place {...}`. `history` (the editor's own): prints `history undo N redo M | pieces ID ID ...`.
+  `layout {JSON}` (part 83): a place laid out in big steps (as `--level-layout`, "Laying out a place" above) in the
+  world being edited, or in `"world": N`; each answer printed as `layout {...}`; an open editor reads the file again
+  at once.
   `propose {JSON}` and `proposal ...` (part 85): a batch kept as a proposal, and the proposal read, accepted,
   rejected, cleared or its panel clicked (Changes to look at first above).
 - `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
   and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
   above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.
+- `notes [campaign|WORLD] [read]`, `notes [campaign|WORLD] set|add|remove WORDS...` and `notes [campaign|WORLD]
+  write [JSON]` (part 84): the story notes the world being edited is in read, or changed (The story notes above);
+  each answer printed as `notes {...}`.
+- `talk read CHARACTER` and `talk write {JSON}` (part 82): a character's talk in the world being edited read back as
+  an outline, and an outline (on the rest of the line; `"world": N` for another world) compiled into its talk, as
+  "Characters with a voice" above has them; each answer printed as `talk {...}`. An open editor reads the file again
+  at once.
 - `report` (part 78): the open world's level report as the editor has it now (The level report above; no picture,
   no bot, its tests listed but not run), a `script: report {...}` line each. `holds TEST [and TEST...]`: the
   level's tests, as an event's `if` has them, looked at in the game now, `script: holds {"test", "holds", "now"}`
@@ -2980,8 +3501,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   WORDS` sets its name, `side`, `about` and rewards.
 - The flag browser (part 49): `flags` puts its tab in front (`flags off` the Project again), `flags show
   used|on|all` lists the flags this level uses or you noted, those on in the game, or all, `flags page N` turns to
-  page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", note "..."` and `value NAME
-  = N: level "...", note "..."`). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
+  page N, `flags print` prints what it lists (`flag N on|off: game "...", level "...", meaning "...", note "..."` and
+  `value NAME = N: level "...", meaning "...", note "..."`; `meaning` the story notes', part 84). `flag note N WORDS` and `value note NAME WORDS` set a note (no words take it away), kept in `flags.txt`.
 - `quests` (in play): prints each quest of the saved game (`quest "NAME" under way|done step N`) and the journal's
   rows of yours (their words and marker). The journal and the map in a picture: `pad RIGHT` opens the journal,
   `pad LEFT` the map.

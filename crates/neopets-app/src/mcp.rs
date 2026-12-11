@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout. Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, the world `world_query` (or a placement, part 79) last loaded, and the map of where the hero
@@ -732,6 +732,76 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: template_make,
     },
+    // Part 84: the story notes (story_notes.rs, `--level-notes`).
+    Tool {
+        name: "notes_read",
+        description: "Read the story notes before writing a world's quests, characters or lines, so that they fit the rest of the user's story: the notes of the user's campaign (campaign: true), or of a world (the campaign's notes when the campaign holds it, else the world's own). Returns one JSON object: {notes (campaign or the world), of (campaign or world), file, exists (false: there are none yet, and what follows is empty), worlds (the worlds they are about), title, story (the story so far, free text), places [{world, name, line}], characters [{name, line, who, talks, knows, lives}] (each with their sheet: who they are, how they talk, what they know, the world they live in), flags [{flag, meaning}], values [{value, meaning}], style (how names and lines are written), sections [{heading, text}] (the user's own), unreadable [{line, text, why, fix}] (lines of the file that couldn't be read), unnoted {flags, values} (what the worlds' levels use that the notes give no meaning: add them with notes_write)}.",
+        schema: || object(&[("world", world_prop("a world's number: the notes it is in")), ("campaign", json!({"type": "boolean", "description": "the user's campaign's notes"}))], &[]),
+        run: notes_read,
+    },
+    Tool {
+        name: "notes_write",
+        description: "Add to or change the story notes after writing: a story flag's or value's meaning for each one the world now sets or tests (check warns of a flag set or tested with no meaning, once there are notes), a character and their line, a world's line among the places, a paragraph added to the story so far, the style. changes is a list, all made or none (the first refused is said, with its index as change): each {\"story\": TEXT, \"add\": true} (add false or left out: the story so far replaced), {\"style\": TEXT, \"add\": true}, {\"title\": TEXT}, {\"place\": WORLD, \"line\": TEXT}, {\"character\": NAME, \"line\": TEXT} (and their sheet's \"who\", \"talks\", \"knows\": TEXT and \"lives\": WORLD, any of them), {\"character\": NAME, \"remove\": true}, {\"flag\": N, \"meaning\": TEXT}, {\"value\": NAME, \"meaning\": TEXT}, {\"section\": HEADING, \"text\": TEXT} (a section of the user's own), or one string of --level-notes' words (\"set flag 300 the sword is mended\"); an empty text, or remove: true, takes an entry away. Or text: the whole file at once (Markdown; notes_read's fields are its sections). The file is made when there is none. Give world or campaign: true as notes_read does. Returns {notes, ok, file, written (false: nothing changed), made, done (what each change did)} then the notes as notes_read gives them; refused: {error, fix, change} and {ok: false}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("a world's number: the notes it is in")),
+                    ("campaign", json!({"type": "boolean", "description": "the user's campaign's notes"})),
+                    ("changes", json!({"type": "array", "description": "the changes, in order, all or none", "items": {"type": ["object", "string"]}})),
+                    ("text", json!({"type": "string", "description": "instead of changes: the notes file's whole text"})),
+                ],
+                &[],
+            )
+        },
+        run: notes_write,
+    },
+    // Part 82: characters with a voice (talk_outline.rs, `--level-talk`).
+    Tool {
+        name: "talk_read",
+        description: "Read a character's conversation back as an outline (the same JSON talk_write takes: change it and write it back), with the character's sheet from the story notes (who they are, how they talk, what they know, where they live) when the notes have one. character is the character's id or name in the Hierarchy, \"talk ID\", or \"town NAME\" for a disc world's townsfolk. Returns one JSON object a line, one for each of the character's talks: {talk (the character), id, if, once, at, speaker, say, ask, go, do, parts, from: {world, id, nodes, character: {id, name}}, sheet: {name, line, who, talks, knows, lives}}; or {error, fix}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("character", json!({"type": "string", "description": "the character: its id or Hierarchy name, \"talk ID\", or \"town NAME\""})),
+                ],
+                &["world", "character"],
+            )
+        },
+        run: talk_read,
+    },
+    Tool {
+        name: "talk_write",
+        description: "The preferred way to give a character something to say: write the conversation as an outline, and it is compiled into the world's talk and its nodes. outline is an object: {talk (the character: its id or Hierarchy name, or \"town NAME\"), id (a talk to write over; left out: the character's talk with the same if, else a new one), if [tests], once (true, or \"ever\"), at [x, y, z] (where the hero talks from; left out: before the character), speaker (the name over the box; left out: the character's), say [lines], ask [choices], go (a part's name, or \"end\"), do [effects], parts [{part (a name), say, ask, go, do}], split}. A line is \"words\" (the speaker's), [\"hero\" or \"none\" or a name, \"words\"], or {speaker, text, emote, hero, do}; a choice is {choice (its words), say, ask, go, do}: two choices are the game's question (Circle, Triangle), three or four a list under the last line. An effect is {\"flag\": N} (or \"on\": false), {\"set\": NAME, \"to\": N}, {\"add\": NAME, \"by\": N}, {\"give\": ITEM, \"count\": N}, {\"take\": ITEM}, {\"money\": N}, {\"quest\": NAME} (starts it), {\"quest\": NAME, \"step\": N|\"next\"}, {\"quest\": NAME, \"done\": true}, or an action as the file writes it. Every line is measured as the game draws it: a line too long for the dialogue box is refused with its pieces that fit as the fix (or split into them with split: true), a choice or a name too long with what fits. All or none: an outline with a mistake is refused with each {error, fix, part, line} and nothing is written. Only the user's worlds (91000 to 91999), unless allow_disc. Read the guide's section Characters with a voice first. Returns {talk (its id), ok, world, written (false: it was already so), replaced, nodes, parts [{part, node}], split [{part, line, into}], warnings, errors (the world's error count after it), file, version}; refused: each {error, fix, part, line}, then {talk, ok: false, world, written: false}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("outline", json!({"type": "object", "description": "the conversation as an outline (talk_read gives one to start from; the guide's Characters with a voice has a full example)"})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                ],
+                &["world", "outline"],
+            )
+        },
+        run: talk_write,
+    },
+    // Part 83: laying out a place in big steps (play/layout.rs, neopets_sim::level_layout, `--level-layout`).
+    Tool {
+        name: "world_layout",
+        description: "Lay out a place in one of the user's worlds in a few big steps instead of piece by piece, all or none: each step's pieces go in through world_change's operations (each checked) on the world as the steps before left it, and nothing is written unless every step goes in. steps is a list, each {\"step\": ...}: ground {describe: words from a small fixed vocabulary, a comma between shapes (\"valley north-south, river in it, hills east\"; shapes valley, hill, hills, ridge, plateau, river, lake, flat; a line runs north-south, east-west, northeast-southwest or northwest-southeast; where: north, south, east, west, the corners, middle, \"in it\" (in the shape before), \"at X Z\"; small, medium, large; low, high; deep, shallow; width, radius, length, height, depth N), or shapes: [{shape, run, where, at [x, z], size, count, width, radius, length, height, depth, deep}]; area [x0, z0, x1, z1] (default -150 -150 150 150; north is -z, east +x), cell (1, 2, 4 or 8), base (the ground's height elsewhere, 0), keep (add to the heights there are), names (the rivers' and lakes' names)}: the world's sculpted ground made by the guide's rules, a sheet of water in each river and lake (deep water kills: a river is waded unless deep), the hero's start set on the new ground. Lay the ground first. sketch {grid: rows of characters, the first row the north ('-' a street east-west, '|' north-south, '+' a crossing, '#' a room, 'D' its door, 'P' a plot, '.' open), cell (units a character, 4), at [x, z] (the grid's middle); or rooms [{at [x, z], size [w, d] or rect [x0, z0, x1, z1], door: a side}], streets [{points [[x, z], ...], width, look}], plots: [{at, size, facing}] or a rule along the streets {size [w, d], gap, every, side: both, left or right, most}; street {look, width}; kit: a disc world's number (its building kit's wall, floor and roof, --level-catalog kits) or {pack, wall, floor, roof}; roof: true; mark: paint (each plot painted) or point; level: false to leave sculpted ground under rooms and plots as it is}: rooms of kit walls (a door gap on the side nearest a street) and a floor, each with a point outside its door named \"Room N\"; streets as paths named \"Street N\"; plots for houses facing their streets, each with a point at its middle named \"Plot N\". path {from, to, via [...]: each [x, z], [x, y, z], a piece's id, \"start\" or a piece's name (\"Plot 2\", \"Room 1\"); width (2), look (dirt, gravel, sand, stone, cobbles, planks, grass, snow), name, step (the grid it is found on, 1)}: a path on the ground round walls, solids, deep water and steep ground, kept half its width clear of them (tight: true when only a way the hero fits along was found), gentle and dry ground taken first. scatter {thing: an add operation's keys without its place ({\"kind\": \"lamp\"}, {\"kind\": \"scenery\", \"scenery\": [PACK, TREE, LEAF, PIECE], \"solid\": \"box\"}, {\"kind\": \"model\", \"model\": [PACK, OBJECT]}, or foliage {\"kind\": \"plants\", \"world\": PACK, \"key\": KEY}: one plants piece), count, area [x0, z0, x1, z1] or {round [x, z], radius}, seed (the same seed and rules give the same places), apart (least distance between them; default its size), size (its footprint, 1), paths (off (default) or any), path_gap, water {near: D} or {away: D}, slope (steepest degrees), near / away [[a piece's id, a name or [x, z], distance], ...], turn (\"random\" or a yaw), scale [least, most], lift (height over the ground; a lamp's light 3), tries, keep_out (false: also in the layout's rooms and plots)}: as many as keep to the rules, each where a thing stands (dry, level enough, clear). Read the guide's section Laying out a place. Returns one JSON object a line: each step's {step, kind, ok, ids, ...} (ground: cell, area, shapes as worked out, water [{id, name, at, size, turn, deep}], lowest, highest, start; sketch: rooms [{room, rect, door, door_at, y, ids}], streets [{street, id, from, to, width, length}], plots [{plot, id, ground, at, size, facing, street}], levelled; path: id, points, ends [from, to], length, steepest, wading, tight, moved; scatter: placed, asked, tried, refused {rule: n}, at [...]), then {summary, ok, world, steps, written, dry, file, land, version, ids, errors, warnings, plots [{plot, id, at, reached}] (part 74: whether the hero gets to each plot from his start), unreached_plots}; a step that fails is {error, fix, step, op}. dry: true tries it without writing. Some seconds (the world is loaded; the reach of the plots is worked out).",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("one of the user's worlds (91000 to 91999)")),
+                    ("steps", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "the steps in order: [{\"step\": \"ground\", \"describe\": \"valley north-south, river in it, hills east\"}, {\"step\": \"sketch\", \"grid\": [...], \"kit\": 684}, {\"step\": \"path\", \"from\": \"Plot 1\", \"to\": \"Plot 4\"}, {\"step\": \"scatter\", \"thing\": {\"kind\": \"lamp\"}, \"count\": 8, \"area\": [-40, -40, 40, 40], \"apart\": 10}]"})),
+                    ("dry", json!({"type": "boolean", "description": "try it without writing anything"})),
+                    ("reach", json!({"type": "boolean", "description": "whether to work out if the hero gets to each plot (default: when plots are made)"})),
+                ],
+                &["world", "steps"],
+            )
+        },
+        run: world_layout,
+    },
     // Part 85: changes to look at first (proposal.rs, `--level-op WORLD FILE --propose`, `--level-proposal`).
     Tool {
         name: "world_propose",
@@ -872,6 +942,30 @@ fn world_change(server: &mut Server, args: &Value) -> Done {
 /// `world_query` keeps it.
 fn world_place(server: &mut Server, args: &Value) -> Done {
     batch(server, args, Mode::Dry)
+}
+
+/// Part 83: `world_layout`. The world kept for queries is used when it is this one as its files are (the layout
+/// changes it, so it isn't kept after); the map of where the hero can go is made again.
+fn world_layout(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let steps = match args.get("steps") {
+        Some(Value::Array(a)) => Value::Array(a.clone()),
+        Some(Value::Object(o)) if o.contains_key("steps") => o.get("steps").cloned().unwrap_or(Value::Null),
+        Some(o @ Value::Object(_)) => json!([o]),
+        None | Some(Value::Null) => return Err(Fail::Params("steps is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("steps is a step or a list of them, not {v}"))),
+    };
+    let mut input = json!({"steps": steps});
+    if let Some(r) = args.get("reach").filter(|r| !r.is_null()) {
+        input["reach"] = Value::Bool(r.as_bool().ok_or_else(|| Fail::Params(format!("reach is true or false, not {r}")))?);
+    }
+    let dry = arg_bool(args, "dry")?;
+    let files = stamp(pack);
+    let kept = server.queried.take().filter(|q| q.world == pack && q.files == files).map(|q| q.scene);
+    server.reached = None;
+    let answers = crate::play::layout::layout(pack, &input, dry, kept);
+    let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
 /// Part 85: world_change's operations kept as a proposal (`proposal::propose`), nothing written into the level.
@@ -1494,6 +1588,66 @@ fn template_make(server: &mut Server, args: &Value) -> Done {
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
+/// Whose story notes a tool names: `campaign: true`, else `world`'s (part 84).
+fn notes_of(args: &Value) -> Result<crate::story_notes::Whose, Fail> {
+    if arg_bool(args, "campaign")? {
+        return Ok(crate::story_notes::Whose::Campaign(crate::play::campaign::path()));
+    }
+    let pack = need(arg_u32(args, "world")?, "world (or campaign: true)")?;
+    Ok(crate::story_notes::of_world(pack))
+}
+
+/// Part 84: the story notes read (`story_notes::read_json`).
+fn notes_read(_: &mut Server, args: &Value) -> Done {
+    let out = crate::story_notes::read_json(&notes_of(args)?);
+    match out.first() {
+        Some(v) if v.get("error").is_some() => Err(Fail::Tool(v.clone())),
+        _ => Ok(vec![lines(out)]),
+    }
+}
+
+/// Part 84: changes made to the story notes, all or none, or their whole text written (`story_notes::write_changes`,
+/// `write_text`); refused, the tool's failure with every answer.
+fn notes_write(_: &mut Server, args: &Value) -> Done {
+    let whose = notes_of(args)?;
+    let answers = match (args.get("changes").filter(|v| !v.is_null()), arg_str(args, "text")?) {
+        (Some(_), Some(_)) => return Err(Fail::Params("give changes or text, not both".into())),
+        (None, Some(t)) => crate::story_notes::write_text(&whose, t),
+        (None, None) => return Err(Fail::Params("changes is needed (or text, the whole file)".into())),
+        (Some(c), None) => match crate::story_notes::changes_from(c) {
+            Ok(c) => crate::story_notes::write_changes(&whose, &c),
+            Err((error, fix, k)) => vec![json!({"error": error, "fix": fix, "change": k}), json!({"ok": false, "written": false})],
+        },
+    };
+    let ok = answers.iter().any(|a| a.get("ok") == Some(&Value::Bool(true)));
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// Part 82: a character's talks read back as outlines (`talk_outline::read_talk`).
+fn talk_read(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let who = need(arg_str(args, "character")?, "character")?;
+    let out = crate::talk_outline::read_talk(pack, who);
+    match out.first() {
+        Some(v) if v.get("error").is_some() => Err(Fail::Tool(v.clone())),
+        _ => Ok(vec![lines(out)]),
+    }
+}
+
+/// Part 82: a conversation's outline compiled into a world (`talk_outline::write_talk`); refused, the tool's failure
+/// with every answer.
+fn talk_write(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let outline = match args.get("outline") {
+        Some(o @ Value::Object(_)) => o.clone(),
+        None | Some(Value::Null) => return Err(Fail::Params("outline is needed".into())),
+        Some(v) => return Err(Fail::Params(format!("outline is an object, not {v}"))),
+    };
+    let answers = crate::talk_outline::write_talk(pack, &outline, arg_bool(args, "allow_disc")?, None);
+    let ok = answers.iter().any(|a| a.get("ok") == Some(&Value::Bool(true)));
+    if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -1676,7 +1830,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "world_propose", "proposal_read", "proposal_clear"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

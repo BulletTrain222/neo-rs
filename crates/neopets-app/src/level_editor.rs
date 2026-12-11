@@ -1360,6 +1360,15 @@ impl Editor {
                         Trigger::When => "when its tests come true".to_string(),
                         Trigger::Timer(n) => format!("when timer {n} runs out"),
                         Trigger::Out(n) => format!("when value {n} runs out (an action or a lost life takes it from above 0 to 0 or below)"),
+                        Trigger::Gone(t) => format!("when a copy of {t} a spawn made goes, its time run out ({t} in its actions means that copy)"),
+                        Trigger::Touch { a, b, within_cm } => format!(
+                            "when {} and {} come to touch{} (the piece in its actions means the thing that touched)",
+                            a.word(),
+                            b.word(),
+                            within_cm.map_or(String::new(), |cm| format!(", {} apart or nearer", cm as f32 / 100.0))
+                        ),
+                        Trigger::HitPiece { id, times: 1 } => format!("each time the hero's blows hit {id} ({id} in its actions means the one hit)"),
+                        Trigger::HitPiece { id, times } => format!("when the hero's blows have hit {id} {times} times, and at each {times} more ({id} in its actions means the one hit)"),
                         Trigger::Broken(t) => format!("when breakable {t} breaks"),
                         Trigger::Cleared { id: t, wave: None } => format!("when each wave of spawner {t} is cleared (every one, not only the last)"),
                         Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
@@ -4835,8 +4844,14 @@ fn chain_text(edits: &neopets_sim::level_edit::Edits, id: u32, after: Option<u32
     s
 }
 
+/// Part 89: the first piece a spawn of the level copies, else its first added thing (0: none).
+fn first_spawned(ed: &Editor) -> u32 {
+    let spawns = ed.edits.pieces.values().filter_map(|p| if let Piece::Event(e) = p { Some(e) } else { None }).flat_map(|e| &e.actions);
+    spawns.filter_map(|a| if let EvAction::SpawnCopy(x) = a { Some(x.id) } else { None }).next().or_else(|| ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Added(_))).map(|(id, _)| *id)).unwrap_or(0)
+}
+
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 29] = [
+pub(crate) const TRIGGERS: [&str; 32] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -4866,6 +4881,9 @@ pub(crate) const TRIGGERS: [&str; 29] = [
     "One wave cleared",
     "Button pressed",
     "Value runs out",
+    "Spawned thing gone",
+    "Touch",
+    "Piece hit",
 ];
 
 /// The trigger button's position for an event.
@@ -4900,13 +4918,17 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Petpet(_) => 25,
         Trigger::Button { .. } => 27,
         Trigger::Out(_) => 28,
+        Trigger::Gone(_) => 29,
+        Trigger::Touch { .. } => 30,
+        Trigger::HitPiece { .. } => 31,
     }
 }
 
 /// An event set off by the trigger at position `k` of `TRIGGERS` (an area keeps its size; a new area is 4 by 3 by 4).
 pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     let target = match e.trigger {
-        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) => Some(t),
+        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) | Trigger::Gone(t) | Trigger::HitPiece { id: t, .. } => Some(t),
+        Trigger::Touch { a, b, .. } => b.piece().or(a.piece()),
         _ => None,
     };
     let town = if let Trigger::Town(n) = &e.trigger { n.clone() } else { String::new() };
@@ -4985,6 +5007,18 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
             Trigger::Out(n) => n.clone(),
             _ => ed.edits.pieces.values().find_map(|p| if let Piece::Mode(m) = p { m.lives.clone() } else { None }).unwrap_or_else(|| "lives".into()),
         }),
+        // Part 89: the piece it named, else the first a spawn copies.
+        29 => Trigger::Gone(target.unwrap_or_else(|| first_spawned(ed))),
+        // Part 90: the hero touching the piece it named (else the first a spawn copies), kept as it was; the piece's
+        // hits, one each.
+        30 => match e.trigger {
+            Trigger::Touch { .. } => e.trigger.clone(),
+            _ => Trigger::Touch { a: neopets_sim::level_edit::Toucher::Hero, b: neopets_sim::level_edit::Toucher::Piece(target.unwrap_or_else(|| first_spawned(ed))), within_cm: None },
+        },
+        31 => match e.trigger {
+            Trigger::HitPiece { .. } => e.trigger.clone(),
+            _ => Trigger::HitPiece { id: target.unwrap_or_else(|| first_spawned(ed)), times: 1 },
+        },
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -5183,6 +5217,8 @@ pub(crate) enum DoKind {
     Choose,
     Or,
     Finish,
+    SpawnCopy,
+    Despawn,
 }
 
 impl DoKind {
@@ -5273,6 +5309,8 @@ impl DoKind {
         DoKind::Choose,
         DoKind::Or,
         DoKind::Finish,
+        DoKind::SpawnCopy,
+        DoKind::Despawn,
     ];
 
     pub(crate) fn of(a: &EvAction) -> DoKind {
@@ -5365,6 +5403,8 @@ impl DoKind {
             EvAction::Or => DoKind::Or,
             // Part 91.
             EvAction::Finish { .. } => DoKind::Finish,
+            EvAction::SpawnCopy(_) => DoKind::SpawnCopy,
+            EvAction::Despawn(_) => DoKind::Despawn,
         }
     }
 
@@ -5456,6 +5496,8 @@ impl DoKind {
             DoKind::Choose => "Choose",
             DoKind::Or => "Or",
             DoKind::Finish => "Mode ends",
+            DoKind::SpawnCopy => "Spawn a copy",
+            DoKind::Despawn => "Despawn",
         }
     }
 
@@ -5628,6 +5670,9 @@ fn new_action(ed: &Editor, kind: DoKind) -> EvAction {
         DoKind::Or => EvAction::Or,
         // Part 91: the level's first mode, won.
         DoKind::Finish => EvAction::Finish { id: ed.edits.pieces.iter().find(|(_, p)| matches!(p, Piece::Mode(_))).map_or(0, |(id, _)| *id), won: true },
+        // Part 89: a copy of the first piece a spawn copies (else the first added thing) for 10 seconds; every copy gone.
+        DoKind::SpawnCopy => EvAction::SpawnCopy(neopets_sim::level_edit::SpawnCopy { id: first_spawned(ed), at: None, seconds: Some(10.0), list: None, moves: None }),
+        DoKind::Despawn => EvAction::Despawn(None),
     }
 }
 
@@ -6347,6 +6392,11 @@ pub(crate) fn action_field(a: &EvAction, second: bool) -> Option<(String, Typed)
         (EvAction::Hurt { .. } | EvAction::HealBy(_) | EvAction::Status { .. } | EvAction::Control(_) | EvAction::Checkpoint(_) | EvAction::Drop(_), false) => (rest_words(a), Words),
         (EvAction::Switch { .. } | EvAction::Swap(_) | EvAction::Equip { .. } | EvAction::Charge { .. }, false) => (rest_words(a), Words),
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. } | EvAction::Finish { id, .. }, false) => (id.to_string(), Count),
+        // Part 89: the piece copied, then the spawn's words (where, how long, its list, its mover); a despawn's copy, piece
+        // or all.
+        (EvAction::SpawnCopy(x), false) => (x.id.to_string(), Count),
+        (EvAction::SpawnCopy(x), true) => (neopets_sim::level_edit::spawn_copy_words(x).trim().to_string(), Words),
+        (EvAction::Despawn(t), false) => (t.map_or("all".to_string(), |t| t.to_string()), Words),
         // Part 45: a mover's id, then start, stop or back and wait; an animate's thing, then what it does.
         (EvAction::Mover { id, .. }, false) => (id.to_string(), Count),
         // Part 53: a puzzle piece's id, then the rest of its words.
@@ -6578,6 +6628,22 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
         }
         // The new kinds (part 31): their words read as on a level's line.
         (EvAction::Hazard { id, .. } | EvAction::Effect { id, .. } | EvAction::Game { id, .. } | EvAction::Mode { id, .. } | EvAction::Finish { id, .. }, false) => *id = n(),
+        // Part 89: the piece copied; the spawn's words, read as on a level's line; a despawn's copy, piece or all.
+        (EvAction::SpawnCopy(x), false) => x.id = n(),
+        (x @ EvAction::SpawnCopy(_), true) => {
+            const HOW: &str = "at X Y Z, at PIECE or at hero; for SECONDS; as LIST; fall, bounce, chase, flee or follow WAY; speed SPEED: for 5 fall";
+            let id = if let EvAction::SpawnCopy(c) = x { c.id } else { 0 };
+            match neopets_sim::level_edit::action_from_text(&format!("spawn {id} {v}")) {
+                Ok(c @ EvAction::SpawnCopy(_)) => *x = c,
+                _ => return Err(HOW),
+            }
+        }
+        (EvAction::Despawn(t), false) => {
+            *t = match v.trim() {
+                "all" => None,
+                w => Some(w.parse().map_err(|_| "A thing spawned, a piece whose copies go, or all")?),
+            }
+        }
         // Part 45: their words read as on a level's line.
         (EvAction::Mover { id, .. }, false) => *id = n(),
         // Part 53: their words read as on a level's line.
@@ -6716,7 +6782,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 24] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Step", "Switch", "Gate", "Facing", "Petpet", "Players", "Best"];
+pub(crate) const TEST_KINDS: [&str; 26] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Step", "Switch", "Gate", "Facing", "Petpet", "Players", "Best", "Spawned", "Hits"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -6744,6 +6810,8 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Petpet(_) => 21,
         Test::Players { .. } => 22,
         Test::Best { .. } => 23,
+        Test::Spawned { .. } => 24,
+        Test::Hits { .. } => 25,
     }
 }
 
@@ -6789,6 +6857,10 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         22 => Test::Players { op: Op::Ge, n: 2 },
         // Part 88: the score beaten its best.
         23 => Test::Best { name: "score".into(), than: None },
+        // Part 89: none of the things spawned standing.
+        24 => Test::Spawned { id: None, op: Op::Eq, n: 0 },
+        // Part 90: the first added thing (or the first a spawn copies) hit once or more.
+        25 => Test::Hits { id: first_spawned(ed), op: Op::Ge, n: 1 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -6819,6 +6891,12 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         // Part 88: the value's name, then the number its best is held against (none for beaten).
         (Test::Best { name, .. }, false) => (name.clone(), Name),
         (Test::Best { than: Some((_, n)), .. }, true) => (n.to_string(), Signed),
+        // Part 89: the piece whose copies are counted (or all), then the number.
+        (Test::Spawned { id, .. }, false) => (id.map_or("all".to_string(), |t| t.to_string()), Words),
+        (Test::Spawned { n, .. }, true) => (n.to_string(), Signed),
+        // Part 90: the piece whose hits are counted, then the number.
+        (Test::Hits { id, .. }, false) => (id.to_string(), Count),
+        (Test::Hits { n, .. }, true) => (n.to_string(), Signed),
         _ => return None,
     })
 }
@@ -6841,6 +6919,15 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
         (Test::Facing { degrees, .. }, true) => *degrees = v.parse::<i32>().unwrap_or(0).rem_euclid(360),
         (Test::Best { name, .. }, false) => *name = v,
         (Test::Best { than: Some((_, n)), .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Spawned { id, .. }, false) => {
+            *id = match v.trim() {
+                "all" => None,
+                w => Some(w.parse().map_err(|_| "An added thing or effect whose copies are counted, or all")?),
+            }
+        }
+        (Test::Spawned { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Hits { id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Hits { n, .. }, true) => *n = v.parse().unwrap_or(0),
         _ => {}
     }
     Ok(())
@@ -6852,7 +6939,7 @@ pub(crate) fn test_switch(t: &mut Test, back: bool) {
     match t {
         Test::Flag { on, .. } => *on = !*on,
         Test::Quest { is, .. } => *is = ui::step_way(&[QuestIs::New, QuestIs::Active, QuestIs::Done], is, back),
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } | Test::Players { op, .. } | Test::Step { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } | Test::Players { op, .. } | Test::Step { op, .. } | Test::Spawned { op, .. } | Test::Hits { op, .. } => {
             *op = ui::step_way(&Op::ALL, op, back);
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),
@@ -10233,6 +10320,28 @@ pub fn editor_script(
             }
             ed.file_check = 0.0;
         }
+        // Part 84: the story notes the world being edited is in (or a named world's, or the campaign's) read, or an
+        // entry changed (`notes set flag 300 "..."`), or a JSON list of changes made, all or none.
+        ["notes", ..] => {
+            for a in crate::story_notes::script(line["notes".len()..].trim(), play.edit_pack()) {
+                println!("script: notes {a}");
+            }
+        }
+        ["talk", "read" | "write", ..] => {
+            // Part 82: a character's talk read back as an outline, or one written (and the world read again at once).
+            for a in crate::talk_outline::script(line["talk".len()..].trim(), play.edit_pack()) {
+                println!("script: talk {a}");
+            }
+            ed.file_check = 0.0;
+        }
+        // Part 83: a place laid out in big steps (JSON on the rest of the line) in the world being edited, or the one
+        // it names; an open editor reads the file again at once.
+        ["layout", ..] => {
+            for a in crate::play::layout::script(line["layout".len()..].trim(), play.edit_pack()) {
+                println!("script: layout {a}");
+            }
+            ed.file_check = 0.0;
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).
@@ -10691,6 +10800,10 @@ pub fn editor_script(
         ["mode"] => println!("script: {}", play.mode_report()),
         // Part 88: the HUD's score and lives, the bests this world keeps and the lists' picks.
         ["score"] => println!("script: {}", play.score_report()),
+        // Part 89: the things spawned standing.
+        ["spawned"] => println!("script: {}", play.spawned_report()),
+        // Part 90: the hits counted and the touches standing.
+        ["hits"] => println!("script: {}", play.hits_report()),
         // Part 91: the end screen up, and its buttons as the pad's (Circle retries, Triangle closes it).
         ["end"] => println!("script: {}", play.end_report()),
         // Part 91: the game saved into slot N of the test save file (NEOPETS_SAVE_FILE; never the player's own saves) as
@@ -11176,6 +11289,17 @@ mod tests {
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);
         assert_eq!(e.trigger, Trigger::Out("lives".into()));
+        // Then a copy gone (part 89: the first piece a spawn copies, else the first added thing; none here).
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::Gone(0));
+        // Then the hero touching it, and its hits (part 90).
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::Touch { a: neopets_sim::level_edit::Toucher::Hero, b: neopets_sim::level_edit::Toucher::Piece(0), within_cm: None });
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::HitPiece { id: 0, times: 1 });
         assert_eq!(trigger_index(&e), TRIGGERS.len() - 1);
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);

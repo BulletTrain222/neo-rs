@@ -110,7 +110,7 @@ fn fail(error: impl Into<String>, fix: impl Into<String>) -> Failed {
 }
 
 /// The world's settings a `set` with no id changes.
-pub const WORLD_FIELDS: [&str; 10] = ["name", "ground", "sky", "sun", "ambient", "music", "light", "haze", "base", "start"];
+pub const WORLD_FIELDS: [&str; 11] = ["name", "ground", "sky", "sun", "ambient", "music", "light", "haze", "base", "start", "terrain"];
 
 /// What `add` adds (the words after `add ID`); every other kind of piece is its line's first word.
 const THINGS: [&str; 4] = ["model", "character", "item", "scenery"];
@@ -706,11 +706,20 @@ fn set_world(e: &mut Edits, field: &str, value: &Value) -> Result<Done, Failed> 
                 "haze" => level.haze = None,
                 "base" => level.base = None,
                 "start" => e.start = None,
+                "terrain" => e.terrain = None,
                 _ => return Err(fail(format!("a world always has a {field}"), format!("set {field} to another value instead"))),
             }
             Ok(done)
         }
         Value::Flag(true) | Value::Each(_) => Err(fail(format!("{field} takes words, not {}", value_text(value)), "give its words as the value, as the file writes them after the keyword")),
+        // The sculpted ground's spacing (part 32), kept with its heights and layers when it has one already (part 83).
+        _ if field == "terrain" && e.terrain.is_some() => {
+            let cell = value_text(value).trim().parse::<f32>().ok().filter(|c| crate::terrain::CELLS.contains(c)).ok_or_else(|| fail(format!("terrain {}: a terrain's points are 1, 2, 4 or 8 units apart", value_text(value)), "give the spacing of its points: 1, 2, 4 or 8"))?;
+            if let Some(t) = e.terrain.as_mut().filter(|t| t.cell != cell) {
+                *t = t.respaced(cell);
+            }
+            Ok(done)
+        }
         _ => {
             let mut first_err = Errs::default();
             for run in runs(Some(field), value) {
@@ -1557,6 +1566,16 @@ step 6 1 \"Find 3 apples\"
         assert!(o.text.starts_with("neo-rs level 1\n# The meadow (a comment the operations keep).\nname \"Windy Meadow\"\n"), "{}", o.text);
         let o = one(&o.text, Op::Set { target: Target::World, field: "music".into(), value: Value::Remove });
         assert_eq!(edits(&o.text).level.unwrap().music, None);
+        // The sculpted ground's spacing (part 83's layouts set it): added, kept when the same, respaced, taken away.
+        let o = one(&o.text, Op::Set { target: Target::World, field: "terrain".into(), value: words("4") });
+        assert!(o.ok && o.text.contains("\nterrain 4\n"), "{:?} {}", o.answers, o.text);
+        let again = one(&o.text, Op::Set { target: Target::World, field: "terrain".into(), value: words("4") });
+        assert!(again.ok && again.text == o.text, "{:?}", again.answers);
+        let o = one(&o.text, Op::Set { target: Target::World, field: "terrain".into(), value: words("2") });
+        assert!(o.ok && o.text.contains("\nterrain 2\n") && !o.text.contains("terrain 4"), "{}", o.text);
+        assert!(!one(&o.text, Op::Set { target: Target::World, field: "terrain".into(), value: words("3") }).ok);
+        let o = one(&o.text, Op::Set { target: Target::World, field: "terrain".into(), value: Value::Remove });
+        assert!(o.ok && !o.text.contains("terrain"), "{}", o.text);
         // A talk's node.
         let text = "neo-rs level 1\nadd 1 character 910 3\ntalk 2 1\nnode 2 1 \"Lucy\" \"Hi\" then 2\nnode 2 2 hero \"Hello\"\n";
         let o = one(text, Op::Set { target: Target::Node(2, 2), field: "text".into(), value: Value::Text("Good day".into()) });

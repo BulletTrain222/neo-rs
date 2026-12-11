@@ -63,6 +63,15 @@
 //! - `--level-templates [--json]` and `--level-make TEMPLATE WORLD at X Y Z [turn T] [with] NAME=VALUE ...
 //!   [--allow-disc] [--json]` (part 80, templates.rs): the templates with their blanks, and one filled in and put into
 //!   a world.
+//! - `--level-notes WORLD|campaign [--json]`, `--level-notes WORLD|campaign set|add|remove WORDS...` and
+//!   `--level-notes WORLD|campaign write FILE.json|-` (part 84, story_notes.rs): the story notes of the user's campaign
+//!   (or of a world in none) read, and changed an entry at a time, all or none.
+//! - `--level-talk WORLD read CHARACTER [--json]` and `--level-talk WORLD write FILE.json|- [--allow-disc]` (part 82,
+//!   talk_outline.rs): a character's conversation read back as an outline, and one written as an outline compiled
+//!   into its talk, all or none.
+//! - `--level-layout WORLD FILE.json|- [--dry]` (part 83, play/layout.rs): a place laid out in big steps (the ground
+//!   from a description, rooms, streets and plots from a sketch, paths between places, things scattered by rules),
+//!   all or none.
 //! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
 
@@ -133,6 +142,9 @@ pub fn run() -> Option<i32> {
         "--level-test" => crate::world_tests::command(rest),
         "--level-templates" => crate::templates::run_list(rest),
         "--level-make" => crate::templates::run_make(rest),
+        "--level-notes" => crate::story_notes::command(rest),
+        "--level-talk" => crate::talk_outline::run(rest),
+        "--level-layout" => crate::play::layout::cli(rest),
         "--level-proposal" => crate::proposal::command(rest),
         _ => return None,
     })
@@ -251,7 +263,7 @@ pub(crate) struct Checked {
     pub(crate) fixes: BTreeMap<(usize, String), String>,
     /// Which check found a problem, by its line and message, for those the file's own lines and the disc's things
     /// didn't (part 78's report sorts them by it): "text" (part 76), "walk" (the walking meshes), "reach" (part 74),
-    /// "solve" (part 73) or "balance" (part 77).
+    /// "solve" (part 73), "balance" (part 77) or "notes" (part 84: a story flag the story notes give no meaning).
     pub(crate) from: BTreeMap<(usize, String), &'static str>,
     pub(crate) notes: Vec<String>,
     pub(crate) summary: String,
@@ -429,6 +441,13 @@ pub(crate) fn check_level_with(
         }
         // (A campaign's balance handed in has every world's notes: this world's alone.)
         notes.extend(b.notes.iter().filter(|n| n.message.contains("weren't judged") && (ran.balanced.is_none() || n.world.is_none_or(|w| w == pack))).map(|n| n.message.clone()));
+    }
+    // Part 84: the story flags it sets or tests that its story notes (its campaign's, or its own) give no meaning, each
+    // on the line that first uses it with its fix; only when it has notes.
+    for (line, message, fix) in crate::story_notes::check(&edits, text, pack) {
+        fixes.insert((line, message.clone()), fix);
+        from.insert((line, message.clone()), "notes");
+        problems.push(le::Problem { line, error: false, message });
     }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {
