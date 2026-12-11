@@ -2034,6 +2034,12 @@ pub fn editor_keys(
     if keys.just_pressed(KeyCode::Insert) || !settings.dev_mode || play.edit_pack() != ed.pack || ed.leave || play_now {
         ed.leave = false;
         ed.go_play = false;
+        // Only a world changing under the editor keeps an ask to open it again (`world open`, File > Open, a new world:
+        // it opens in the world arriving). Left in its own world (Play, Close, Insert, dev mode off), an ask still
+        // waiting would open it again at once, the game paused under it: the play-test never ran.
+        if play.edit_pack() == ed.pack {
+            ed.reopen = false;
+        }
         // The hidden things shown, and what the view hid (part 43), go back to the game's.
         let again = ed.show_hidden || ed.edits.pieces.keys().any(|id| ed.unseen(*id));
         ed.show_hidden = false;
@@ -10314,8 +10320,12 @@ pub fn editor_script(
             }
             None => println!("script: there is no key {k}"),
         },
+        // (An editor already open, as `world open` leaves it once the world is there, is asked for nothing: the ask
+        // would wait until the next `play` closed it and open it again at once, the game paused under it.)
         ["editor"] => {
-            ed.reopen = true;
+            if !ed.open {
+                ed.reopen = true;
+            }
             run.next = Some(now + 1.0);
         }
         ["world", "open", n] => match n.parse::<u32>() {
