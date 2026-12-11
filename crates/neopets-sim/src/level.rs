@@ -6827,6 +6827,9 @@ fn arena_1428(s: &mut GameState) -> Vec<Action> {
         // The boss-room return (R-0175): under the black fade, in order: movie 55, 326, entity 1, item
         // 117 for item 116, Queen Fyora at locator 1, the Darkest Faerie at 2, the hero at 3, the
         // normal camera, the boss-fight refill of instance 12; the fade in; object 3; effects 24 to 26.
+        // Both moves pass CTL 1 (SPEC-0041 1428 step 7 and 8; SPEC-0030 row 112: base state 1), so
+        // the two are left free and their controllers run on (user report 411: with CTL 0 they
+        // stood held, unmoving, for the rest of the scene).
         s.set_word(p, 1, bits | 2);
         s.set(326, true);
         s.remove_all(117);
@@ -6835,8 +6838,8 @@ fn arena_1428(s: &mut GameState) -> Vec<Action> {
             Action::PlayFmv { movie: 55 },
             Action::ActivateEntity { entity: 1 },
             Action::GiveItem { item: 116, count: 1 },
-            Action::MoveEntity { entity: 0, locator: 1, face: true },
-            Action::MoveEntity { entity: 1, locator: 2, face: true },
+            Action::MoveEntityFree { entity: 0, locator: 1, face: true },
+            Action::MoveEntityFree { entity: 1, locator: 2, face: true },
             Action::MoveHero { locator: 3 },
             // SetToNormalCamera (SPEC-0041 1428 boss-room return step 10).
             Action::NormalCamera { distance: 10.0, angle: std::f32::consts::PI, release: true },
@@ -22870,6 +22873,23 @@ mod tests {
         let ret = on_update(1428, &mut s, false);
         let at = |a: &Action| ret.iter().position(|b| b == a).unwrap_or(usize::MAX);
         assert!(at(&Action::PlayFmv { movie: 55 }) < at(&Action::ActivateEntity { entity: 1 }));
+    }
+
+    #[test]
+    fn module_1428_the_return_leaves_both_free() {
+        // The boss-room return (user report 411): both moves pass CTL 1 (SPEC-0041 1428 steps 7
+        // and 8; MoveEntity's base state 1: free), so Queen Fyora's and the Darkest Faerie's
+        // controllers run on after it.
+        let mut s = GameState::default();
+        s.set(322, true);
+        on_init(1428, &mut s);
+        on_trigger(1428, 2, TriggerCall { index: 4, state: 1, object: true, square: false, block: -1 }, &mut s);
+        s.hero.tick = 1;
+        let ret = on_update(1428, &mut s, false);
+        let at = |a: &Action| ret.iter().position(|b| b == a).unwrap_or(usize::MAX);
+        assert!(at(&Action::ActivateEntity { entity: 1 }) < at(&Action::MoveEntityFree { entity: 1, locator: 2, face: true }));
+        assert!(ret.contains(&Action::MoveEntityFree { entity: 0, locator: 1, face: true }));
+        assert!(!ret.iter().any(|a| matches!(a, Action::MoveEntity { .. })));
     }
 
     #[test]
