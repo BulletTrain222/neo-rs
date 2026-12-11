@@ -104,7 +104,7 @@ fn used(worlds: &[u32]) -> (Vec<u32>, Vec<String>) {
 }
 
 /// The notes as one JSON line: `{notes, of, file, exists, worlds, title, story, places [{world, name, line}],
-/// characters [{name, line}], flags [{flag, meaning}], values [{value, meaning}], style, sections [{heading, text}],
+/// characters [{name, line, who, talks, knows, lives}], flags [{flag, meaning}], values [{value, meaning}], style, sections [{heading, text}],
 /// unreadable [{line, text, why, fix}], unnoted {flags, values}}` (`unnoted`: what the worlds' levels use that the notes
 /// give no meaning).
 pub(crate) fn notes_json(whose: &Whose, n: &Notes, exists: bool) -> J {
@@ -133,8 +133,10 @@ pub(crate) fn notes_json(whose: &Whose, n: &Notes, exists: bool) -> J {
     })
 }
 
-fn character_json(c: &sn::Character) -> J {
-    json!({"name": c.name, "line": c.line})
+/// A character as `{name, line, who, talks, knows, lives}` (its sheet's fields, part 82: empty words, or lives null,
+/// when not written).
+pub(crate) fn character_json(c: &sn::Character) -> J {
+    json!({"name": c.name, "line": c.line, "who": c.who, "talks": c.talks, "knows": c.knows, "lives": c.lives})
 }
 
 /// `whose`'s notes as one JSON line (`notes_json`; an empty notes' when there is no file yet), or `{error, fix}`.
@@ -219,7 +221,7 @@ pub(crate) fn write_text(whose: &Whose, text: &str) -> Vec<J> {
 }
 
 /// The JSON forms of a change (docs/LEVEL-AI.md, The story notes).
-pub(crate) const JSON_FORMS: &str = "{\"story\": TEXT, \"add\": true}, {\"style\": TEXT, \"add\": true}, {\"title\": TEXT}, {\"place\": WORLD, \"line\": TEXT}, {\"character\": NAME, \"line\": TEXT}, {\"character\": NAME, \"remove\": true}, {\"flag\": N, \"meaning\": TEXT}, {\"value\": NAME, \"meaning\": TEXT}, {\"section\": HEADING, \"text\": TEXT}, or the words of --level-notes as one string (\"set flag 300 the sword is mended\")";
+pub(crate) const JSON_FORMS: &str = "{\"story\": TEXT, \"add\": true}, {\"style\": TEXT, \"add\": true}, {\"title\": TEXT}, {\"place\": WORLD, \"line\": TEXT}, {\"character\": NAME, \"line\": TEXT, \"who\": TEXT, \"talks\": TEXT, \"knows\": TEXT, \"lives\": WORLD} (any of them), {\"character\": NAME, \"remove\": true}, {\"flag\": N, \"meaning\": TEXT}, {\"value\": NAME, \"meaning\": TEXT}, {\"section\": HEADING, \"text\": TEXT}, or the words of --level-notes as one string (\"set flag 300 the sword is mended\")";
 
 /// The changes one JSON change asks for (a character's fields each a change), or what is wrong and how to fix it.
 pub(crate) fn changes_from_json(v: &J) -> Result<Vec<Change>, (String, String)> {
@@ -502,9 +504,12 @@ mod tests {
             {"section": "Ideas", "text": "A boat race."},
             "set flag 301 \"the mill's key\"",
             {"character": "Bob", "remove": true},
+            {"character": "Lucy", "talks": "Warm.", "lives": 91000},
         ]);
         let c = changes_from(&v).unwrap();
-        assert_eq!(c.len(), 8);
+        assert_eq!(c.len(), 10);
+        assert_eq!(c[8], Change::Character { name: "Lucy".into(), field: Field::Talks, text: "Warm.".into() });
+        assert_eq!(c[9], Change::Character { name: "Lucy".into(), field: Field::Lives, text: "91000".into() });
         assert_eq!(c[0], Change::Flag { flag: 300, meaning: "the sword is mended".into() });
         assert_eq!(c[1], Change::Value { name: "neggs".into(), meaning: String::new() });
         assert_eq!(c[2], Change::Story { text: "The hero found the key.".into(), add: true });

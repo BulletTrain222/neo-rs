@@ -66,6 +66,9 @@
 //! - `--level-notes WORLD|campaign [--json]`, `--level-notes WORLD|campaign set|add|remove WORDS...` and
 //!   `--level-notes WORLD|campaign write FILE.json|-` (part 84, story_notes.rs): the story notes of the user's campaign
 //!   (or of a world in none) read, and changed an entry at a time, all or none.
+//! - `--level-talk WORLD read CHARACTER [--json]` and `--level-talk WORLD write FILE.json|- [--allow-disc]` (part 82,
+//!   talk_outline.rs): a character's conversation read back as an outline, and one written as an outline compiled
+//!   into its talk, all or none.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -135,6 +138,7 @@ pub fn run() -> Option<i32> {
         "--level-templates" => crate::templates::run_list(rest),
         "--level-make" => crate::templates::run_make(rest),
         "--level-notes" => crate::story_notes::command(rest),
+        "--level-talk" => crate::talk_outline::run(rest),
         _ => return None,
     })
 }

@@ -10199,6 +10199,13 @@ pub fn editor_script(
                 println!("script: notes {a}");
             }
         }
+        ["talk", "read" | "write", ..] => {
+            // Part 82: a character's talk read back as an outline, or one written (and the world read again at once).
+            for a in crate::talk_outline::script(line["talk".len()..].trim(), play.edit_pack()) {
+                println!("script: talk {a}");
+            }
+            ed.file_check = 0.0;
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).

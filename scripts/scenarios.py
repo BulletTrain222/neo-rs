@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5013,8 +5013,9 @@ def mcp_server(env):
     78's world_test (tests written on the wave's world again, one failing; a line that can't be read refused) and
     report (its sections, files and pictures), and part 80's template_list and template_make (the fetch quest made
     and finished, a wrong value and a template there isn't refused), and part 84's notes_read and notes_write (the
-    world's own notes, none at first, a list with a change refused, then written and read back), each answer checked;
-    it ends when its input ends.
+    world's own notes, none at first, a list with a change refused, then written and read back), and part 82's
+    talk_write and talk_read (a character added, a conversation of two choices written for her and read back with her
+    sheet; one going to a part there isn't refused), each answer checked; it ends when its input ends.
     The files it made are taken away."""
     import base64
     import json
@@ -5060,7 +5061,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'notes_read', 'notes_write'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5449,8 +5450,29 @@ def mcp_server(env):
         if bad or lines[0].get('ok') is not True or lines[0].get('made') is not True or len(lines[0].get('done', [])) != 3 or not os.path.exists(notes_file):
             return f'notes_write: {bad} {lines}'
         bad, lines, _ = tool(143, 'notes_read', {'world': world})
-        if bad or lines[0].get('exists') is not True or lines[0].get('flags') != [{'flag': 300, 'meaning': 'the errand is done'}] or lines[0].get('characters') != [{'name': 'Lucy', 'line': 'Asks the hero for her things.'}] or lines[0].get('story') != 'Lucy lost her things.':
+        if bad or lines[0].get('exists') is not True or lines[0].get('flags') != [{'flag': 300, 'meaning': 'the errand is done'}] or lines[0].get('characters') != [{'name': 'Lucy', 'line': 'Asks the hero for her things.', 'who': '', 'talks': '', 'knows': '', 'lives': None}] or lines[0].get('story') != 'Lucy lost her things.':
             return f'notes_read after notes_write: {bad} {lines}'
+        # Part 82: Lucy put in the world (world_change), a conversation of two choices written for her as an outline,
+        # read back with her sheet, and one with a choice going to a part there isn't refused (the file as it was).
+        bad, lines, _ = tool(144, 'world_change', {'world': world, 'ops': [{'op': 'add', 'kind': 'character', 'character': [1026, 3], 'at': [4, 0, 4], 'name': 'Lucy'}]})
+        lucy = lines[0].get('id') if lines else None
+        if bad or not lines[0].get('ok') or not isinstance(lucy, int) or lines[-1].get('written') is not True:
+            return f'world_change adding Lucy: {bad} {lines}'
+        bad, lines, _ = tool(145, 'talk_write', {'world': world, 'outline': {'talk': lucy, 'say': ['Have you seen my things?'], 'ask': [{'choice': 'Yes', 'say': ['Oh, thank you!'], 'do': [{'flag': 300}]}, {'choice': 'No'}]}})
+        head = lines[0] if lines else {}
+        if bad or head.get('ok') is not True or head.get('written') is not True or head.get('nodes') != 2 or head.get('errors') != 0:
+            return f'talk_write: {bad} {lines}'
+        bad, lines, _ = tool(146, 'talk_read', {'world': world, 'character': str(lucy)})
+        if bad or len(lines) != 1 or lines[0].get('id') != head.get('talk') or [c.get('choice') for c in lines[0].get('ask', [])] != ['Yes', 'No'] or lines[0].get('sheet', {}).get('line') != 'Asks the hero for her things.':
+            return f'talk_read: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            talked = f.read()
+        bad, lines, _ = tool(147, 'talk_write', {'world': world, 'outline': {'talk': lucy, 'if': ['flag 300 on'], 'say': ['Thanks again.'], 'ask': [{'choice': 'Bye', 'go': 'farewell'}, {'choice': 'Stay'}]}})
+        if not bad or not lines or lines[0].get('part') is None or 'farewell' not in lines[0].get('error', '') or not lines[0].get('fix') or lines[-1].get('ok') is not False:
+            return f'talk_write refused: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != talked:
+                return 'the refused talk_write changed the file'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -6260,7 +6282,7 @@ def story_notes(env):
             return f'set flag 300: {code} {out[:400]} {err[-300:]}'
         code, out, err = run('--level-notes', '91000', 'set', 'character', 'Lucy', '"The baker\'s daughter, worried about her neggs."')
         a = jl(out)
-        if code != 0 or a[0].get('notes') != 'campaign' or a[1].get('characters') != [{'name': 'Lucy', 'line': 'The baker\'s daughter, worried about her neggs.'}]:
+        if code != 0 or a[0].get('notes') != 'campaign' or a[1].get('characters') != [{'name': 'Lucy', 'line': 'The baker\'s daughter, worried about her neggs.', 'who': '', 'talks': '', 'knows': '', 'lives': None}]:
             return f'world 91000\'s character: {code} {out[:400]}'
         # A list of changes with one refused: nothing written, and the refusal says which.
         before = file_text(notes)
@@ -6349,6 +6371,143 @@ SCENARIOS.append(("story notes (roadmap part 84): a campaign's notes read before
                   "read back as Markdown and JSON, a lone world's own; the check warns of a flag tested with no meaning, the report gives each flag's meaning, "
                   "and the flag browser shows them (its flags print, its picture) while the script's notes command reads and changes them",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 84; not in the original game)", 0, 91000, ['--py', 'notes'], {'NEOPETS_LEVELS_DIR': NOTES}, None))
+
+
+# Part 82, characters with a voice: Lucy (the guardsman's look, named in the Hierarchy) and a quest of hers. A
+# conversation of three choices written as an outline (the first sets a flag and goes on to a part, the second gives
+# an item and money and goes there too, the third starts her quest), then talked through in a script, each choice
+# picked in turn and its effect checked; read back and written back unchanged; a line too long refused with its
+# pieces as the fix (and nothing written), then accepted split; her sheet in the story notes read with her talk. The
+# files it made are then taken away.
+VOICE = os.path.abspath(os.path.join(LEVELS, 'voice'))
+TEST_LEVELS['voice'] = {91000: 'name "Voice"\nstart at 0 0 0\nadd 1 character 1026 3 at 0 0 2.5 turn 180 0 0\nname 1 "Lucy"\n'
+                                'quest 2 "Lucy\'s neggs" side about "Find her neggs." reward money 10\nstep 2 1 "Find the neggs"'}
+VOICE_OUTLINE = {
+    'talk': 'Lucy',
+    'say': ['Hello, love.', 'What will it be?'],
+    'ask': [
+        {'choice': 'The bell', 'say': ["I'll ring it for you."], 'do': [{'flag': 300}], 'go': 'thanks'},
+        {'choice': 'A negg', 'do': [{'give': 153}, {'money': 25}], 'go': 'thanks'},
+        {'choice': 'Work', 'say': [['hero', 'Any work going?'], 'Find my neggs!'], 'do': [{'quest': "Lucy's neggs"}]},
+    ],
+    'parts': [{'part': 'thanks', 'say': ['There you are.'], 'do': [{'add': 'thanked'}]}],
+}
+
+
+def characters_with_a_voice(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    notes = os.path.join(folder, '91000.notes.md')
+    script = os.path.join(folder, 'voice-script.txt')
+    made = [notes, script]
+
+    def run(*args, given=None, wait=600, more=None):
+        r = subprocess.run([exe, *args], env=dict(env, **(more or {})), capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def text_of():
+        with open(level, encoding='utf-8') as f:
+            return f.read()
+
+    for f in made:
+        if os.path.exists(f):
+            os.remove(f)
+    try:
+        # Her sheet first, in the world's own notes.
+        code, out, err = run('--level-notes', '91000', 'write', '-', given=json.dumps([{'character': 'Lucy', 'line': "The baker's daughter.", 'who': 'Nineteen; bakes while her mother is ill.', 'talks': 'Quick and warm; calls the hero love.', 'knows': 'Where the neggs went.', 'lives': 91000}]))
+        if code != 0:
+            return f'the sheet: {code} {out[:300]} {err[-300:]}'
+        # The outline compiled.
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(VOICE_OUTLINE))
+        a = jl(out)
+        head = a[0] if a else {}
+        if code != 0 or head.get('ok') is not True or head.get('written') is not True or head.get('replaced') is not False or head.get('nodes') != 7 or head.get('parts') != [{'part': 'start', 'node': 1}, {'part': 'thanks', 'node': 7}] or head.get('errors') != 0:
+            return f'the outline written: {code} {out[:500]} {err[-300:]}'
+        talk = head['talk']
+        text = text_of()
+        for want in [f'talk {talk} 1 at 0 2.5 2.5', f'node {talk} 2 "Lucy" "What will it be?" ask "The bell" 3 "A negg" 4 "Work" 5', f'node {talk} 4 none "" then 7 do give 153 1; money 25',
+                     f'node {talk} 6 "Lucy" "Find my neggs!" do step "Lucy\'s neggs" 1', f'node {talk} 7 "Lucy" "There you are." do add thanked 1']:
+            if want not in text:
+                return f'no {want!r} in the world:\n{text}'
+        # Read back (with her sheet), and written back unchanged.
+        code, out, err = run('--level-talk', '91000', 'read', 'Lucy', '--json')
+        a = jl(out)
+        if code != 0 or len(a) != 1 or a[0].get('id') != talk or a[0].get('speaker') != 'Lucy' or [c.get('choice') for c in a[0].get('ask', [])] != ['The bell', 'A negg', 'Work'] or a[0].get('sheet', {}).get('talks') != 'Quick and warm; calls the hero love.' or a[0].get('from', {}).get('nodes') != 7:
+            return f'read back: {code} {out[:600]} {err[-300:]}'
+        if a[0]['ask'][1].get('do') != ['give 153 1', 'money 25'] or a[0]['ask'][1].get('go') != 'node 7' or [p.get('part') for p in a[0].get('parts', [])] != ['node 7']:
+            return f'read back, the second choice: {a[0]}'
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(a[0]))
+        b = jl(out)
+        if code != 0 or not b or b[0].get('ok') is not True or b[0].get('written') is not False or b[0].get('replaced') is not True or text_of() != text:
+            return f'written back over itself: {code} {out[:400]}'
+        code, words, err = run('--level-talk', '91000', 'read', 'Lucy')
+        if code != 0 or 'choice "A negg":' not in words or 'goes to node 7' not in words:
+            return f'read as text: {code} {words[:400]}'
+        # A line too long: refused with its pieces, nothing written; then split.
+        long = dict(VOICE_OUTLINE, say=['Hello, love. ' * 20 + 'And what will it be today, now that you are here at last?', 'What will it be?'], **{'if': ['flag 9 on']})
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(long))
+        a = jl(out)
+        if code != 1 or not a or a[0].get('part') != 'start' or 'doesn\'t fit in the dialogue box' not in a[0].get('error', '') or not a[0].get('fix', '').startswith('say it in ') or a[-1].get('ok') is not False or text_of() != text:
+            return f'a line too long: {code} {out[:500]}'
+        code, out, err = run('--level-talk', '91000', 'write', '-', given=json.dumps(dict(long, split=True)))
+        a = jl(out)
+        if code != 0 or a[0].get('ok') is not True or a[0].get('talk') == talk or len(a[0].get('split', [])) != 1 or len(a[0]['split'][0].get('into', [])) < 2:
+            return f'a line too long, split: {code} {out[:500]}'
+        with open(level, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        # Talked through: each choice picked in turn, its effect looked at after it.
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('world open 91000\nwait 6\nplay at 0 0 0 0\nwait 4\n'
+                    'pad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\n'
+                    'holds flag 300 on and value thanked = 1 and item 153 < 1\n'
+                    'pad SQUARE\nwait 2\npad SQUARE\nwait 2\npad WALK_DOWN 0.3\nwait 1\npad SQUARE\nwait 2\npad SQUARE\nwait 2\n'
+                    'holds item 153 >= 1 and money >= 25 and value thanked = 2 and quest "Lucy\'s neggs" new\n'
+                    'pad SQUARE\nwait 2\npad SQUARE\nwait 2\npad WALK_DOWN 0.3\nwait 1\npad WALK_DOWN 0.3\nwait 1\npad SQUARE\nwait 2\npad SQUARE\nwait 2\npad SQUARE\nwait 2\n'
+                    'holds step "Lucy\'s neggs" = 1 and value thanked = 2\n')
+        code, out, err = run('--level-script', script, wait=400, more={'NEOPETS_TRACE_EVENTS': '1'})
+        holds = [json.loads(l[len('script: holds '):]) for l in out.splitlines() if l.startswith('script: holds {')]
+        # (A line of holds answers each of its tests.)
+        if len(holds) != 9 or not all(h.get('holds') is True for h in holds):
+            talks = [l for l in (out + err).splitlines() if 'TALK' in l]
+            return f'talked through: {holds} {talks[-30:]} {out[-600:]} {err[-300:]}'
+        trace = out + err
+        steps = [rf'TALK {talk} starts', rf'TALK {talk} node 2 answered Some\(0\)', r'Flag \{ flag: 300, on: true \}', rf'TALK {talk} ends', rf'TALK {talk} starts', rf'TALK {talk} node 2 answered Some\(1\)',
+                 r'Give \{ item: 153, n: 1 \}', r'Money\(25\)', rf'TALK {talk} ends',
+                 rf'TALK {talk} starts', rf'TALK {talk} node 2 answered Some\(2\)', rf'TALK {talk} ends']
+        at = 0
+        for p in steps:
+            m = re.compile(p).search(trace, at)
+            if not m:
+                return f'no {p} after the one before: {[l for l in trace.splitlines() if "TALK" in l][-30:]}'
+            at = m.end()
+        return None
+    finally:
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        remove_world_files_versions(folder, 91000)
+
+
+def remove_world_files_versions(folder, pack):
+    """A scenario's kept versions of a world it wrote (its level file stays, written again at each run)."""
+    versions = os.path.join(folder, 'versions', str(pack))
+    if os.path.isdir(versions):
+        for f in os.listdir(versions):
+            os.remove(os.path.join(versions, f))
+        os.rmdir(versions)
+    if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+        os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['voice'] = characters_with_a_voice
+SCENARIOS.append(("characters with a voice (roadmap part 82): a three-choice conversation written as an outline, talked through in a script with each choice picked "
+                  "and its effect checked (a flag, an item and money, a quest started; two choices going on to the same part), read back with the character's sheet "
+                  "and written back unchanged, and a line too long refused with its pieces as the fix, then split",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 82; not in the original game)", 0, 91000, ['--py', 'voice'], {'NEOPETS_LEVELS_DIR': VOICE}, None))
 
 
 # Part 78, the level report and tests kept with a world: the rebuilt village (world 91000, as "can it be finished" has

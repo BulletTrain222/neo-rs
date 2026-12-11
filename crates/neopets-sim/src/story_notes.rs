@@ -87,18 +87,45 @@ impl Section {
     fn form(self) -> &'static str {
         match self {
             Section::Places => "- world WORLD \"WHAT IT IS\"",
-            Section::Characters => "- character \"NAME\" \"WHO THEY ARE, IN A LINE\"",
+            Section::Characters => "- character \"NAME\" \"WHO THEY ARE, IN A LINE\" (its sheet under it: two spaces, then - who|talks|knows \"WORDS\" or - lives WORLD)",
             Section::Meanings => "- flag N \"WHAT IT MEANS\" or - value NAME \"WHAT IT MEANS\"",
             Section::Story | Section::Style => "free text",
         }
     }
 }
 
-/// A character of the story: a name and a line.
+/// A character of the story: a name and a line, and its sheet (part 82): who they are, how they talk, what they know,
+/// and the world they live in. Empty words: not written yet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Character {
     pub name: String,
     pub line: String,
+    pub who: String,
+    pub talks: String,
+    pub knows: String,
+    pub lives: Option<u32>,
+}
+
+impl Character {
+    /// A field's words (`lives` has none: it is a number).
+    pub fn field(&self, f: Field) -> &str {
+        match f {
+            Field::Line => &self.line,
+            Field::Who => &self.who,
+            Field::Talks => &self.talks,
+            Field::Knows => &self.knows,
+            Field::Lives => "",
+        }
+    }
+
+    fn field_mut(&mut self, f: Field) -> &mut String {
+        match f {
+            Field::Who => &mut self.who,
+            Field::Talks => &mut self.talks,
+            Field::Knows => &mut self.knows,
+            Field::Line | Field::Lives => &mut self.line,
+        }
+    }
 }
 
 /// A line of a list section that couldn't be read: kept as it is, and said.
@@ -136,6 +163,8 @@ pub struct Notes {
     /// Sections of other headings (the heading's words and the text under it), kept as they are.
     pub other: Vec<(String, String)>,
     pub loose: Vec<Loose>,
+    /// While reading: the character the last `- character` line named.
+    last_named: Option<usize>,
 }
 
 /// A text's lines joined again, the blank lines at its ends taken away.
@@ -206,18 +235,56 @@ impl Notes {
                 Some(Section::Style) => add_text(&mut n.style, joined(&lines)),
                 None => n.other.push((heading, joined(&lines))),
                 Some(s) => {
+                    // The character the lines under it are about (part 82's sheets).
+                    let mut under: Option<usize> = None;
                     for (at, l) in body {
                         if l.trim().is_empty() {
                             continue;
                         }
-                        if let Err(why) = n.read_item(s, l) {
-                            n.loose.push(Loose { section: s, line: at, text: l.to_string(), why });
+                        let r = if l.starts_with(char::is_whitespace) && s == Section::Characters { n.read_sheet(under, l) } else { n.read_item(s, l) };
+                        match r {
+                            Ok(()) if s == Section::Characters && !l.starts_with(char::is_whitespace) => under = n.last_named.take(),
+                            Ok(()) => {}
+                            Err(why) => {
+                                if !l.starts_with(char::is_whitespace) {
+                                    under = None;
+                                }
+                                n.loose.push(Loose { section: s, line: at, text: l.to_string(), why });
+                            }
                         }
                     }
                 }
             }
         }
         n
+    }
+
+    /// A line of a character's sheet, under its `- character` line (part 82): `- who|talks|knows "WORDS"` or `- lives
+    /// WORLD`.
+    fn read_sheet(&mut self, under: Option<usize>, l: &str) -> Result<(), String> {
+        let Some(k) = under else { return Err("a line of a sheet with no character above it".into()) };
+        let Some(t) = l.trim_start().strip_prefix("- ").or_else(|| l.trim_start().strip_prefix("* ")) else {
+            return Err("it isn't an item of the character's sheet (a line starting with \"- \")".into());
+        };
+        let w = item_words(t)?;
+        let c = &mut self.characters[k];
+        match (bare(w.first()).and_then(Field::of_word), w.get(1), w.len()) {
+            (Some(Field::Lives), Some(Word::Bare(n)), 2) => match n.parse::<u32>() {
+                Ok(world) => {
+                    c.lives = Some(world);
+                    Ok(())
+                }
+                Err(_) => Err(format!("lives is a world's number, not \"{n}\"")),
+            },
+            (Some(f), Some(Word::Quoted(x)), 2) if f != Field::Lives && f != Field::Line => {
+                if x.contains('\n') {
+                    return Err("its words are more than one line".into());
+                }
+                *c.field_mut(f) = x.trim().to_string();
+                Ok(())
+            }
+            _ => Err("a sheet's line is who, talks or knows with its words in quotes, or lives and a world's number".into()),
+        }
     }
 
     /// One line of a list section read into the notes.
@@ -250,6 +317,8 @@ impl Notes {
                     one_line(&line)?;
                     let c = self.character_mut(name.trim());
                     c.line = line;
+                    let k = self.characters.iter().position(|c| c.name.eq_ignore_ascii_case(name.trim()));
+                    self.last_named = k;
                     Ok(())
                 }
                 _ => Err("a character is a name in quotes, then a line in quotes".into()),
@@ -324,6 +393,16 @@ impl Notes {
                             let _ = write!(body, " {}", le::quote(&c.line));
                         }
                         body.push('\n');
+                        // Its sheet (part 82), under it.
+                        for f in [Field::Who, Field::Talks, Field::Knows] {
+                            let t = c.field(f);
+                            if !t.is_empty() {
+                                let _ = writeln!(body, "  - {} {}", f.word(), le::quote(t));
+                            }
+                        }
+                        if let Some(w) = c.lives {
+                            let _ = writeln!(body, "  - lives {w}");
+                        }
                     }
                 }
                 Section::Meanings => {
@@ -412,11 +491,23 @@ impl Notes {
                     return Err(("a character with no name".into(), "give the character's name, as it is said over the dialogue box".into()));
                 }
                 one_line("a character's name", name)?;
-                one_line("a character's line", text)?;
+                one_line(&format!("a character's {}", field.word()), text)?;
+                let t = text.trim();
                 match field {
-                    Field::Line => {
-                        self.character_mut(name).line = text.trim().to_string();
-                        format!("{name}'s line set")
+                    Field::Lives if t.is_empty() => {
+                        self.character_mut(name).lives = None;
+                        format!("{name}'s world taken away")
+                    }
+                    Field::Lives => match t.parse::<u32>() {
+                        Ok(w) if w > 0 => {
+                            self.character_mut(name).lives = Some(w);
+                            format!("{name}'s world set")
+                        }
+                        _ => return Err((format!("lives is a world's number, not \"{t}\""), "give the number of the world the character lives in (your worlds are 91000 to 91999)".into())),
+                    },
+                    f => {
+                        *self.character_mut(name).field_mut(*f) = t.to_string();
+                        format!("{name}'s {} {}", f.word(), if t.is_empty() { "taken away" } else { "set" })
                     }
                 }
             }
@@ -487,18 +578,26 @@ impl Notes {
     }
 }
 
-/// A field of a character that a change sets.
+/// A field of a character that a change sets: its line, and its sheet's (part 82).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Line,
+    Who,
+    Talks,
+    Knows,
+    Lives,
 }
 
 impl Field {
-    pub const ALL: [Field; 1] = [Field::Line];
+    pub const ALL: [Field; 5] = [Field::Line, Field::Who, Field::Talks, Field::Knows, Field::Lives];
 
     pub fn word(self) -> &'static str {
         match self {
             Field::Line => "line",
+            Field::Who => "who",
+            Field::Talks => "talks",
+            Field::Knows => "knows",
+            Field::Lives => "lives",
         }
     }
 
@@ -533,7 +632,7 @@ pub struct Refused {
 }
 
 /// How the changes are written as words (`--level-notes ... set ...`, the script's `notes set ...`).
-pub const CHANGE_FORMS: &str = "set story|style|title TEXT, add story|style TEXT, set place WORLD TEXT, set character NAME [line] TEXT, set flag N TEXT, set value NAME TEXT, set section HEADING TEXT, or remove place WORLD|character NAME|flag N|value NAME|section HEADING";
+pub const CHANGE_FORMS: &str = "set story|style|title TEXT, add story|style TEXT, set place WORLD TEXT, set character NAME [line|who|talks|knows|lives] TEXT, set flag N TEXT, set value NAME TEXT, set section HEADING TEXT, or remove place WORLD|character NAME|flag N|value NAME|section HEADING";
 
 /// A change from its words: `set flag 300 the sword is mended` (the words after the key are its text, joined by
 /// spaces; a quoted text is one word), `add story ...`, `remove flag 300`. Err: what is wrong, and the forms.
@@ -642,7 +741,7 @@ A boat race later.
         assert_eq!(n.intro, "Notes for the two glens.");
         assert_eq!(n.story, "The hero came to Reed Village to find his sister.\n\nShe was last seen at the mill.");
         assert_eq!(n.places.get(&91001).map(String::as_str), Some("The old mill north of the village."));
-        assert_eq!(n.characters, vec![Character { name: "Lucy".into(), line: "The baker's daughter, worried about her neggs.".into() }, Character { name: "Sir Aldwin".into(), line: String::new() }]);
+        assert_eq!(n.characters, vec![Character { name: "Lucy".into(), line: "The baker's daughter, worried about her neggs.".into(), ..Character::default() }, Character { name: "Sir Aldwin".into(), line: String::new(), ..Character::default() }]);
         assert_eq!((n.flag(300), n.value("neggs")), (Some("the sword is mended"), Some("how many of Lucy's neggs the hero has found")));
         assert_eq!(n.style, "Short lines. Villagers say \"aye\".");
         assert_eq!(n.other, vec![("Ideas".to_string(), "A boat race later.".to_string())]);
@@ -668,6 +767,27 @@ A boat race later.
         let empty = Notes::default().write();
         assert_eq!(empty, "<!-- neo-rs notes 1 -->\n# Story notes\n\n## The story so far\n\n\n## Places\n\n\n## Characters\n\n\n## Flags and values\n\n\n## Style\n\n");
         assert_eq!(Notes::read(&empty), Notes { title: "Story notes".into(), ..Notes::default() });
+    }
+
+    #[test]
+    fn a_characters_sheet_reads_and_writes() {
+        let text = "## Characters\n\n- character \"Lucy\" \"The baker's daughter.\"\n  - who \"Nineteen.\"\n  - talks \"Warm; calls the hero love.\"\n  - lives 91000\n  - hair \"red\"\n- character \"Bob\"\n  - knows \"Where the key is.\"\n";
+        let n = Notes::read(text);
+        let lucy = n.character("lucy").unwrap();
+        assert_eq!((lucy.who.as_str(), lucy.talks.as_str(), lucy.knows.as_str(), lucy.lives), ("Nineteen.", "Warm; calls the hero love.", "", Some(91000)));
+        assert_eq!(n.character("Bob").unwrap().knows, "Where the key is.");
+        assert_eq!(n.loose.len(), 1, "{:?}", n.loose);
+        assert!(n.loose[0].text.contains("hair"));
+        let w = n.write();
+        assert!(w.contains("- character \"Lucy\" \"The baker's daughter.\"\n  - who \"Nineteen.\"\n  - talks \"Warm; calls the hero love.\"\n  - lives 91000\n"), "{w}");
+        assert_eq!(Notes::read(&w).characters, n.characters);
+        // A sheet's line with no character above it.
+        assert_eq!(Notes::read("## Characters\n  - who \"x\"\n").loose.len(), 1);
+        // Changed: each field, and lives a number.
+        let words = |s: &str| change_from_words(&split_words(s).unwrap()).unwrap();
+        let (m, _) = n.apply(&[words("set character Lucy talks \"Short and kind.\""), words("set character Lucy lives 91001"), words("set character Bob who")]).unwrap();
+        assert_eq!((m.character("Lucy").unwrap().talks.as_str(), m.character("Lucy").unwrap().lives), ("Short and kind.", Some(91001)));
+        assert!(n.apply(&[words("set character Lucy lives far")]).unwrap_err().error.contains("world's number"));
     }
 
     #[test]

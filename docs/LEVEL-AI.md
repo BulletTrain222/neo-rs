@@ -141,7 +141,9 @@ and `world_test` (`world`, `text`, `run`: the tests a world keeps, below, writte
 below): `template_list` (the templates and their blanks) and `template_make` (`world`, `template`, `at`, `turn`,
 `values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer); and the story
 notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in) and `notes_write` (`world` or
-`campaign`, `changes` or `text`: entries added or changed, all or none). Its resources:
+`campaign`, `changes` or `text`: entries added or changed, all or none); and characters with a voice (part 82,
+below): `talk_read` (`world`, `character`: a character's talks as outlines, with its sheet) and `talk_write`
+(`world`, `outline`, `allow_disc`: a conversation compiled into the world's talk, all or none). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -1494,27 +1496,32 @@ Short lines. Villagers say "aye"; nobody says "okay".
 ```
 
 - The story so far and the style are free text (paragraphs). Places, Characters, and Flags and values are lists: a
-  line each, `- world WORLD "LINE"`, `- character "NAME" "LINE"`, `- flag N "MEANING"` and `- value NAME "MEANING"`.
+  line each, `- world WORLD "LINE"`, `- character "NAME" "LINE"`, `- flag N "MEANING"` and `- value NAME "MEANING"`;
+  a character's sheet (part 82: who they are, how they talk, what they know, where they live) is under its line,
+  indented (Characters with a voice below).
   The flag and value lines are the flag browser's own lines (`flags.txt`, part 49) with `- ` before them: a line
   moves from one file to the other as it is. A section of another heading is yours, kept as it is. A list's line
   that can't be read is kept too, and said (`unreadable`, with a fix).
 - `neopets-app --level-notes WORLD|campaign` prints the notes (the file as it is; an empty one when there is none);
   with `--json`, one line: `{"notes": "campaign"|WORLD, "of": "campaign"|"world", "file", "exists", "worlds",
-  "title", "story", "places": [{"world", "name", "line"}], "characters": [{"name", "line"}], "flags": [{"flag",
+  "title", "story", "places": [{"world", "name", "line"}], "characters": [{"name", "line", "who", "talks", "knows",
+  "lives"}], "flags": [{"flag",
   "meaning"}], "values": [{"value", "meaning"}], "style", "sections": [{"heading", "text"}], "unreadable": [{"line",
   "text", "why", "fix"}], "unnoted": {"flags", "values"}}` (`worlds` the worlds they are about, the campaign's start
   first; `name` a place's world's name; `unnoted` the story flags and values those worlds' levels use that the notes
   give no meaning).
 - `neopets-app --level-notes WORLD|campaign set|add|remove WORDS...` adds or changes one entry and writes the file
   (making it when there is none): `set flag 300 "the mill's key is found"`, `set value neggs "WORDS"`, `set place
-  91001 "WORDS"`, `set character "Sir Aldwin" "WORDS"` (`line` may come before the words), `add story WORDS` (a
+  91001 "WORDS"`, `set character "Sir Aldwin" "WORDS"` (`line` may come before the words; `who`, `talks`, `knows`
+  or `lives` there sets the sheet's), `add story WORDS` (a
   paragraph after the rest), `set story WORDS` (all of it), `add style WORDS`, `set style WORDS`, `set title WORDS`,
   `set section HEADING WORDS` (one of yours); `remove flag 300`, `remove value NAME`, `remove place WORLD`, `remove
   character NAME`, `remove section HEADING`; a `set` with no words takes the entry away. A quoted text is one word;
   unquoted, the words after the key are the text.
 - `neopets-app --level-notes WORLD|campaign write FILE.json|-` makes a list of changes, all or none: each `{"story":
   TEXT, "add": true}` (no `add`: all of it), `{"style": TEXT, "add": true}`, `{"title": TEXT}`, `{"place": WORLD,
-  "line": TEXT}`, `{"character": NAME, "line": TEXT}`, `{"character": NAME, "remove": true}`, `{"flag": N,
+  "line": TEXT}`, `{"character": NAME, "line": TEXT}` (and any of `"who"`, `"talks"`, `"knows"`, `"lives": WORLD`),
+  `{"character": NAME, "remove": true}`, `{"flag": N,
   "meaning": TEXT}`, `{"value": NAME, "meaning": TEXT}`, `{"section": HEADING, "text": TEXT}`, or a string of the
   words above (`"set flag 300 the mill's key is found"`); an empty text or `"remove": true` takes an entry away.
   `{"text": "..."}` instead writes the whole file. The answer: `{"notes", "ok": true, "file", "written", "made",
@@ -1536,6 +1543,96 @@ Short lines. Villagers say "aye"; nobody says "okay".
 - `--level-check` (and `check`) warns of each story flag a world of yours sets, clears or tests that its notes give
   no meaning, on the line that first uses it, with the `--level-notes ... set flag N` to write (`"from": "notes"`);
   only when the world has notes, so a world with none is left alone. Values aren't warned of.
+
+### Characters with a voice
+
+A character of yours talks through a talk piece and its nodes (part 27). Instead of writing the nodes, write the
+conversation as an outline (part 82; this build's own, not the game's): what is said at its start, the choices the
+player makes, what each choice brings and does, and where each goes on to. The tool measures its words as the game
+shows them (Text that fits above), compiles it into the talk's lines all or none, and reads a talk back as an
+outline to change and write again. Give each character a sheet in the story notes first (at the end of this
+section): who they are, how they talk, what they know, where they live; read it before writing their lines.
+
+- `neopets-app --level-talk WORLD read CHARACTER --json` prints each talk with the character (its id, or its name in
+  the Hierarchy; `talk ID` for one talk, `town NAME` for a disc world's own townsfolk) as one JSON line: its outline,
+  with `from` (`{"world", "id", "nodes", "character": {"id", "name"}}`) and `sheet` (the character's sheet from the
+  story notes, when they have one). Without `--json` it prints each as text for people to read.
+- `neopets-app --level-talk WORLD write FILE.json` (or `-` for standard input) compiles an outline into the world.
+  `--allow-disc` lets it write a disc world's file of changes; otherwise only your worlds (91000 to 91999).
+- In a script: `talk read CHARACTER` and `talk write {JSON}` (the outline on one line; `"world": N` for another
+  world than the one being edited), each answer printed as `talk {...}`; an open editor reads the file again at once.
+  The MCP server's tools: `talk_read` (`world`, `character`) and `talk_write` (`world`, `outline`, `allow_disc`).
+
+The outline is a JSON object:
+
+```json
+{"talk": "Lucy", "if": ["flag 300 off"],
+ "say": ["Hello, love.", "What will it be?"],
+ "ask": [
+   {"choice": "The bell", "say": ["I'll ring it for you."], "do": [{"flag": 300}], "go": "thanks"},
+   {"choice": "A negg", "do": [{"give": 153}, {"set": "neggs", "to": 1}], "go": "thanks"},
+   {"choice": "Work", "say": [["hero", "Any work going?"], "Find my neggs!"], "do": [{"quest": "Lucy's neggs"}]}
+ ],
+ "parts": [{"part": "thanks", "say": ["There you are."], "do": [{"money": 10}]}]}
+```
+
+- `talk`: whom it is with: an added character's id or its name in the Hierarchy, or `{"town": "NAME"}`. `if`
+  (tests as the file writes them: it starts only while they hold), `once` (`true` the first time each visit, or
+  `"ever"`) and `at` (where the editor shows it; left out, above the character) are the talk's own. `speaker`: who
+  says the lines with no name of their own; left out, the character's name in the Hierarchy.
+- `id`: the talk piece it is. Left out, the character's talk with the same `if` is replaced (in any order), else a
+  new one is made; a read gives it.
+- `say`, `ask`, `do` and `go` are what is said at the start, then the choices, what is done and where it goes on.
+  A line is `"words"` (said by the speaker), `["NAME", "words"]` (`"hero"` the hero, `"none"` no name over the box)
+  or `{"speaker", "text", "emote", "hero", "do"}` (the character's and the hero's gestures, and actions run once the
+  line is read).
+- `ask`: 2 to 4 choices after the last line: two are the game's own question (the first on Circle, the second on
+  Triangle), three or four a list the stick picks from (Square takes it). Each is `{"choice": "WORDS", "say",
+  "ask", "do", "go"}`, or its words alone (it ends the talk). Its lines are said once it is taken, then its `do` is
+  run and it goes on to its `go`.
+- `do`: actions, run once the last line is read (as it is reached when there are no lines): each as the file writes
+  it (`"flag 300 on"`, `"text \"Thanks!\""`), or `{"flag": N}` (`"on": false` clears it), `{"set": NAME, "to": N}`,
+  `{"add": NAME, "by": N}` (1 when left out), `{"give": ITEM, "count": N}`, `{"take": ITEM, "count": N}`, `{"money":
+  N}`, `{"quest": NAME}` (starts the world's quest of that name on its first step), `{"quest": NAME, "step": N}` (or
+  `"next"`) and `{"quest": NAME, "done": true}`. A read gives each as the file writes it.
+- `go`: the part it goes on to: a part's name, `"start"` (the beginning again) or `"end"` (the default: it ends).
+- `parts`: named parts that choices and parts go to, each `{"part": "NAME", "say", "ask", "do", "go"}`, so that two
+  choices can lead to the same lines. A part no one goes to is said (a warning) and kept.
+- `split`: `true` lets a line too long for the dialogue box be said in several lines, each of them fitting (the
+  answer's `split` lists them). Without it a line too long is refused with its pieces as the fix.
+
+Its words are measured before anything is written (Text that fits above, with the disc's fonts): each line in the
+dialogue box (the line before three or four choices with its list under it), two choices' words beside their
+buttons, each speaker's name over the box. One that doesn't fit is refused: `{"error": "start.say[0] doesn't fit in
+the dialogue box: ...", "fix": "say it in 2 lines, \"...\", \"...\" (or give \"split\": true ...)", "part": "start",
+"line": "THE LINE"}`. Characters the font doesn't draw are warnings.
+
+The answer: `{"talk": ID, "ok": true, "world", "written", "replaced", "nodes", "parts": [{"part", "node"}], "split":
+[{"part", "line", "into"}], "warnings", "errors", "file", "version"}` (`written` false: the talk was already so;
+`parts` each part's first node, the start's 1; `version` the world as it was, kept). Refused (a choice that goes to a
+part there isn't, one choice, a character that isn't one, an action that can't be read, a quest the world hasn't, a
+line too long): each mistake `{"error", "fix", "part", "line"}`, then `{"talk", "ok": false, "world", "written":
+false}`, exit code 1, nothing written.
+
+A talk read back: its nodes from the first make the start; a node more than one way leads to (or none) is a part of
+its own, named `node N` (its node in the file); the rest are written in place under their choices. The last line's
+actions of each are its `do`; a node with no box that only does is its `do` alone. Written back as it is, nothing
+changes.
+
+A character's sheet is kept in the story notes (The story notes above), under its line in Characters, so that the
+notes an AI reads first have it too:
+
+```text
+- character "Lucy" "The baker's daughter, worried about her neggs."
+  - who "Nineteen; bakes for the village while her mother is ill."
+  - talks "Quick and warm; calls the hero love; never swears."
+  - knows "Where the mill's key is hidden; that the miller lies."
+  - lives 91000
+```
+
+`--level-notes WORLD|campaign set character NAME who|talks|knows|lives WORDS` sets one (`notes_write`: `{"character":
+"Lucy", "who": "...", "talks": "...", "knows": "...", "lives": 91000}`); `notes_read` gives each character's
+`{"name", "line", "who", "talks", "knows", "lives"}`, and `talk_read` the sheet of the character it reads.
 
 ## The world
 
@@ -2933,6 +3030,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `notes [campaign|WORLD] [read]`, `notes [campaign|WORLD] set|add|remove WORDS...` and `notes [campaign|WORLD]
   write [JSON]` (part 84): the story notes the world being edited is in read, or changed (The story notes above);
   each answer printed as `notes {...}`.
+- `talk read CHARACTER` and `talk write {JSON}` (part 82): a character's talk in the world being edited read back as
+  an outline, and an outline (on the rest of the line; `"world": N` for another world) compiled into its talk, as
+  "Characters with a voice" above has them; each answer printed as `talk {...}`. An open editor reads the file again
+  at once.
 - `report` (part 78): the open world's level report as the editor has it now (The level report above; no picture,
   no bot, its tests listed but not run), a `script: report {...}` line each. `holds TEST [and TEST...]`: the
   level's tests, as an event's `if` has them, looked at in the game now, `script: holds {"test", "holds", "now"}`
