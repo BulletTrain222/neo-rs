@@ -511,6 +511,24 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[], &[]),
         run: fonts,
     },
+    // Part 75: the player bot (`--level-playtest`, play/autopilot/playbot.rs).
+    Tool {
+        name: "playtest",
+        description: "Play one of the user's worlds with a bot to see that a player can do what the world asks: the game runs headless at full speed (no window; ten minutes of game time takes about 10 to 40 seconds) from a new game's kit, the bot walking, talking (Square; a question's first answer), picking up, opening, pressing and fighting as a player would. Use it after writing a quest (and after solve says it can be finished) to check that its places can be walked to and its fights won. goals, each one string, worked in order: \"quest NAME\" or \"quest ID\" (finish the quest: the bot works out each step from the world's events and conversations), \"reach ID\" or \"reach X Y Z\", \"fight ID\" (a spawner's waves cleared, or an added character defeated), \"chests\", \"items\", \"talks\". The hero has no weapon unless give names one (give [98]: a Wooden Sword; potions such as 58 keep it alive). solve: true follows the solve tool's way through instead of its own plan. Returns one JSON object a line: with solve first {way (the steps handed on), left (steps the bot doesn't do), finished, steps}; what it did in order, {did (target, fight, talk, pickup, door, quest, chest, died, goal or way), tick, seconds, at [x, y, z], ...}; each time it got stuck, {stuck (no route, blocked, same spot, nothing to do, dead, no progress or out of time), why (what it was doing and why it couldn't, for nothing to do what the step waits for), at (where the hero stood), to (where it was going), goal, picture (a file)}; each goal {goal, reached, tick, seconds}; and last {world, goals, reached, ended (all goals reached, stuck, dead or out of time), ticks, seconds, deaths, fights, talks, pickups}. Then a picture from above each place it got stuck, the pieces' ids written on it.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("one of the user's worlds (91000 to 91999)")),
+                    ("goals", json!({"type": "array", "items": {"type": "string"}, "description": "the goals, each one string: quest NAME, quest ID, reach ID, reach X Y Z, fight ID, chests, items or talks"})),
+                    ("ticks", json!({"type": "integer", "minimum": 60, "description": "the most game time it has, 60 ticks a second (default 36000, ten minutes)"})),
+                    ("give", json!({"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "items the hero starts with besides the kit, by number (the catalog's items; a weapon is put in hand)"})),
+                    ("solve", json!({"type": "boolean", "description": "follow the solve tool's way through for its quest goals instead of its own plan"})),
+                ],
+                &["world", "goals"],
+            )
+        },
+        run: playtest,
+    },
     // Part 77: fair fights and prices (`neopets_sim::level_balance`, `--level-balance`).
     Tool {
         name: "balance",
@@ -959,6 +977,40 @@ fn live_read(_: &mut Server, args: &Value) -> Done {
     Ok(vec![lines([live(json!({"do": "read", "flags": flags}), 15)?])])
 }
 
+fn playtest(_: &mut Server, args: &Value) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let goals = need(arg_strs(args, "goals")?, "goals")?;
+    if goals.is_empty() {
+        return Err(Fail::Params("goals is a list of at least one goal".into()));
+    }
+    let ticks = arg_u32(args, "ticks")?.map_or(lt::PLAYTEST_TICKS, u64::from).max(60);
+    let give = arg_u32s(args, "give")?.unwrap_or_default().into_iter().map(u16::try_from).collect::<Result<Vec<u16>, _>>().map_err(|_| Fail::Params("give is a list of item numbers (0 to 65535)".into()))?;
+    // Each goal one string: its first word, then the rest (a quest's name, with or without its quotes).
+    let mut words = Vec::new();
+    for g in &goals {
+        let w = neopets_sim::playbot::split_words(g);
+        match w.split_first() {
+            Some((kind, rest)) if kind == "quest" && rest.len() > 1 => words.extend([kind.clone(), rest.join(" ")]),
+            _ => words.extend(w),
+        }
+    }
+    let answer = lt::playtest(world, &words, ticks, &give, arg_bool(args, "solve")?);
+    if let Some(e) = answer.iter().find(|l| l.get("error").is_some()) {
+        return Err(Fail::Tool(e.clone()));
+    }
+    let mut content = vec![lines(answer.iter().cloned())];
+    let mut shown: Vec<&str> = Vec::new();
+    for p in answer.iter().filter_map(|l| l.get("picture").and_then(Value::as_str)) {
+        if !shown.contains(&p) {
+            shown.push(p);
+            if let Ok(bytes) = std::fs::read(p) {
+                content.push(image(&bytes));
+            }
+        }
+    }
+    Ok(content)
+}
+
 fn balance(server: &mut Server, args: &Value) -> Done {
     let campaign = arg_bool(args, "campaign")?;
     let world = arg_u32(args, "world")?;
@@ -1159,7 +1211,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "balance"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

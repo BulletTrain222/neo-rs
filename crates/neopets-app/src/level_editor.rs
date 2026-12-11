@@ -10178,6 +10178,25 @@ pub fn editor_script(
             let said = ui::flags_panel::note(&mut ed, None, Some(name), &rest.join(" "));
             println!("script: {said}");
         }
+        // The player bot (part 75): on in this game toward goals (in real time; `--level-playtest` runs it headless),
+        // its answer so far, or off.
+        ["playtest"] => {
+            for l in play.playbot_lines() {
+                println!("script: playtest {l}");
+            }
+        }
+        ["playtest", "off"] => {
+            play.autopilot = None;
+            println!("script: playtest off");
+        }
+        ["playtest", ..] => {
+            let words = neopets_sim::playbot::split_words(&line);
+            let world = play.edit_pack();
+            match neopets_sim::playbot::parse_goals(&words[1..]).and_then(|g| play.playbot_on(world, g)) {
+                Ok(()) => println!("script: playtest on in world {world}: {}", words[1..].join(" ")),
+                Err(e) => println!("script: playtest: {e}"),
+            }
+        }
         // The user's quests as the game has them now (part 49): each one's step and state, and the journal's rows.
         ["quests"] => {
             for q in &play.progress.quests {

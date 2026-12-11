@@ -25,6 +25,8 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+mod playbot;
+
 /// What the autopilot is working toward.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Target {
@@ -52,6 +54,8 @@ enum Target {
     /// An Act 1 boss (Juppie, the Ixi Chieftain, Gnarfas), fought by its own plan
     /// (`boss_plan`; docs/AUTOPLAY.md phase 3).
     Boss(u64),
+    /// The player bot's (part 75, `playbot`): something its goals want.
+    Want(playbot::Aim),
 }
 
 /// The autopilot's memory.
@@ -137,6 +141,10 @@ pub struct Autopilot {
     pub items: u32,
     pub talks: u32,
     pub worlds: Vec<u32>,
+    /// The player bot (part 75): goals given, it goes for what they want instead of exploring.
+    bot: Option<Box<playbot::Bot>>,
+    /// A target given up on this tick, and why (for the bot's log).
+    gave_up: Option<(Target, &'static str)>,
 }
 
 /// The yardstick of an autoplay run (docs/AUTOPLAY.md, phase 0): how far it got in the story
@@ -370,6 +378,7 @@ impl Play {
         let Some(mut a) = self.autopilot.take() else { return };
         self.autopilot_tick(&mut a, input);
         self.autopilot_measure(&mut a);
+        self.bot_watch(&mut a);
         self.autopilot = Some(a);
     }
 
@@ -379,6 +388,10 @@ impl Play {
         let hero = self.player.loco.position();
         let keep = HeroInput { square_held: input.square_held, ..Default::default() };
         *input = keep;
+        // The player bot's run over: it stands.
+        if a.bot.as_ref().is_some_and(|b| b.over()) {
+            return;
+        }
         if a.pack != pack {
             a.pack = pack;
             a.arrived_at = t;
@@ -786,6 +799,12 @@ impl Play {
             }
             return;
         }
+        // The player bot's targets once there (talk, press, hit, open, wait).
+        if let Target::Want(aim) = a.target {
+            if self.bot_act(a, aim, goal, input) {
+                return;
+            }
+        }
         // Talk: the Talk label is up and the target is within talking range (5.8), facing it, so
         // press Square (the talk is counted when the conversation opens with them).
         if matches!(a.target, Target::Talk(_)) && self.talk_prompt && (goal[0] - hero[0]).hypot(goal[2] - hero[2]) < 4.5 {
@@ -824,6 +843,7 @@ impl Play {
                 None if a.target == Target::Herd => a.route = vec![[goal[0], goal[2]]],
                 None => {
                     a.skip.insert((pack, a.target), t + 3600);
+                    a.gave_up = Some((a.target, "no route"));
                     a.target = Target::None;
                     a.doing = "no way there; choosing again".into();
                     a.no_route += 1;
@@ -929,6 +949,7 @@ impl Play {
                 a.route.clear();
             } else {
                 a.skip.insert((self.world.pack, a.target), t + 3600);
+                a.gave_up = Some((a.target, "blocked on the way"));
                 if a.target == Target::Onward {
                     a.onward = None;
                     a.no_onward.insert(self.world.pack);
@@ -975,6 +996,7 @@ impl Play {
             Target::Revive(i) => self.others.get(i).is_some_and(|o| o.down.is_some()),
             Target::Post => a.post.is_some(),
             Target::Boss(id) => self.characters.iter().any(|c| c.id == id && Self::autopilot_boss(c)),
+            Target::Want(aim) => self.bot_valid(a, aim),
         }
     }
 
@@ -1130,6 +1152,10 @@ impl Play {
         let pack = self.world.pack;
         let hero = self.player.loco.position();
         let d3 = |p: [f32; 3]| (p[0] - hero[0]).hypot(p[2] - hero[2]) + 2.0 * (p[1] - hero[1]).abs();
+        // The player bot's goals (player 1's only).
+        if a.bot.is_some() && a.seat.is_none() {
+            return self.bot_choose(a);
+        }
         // The validity test reads a copy, so the onward search and the door reset can write.
         let snap = a.clone();
         let ok = |t: Target| self.autopilot_valid(&snap, t);
@@ -1311,6 +1337,7 @@ impl Play {
             Target::Revive(i) => self.others.get(i).map(|o| o.loco.position()),
             Target::Post => a.post,
             Target::Boss(id) => self.characters.iter().find(|c| c.id == id).map(|c| c.position),
+            Target::Want(aim) => self.bot_point(aim),
             Target::Onward => onward,
             // Three units beside player 1 (right, behind or left by seat, as `place_seat`).
             Target::Follow(i) => self.others.get(i).map(|o| {
@@ -1341,6 +1368,7 @@ impl Play {
             Target::Revive(_) => format!("going to a fallen player ({d:.0} away)"),
             Target::Post => format!("going to its side ({d:.0} away)"),
             Target::Boss(id) => format!("going after {} ({d:.0} away)", name(id)),
+            Target::Want(aim) => self.bot_describe(aim, d),
         }
     }
 }
