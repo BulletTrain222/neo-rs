@@ -7,7 +7,8 @@
 //! to standard error too). It answers `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
 //! `resources/read`; a notification gets no answer. It reads the catalogue once and keeps it, and a land's walking
 //! meshes once each; the game itself never starts here (no window): a picture or a script runs this program again as
-//! a child, as `--level-shot` and `--level-script` do, its output taken. It ends when standard input ends.
+//! a child, as `--level-shot` and `--level-script` do, its output taken (part 69's contact sheets are drawn here, from
+//! the disc, as `--level-sheet` draws them). It ends when standard input ends.
 //!
 //! A tool is one entry of `TOOLS`: its name, what it does (written for an AI), its arguments as a JSON Schema, and
 //! the function that runs it, which gives back content (`lines` of JSON, `image`s) or a `Fail`.
@@ -244,13 +245,14 @@ pub(crate) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "picture",
-        description: "A picture of a world in the editor, each piece's id written on it: the game runs hidden and takes it (about 15 to 40 seconds). view: top (the default: the whole world from above), all, camera ID (a camera piece's view), or X Y Z X Y Z (an eye, then the point it looks at). Returns the image and {world, view, picture, width, height}.",
+        description: "A picture of a world in the editor, each piece's id written on it: the game runs hidden and takes it (about 15 to 40 seconds). view: top (the default: the whole world from above), all, camera ID (a camera piece's view), or X Y Z X Y Z (an eye, then the point it looks at). With before (an earlier picture's .png file, kept with file), the two side by side, labelled before and after: to see what a change did. Returns the image and {world, view, picture, width, height, kind}. For places to read off a picture, picture_grid is better.",
         schema: || {
             object(
                 &[
                     ("world", world_prop("the world's number")),
                     ("view", json!({"type": "string", "description": "top, all, camera ID, or X Y Z X Y Z"})),
                     ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("before", before_prop()),
                     ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
                 ],
                 &["world"],
@@ -346,6 +348,57 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: solve,
     },
+    // Part 69: pictures for AIs (ai_pics.rs): places read off a grid, a piece seen from four sides, pairs, sheets.
+    Tool {
+        name: "picture_grid",
+        description: "A world from straight above with a coordinate grid, to read places off and to see where things are: lines every 10, 25, 50 or 100 units labelled x=... along the top and z=... down the left, a north arrow (north is up the picture, -z; east is right, +x), a scale bar, the start, area outlines, and each piece as a dot labelled with its id and name. The game runs hidden (about 15 to 30 seconds). box [x0, z0, x1, z1] shows that part of the world (left out: all the pieces). The JSON line has grid.origin_px and grid.units_per_pixel: pixel (px, py) is at x = (px - origin_px[0]) * units_per_pixel, z = (py - origin_px[1]) * units_per_pixel, and pieces lists each piece's id, name, at and px. With before (an earlier picture's .png, kept with file), the two side by side, labelled before and after, the after's grid as it lies in the pair in after_grid. Returns the image and its JSON line.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("box", json!({"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "x0, z0, x1, z1: the part of the world to show (left out: all its pieces)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("before", before_prop()),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                ],
+                &["world"],
+            )
+        },
+        run: picture_grid,
+    },
+    Tool {
+        name: "picture_piece",
+        description: "One piece of a world close up, to see what it looks like and which way it faces: four views in one picture, its front (the way its turn faces), right, back and left, each from 25 degrees above and as far off as frames it, each labelled with the side and the direction it is seen from. The game runs hidden (about 15 to 30 seconds). With before (an earlier picture's .png, kept with file), the two side by side. Returns the image and its JSON line {world, piece, name, views: [{side, seen, eye, looking_at, box}], width, height}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("piece", json!({"type": "integer", "minimum": 0, "description": "the piece's id (picture_grid or world_read gives them)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                    ("before", before_prop()),
+                    ("show", json!({"type": "boolean", "description": "show the game's window while it runs"})),
+                ],
+                &["world", "piece"],
+            )
+        },
+        run: picture_piece,
+    },
+    Tool {
+        name: "contact_sheet",
+        description: "A page of the disc's things of one kind as numbered tiles, to choose a model, scenery piece, character, item, effect, ground texture or plant by its looks, or to name things (names_unnamed says which sheet, page and tile each unnamed thing is on; name_set names it). 48 tiles a page (8 by 6) in the catalogue's order; each tile has its tile number in its corner, its picture (as the editor's Project panel draws it, or no picture), the numbers a level file uses for it in yellow (909 4 is add ID model 909 4), and its words or the name it was given. kind: model, kit (or scenery), character, item, effect, texture, foliage (or plant), or another catalogue kind (chest, breakable, dig, world, music, movie: tiles of numbers and words). pack: a world (for model, kit, chest, breakable, dig, foliage and texture: that world's sheet) or a region (character); left out or all: every one. Takes a few seconds; no game window. Returns the image and {sheet: {of, pack, page, pages, entries, level_file, tiles: [{tile, numbers, name, key, box, picture}]}, width, height}.",
+        schema: || {
+            object(
+                &[
+                    ("kind", json!({"type": "string", "description": "model, kit, character, item, effect, texture, foliage, or another catalogue kind"})),
+                    ("pack", json!({"type": ["integer", "string"], "description": "a world's number (a region's for character), or all (the default)"})),
+                    ("page", json!({"type": "integer", "minimum": 1, "description": "the page, from 1 (the default)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (left out: not kept)"})),
+                ],
+                &["kind"],
+            )
+        },
+        run: contact_sheet,
+    },
     // Part 76: words measured where the game shows them, with the disc's fonts and the app's own layout (text_fit.rs).
     Tool {
         name: "text_fit",
@@ -370,6 +423,11 @@ pub(crate) const TOOLS: &[Tool] = &[
         run: fonts,
     },
 ];
+
+/// A picture tool's `before`: an earlier picture's file.
+fn before_prop() -> Value {
+    json!({"type": "string", "description": "an earlier picture's .png file (taken with file to keep it): the new picture is put beside it, labelled before and after"})
+}
 
 /// The kind of thing names are kept for, as a tool's argument.
 fn names_kind(about: &str) -> Value {
@@ -517,24 +575,78 @@ fn temp_picture(server: &mut Server) -> PathBuf {
 }
 
 fn picture(server: &mut Server, args: &Value) -> Done {
-    let world = need(arg_u32(args, "world")?, "world")?;
     let view = arg_str(args, "view")?.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("top").to_string();
-    let words: Vec<&str> = view.split_whitespace().collect();
-    let ok = matches!(words.as_slice(), ["top"] | ["all"]) || matches!(words.as_slice(), ["camera", n] if n.parse::<u32>().is_ok()) || (words.len() == 6 && words.iter().all(|w| w.parse::<f32>().is_ok()));
-    if !ok {
-        return Err(Fail::Params(format!("view is top, all, camera ID or X Y Z X Y Z, not \"{view}\"")));
+    if lt::shot_view(&view) != Ok(lt::ShotView::Plain) {
+        return Err(Fail::Params(format!("view is top, all, camera ID or X Y Z X Y Z, not \"{view}\" (picture_grid and picture_piece take the others)")));
     }
+    shoot(server, args, &view)
+}
+
+fn picture_grid(server: &mut Server, args: &Value) -> Done {
+    let view = match args.get("box") {
+        None | Some(Value::Null) => "grid".to_string(),
+        Some(Value::Array(a)) if a.len() == 4 && a.iter().all(Value::is_number) => {
+            let n: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            if (n[2] - n[0]).abs() < 1.0 || (n[3] - n[1]).abs() < 1.0 {
+                return Err(Fail::Params("box is at least 1 across each way".into()));
+            }
+            format!("grid {} {} {} {}", n[0], n[1], n[2], n[3])
+        }
+        Some(v) => return Err(Fail::Params(format!("box is [x0, z0, x1, z1], not {v}"))),
+    };
+    shoot(server, args, &view)
+}
+
+fn picture_piece(server: &mut Server, args: &Value) -> Done {
+    let piece = need(arg_u32(args, "piece")?, "piece")?;
+    shoot(server, args, &format!("piece {piece}"))
+}
+
+/// A picture of a world taken by the game run hidden (`level_tools::take_shot`), beside `before` when given: the
+/// image and its JSON line (the picture taken away unless `file` keeps it).
+fn shoot(server: &mut Server, args: &Value, view: &str) -> Done {
+    let world = need(arg_u32(args, "world")?, "world")?;
+    let keep = arg_str(args, "file")?;
+    if keep.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("file ends with .png".into()));
+    }
+    let before = arg_str(args, "before")?;
+    if before.is_some_and(|f| !f.ends_with(".png")) {
+        return Err(Fail::Params("before is a .png file".into()));
+    }
+    let file = keep.map_or_else(|| temp_picture(server), PathBuf::from);
+    let file = std::path::absolute(&file).unwrap_or(file);
+    let line = lt::take_shot(world, view, &file.display().to_string(), before, arg_bool(args, "show")?, Some(std::time::Duration::from_secs(240))).map_err(Fail::Tool)?;
+    picture_answer(&file, keep.is_some(), line)
+}
+
+/// A picture made as an image with its JSON line, the file taken away unless kept.
+fn picture_answer(file: &Path, keep: bool, line: Value) -> Done {
+    let bytes = std::fs::read(file).map_err(|e| fail(format!("{}: {e}", lt::shown(file)), "try again; see that the folder can be written"))?;
+    if !keep {
+        let _ = std::fs::remove_file(file);
+    }
+    Ok(vec![image(&bytes), lines([line])])
+}
+
+fn contact_sheet(server: &mut Server, args: &Value) -> Done {
+    let kind = need(arg_str(args, "kind")?, "kind")?.to_string();
+    let pack = match args.get("pack") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("all") => None,
+        Some(Value::String(s)) => Some(s.trim().parse::<u32>().map_err(|_| Fail::Params(format!("pack is a world's number or all, not \"{s}\"")))?),
+        Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| Fail::Params(format!("pack is a world's number or all, not {v}")))?),
+    };
+    let page = arg_u32(args, "page")?.unwrap_or(1).max(1) as usize;
     let keep = arg_str(args, "file")?;
     if keep.is_some_and(|f| !f.ends_with(".png")) {
         return Err(Fail::Params("file ends with .png".into()));
     }
     let file = keep.map_or_else(|| temp_picture(server), PathBuf::from);
     let file = std::path::absolute(&file).unwrap_or(file);
-    let done = run(&lt::shot_script(world, &view, &file.display().to_string()), arg_bool(args, "show")?, 180)?;
-    let line = lt::shot_json(world, &view, &done).map_err(|e| fail(e, "see that the world is there (catalog world, or catalog userworld)"))?;
-    let mut content = images(&done, keep.is_some());
-    content.push(lines([line]));
-    Ok(content)
+    let cat = server.catalog().map_err(|e| fail(format!("the disc couldn't be read: {e}"), "set the game's ISO (private/iso-path.txt, or the game's Setup screen)"))?;
+    let line = crate::ai_pics::sheet(&cat.lines, &kind, pack, &file.display().to_string(), page).map_err(Fail::Tool)?;
+    picture_answer(&file, keep.is_some(), line)
 }
 
 fn run_script(_: &mut Server, args: &Value) -> Done {

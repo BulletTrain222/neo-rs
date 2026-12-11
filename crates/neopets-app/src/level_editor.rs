@@ -909,6 +909,16 @@ impl Editor {
         self.edits.hidden_in_view(id) || (!self.layers_hidden.is_empty() && self.edits.pieces.get(&id).is_some_and(|p| self.layers_hidden.contains(neopets_sim::level_edit::layer_word(p))))
     }
 
+    /// Part 69 (pictures for AIs, ai_pics.rs): the level as the editor has it now, and a piece's middle and how far
+    /// its corners reach from it (as F frames it).
+    pub(crate) fn level(&self) -> &Edits {
+        &self.edits
+    }
+
+    pub(crate) fn piece_reach(&self, play: &crate::play::Play, id: u32) -> Option<(Vec3, f32)> {
+        self.bounds(play, Sel::Piece(id))
+    }
+
     /// Whether the Scene view picks piece `id` and its handles move it (part 43): it is drawn there and not locked.
     pub(crate) fn pickable(&self, id: u32) -> bool {
         !self.unseen(id) && !self.edits.locked_in_view(id)
@@ -9755,6 +9765,8 @@ pub struct ScriptRun {
     /// printed as a step before what it prints (NEOPETS_SCRIPT_STEPS, for `--level-script --json`; part 65).
     taken: usize,
     steps: bool,
+    /// A picture for AIs is being taken (part 69).
+    ai: bool,
 }
 
 /// A script's key by name: a letter, a digit, F1 to F12, or Enter, Escape, Insert, Delete, Tab, Space, Backspace,
@@ -9800,7 +9812,7 @@ pub fn editor_script(
     mut add_win: ResMut<crate::level_add::AddWindow>,
     mut panel: ResMut<test_panel::TestPanel>,
     ground_textures: Res<crate::ground_tex::GroundTextures>,
-    (mut shots, mut menu, art): (ResMut<crate::map_shot::MapShot>, Option<ResMut<crate::menu_view::Menu>>, Option<Res<crate::hud_view::HudArt>>),
+    (mut shots, mut menu, art, mut ai): (ResMut<crate::map_shot::MapShot>, Option<ResMut<crate::menu_view::Menu>>, Option<Res<crate::hud_view::HudArt>>, ResMut<crate::ai_pics::AiShot>),
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
@@ -9854,6 +9866,16 @@ pub fn editor_script(
             println!("script: {said}");
         }
     }
+    // A picture for AIs being taken (part 69) is waited for, and what came of it printed.
+    if run.ai {
+        if ai.busy() {
+            return;
+        }
+        run.ai = false;
+        for said in ai.said() {
+            println!("{said}");
+        }
+    }
     // After `title`: the title page (the teardown shows the first card).
     if std::mem::take(&mut run.title) {
         if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
@@ -9886,6 +9908,15 @@ pub fn editor_script(
             run.next = Some(now + 0.5);
         }
         ["quit"] => run.quit_at = Some(now + 1.5),
+        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`.
+        [w, ..] if crate::ai_pics::COMMANDS.contains(w) => match ai.script(&line) {
+            crate::ai_pics::Answer::Started => run.ai = true,
+            crate::ai_pics::Answer::Said(lines) => {
+                for l in lines {
+                    println!("{l}");
+                }
+            }
+        },
         ["log", ..] => println!("script: {}", line["log".len()..].trim()),
         // Part 67: a batch of operations (JSON, on the rest of the line) on the world being edited, or the one it
         // names as "world"; an open editor reads the file again at once, the batch one undo step.

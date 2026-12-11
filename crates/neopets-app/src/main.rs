@@ -76,6 +76,7 @@ mod thing_names;
 mod level_op;
 mod text_fit;
 mod map_shot;
+mod ai_pics;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1317,6 +1318,9 @@ fn main() {
     // A user's world's map picture (part 51): the view held straight down after the frame's cameras are placed.
     app.init_resource::<map_shot::MapShot>();
     app.add_systems(Update, map_shot::map_shot.after(dev_menu::free_camera).after(level_editor::ui::sync_id_labels));
+    // Pictures for AIs (part 69): the top view with a grid and a piece from four sides, the view held as each is taken.
+    app.init_resource::<ai_pics::AiShot>();
+    app.add_systems(Update, ai_pics::ai_shot.after(dev_menu::free_camera).after(level_editor::ui::sync_id_labels).after(map_shot::map_shot));
     app.add_systems(PostUpdate, quest_view::light_lamps.after(bevy::transform::TransformSystems::Propagate));
     app.add_systems(Update, (quest_view::sync_rocks, quest_view::sync_paint).after(step_sim));
     app.add_systems(Update, quest_view::show_quests.after(step_sim));
@@ -10542,10 +10546,10 @@ fn play_frame(
 /// The screen effect's full-screen fade and letterbox bars (SPEC-0052 Screen effect, draw step
 /// 5: the bars, then the fade on top), above the HUD and the menus.
 #[derive(Component)]
-struct FadeOverlay;
+pub(crate) struct FadeOverlay;
 
 #[derive(Component)]
-struct LetterBar;
+pub(crate) struct LetterBar;
 
 fn sync_fade(
     mut commands: Commands,
