@@ -534,6 +534,59 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 83 (2026-12-11): laying out a place.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 83; docs/LEVEL-AI.md "Laying out a place").
+  - **What it does:** `--level-layout WORLD FILE.json|- [--dry]` runs a list of steps, all or none, through part 67's operations (neopets-sim level_layout.rs, play/layout.rs). The steps are:
+    - **ground** from a short description in a fixed, documented vocabulary (valley, hill, ridge, plateau, river, lake, flat, with directions, sizes and heights), made into part 32's heightmap with water;
+    - **sketch:** a text grid of streets, rooms and plots becomes part 56 kit rooms, levelled plots and street paths;
+    - **path:** from A to B, following the ground, round solids and away from deep water;
+    - **scatter:** N things by rules (area, spacing, off paths, near or away from water or a piece, slope, a seed).
+  - **Where it shows:** MCP `world_layout`, the script command `layout`, and part 74's reach for every plot.
+  - **Checked:**
+    - unit tests;
+    - scenario "laying out a place": a village made in a fresh world with a valley, a river, hills, a lake, two streets, a hall, six plots, three paths, 30 pines and 6 lamps;
+      - every plot reached;
+      - the bot walks every path, 54 of 54 points, no deaths;
+      - a dry run writes nothing; the same seed gives the same places; a step that can't go in writes nothing;
+    - grid and 3D pictures looked at;
+    - the editor scenario and the "mcp server" rows.
+  - **Not done:** rivers are straight lines in level pieces, so one crossing a slope has steps. Roofs are one stretched kit piece.
+- **Editor part 82 (2026-12-11): characters with a voice.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 82; docs/LEVEL-AI.md "Characters with a voice").
+  - **Character sheets,** in the story notes: who a character is, how they talk, what they know, where they live.
+  - **Conversation outlines** (neopets-sim talk_outline.rs) are JSON with branches, choices and what each does: flags, values, items, money, quests. They are compiled into part 27's talk trees through part 67's operations, all or none. Every line is measured against the dialogue box with part 76's text fit; a line too long is refused with a fix, or split when asked. A talk is read back as an outline.
+  - **Where to use it:** `--level-talk WORLD read CHARACTER|write FILE.json`; MCP `talk_read`, `talk_write`; the script command `talk`.
+  - **Checked:**
+    - unit tests;
+    - scenario "characters with a voice":
+      - a three-choice conversation is compiled, read back and written back unchanged;
+      - a too-long line is refused, and split when asked;
+      - a script talks it through, picking each choice, and the flag, item, money and quest step each gives hold;
+    - the "mcp server" rows.
+  - **Not done:** no editor window for notes or sheets (CLI, MCP and scripts only). Town talks on disc worlds were not tried end to end.
+- **Editor part 84 (2026-12-11): the story notes.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 84; docs/LEVEL-AI.md "The story notes").
+  - **The file:** `campaign.notes.md` (or `WORLD.notes.md` for a world in no campaign) holds the story so far, places, characters, what each flag and value means, a style for names and lines, and any sections of the user's own (neopets-sim story_notes.rs). An AI reads it before writing and adds to it after.
+  - **Reading and changing it:** `--level-notes WORLD|campaign [--json]`, `set|add|remove` and `write`, all or none; MCP `notes_read`, `notes_write`; the script command `notes`.
+  - **Where the meanings show:**
+    - the flag browser (part 49), in a column of their own;
+    - part 78's level report;
+    - `--level-check`, which warns about story flags set or tested with no meaning, when notes exist.
+  - **Checked:** unit tests; scenario "story notes"; the flag browser picture looked at; the "mcp server" rows.
+  - **Not done:** values with no meaning are not warned about. Long value meanings are cut off in the flag browser's column.
+- **Editor part 90 (2026-12-11): hits and touches.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 90; docs/LEVEL-AI.md "Hits and touches").
+  - **New words:**
+    - The trigger `touch A B [within R]` runs when two things meet: the hero, added things, effects, points, blocks, their spawned copies, or lists.
+    - The trigger `hit PIECE [times N]` runs at every Nth hit, and the test `hits PIECE OP N` counts them (neopets-sim touch.rs, play/touches.rs).
+  - **What counts as a hit:** the same blows part 39's targets and part 53's hit switches take, which now share one box test. Counts clear on a retry and when the hero leaves.
+  - **Script command:** `hits`.
+  - **Checked:** unit tests; scenario "hits and touches": a target hit three times fires on the third; a falling copy caught by the hero scores through part 88's counter; the other lands and goes; a retry clears the counts. Pictures looked at.
+  - **Not verified:** shots, Motes, `within R`, and touches with characters, points, blocks or lists have no scenario. Not tried online.
+  - **A finding:** the hero has no attack without a weapon (the game's rule), so a hitting minigame must give him one.
+- **Editor part 89 (2026-12-11): things that come and go.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 89; docs/LEVEL-AI.md "Things that come and go").
+  - **Spawning:** `spawn ID [at ...] [for SECONDS] [as LIST] [fall|bounce|chase|flee|follow WAY] [speed S]` copies an added model, character, item, scenery or effect (neopets-sim spawned.rs, play/spawns.rs). At most 64 copies stand at once, 16 of them characters.
+  - **Removing and testing:** `despawn ID|all`, the trigger `gone ID` when a copy's time runs out, and the test `spawned ID|all OP N`.
+  - **Clearing:** copies go on part 91's retry and when the hero leaves. Part 74's reach map ignores a hidden thing kept only as a spawn source.
+  - **Script command:** `spawned`.
+  - **Checked:** unit tests; scenario "things that come and go": copies spawned, falling, chasing and gone after their time, then cleared on retry. Pictures looked at.
+  - **Not verified:** the flee and follow movers beyond that scenario. Not tried online.
 - **Editor part 91 (2026-12-10): winning and losing.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 91; docs/LEVEL-AI.md "Winning and losing").
   - **Ending a minigame.** A mode can name its score and up to 16 prizes (`prize LEAST money N|item ITEM [N]|flag N`). The action `mode ID win|lose` ends it. Then:
     - the best score is kept;
