@@ -285,6 +285,8 @@ impl Play {
             }
             // Part 89: the copies standing.
             Test::Spawned { id, op, n } => op.holds(self.spawned_count(*id), *n),
+            // Part 90: the hits on a piece and its copies.
+            Test::Hits { id, op, n } => op.holds(self.hits_on(*id), *n),
         }
     }
 
@@ -484,6 +486,8 @@ impl Play {
         }
         // Part 53: the hit switches and reactions.
         self.puzzle_hits(segments, melee);
+        // Part 90: the added things they meet, counted for the `hit PIECE` events and the `hits` test (a talk's too).
+        self.piece_hit_segments(segments, melee);
         if self.world.user_events.is_empty() {
             return;
         }
@@ -492,14 +496,7 @@ impl Play {
             .user_events
             .iter()
             .filter(|(_, e)| e.trigger == le::Trigger::Hit)
-            .filter(|(_, e)| {
-                segments.iter().any(|&(a, b)| {
-                    (0..=8).any(|k| {
-                        let t = k as f32 / 8.0;
-                        e.contains([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
-                    })
-                })
-            })
+            .filter(|(_, e)| neopets_sim::touch::blow_meets(segments, |p| e.contains(p)))
             .map(|(&id, _)| id)
             .collect();
         let who = self.stepping();
@@ -516,6 +513,8 @@ impl Play {
     pub(super) fn blows_over(&mut self) {
         let attacking: Vec<bool> = std::iter::once(&self.player).chain(&self.others).map(|p| p.attack.is_some() || p.r_attack.is_some()).collect();
         self.world.blow_hits.retain(|(who, _)| attacking.get(*who).copied().unwrap_or(false));
+        // Part 90: the things the attack hit, the same way.
+        self.world.piece_blows.retain(|(who, _)| attacking.get(*who).copied().unwrap_or(false));
     }
 
     /// Whether an event may run now: its tests hold, and a `once ever` event hasn't run in this game.
@@ -637,6 +636,9 @@ impl Play {
                 if let Some((m, _)) = self.world.mode_on {
                     happened.push(le::Happening::ModeOn(m));
                 }
+                // Part 90: the pieces' hits counted to their `hit` events' times, and the `touch` events' meetings.
+                self.struck_step(&mut happened);
+                self.touches_step(&all_feet, &mut happened);
                 let events = std::mem::take(&mut self.world.user_events);
                 let mut run = std::mem::take(&mut self.world.event_run);
                 for (k, f) in arrived {
@@ -650,8 +652,9 @@ impl Play {
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }
-                    // Part 89: a gone, pickup or defeat of a copy: the piece's id in its actions means the copy.
-                    let actions = self.by_copy(&e.trigger, le::closed(&e.actions));
+                    // Part 89: a gone, pickup or defeat of a copy: the piece's id in its actions means the copy (part 90:
+                    // a touch's or hit's piece means the thing that touched or was hit).
+                    let actions = self.named_as(id, &e.trigger, le::closed(&e.actions));
                     self.event_queue.extend(actions);
                     if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         // (Who walked in or out, for the walk's triggers: part 57.)
@@ -661,8 +664,9 @@ impl Play {
                     let line = if by > 0 { format!("event {id} ran ({}, player {})", le::trigger_text(&e.trigger), by + 1) } else { format!("event {id} ran ({})", le::trigger_text(&e.trigger)) };
                     self.test_note(line);
                 }
-                // Part 89: the copies this tick's events were by are let go.
+                // Part 89: the copies this tick's events were by are let go (part 90: and the things touched or hit).
                 self.world.spawn_by.clear();
+                self.world.event_by.clear();
             }
         }
         self.lanes_step();
@@ -1001,8 +1005,9 @@ impl Play {
         self.event_wait = 0;
         self.arrive(s.feet);
         self.stand_up();
-        // Part 89: what was spawned goes (no gone event runs).
+        // Part 89: what was spawned goes (no gone event runs); part 90: the hits and touches are forgotten.
         self.spawns_reset();
+        self.hits_reset();
         self.test_note(format!("mode {} retried", s.mode));
         match s.start.and_then(|k| self.world.user_events.get(&k)).map(|e| le::closed(&e.actions)) {
             Some(actions) => self.event_queue.extend(actions),

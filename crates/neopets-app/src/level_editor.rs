@@ -1354,6 +1354,14 @@ impl Editor {
                         Trigger::Timer(n) => format!("when timer {n} runs out"),
                         Trigger::Out(n) => format!("when value {n} runs out (an action or a lost life takes it from above 0 to 0 or below)"),
                         Trigger::Gone(t) => format!("when a copy of {t} a spawn made goes, its time run out ({t} in its actions means that copy)"),
+                        Trigger::Touch { a, b, within_cm } => format!(
+                            "when {} and {} come to touch{} (the piece in its actions means the thing that touched)",
+                            a.word(),
+                            b.word(),
+                            within_cm.map_or(String::new(), |cm| format!(", {} apart or nearer", cm as f32 / 100.0))
+                        ),
+                        Trigger::HitPiece { id, times: 1 } => format!("each time the hero's blows hit {id} ({id} in its actions means the one hit)"),
+                        Trigger::HitPiece { id, times } => format!("when the hero's blows have hit {id} {times} times, and at each {times} more ({id} in its actions means the one hit)"),
                         Trigger::Broken(t) => format!("when breakable {t} breaks"),
                         Trigger::Cleared { id: t, wave: None } => format!("when each wave of spawner {t} is cleared (every one, not only the last)"),
                         Trigger::Cleared { id: t, wave: Some(w) } => format!("when wave {w} of spawner {t} is cleared"),
@@ -4820,7 +4828,7 @@ fn first_spawned(ed: &Editor) -> u32 {
 }
 
 /// What sets an event off, in the order the Inspector's button steps through them.
-pub(crate) const TRIGGERS: [&str; 30] = [
+pub(crate) const TRIGGERS: [&str; 32] = [
     "Walk in (box)",
     "Walk in (cylinder)",
     "Talk to",
@@ -4851,6 +4859,8 @@ pub(crate) const TRIGGERS: [&str; 30] = [
     "Button pressed",
     "Value runs out",
     "Spawned thing gone",
+    "Touch",
+    "Piece hit",
 ];
 
 /// The trigger button's position for an event.
@@ -4886,13 +4896,16 @@ pub(crate) fn trigger_index(e: &Event) -> usize {
         Trigger::Button { .. } => 27,
         Trigger::Out(_) => 28,
         Trigger::Gone(_) => 29,
+        Trigger::Touch { .. } => 30,
+        Trigger::HitPiece { .. } => 31,
     }
 }
 
 /// An event set off by the trigger at position `k` of `TRIGGERS` (an area keeps its size; a new area is 4 by 3 by 4).
 pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
     let target = match e.trigger {
-        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) | Trigger::Gone(t) => Some(t),
+        Trigger::Talk(t) | Trigger::Pickup(t) | Trigger::Defeat(t) | Trigger::Locked(t) | Trigger::Broken(t) | Trigger::Enters(t) | Trigger::Dug(t) | Trigger::Gone(t) | Trigger::HitPiece { id: t, .. } => Some(t),
+        Trigger::Touch { a, b, .. } => b.piece().or(a.piece()),
         _ => None,
     };
     let town = if let Trigger::Town(n) = &e.trigger { n.clone() } else { String::new() };
@@ -4973,6 +4986,16 @@ pub(crate) fn set_trigger(ed: &Editor, e: &mut Event, k: usize) {
         }),
         // Part 89: the piece it named, else the first a spawn copies.
         29 => Trigger::Gone(target.unwrap_or_else(|| first_spawned(ed))),
+        // Part 90: the hero touching the piece it named (else the first a spawn copies), kept as it was; the piece's
+        // hits, one each.
+        30 => match e.trigger {
+            Trigger::Touch { .. } => e.trigger.clone(),
+            _ => Trigger::Touch { a: neopets_sim::level_edit::Toucher::Hero, b: neopets_sim::level_edit::Toucher::Piece(target.unwrap_or_else(|| first_spawned(ed))), within_cm: None },
+        },
+        31 => match e.trigger {
+            Trigger::HitPiece { .. } => e.trigger.clone(),
+            _ => Trigger::HitPiece { id: target.unwrap_or_else(|| first_spawned(ed)), times: 1 },
+        },
         // The first timer the file starts, else "clock".
         _ => Trigger::Timer(
             ed.edits
@@ -6736,7 +6759,7 @@ pub(crate) fn set_action_field(a: &mut EvAction, second: bool, text: &str) -> Re
 }
 
 /// What a test checks, in the order the Inspector's button steps through them.
-pub(crate) const TEST_KINDS: [&str; 25] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Step", "Switch", "Gate", "Facing", "Petpet", "Players", "Best", "Spawned"];
+pub(crate) const TEST_KINDS: [&str; 26] = ["Flag", "Value", "Item", "NP", "Quest", "Alive", "HP", "Life", "Near", "Hero", "Odds", "Time", "Movie", "Clock", "Score", "Mote", "Dig", "Step", "Switch", "Gate", "Facing", "Petpet", "Players", "Best", "Spawned", "Hits"];
 
 pub(crate) fn test_kind(t: &Test) -> usize {
     match t {
@@ -6765,6 +6788,7 @@ pub(crate) fn test_kind(t: &Test) -> usize {
         Test::Players { .. } => 22,
         Test::Best { .. } => 23,
         Test::Spawned { .. } => 24,
+        Test::Hits { .. } => 25,
     }
 }
 
@@ -6812,6 +6836,8 @@ pub(crate) fn new_test(ed: &Editor, k: usize) -> Test {
         23 => Test::Best { name: "score".into(), than: None },
         // Part 89: none of the things spawned standing.
         24 => Test::Spawned { id: None, op: Op::Eq, n: 0 },
+        // Part 90: the first added thing (or the first a spawn copies) hit once or more.
+        25 => Test::Hits { id: first_spawned(ed), op: Op::Ge, n: 1 },
         _ => {
             // On an event that starts the quest itself (a quest giver's talk) the test wants it not started yet.
             let name = last_quest(ed);
@@ -6845,6 +6871,9 @@ pub(crate) fn test_field(t: &Test, second: bool) -> Option<(String, Typed)> {
         // Part 89: the piece whose copies are counted (or all), then the number.
         (Test::Spawned { id, .. }, false) => (id.map_or("all".to_string(), |t| t.to_string()), Words),
         (Test::Spawned { n, .. }, true) => (n.to_string(), Signed),
+        // Part 90: the piece whose hits are counted, then the number.
+        (Test::Hits { id, .. }, false) => (id.to_string(), Count),
+        (Test::Hits { n, .. }, true) => (n.to_string(), Signed),
         _ => return None,
     })
 }
@@ -6874,6 +6903,8 @@ pub(crate) fn set_test_field(t: &mut Test, second: bool, text: &str) -> Result<(
             }
         }
         (Test::Spawned { n, .. }, true) => *n = v.parse().unwrap_or(0),
+        (Test::Hits { id, .. }, false) => *id = v.parse().unwrap_or(0),
+        (Test::Hits { n, .. }, true) => *n = v.parse().unwrap_or(0),
         _ => {}
     }
     Ok(())
@@ -6885,7 +6916,7 @@ pub(crate) fn test_switch(t: &mut Test, back: bool) {
     match t {
         Test::Flag { on, .. } => *on = !*on,
         Test::Quest { is, .. } => *is = ui::step_way(&[QuestIs::New, QuestIs::Active, QuestIs::Done], is, back),
-        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } | Test::Players { op, .. } | Test::Step { op, .. } | Test::Spawned { op, .. } => {
+        Test::Value { op, .. } | Test::Item { op, .. } | Test::Money { op, .. } | Test::Alive { op, .. } | Test::Hp { op, .. } | Test::HeroHp { op, .. } | Test::Time { op, .. } | Test::Clock { op, .. } | Test::Score { op, .. } | Test::Players { op, .. } | Test::Step { op, .. } | Test::Spawned { op, .. } | Test::Hits { op, .. } => {
             *op = ui::step_way(&Op::ALL, op, back);
         }
         Test::Hero(h) => *h = 1 - (*h).min(1),
@@ -10626,6 +10657,8 @@ pub fn editor_script(
         ["score"] => println!("script: {}", play.score_report()),
         // Part 89: the things spawned standing.
         ["spawned"] => println!("script: {}", play.spawned_report()),
+        // Part 90: the hits counted and the touches standing.
+        ["hits"] => println!("script: {}", play.hits_report()),
         // Part 91: the end screen up, and its buttons as the pad's (Circle retries, Triangle closes it).
         ["end"] => println!("script: {}", play.end_report()),
         // Part 91: the game saved into slot N of the test save file (NEOPETS_SAVE_FILE; never the player's own saves) as
@@ -11115,6 +11148,13 @@ mod tests {
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);
         assert_eq!(e.trigger, Trigger::Gone(0));
+        // Then the hero touching it, and its hits (part 90).
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::Touch { a: neopets_sim::level_edit::Toucher::Hero, b: neopets_sim::level_edit::Toucher::Piece(0), within_cm: None });
+        let next = trigger_index(&e) + 1;
+        set_trigger(&ed, &mut e, next);
+        assert_eq!(e.trigger, Trigger::HitPiece { id: 0, times: 1 });
         assert_eq!(trigger_index(&e), TRIGGERS.len() - 1);
         let next = trigger_index(&e) + 1;
         set_trigger(&ed, &mut e, next);

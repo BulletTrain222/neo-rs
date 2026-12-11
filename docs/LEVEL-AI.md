@@ -1100,6 +1100,63 @@ event 13 button attack mode 2 do despawn 4; mode 2 win
 - **MCP**: no tool of its own: `world_change` and `world_write` make the actions, trigger and test, `check` checks
   them, `schema` has their forms.
 
+### Hits and touches (part 90)
+
+When one thing touches another, and the hero's blows counted on the things they meet. Like all of phase 4 (parts 85
+to 94, minigames anyone can make) it is this build's own: the game's own minigames are fixed code, and nothing here is
+the original's. It extends part 39's targets and part 53's hit switches: the same blows, met the same way, counted for
+the level's events too.
+
+- **Touches**: the trigger `touch A B [within R]` runs when A and B come to touch: once as they meet, and again only
+  after they have been apart (as they meet with its tests not holding, it waits for the next time). A and B are each
+  `hero` (any player in the world) or a piece's id: an added model, character, item or scenery, an effect, a point or
+  a block, with each copy a spawn made of it (part 89), or a list (any of its pieces, and the copies in it). Each
+  thing touches with an upright box standing where it is now: the hero his body's (2.35 across, 3.5 high), a
+  character its body's (its own width and height), anything else 2 across and 3 high. A hidden thing, an effect that
+  is off, or one picked up or gone touches nothing. Boxes 0.1 apart across still touch; `within R` (0 to 50) lets
+  them be R further apart. In the event's actions B's id (A's, when B is the hero) means the thing that touched: a
+  copy, or a list's piece (`touch hero 30 do despawn 30` takes away the copy he touched). Two pairs that meet on one
+  tick run it once.
+- **Hits on pieces**: the hero's blows (each attack meets a thing once however its swing goes, a combo being one
+  attack; each of Roberta's shots once as it passes through; a Mote power's reach), the ones part 39's targets and
+  part 53's hit switches take, are counted on the added things they meet, each in a box 2 across and 3 high standing
+  where it is (a hidden thing, or one picked up, is not hit). The trigger `hit PIECE [times N]` runs when one of
+  PIECE's things (PIECE, each copy of it, or for a list any of its pieces) has been hit N times (1 if left out; 1 to
+  1000), and again at each N more; in its actions PIECE means the one hit. The test `hits PIECE OP N` asks how many
+  times PIECE and its copies have been hit this visit (a list: its pick, as part 88's tests). The counts go when the
+  hero leaves the world and when the mode on is retried from its end screen (part 91).
+- **Checks** (`--level-check`): an error for a `touch` naming a piece that has no place in play (an added thing, an
+  effect, a point or a block, or a list of them), and for a `hit` or `hits` naming one that isn't an added model,
+  character, item or scenery; a `touch` and a `hit` may name a list (the triggers that may: any of its pieces).
+- **A target and a catch** (the scenario "hits and touches" plays this one, giving the hero a weapon first: as in the
+  game, he attacks only with one): the frame in front of the hero goes after three blows (`hit 20 times 3`), each
+  blow counted on the HUD; then two copies of model 30 fall, one onto the hero's head and one beside him: the one
+  that touches him is caught (it goes and scores), the other lands and goes after its time (a miss, which ends the
+  game won).
+
+```
+mode 2 camera fixed score caught at 0 6 -14 turn 0 12 0
+add 20 model 909 14 at 0 0 3
+add 30 model 909 14 at 0 -50 0 hide
+event 1 enter do set caught 0; set blows 0; set missed 0; counter caught "Caught" score; counter blows "Blows"; mode 2 on
+event 21 hit 20 times 3 do hide 20; spawn 30 at 0 12 0 for 8 fall speed 6; spawn 30 at 6 12 0 for 6 fall speed 6
+event 22 hit 20 do add blows 1
+event 32 touch hero 30 do add caught 1; despawn 30
+event 33 gone 30 if hits 20 >= 3 do add missed 1; mode 2 win
+```
+
+- **In a script**: `hits` prints the hits counted and the touches standing, as `hits 20=3 | touching event 32: hero
+  with 3000000000` (`hits none`, `touching none`). With NEOPETS_TRACE_EVENTS the game prints a `HIT piece` line for
+  each hit counted and a `TOUCH` line for each meeting. `--level-schema` has the forms: the triggers `touch` and `hit
+  piece` (`hit PIECE [times N]`) and the test `hits`.
+- **In the editor**: the Inspector's triggers "Touch" (its words: the two sides, as `hero 30`, then `within R` if
+  wanted) and "Piece hit" (the piece, then `times N` if wanted); the test "Hits" (the piece, a comparison and a
+  number).
+- **Online**: a joiner in the host's world runs no events of the level (part 57); the host counts the hits and touches.
+  Not tried online.
+- **MCP**: no tool of its own: `world_change` and `world_write` make the triggers and the test, `check` checks them,
+  `schema` has their forms.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
@@ -1700,6 +1757,11 @@ Triggers (what sets it off):
   SECONDS; with `mode`, only while that mode is on. See "Buttons and modes" above.
 - `out NAME` (part 88; this build's own): value NAME runs out: an action or a lost life takes it from above 0 to 0
   or below. See "Score and lives" above.
+- `gone ID` (part 89; this build's own): a copy of piece ID a spawn made goes because its time ran out; in its
+  actions ID means that copy. See "Things that come and go" above.
+- `touch A B [within R]` (part 90; this build's own): A and B (each `hero` or a piece, or a list) come to touch; in
+  its actions the piece means the one that touched. `hit PIECE [times N]`: the hero's blows have hit PIECE (or a copy
+  of it, or a list's piece) N times, and again at each N more. See "Hits and touches" above.
 
 `once`: the first time each visit; `once ever`: the first time in the saved game. Left out: every time.
 
@@ -1745,6 +1807,9 @@ Tests (all must hold):
   its own in another world isn't counted). `{players}` in a text shows it.
 - `best NAME OP N`, `best NAME beaten` (part 88): the best this world keeps for value NAME (0 while none is), or
   value NAME now above it. See "Score and lives" above.
+- `spawned ID|all OP N` (part 89): how many copies of piece ID (or of anything) a spawn made stand now. `hits PIECE
+  OP N` (part 90): how many times the hero's blows have hit PIECE and its copies this visit. See "Things that come and
+  go" and "Hits and touches" above.
 
 Actions (in order):
 - `text "Words"`: a text box. `say "Who" "Words"`: with a speaker. `{NAME}` in the words shows value NAME, and

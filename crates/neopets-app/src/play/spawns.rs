@@ -225,14 +225,21 @@ impl Play {
         }
     }
 
-    /// Part 89: an event's actions, its trigger's piece meaning the copy it happened to (a gone, a pickup or a defeat
-    /// of a copy): the copy put where the piece is named, but for what a spawn copies (it copies the piece again).
-    pub(super) fn by_copy(&self, trigger: &le::Trigger, actions: Vec<le::Action>) -> Vec<le::Action> {
-        let source = match trigger {
-            le::Trigger::Gone(t) | le::Trigger::Pickup(t) | le::Trigger::Defeat(t) => *t,
+    /// Part 89: event `id`'s actions, its trigger's piece meaning the copy it happened to (a gone, a pickup or a
+    /// defeat of a copy; part 90: the thing a touch or a hit was by, a copy or a list's piece): that put where the
+    /// piece is named, but for what a spawn copies (it copies the piece again).
+    pub(super) fn named_as(&self, id: u32, trigger: &le::Trigger, actions: Vec<le::Action>) -> Vec<le::Action> {
+        let (source, copy) = match trigger {
+            le::Trigger::Gone(t) | le::Trigger::Pickup(t) | le::Trigger::Defeat(t) => match self.world.spawn_by.get(t) {
+                Some(&c) => (*t, c),
+                None => return actions,
+            },
+            le::Trigger::Touch { .. } | le::Trigger::HitPiece { .. } => match self.world.event_by.get(&id) {
+                Some(&(named, thing)) if named != thing => (named, thing),
+                _ => return actions,
+            },
             _ => return actions,
         };
-        let Some(&copy) = self.world.spawn_by.get(&source) else { return actions };
         actions
             .into_iter()
             .map(|mut a| {

@@ -97,6 +97,7 @@ pub mod save;
 pub mod scene;
 pub mod sound;
 pub mod spawned;
+pub mod touch;
 pub mod sequencer;
 pub mod serpent;
 pub mod shadow;

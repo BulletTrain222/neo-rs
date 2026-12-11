@@ -3094,6 +3094,9 @@ fn ev_field(ed: &Editor, field: EvField) -> Option<(String, Typed)> {
             Trigger::Petpet(k) => Some((k.map_or(String::new(), |t| t.to_string()), Typed::Count)),
             // Part 87: the button's words after `button`.
             t @ Trigger::Button { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("button ").to_string(), Typed::Words)),
+            // Part 90: a touch's two sides and within; a hit's piece and times.
+            t @ Trigger::Touch { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("touch ").to_string(), Typed::Words)),
+            t @ Trigger::HitPiece { .. } => Some((neopets_sim::level_edit::trigger_text(t).trim_start_matches("hit ").to_string(), Typed::Words)),
             _ => None,
         },
         EvField::TestA(k) => test_field(e.tests.get(k)?, false),
@@ -3328,6 +3331,21 @@ fn commit_ev_typing(ed: &mut Editor, play: &mut crate::play::Play) {
                         None
                     }
                     Err(_) => Some("A button (jump, attack, talk, items, guard, run, l2, r2, l3, r3, up, down, left, right), then hold SECONDS and mode ID if wanted: jump hold 2 mode 5"),
+                },
+                // Part 90: the two sides (hero or a piece), then within R if wanted; the piece, then times N if wanted.
+                (t @ Trigger::Touch { .. }, _) => match neopets_sim::level_edit::touch_trigger(&text) {
+                    Ok(x) => {
+                        *t = x;
+                        None
+                    }
+                    Err(_) => Some("The two sides, each hero or a piece's id, then within R if wanted: hero 30 within 1"),
+                },
+                (t @ Trigger::HitPiece { .. }, _) => match neopets_sim::level_edit::hit_piece_trigger(&text) {
+                    Ok(x) => {
+                        *t = x;
+                        None
+                    }
+                    Err(_) => Some("The piece's id, then times N (1 to 1000) if wanted: 20 times 3"),
                 },
                 // Part 54: a petpet's kind, or nothing for any petpet.
                 (Trigger::Petpet(k), v) => {
@@ -3947,6 +3965,7 @@ fn test_texts(t: &Test) -> [String; 3] {
         // Part 89.
         Test::Spawned { id: None, op, n } => ["things spawned".into(), op.word().into(), n.to_string()],
         Test::Spawned { id: Some(t), op, n } => [format!("copies of {t}"), op.word().into(), n.to_string()],
+        Test::Hits { id, op, n } => [format!("hits on {id}"), op.word().into(), n.to_string()],
     }
 }
 
@@ -6282,6 +6301,8 @@ pub fn ui_show(
                 (_, Some(Trigger::Petpet(Some(k)))) => (format!("kind {k}"), TEXT),
                 // Part 87: the button, its hold and its mode, as typed (jump hold 2 mode 5).
                 (_, Some(t @ Trigger::Button { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("button ").to_string(), TEXT),
+                (_, Some(t @ Trigger::Touch { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("touch ").to_string(), TEXT),
+                (_, Some(t @ Trigger::HitPiece { .. })) => (neopets_sim::level_edit::trigger_text(&t).trim_start_matches("hit ").to_string(), TEXT),
                 // Part 63: which wave, said plainly against the spawner's own waves.
                 (_, Some(Trigger::Cleared { id, wave })) => {
                     let waves = match ed.edits.pieces.get(&id) {
@@ -6547,7 +6568,7 @@ pub fn ui_show(
             Bit::Terrain => ed.selected.is_none() && ed.can_sculpt(),
             Bit::Plants => ed.selected.is_none() || matches!(picked_piece(ed), Some(Piece::Plants(_))),
             Bit::Textures => ed.selected.is_none() && ed.can_sculpt(),
-            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_) | Trigger::Button { .. } | Trigger::Out(_) | Trigger::Gone(_))),
+            Bit::TargetRow => event.is_some_and(|e| matches!(e.trigger, Trigger::Talk(_) | Trigger::Pickup(_) | Trigger::Defeat(_) | Trigger::Broken(_) | Trigger::Cleared { .. } | Trigger::Bought(_) | Trigger::Enters(_) | Trigger::Used { .. } | Trigger::Switched { .. } | Trigger::Dug(_) | Trigger::Petpet(_) | Trigger::Button { .. } | Trigger::Out(_) | Trigger::Gone(_) | Trigger::Touch { .. } | Trigger::HitPiece { .. })),
             Bit::TestRow(k) => event.is_some_and(|e| k < e.tests.len()),
             Bit::TestEmpty => event.is_some_and(|e| e.tests.is_empty()),
             Bit::ActRow(k) => event.is_some_and(|e| k < e.actions.len()),

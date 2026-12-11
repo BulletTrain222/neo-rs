@@ -283,14 +283,7 @@ impl Play {
             .pieces
             .iter()
             .filter(|(_, x)| matches!(x.kind, PuzzleKind::Switch { .. } | PuzzleKind::Reaction { .. }))
-            .filter(|(_, x)| {
-                segments.iter().any(|&(a, b)| {
-                    (0..=8).any(|k| {
-                        let t = k as f32 / 8.0;
-                        in_box(&x.place, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t])
-                    })
-                })
-            })
+            .filter(|(_, x)| neopets_sim::touch::blow_meets(segments, |p| in_box(&x.place, p)))
             .map(|(&id, x)| (id, x.clone()))
             .collect();
         // Each player's blow meets a switch once (part 57: the blows are each player's own).

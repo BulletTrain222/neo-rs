@@ -291,13 +291,7 @@ impl Play {
             for &t in things {
                 let Some(a) = self.world.added.get(&t).filter(|a| !a.hidden && !run.found.contains(&t)) else { continue };
                 let b = le::Place { at: a.place.at, turn: a.place.turn, size: le::TARGET_BOX };
-                let hit = segments.iter().any(|&(p, q)| {
-                    (0..=8).any(|k| {
-                        let s = k as f32 / 8.0;
-                        in_box(&b, [p[0] + (q[0] - p[0]) * s, p[1] + (q[1] - p[1]) * s, p[2] + (q[2] - p[2]) * s])
-                    })
-                });
-                if hit {
+                if neopets_sim::touch::blow_meets(segments, |p| in_box(&b, p)) {
                     met.push(t);
                 }
             }

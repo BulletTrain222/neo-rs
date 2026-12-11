@@ -30,6 +30,7 @@ pub(crate) mod race;
 mod riding;
 mod shops;
 pub mod spawns;
+pub mod touches;
 pub mod story;
 pub mod treasure;
 mod user_nav;
@@ -329,6 +330,18 @@ pub struct World {
     pub spawned: neopets_sim::spawned::Spawned,
     pub spawn_by: std::collections::BTreeMap<u32, u32>,
     pub gone_places: std::collections::VecDeque<(u32, [f32; 3])>,
+    /// Part 90 (play/touches.rs): the hits counted this visit on each piece (its copies' with it) and on each thing (a
+    /// piece or a copy); the things each player's melee attack under way has hit, and the tick each player's shots and
+    /// powers last met each thing (an attack hits a thing once, a shot once each time it comes into it); the `hit`
+    /// events their counts ran for this tick (the event, the piece it names, the thing hit); the things each `touch`
+    /// event's sides touch now; and the thing each touch or hit event ran by this tick (the piece named, the thing).
+    pub piece_hits: std::collections::BTreeMap<u32, u32>,
+    pub thing_hits: std::collections::BTreeMap<u32, u32>,
+    pub piece_blows: std::collections::BTreeSet<(usize, u32)>,
+    pub shot_met: std::collections::BTreeMap<(usize, u32), u64>,
+    pub struck: Vec<(u32, u32, u32)>,
+    pub touching: std::collections::BTreeMap<u32, std::collections::BTreeSet<(u32, u32)>>,
+    pub event_by: std::collections::BTreeMap<u32, (u32, u32)>,
     pub user_map_rect: Option<([f32; 4], u64)>,
     pub touch_armed: bool,
     pub user_chests: std::collections::BTreeMap<u32, neopets_sim::level_edit::Chest>,
@@ -641,6 +654,13 @@ impl World {
             spawned: Default::default(),
             spawn_by: Default::default(),
             gone_places: Default::default(),
+            piece_hits: Default::default(),
+            thing_hits: Default::default(),
+            piece_blows: Default::default(),
+            shot_met: Default::default(),
+            struck: Vec::new(),
+            touching: Default::default(),
+            event_by: Default::default(),
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),
@@ -881,6 +901,13 @@ impl World {
             spawned: Default::default(),
             spawn_by: Default::default(),
             gone_places: Default::default(),
+            piece_hits: Default::default(),
+            thing_hits: Default::default(),
+            piece_blows: Default::default(),
+            shot_met: Default::default(),
+            struck: Vec::new(),
+            touching: Default::default(),
+            event_by: Default::default(),
             user_map_rect: None,
             touch_armed: false,
             user_chests: Default::default(),

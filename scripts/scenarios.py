@@ -6744,6 +6744,134 @@ SCENARIOS.append(("things that come and go: copies spawned by an event (a fallin
                   things_come_and_go))
 
 
+# Part 90 (hits and touches): a frame in front of the hero (model 909 14) and a hidden one to copy. The hero is
+# given a weapon (item 100, as the minigames scenario's `--give 100`: without one the game takes no attack). Three
+# of his attacks hit the frame: each runs `hit 20` (a blow counted on the HUD) and the third `hit 20 times 3`, which
+# hides it and drops two copies of model 30, one onto the hero's head (`touch hero 30` catches it: it scores, through
+# part 88's counter, and goes) and one beside him (it lands, and its going after its time ends the game won). The end
+# screen's retry forgets the hits.
+TEST_LEVELS['hits'] = {91000: 'name "Hits and touches"\nground grass\nstart at 0 0 0\n'
+                              'mode 2 camera fixed score caught at 0 6 -14 turn 0 12 0\n'
+                              'add 20 model 909 14 at 0 0 3\n'
+                              'add 30 model 909 14 at 0 -50 0 hide\n'
+                              'event 1 enter do set caught 0; set blows 0; set missed 0; counter caught "Caught" score; counter blows "Blows"; mode 2 on\n'
+                              'event 21 hit 20 times 3 do hide 20; spawn 30 at 0 12 0 for 8 fall speed 6; spawn 30 at 6 12 0 for 6 fall speed 6\n'
+                              'event 22 hit 20 do add blows 1\n'
+                              'event 32 touch hero 30 do add caught 1; despawn 30\n'
+                              'event 33 gone 30 if hits 20 >= 3 do add missed 1; mode 2 win'}
+EDITOR_SCRIPTS['hits'] = """world open 91000
+wait 4
+play
+wait 3
+test panel off
+give 100
+wait 0.5
+log STEP start
+hits
+score
+pad ATTACK 0.1
+wait 1.5
+log STEP one
+hits
+test watch
+shot private/shots/p90_hit.png
+pad ATTACK 0.1
+wait 1.5
+log STEP two
+hits
+test watch
+pad ATTACK 0.1
+log STEP three
+hits
+spawned
+shot private/shots/p90_falling.png
+wait 1.9
+log STEP caught
+hits
+spawned
+score
+test watch
+shot private/shots/p90_caught.png
+wait 3
+log STEP missed
+spawned
+score
+end
+pad CIRCLE
+wait 1
+log STEP retry
+hits
+spawned
+score
+end
+"""
+
+HITS_RE = re.compile(r'script: hits (.*?) \| touching (.*)')
+
+
+def hits_seen(step):
+    """The `hits` line's counts ({piece: n}) and its touching words, or None."""
+    m = HITS_RE.search(step)
+    if not m:
+        return None
+    counts = {} if m.group(1) == 'none' else {int(k): int(v) for k, v in (w.split('=') for w in m.group(1).split())}
+    return counts, m.group(2).strip()
+
+
+def hits_and_touches(out):
+    """Part 90: three attacks on the frame, each a blow counted (`hit 20`) and the third running `hit 20 times 3`
+    (not before it); its two falling copies, the one that touches the hero caught (scoring through the counter, and
+    the despawn taking that copy, not the other), the other gone after its time (its gone event's `hits 20 >= 3`
+    holding, which wins); the retry forgetting the hits."""
+    steps = end_steps(out)
+    names = ['start', 'one', 'two', 'three', 'caught', 'missed', 'retry']
+    if not set(names) <= set(steps):
+        return f'the steps printed: {sorted(steps)}'
+    h = {k: hits_seen(steps[k]) for k in ['start', 'one', 'two', 'three', 'caught', 'retry']}
+    if any(v is None for v in h.values()):
+        return f'a hits line is missing: {[k for k, v in h.items() if v is None]} {re.findall(r"script: hits.*", out)[:4]}'
+    if h['start'][0] != {} or h['one'][0] != {20: 1} or h['two'][0] != {20: 2} or h['three'][0] != {20: 3}:
+        return f'the attacks weren\'t each one hit on 20: {[(k, h[k][0]) for k in ["start", "one", "two", "three"]]}'
+    hit_lines = re.findall(r'HIT piece 20: (\d+) on tick (\d+)', out)
+    if [int(n) for n, _ in hit_lines] != [1, 2, 3]:
+        return f'the HIT traces: {hit_lines}'
+    # The counted blows on the HUD's second counter, and the times event only on the third.
+    ran = lambda e: [int(t) for t in re.findall(rf'EVENT {e} of 91000 ran on tick (\d+)', out)]
+    if len(ran(22)) != 3 or len(ran(21)) != 1 or ran(21)[0] < int(hit_lines[2][1]):
+        return f'event 22 ran {ran(22)}, event 21 ran {ran(21)} (once, after hit 3 on tick {hit_lines[2][1]})'
+    if not re.search(r'Blows.*\b2\b', steps['two']):
+        return f'the Blows counter after two: {re.findall(r"script: watch.*", steps["two"])}'
+    falling = spawned_things(steps['three'])
+    if falling is None or len([t for t in falling if t['source'] == 30 and t['mover'] == 'fall']) != 2:
+        return f'the third hit didn\'t drop two copies: {falling}'
+    touch = re.findall(r'TOUCH event 32: hero with (\d+) on tick (\d+)', out)
+    over_head = [t for t in falling if abs(t['at'][0]) < 0.01]
+    if len(touch) != 1 or not over_head or int(touch[0][0]) != over_head[0]['id']:
+        return f'the copy over his head didn\'t touch him once: {touch} {falling}'
+    left = spawned_things(steps['caught'])
+    if left is None or len(left) != 1 or abs(left[0]['at'][0] - 6) > 0.01:
+        return f'the caught copy wasn\'t taken away, or the other was: {left}'
+    if not re.search(r'script: score Caught 1 ', steps['caught']):
+        return f'the catch didn\'t score: {re.findall(r"script: score.*", steps["caught"])}'
+    if spawned_things(steps['missed']) != [] or not re.search(r'script: end mode 2 won', steps['missed']):
+        return f'the other copy didn\'t go and win: {re.findall(r"script: (?:spawned|end).*", steps["missed"])}'
+    if h['retry'] != ({}, 'none') or not re.search(r'script: score Caught 0 ', steps['retry']):
+        return f'the retry didn\'t forget the hits: {h["retry"]} {re.findall(r"script: score.*", steps["retry"])}'
+    if not all(os.path.exists(os.path.join('private', 'shots', f)) for f in ('p90_hit.png', 'p90_falling.png', 'p90_caught.png')):
+        return 'no pictures of the hits and the catch'
+    return None
+
+
+SCENARIOS.append(("hits and touches: three of the hero's attacks on a target each counted, the third running its "
+                  "hit 20 times 3 event; a falling copy that touches the hero caught and scored through part 88's "
+                  "counter, the other landing and going; the retry forgetting the hits (the level editor's roadmap "
+                  "part 90)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 90: minigames anyone can make; the game's "
+                  "minigames are fixed code, nothing here is the game's)",
+                  0, 91000, ['--level-script', 'hits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hits'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
+                  hits_and_touches))
+
+
 def main():
     words = sys.argv[1:]
     failed = 0

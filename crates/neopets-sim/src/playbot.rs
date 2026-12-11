@@ -534,6 +534,9 @@ fn trigger_words(t: &Trigger) -> String {
         Trigger::Out(n) => format!("out {n}"),
         // Part 89: a copy's time run out (the bot doesn't wait for spawned things).
         Trigger::Gone(id) => format!("gone {id}"),
+        // Part 90: touches and hits on pieces (the bot doesn't seek them).
+        Trigger::Touch { a, b, .. } => format!("touch {} {}", a.word(), b.word()),
+        Trigger::HitPiece { id, .. } => format!("hit {id}"),
     }
 }
 
