@@ -23,6 +23,14 @@ if (Test-Path -LiteralPath $assets) {
         if ($_.Extension -notin @('.obj', '.md')) { $violations += $rel }
     }
 }
+# The level editor's templates (docs/LEVEL-AI.md, Templates): text only.
+$templates = Join-Path $rewriteRoot 'templates'
+if (Test-Path -LiteralPath $templates) {
+    Get-ChildItem -LiteralPath $templates -File -Recurse -Force | ForEach-Object {
+        $rel = $_.FullName.Substring($rewriteRoot.Length + 1)
+        if ($_.Extension -notin @('.txt', '.md')) { $violations += $rel }
+    }
+}
 if ($violations.Count) { $violations | ForEach-Object { Write-Host "Review unexpected source file: $_" }; exit 1 }
 Write-Host 'Source extension audit passed. Private data, mods, caches, and builds are excluded.'
 Write-Host 'This check does not establish legal provenance or detect game bytes pasted into source.'

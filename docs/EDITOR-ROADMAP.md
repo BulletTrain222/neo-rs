@@ -563,6 +563,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
 74. **Where the hero can go (AI, world).** A map of what the hero can reach by walking, jumping, climbing and doors.
     It names pieces the hero has to reach but can't, and places that trap him. A picture tints what can be reached.
     Checked by: a world with an island across deep water, then the same world with a platform to the island.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 74: `--level-reach`, MCP `world_reach`; the solver uses it;
+    R-0362 asks for the jump and reach distances).
 75. **A player bot (AI).** The autopilot (play/autopilot.rs) given goals: finish quest Q, reach point P, win the
     fight at F, open every chest. `--level-playtest WORLD GOAL` plays headless at full speed. It answers with what it
     did, how long it took, where it got stuck, and pictures of that place.
@@ -585,6 +587,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     it sets and tests, its warnings, the solver's and the bot's answers, and pictures. A world can keep its own tests
     (scripts and goals) beside it, run again after every AI change.
     Checked by: a world whose test fails after a breaking change and passes after the fix.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 78: `--level-report`, `--level-test`, `WORLD.tests.txt`,
+    MCP `report` and `world_test`).
 
 ### Phase 3: building in big steps (parts 79 to 86)
 
@@ -592,11 +596,14 @@ scenario, Check.cmd, docs, a commit, no push. And:
     nearest wall, in a ring round a point, along a path every N units, facing something. Each answers with where the
     piece went.
     Checked by: unit tests, and pictures of a ring of lamps round a well.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 79: a `place` field on operations, MCP `world_place`).
 80. **Templates (AI).** A template is a prefab with blanks (`{giver}`, `{item}`, `{count}`), written by the user or
     an AI. `--level-make TEMPLATE WORLD at X Y Z with name=value ...` fills it in and checks it. The first
     templates: a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a
     treasure hunt, and a locked door with its key.
     Checked by: each first template made in a test world, checked, and played by the bot.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 80: `--level-make`, `templates/`, MCP `template_make`; the bot
+    plays two of the eight, the rest wait on part 75's limits).
 81. **Quests as outlines (AI, story).** A quest outline (the steps, who gives it, what each step needs and gives,
     what is said) is compiled into the editor's quest, talk and event lines, and read back from them. An AI can read
     an existing quest as an outline and change it.
@@ -634,6 +641,7 @@ All of this phase is this build's own: the game's minigames are fixed code.
 88. **Score and lives (gameplay).** Lives, a score (the shown counters of `counter NAME`, made big and kept apart
     from the quest list), best scores kept in the save, random numbers and choices, and lists of pieces to pick from.
     Checked by: unit tests of lives and best scores; pictures of the HUD.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 88).
 89. **Things that come and go (gameplay).** Items, models, characters and effects spawned by an event, each with a
     lifetime. Simple movers by rule: fall, bounce, follow a path, chase the hero, run away.
     Checked by: a trace of things spawned, moving and gone after their lifetime.
@@ -643,6 +651,7 @@ All of this phase is this build's own: the game's minigames are fixed code.
 91. **Winning and losing (gameplay).** An end screen with the score, a retry, prizes by score and the game's own
     sounds.
     Checked by: pictures of a win and a loss.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 91; R-0364 asks about the original's results screen).
 92. **Minigame templates (AI, gameplay).** Templates (part 80) for whack-a-mole, catching what falls, target
     shooting, a maze against the clock, following a pattern, hide and seek, a race, and defending a post. Each has
     blanks for its speed, counts, time and prizes.

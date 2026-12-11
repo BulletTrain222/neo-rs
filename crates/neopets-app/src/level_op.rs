@@ -7,10 +7,19 @@
 //! disc's things against the catalogue the levels folder keeps, when it has one), and the file is written only when
 //! every one goes in, once, through a temporary file, after a version of it is kept as File > Save keeps them (part 64),
 //! so that the editor, which reads the file again when it changes, takes the batch as one undo step.
+//!
+//! An `add`, a `move` or a `turn` may carry a `"place"` (part 79, docs/LEVEL-AI.md "Put it by something"): the piece put
+//! by relation (in front of a piece, against a wall, in a ring, along a path, facing something), worked out against the
+//! world's ground (`play::place::WorldGround`, the world loaded headless when the batch has one) and then done as an
+//! ordinary operation. `--level-place WORLD ...` and a script's `place ...` answer where things would go without
+//! writing (a dry run).
 
 use crate::level_editor::{folder, keep_version, land_path, path, received};
+use crate::play::place::{self as pl, WorldGround};
+use crate::play::query::View;
 use neopets_sim::level_edit::Edits;
 use neopets_sim::level_ops::{self as ops, Op, Target, Value};
+use neopets_sim::level_place::Ground;
 use serde_json::{json, Map, Value as J};
 
 /// Why a batch or an operation can't be read or done, and how to put it right.
@@ -20,14 +29,30 @@ fn why(error: impl Into<String>, fix: impl Into<String>) -> Why {
     (error.into(), fix.into())
 }
 
-/// The keys every operation may have besides its own fields.
-const META: [&str; 3] = ["op", "allow_disc", "world"];
+/// The keys every operation may have besides its own fields (`place`: put by relation, part 79).
+const META: [&str; 4] = ["op", "allow_disc", "world", "place"];
 
 /// The answers of a batch of operations on world `world`: `input` is one operation (an object with "op"), a list of
 /// them, or `{"ops": [...], "allow_disc": true}`. One answer for each operation (`{"ok": true, "op": NAME, ...}`, or
 /// `{"error", "fix", "op": INDEX}`), then a summary (`{"summary": true, "ok", "written", ...}`). For the MCP server
-/// (part 66), which calls it in-process.
+/// (part 66), which calls it in-process. Operations with a `"place"` load the world (some seconds) to place them.
 pub fn apply_ops(world: u32, input: &J) -> Vec<J> {
+    batch(world, input, false, None)
+}
+
+/// A batch tried without writing (part 79's dry run: where each piece would go), its answers as `apply_ops`'s, each
+/// `"written": false`, the summary `"dry": true`. `ground`: the world's (else it is loaded when an operation has a
+/// `"place"`).
+pub fn place_ops(world: u32, input: &J, ground: Option<&mut dyn Ground>) -> Vec<J> {
+    batch(world, input, true, ground)
+}
+
+/// `apply_ops`, with the world's ground given (a live game's, the MCP server's kept world), and as a dry run.
+pub fn apply_ops_on(world: u32, input: &J, ground: Option<&mut dyn Ground>) -> Vec<J> {
+    batch(world, input, false, ground)
+}
+
+fn batch(world: u32, input: &J, dry: bool, ground: Option<&mut dyn Ground>) -> Vec<J> {
     let (list, allow_disc) = match split(input) {
         Ok(x) => x,
         Err((error, fix)) => return refused(world, error, fix, 0),
@@ -70,6 +95,26 @@ pub fn apply_ops(world: u32, input: &J) -> Vec<J> {
     let more = crate::level_tools::kept_catalog_check();
     let check = |t: &str, e: &Edits| more.as_ref().map_or_else(Vec::new, |f| f(t, e, world));
     let op_list: Vec<Op> = read.iter().map(|(_, o)| o.clone()).collect();
+    // Part 79: a batch that places by relation needs the world's ground: loaded here (headless, as --level-query loads
+    // it) when the caller has none.
+    let placing = op_list.iter().any(|o| matches!(o, Op::Place { .. }));
+    let loaded = match (placing, ground.is_some()) {
+        (true, false) => match crate::play::query::load(world) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                let said = |k: &str| e[k].as_str().unwrap_or("").to_string();
+                return refused(world, format!("the batch places by relation, and {}", said("error")), said("fix"), list.len());
+            }
+        },
+        _ => None,
+    };
+    let view = loaded.as_ref().map(|s| View::of(&s.play));
+    // Part 74's map of where the hero can go, made from where he is put as the world loads.
+    let mut own = view.as_ref().zip(loaded.as_ref()).map(|(v, s)| WorldGround::new(v).reach_from(world, s.play.player.loco.position()));
+    let mut ground: Option<&mut dyn Ground> = match ground {
+        Some(g) => Some(g),
+        None => own.as_mut().map(|g| g as &mut dyn Ground),
+    };
     // Another program (the editor, a text editor) may write the file while the batch runs: then it runs again on
     // what that wrote.
     for _ in 0..3 {
@@ -81,10 +126,10 @@ pub fn apply_ops(world: u32, input: &J) -> Vec<J> {
             }
             Err(e) => return refused(world, format!("{}: {e}", shown(&file)), "check the levels folder", list.len()),
         };
-        let out = ops::run(&text, world, user, &op_list, &check);
+        let out = ops::run_with(&text, world, user, &op_list, &check, ground.as_mut().map(|g| &mut **g as &mut dyn Ground));
         let changed = out.ok && out.text != text;
         let mut version = None;
-        if changed {
+        if changed && !dry {
             if std::fs::read_to_string(&file).unwrap_or_default() != text {
                 continue;
             }
@@ -103,7 +148,7 @@ pub fn apply_ops(world: u32, input: &J) -> Vec<J> {
         let mut answers: Vec<J> = Vec::new();
         for (i, ((name, op), got)) in read.iter().zip(&out.answers).enumerate() {
             answers.push(match got {
-                Ok(d) => done(name, op, d, out.ok),
+                Ok(d) => done(name, op, d, out.ok && !dry),
                 Err(f) => json!({"error": f.error, "fix": f.fix, "op": i}),
             });
         }
@@ -112,7 +157,11 @@ pub fn apply_ops(world: u32, input: &J) -> Vec<J> {
             answers.push(json!({"error": format!("not tried: operation {failed} failed, and a batch is all or none"), "fix": format!("put operation {failed} right and send the whole batch again"), "op": i}));
         }
         let errors = out.problems.iter().filter(|p| p.error).count();
-        answers.push(summary(world, out.ok, list.len(), changed, Some(file.as_path()), version.as_deref(), Some((errors, out.problems.len() - errors))));
+        let mut s = summary(world, out.ok, list.len(), changed && !dry, Some(file.as_path()), version.as_deref(), Some((errors, out.problems.len() - errors)));
+        if dry {
+            s["dry"] = json!(true);
+        }
+        answers.push(s);
         return answers;
     }
     refused(world, "the file kept changing while the batch ran (another program writing it)", "send the batch again once the other program is done", list.len())
@@ -182,6 +231,12 @@ fn done(name: &str, op: &Op, d: &ops::Done, kept: bool) -> J {
     }
     if !d.line.is_empty() {
         m.insert("line".into(), json!(d.line));
+    }
+    if !d.placed.is_empty() {
+        if d.placed.len() > 1 {
+            m.insert("ids".into(), json!(d.placed.iter().map(|p| p.id).collect::<Vec<_>>()));
+        }
+        m.insert("placed".into(), J::Array(d.placed.iter().map(pl::placed_json).collect()));
     }
     if !d.warnings.is_empty() {
         m.insert("warnings".into(), json!(d.warnings));
@@ -372,6 +427,8 @@ fn bad_value(field: &str) -> impl Fn(String) -> Why + '_ {
 pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
     let J::Object(map) = o else { return Err(why(format!("{o} isn't an operation"), "give an object with \"op\": add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node or rename")) };
     let name = get_str(o, "op")?.ok_or_else(|| why("the operation has no \"op\"", "give \"op\": add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node or rename"))?.to_string();
+    // Part 79: put by relation.
+    let place = o.get("place").filter(|v| !v.is_null()).map(pl::relation).transpose()?;
     let op = match name.as_str() {
         "add" => {
             if let Some(line) = get_str(o, "line")? {
@@ -451,8 +508,8 @@ pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
         }
         "move" => {
             let (to, by) = (three(o, "to")?, three(o, "by")?);
-            if to.is_none() && by.is_none() {
-                return Err(why("a move needs \"to\" or \"by\"", "give \"to\": [x, y, z] or \"by\": [dx, dy, dz]"));
+            if to.is_none() && by.is_none() && place.is_none() {
+                return Err(why("a move needs \"to\" or \"by\" (or \"place\")", "give \"to\": [x, y, z], \"by\": [dx, dy, dz], or \"place\": {\"near\": ID, \"side\": \"front\"}"));
             }
             Op::Move { id: need_id(o, "id", "the piece to move")?, to, by }
         }
@@ -472,7 +529,7 @@ pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
                 Some(J::Number(n)) => [n.as_f64().unwrap_or(0.0) as f32, 0.0, 0.0],
                 Some(_) => three(o, "by")?.unwrap_or([0.0; 3]),
             };
-            if to.iter().all(Option::is_none) && by == [0.0; 3] {
+            if to.iter().all(Option::is_none) && by == [0.0; 3] && place.is_none() {
                 return Err(why("a turn needs \"yaw\" (or \"pitch\", \"roll\", \"to\") or \"by\"", "give \"yaw\": 90 (degrees), or \"by\": 45 (added to its yaw)"));
             }
             Op::Turn { id: need_id(o, "id", "the piece to turn")?, to, by }
@@ -570,6 +627,11 @@ pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
         }
         other => return Err(why(format!("\"{other}\" isn't an operation"), "the operations are add, set, move, turn, delete, add_event, add_action, add_quest, add_step, add_node and rename")),
     };
+    let op = match place {
+        None => op,
+        Some(how) if matches!(name.as_str(), "add" | "move" | "turn") => Op::Place { op: Box::new(op), how },
+        Some(_) => return Err(why(format!("\"place\" goes with add, move or turn, not {name}"), "give the piece's place with at, or put it by something with a move's \"place\" afterwards")),
+    };
     Ok((name, op))
 }
 
@@ -606,16 +668,172 @@ pub(crate) fn run(rest: &[String]) -> i32 {
 }
 
 /// A level script's `op {JSON}` (docs/LEVEL-AI.md, Scripts): the batch on the world given in it as "world", or on
-/// the one being edited (`pack`). Its answers, each a line of JSON.
-pub(crate) fn script_op(text: &str, pack: u32) -> Vec<String> {
+/// the one being edited (`play`'s). Its answers, each a line of JSON. An operation placed by relation (part 79) reads
+/// the ground of the world being played, as the game has it now.
+pub(crate) fn script_op(text: &str, play: &crate::play::Play) -> Vec<String> {
     let answers = match serde_json::from_str::<J>(text) {
         Ok(v) => {
-            let world = v.get("world").and_then(J::as_u64).and_then(|w| u32::try_from(w).ok()).unwrap_or(pack);
-            apply_ops(world, &v)
+            let world = v.get("world").and_then(J::as_u64).and_then(|w| u32::try_from(w).ok()).unwrap_or(play.edit_pack());
+            live_ground(play, world, |g| apply_ops_on(world, &v, g))
         }
         Err(e) => vec![json!({"error": format!("the operations aren't JSON: {e}"), "fix": "write op then one operation object, or a list of them, as JSON, on one line"})],
     };
     answers.iter().map(J::to_string).collect()
+}
+
+/// A level script's `place WORDS` or `place {JSON}` (part 79): where the placement would put its pieces in the world
+/// being played (its ground as the game has it now), nothing written. Its answers, each a line of JSON.
+pub(crate) fn script_place(text: &str, play: &crate::play::Play) -> Vec<String> {
+    let answers = match place_input(text) {
+        Ok(v) => {
+            let world = v.get("world").and_then(J::as_u64).and_then(|w| u32::try_from(w).ok()).unwrap_or(play.edit_pack());
+            live_ground(play, world, |g| place_ops(world, &v, g))
+        }
+        Err((error, fix)) => vec![json!({"error": error, "fix": fix})],
+    };
+    answers.iter().map(J::to_string).collect()
+}
+
+/// `f` with the ground of the world being played when the batch is on it (else None: the batch loads its world).
+fn live_ground(play: &crate::play::Play, world: u32, f: impl FnOnce(Option<&mut dyn Ground>) -> Vec<J>) -> Vec<J> {
+    if world != play.edit_pack() {
+        return f(None);
+    }
+    let view = View::of(play);
+    let mut g = WorldGround::new(&view).reach_from(world, play.player.loco.position());
+    f(Some(&mut g))
+}
+
+/// A placement as given to `--level-place` or a script's `place`: JSON (an operation or a list of them, or `{"ops":
+/// [...]}`; an object without "op" is an add when it has "kind" or "line", else a move of its "id"), or words
+/// (`play::place::WORDS`).
+fn place_input(text: &str) -> Result<J, Why> {
+    let t = text.trim();
+    if !(t.starts_with('{') || t.starts_with('[')) {
+        return pl::words_op(&pl::split_words(t));
+    }
+    let v = serde_json::from_str::<J>(t).map_err(|e| why(format!("the placement isn't JSON: {e}"), format!("give an operation with \"place\" as JSON, or the placement in words: {}", pl::WORDS)))?;
+    Ok(bare_ops(v))
+}
+
+/// Operations given bare (an object without "op", as a placement may be): an add when it has "kind" or "line", else a
+/// move of its "id".
+pub(crate) fn bare_ops(v: J) -> J {
+    let bare = |o: J| match o {
+        J::Object(mut m) if !m.contains_key("op") => {
+            let op = if m.contains_key("kind") || m.contains_key("line") { "add" } else { "move" };
+            m.insert("op".into(), json!(op));
+            J::Object(m)
+        }
+        o => o,
+    };
+    match v {
+        J::Array(a) => J::Array(a.into_iter().map(bare).collect()),
+        J::Object(mut m) if m.contains_key("ops") => {
+            if let Some(J::Array(a)) = m.remove("ops") {
+                m.insert("ops".into(), J::Array(a.into_iter().map(bare).collect()));
+            }
+            J::Object(m)
+        }
+        o => bare(o),
+    }
+}
+
+/// An answer of `--level-place` in a line for people.
+fn said(v: &J) -> String {
+    let n = |v: &J| v.as_f64().map_or("?".to_string(), |x| format!("{x}"));
+    let p = |v: &J| v.as_array().map_or("?".to_string(), |a| a.iter().map(n).collect::<Vec<_>>().join(" "));
+    if let Some(e) = v.get("error").and_then(J::as_str) {
+        return format!("error: {e} (fix: {})", v["fix"].as_str().unwrap_or(""));
+    }
+    if v.get("summary").is_some() {
+        let ok = v["ok"] == json!(true);
+        return format!("{}: {} operation(s), {}", if ok { "it would all go in" } else { "refused" }, n(&v["ops"]), if v["written"] == json!(true) { "written" } else { "nothing written" });
+    }
+    let mut out: Vec<String> = v["placed"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .map(|q| {
+                    let mut s = format!("piece {} at {} turn {}", q["id"], p(&q["at"]), n(&q["turn"][0]));
+                    for (k, word) in [("facing", "facing"), ("against", "against")] {
+                        if let Some(t) = q.get(k).and_then(J::as_str) {
+                            s.push_str(&format!(", {word} {t}"));
+                        }
+                    }
+                    if let Some(on) = q.get("on") {
+                        s.push_str(&format!(", on piece {on}"));
+                    }
+                    if let Some(m) = q.get("moved") {
+                        s.push_str(&format!(" (moved {} from {}: {})", n(&m["distance"]), p(&m["asked"]), m["why"].as_str().unwrap_or("")));
+                    }
+                    if q.get("reaches") == Some(&json!(false)) {
+                        s.push_str(", where the hero can't get to");
+                    }
+                    s
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if out.is_empty() {
+        out.push(format!("{} piece {}", v["op"].as_str().unwrap_or("done"), v["id"]));
+    }
+    out.join("\n")
+}
+
+/// `--level-place WORLD FILE.json|-|JSON|WORDS... [--json]` (part 79): where a placement (or a batch of operations
+/// with places) would put its pieces in a world, nothing written: each operation's answer, then the summary (`"dry":
+/// true`). With `--json` each a JSON line and nothing else on standard output; without, sentences. Exit code 0 when it
+/// would all go in, 1 when not, 2 when it can't be read.
+pub(crate) fn place_cli(rest: &[String]) -> i32 {
+    use std::io::{Read as _, Write as _};
+    let json_out = rest.iter().any(|a| a == "--json");
+    let words: Vec<&String> = rest.iter().filter(|a| *a != "--json").collect();
+    let say = |v: &J| {
+        let _ = writeln!(std::io::stdout(), "{}", if json_out { v.to_string() } else { said(v) });
+    };
+    let usage = format!("--level-place WORLD FILE.json|-|JSON|WORDS... [--json]; the words: {}", pl::WORDS);
+    let Some(world) = words.first().and_then(|w| w.parse::<u32>().ok()) else {
+        say(&json!({"error": "--level-place needs a world's number", "fix": usage}));
+        return 2;
+    };
+    let text = match words.get(1).map(|w| w.as_str()) {
+        None => {
+            say(&json!({"error": "--level-place needs what to place after the world", "fix": usage}));
+            return 2;
+        }
+        Some("-") => {
+            let mut s = String::new();
+            match std::io::stdin().read_to_string(&mut s) {
+                Ok(_) => s,
+                Err(e) => {
+                    say(&json!({"error": format!("standard input: {e}"), "fix": usage}));
+                    return 2;
+                }
+            }
+        }
+        Some(f) if words.len() == 2 && f.ends_with(".json") => match std::fs::read_to_string(f) {
+            Ok(t) => t,
+            Err(e) => {
+                say(&json!({"error": format!("{f}: {e}"), "fix": usage}));
+                return 2;
+            }
+        },
+        // Words (a word with spaces in it was quoted).
+        Some(_) => words[1..].iter().map(|w| if w.contains(' ') && !w.trim_start().starts_with(['{', '[']) { format!("\"{w}\"") } else { w.to_string() }).collect::<Vec<_>>().join(" "),
+    };
+    let input = match place_input(&text) {
+        Ok(v) => v,
+        Err((error, fix)) => {
+            say(&json!({"error": error, "fix": fix}));
+            return 2;
+        }
+    };
+    let answers = place_ops(world, &input, None);
+    for a in &answers {
+        say(a);
+    }
+    i32::from(answers.last().and_then(|s| s.get("ok")).and_then(J::as_bool) != Some(true))
 }
 
 #[cfg(test)]
@@ -653,6 +871,25 @@ mod tests {
             op(json!({"op": "add_node", "id": 8, "speaker": "Lucy", "text": "Help?", "ask": [["Yes", 2], ["No", 0]]})),
             Op::AddNode { id: 8, n: None, text: "\"Lucy\" \"Help?\" ask \"Yes\" 2 \"No\" 0".into() }
         );
+        // Part 79: placed by relation; a move or a turn with a place needs nothing else; place goes with add, move, turn.
+        let Op::Place { op: inner, how } = op(json!({"op": "add", "line": "lamp _", "place": {"ring": 8, "round": 1, "radius": 6, "facing": "out"}})) else { panic!() };
+        assert_eq!((*inner, how.facing), (Op::AddLine { text: "lamp _".into(), id: None }, Some(neopets_sim::level_place::Facing::Out)));
+        let Op::Add { fields, .. } = (match op(json!({"op": "add", "kind": "lamp", "at": [1, 0, 2], "place": {"near": 3}})) {
+            Op::Place { op, .. } => *op,
+            o => o,
+        }) else {
+            panic!()
+        };
+        assert_eq!(fields, vec![("at".to_string(), Value::Words("1 0 2".into()))], "place isn't a field");
+        assert!(matches!(op(json!({"op": "move", "id": 4, "place": {"wall": true}})), Op::Place { op, .. } if *op == Op::Move { id: 4, to: None, by: None }));
+        assert!(matches!(op(json!({"op": "turn", "id": 4, "place": {"facing": "start"}})), Op::Place { op, .. } if *op == Op::Turn { id: 4, to: [None; 3], by: [0.0; 3] }));
+        for bad in [json!({"op": "delete", "id": 1, "place": {"near": 2}}), json!({"op": "move", "id": 1, "place": {"near": 2, "wall": true}}), json!({"op": "add", "kind": "lamp", "place": {"ring": 0, "round": 1, "radius": 6}})] {
+            let (e, f) = to_op(&bad).unwrap_err();
+            assert!(!e.is_empty() && !f.is_empty(), "{bad}");
+        }
+        assert_eq!(place_input("{\"kind\": \"lamp\", \"place\": {\"near\": 2}}").unwrap()["op"], json!("add"));
+        assert_eq!(place_input("[{\"id\": 4, \"place\": {\"wall\": true}}]").unwrap()[0]["op"], json!("move"));
+        assert_eq!(place_input("lamp near 2 left").unwrap(), json!({"op": "add", "kind": "lamp", "place": {"near": 2, "side": "left"}}));
         // What can't be read says why and how.
         for bad in [json!({"op": "fly"}), json!({"op": "move", "id": 1}), json!({"op": "set", "id": 1}), json!({"op": "add"}), json!({"id": 1}), json!({"op": "move", "id": -1, "to": [0, 0, 0]})] {
             let (e, f) = to_op(&bad).unwrap_err();

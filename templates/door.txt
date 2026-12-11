@@ -1,0 +1,26 @@
+neo-rs template 1
+# A locked door and its key (docs/LEVEL-AI.md, Templates): a walled room along the template's +z whose gate (at 0 0 0)
+# opens only for the hero carrying the key, which lies in front of it; a chest inside. Its numbers are examples from
+# the catalogue, checked when it is made.
+about "A locked door and its key: a walled room whose gate opens only for the hero with the key, and a chest inside."
+blank key item default 16 "the key (--level-catalog item key)"
+blank away number default 15 min 3 max 300 "how far in front of the door the key lies"
+blank aside number default -8 min -300 max 300 "how far to the side of the door the key lies"
+blank room number default 10 min 6 max 40 "the room's width and depth"
+blank look chest default 757 1 "what the chest inside looks like (--level-catalog chest)"
+blank reward whole default 150 min 0 max 10000 "the NeoPoints in the chest"
+blank quest text default "The locked door" "the quest's name"
+solid 1 box at {-(room + 4) / 4} 0 0 size {(room - 4) / 2} 4 1
+solid 2 box at {(room + 4) / 4} 0 0 size {(room - 4) / 2} 4 1
+solid 3 box at {-room / 2} 0 {room / 2} turn 90 0 0 size {room} 4 1
+solid 4 box at {room / 2} 0 {room / 2} turn 90 0 0 size {room} 4 1
+solid 5 box at 0 0 {room} size {room + 1} 4 1
+gate 6 at 0 0 0 size 4 4 0.5
+add 7 item {key} at {aside} 0 {-away}
+chest 8 {look} money {reward} at 0 0 {room * 0.7} turn 180 0 0
+quest 9 {quest} side about "A locked door, and its key somewhere near."
+step 9 1 "Find the key to the door" marker 7
+step 9 2 "Unlock the door" marker 6
+event 10 box at 0 0 -4 size 6 4 4 if step "{quest}" = 0 and item {key} < 1 do step "{quest}" 1; text "Locked. The key must be somewhere near."
+event 11 pickup 7 if step "{quest}" <= 1 do step "{quest}" 2
+event 12 press "Unlock" box at 0 0 -3 size 6 4 6 if item {key} >= 1 and step "{quest}" = 2 do take {key} 1; gate 6 open; step "{quest}" next; text "The door opens."

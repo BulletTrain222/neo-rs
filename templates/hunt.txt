@@ -1,0 +1,22 @@
+neo-rs template 1
+# A treasure hunt (docs/LEVEL-AI.md, Templates): chests round a sign, each holding a piece of the treasure; each piece
+# found moves the quest on a step. Each chest faces the sign (a chest is opened from the side it faces). Its numbers
+# are examples from the catalogue, checked when it is made.
+about "A treasure hunt: chests hidden round a sign, each holding a piece of the treasure; find them all."
+blank chests whole default 4 min 1 max 12 "how many chests"
+blank look chest default 757 1 "what the chests look like (--level-catalog chest)"
+blank treasure item default 155 "what each chest holds: a piece of the treasure"
+blank spread number default 25 min 5 max 300 "how far round the sign they lie"
+blank quest text default "Treasure hunt" "the quest's name"
+blank reward whole default 200 min 0 max 10000 "the NeoPoints when every piece is found"
+blank words text default "Treasure lies hidden round here. Find every chest!" "the sign's words"
+sign 1 "{words}" at 0 0 0
+quest 2 {quest} side about "{chests} chests lie hidden round the sign." reward money {reward}
+event 3 box at 0 0 0 size 8 4 8 if step "{quest}" = 0 do step "{quest}" 1
+repeat chests
+let a = (n * 137.5) % 360
+let r = spread * (0.35 + 0.65 * n / chests)
+chest {10 + n} {look} item {treasure} 1 at {r * sin(a)} 0 {r * cos(a)} turn {(a + 180) % 360} 0 0
+step 2 {n} "Find a chest: {n - 1} of {chests} found" marker {10 + n}
+event {30 + n} when if step "{quest}" = {n} and item {treasure} >= 1 do take {treasure} 1; step "{quest}" next
+end

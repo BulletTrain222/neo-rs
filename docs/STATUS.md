@@ -534,6 +534,126 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 91 (2026-12-10): winning and losing.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 91; docs/LEVEL-AI.md "Winning and losing").
+  - **Ending a minigame.** A mode can name its score and up to 16 prizes (`prize LEAST money N|item ITEM [N]|flag N`). The action `mode ID win|lose` ends it. Then:
+    - the best score is kept;
+    - every prize the score reaches is given;
+    - the end screen comes up.
+  - **The end screen** (score_view.rs):
+    - **What it shows:** "You won!" or "You lost", the score, the best score or "New best!", and the prizes.
+    - **Buttons:** after a second, Circle retries (the hero is put back and the mode starts over) and Triangle closes it. While it is up, events, timers and hits wait.
+    - **How it is built:** from the game's own dialogue frame, fonts, box colours and button pictures. The layout is this build's own; R-0364 asks about the original's look.
+  - **Sounds:** a win plays stinger 7, a loss stinger 3, and the buttons use the betting screen's menu sounds.
+  - **Script commands:** `end`, and `save N` / `load N`. The save and load commands work only with NEOPETS_SAVE_FILE set.
+  - **Checked:**
+    - unit tests of prize thresholds and the checks;
+    - scenarios "winning and losing": a won round (prizes, a new best, retry), a lost round (no prize, best kept, the waiting text after Done), then a save and a load from another world that keeps the best;
+    - pictures of both screens.
+  - **Not verified:** the stingers were chosen but not heard, since the tests run with no sound. A retry from a talk is not supported; only events rerun.
+- **Editor part 88 (2026-12-10): score and lives.** Roadmap 2, phase 4. This build's own (docs/LEVEL-EDITOR.md part 88; docs/LEVEL-AI.md "Score and lives").
+  - **Score and lives counters.** `counter NAME "LABEL" [of N] [score|lives]` extends the shown counters:
+    - a score is shown big at the top with its best under it;
+    - lives are shown under the score.
+  - **Losing lives.** A mode can take `lives NAME [hit]`: a death while it is on takes a life and spares the hero, and `hit` makes each hit take one instead of health.
+  - **New words:**
+    - the trigger `out NAME` runs when a value runs out;
+    - best scores are kept in the save per world and name (`best NAME`, with the test `best NAME OP N|beaten`);
+    - `random NAME MIN MAX`, and `choose ... or ... end` to run one part at random;
+    - a `list` piece picks one of its pieces at random, and `pick ID` picks again.
+  - **Script command:** `score`.
+  - **Checked:** unit tests; scenario "score and lives": three scores, a life lost by an action and one by a death, the last life running out, and a best kept over a lower round. Pictures of the HUD.
+  - **Not verified:** `lives NAME hit` has no scenario.
+- **Editor part 80 (2026-12-10): templates.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 80; docs/LEVEL-AI.md "Templates").
+  - **What a template is:** a prefab with named, typed blanks (template.rs), with sums, `repeat` and `if` in its lines. Blanks take numbers, catalogue names (part 71's names too) or pieces of the world, which then stand in for the template's own.
+  - **How it goes in:** `--level-make TEMPLATE WORLD at X Y Z [turn T] with NAME=VALUE ...` places it all-or-none through part 67's operations, checks it and runs the solver.
+  - **Other ways in:**
+    - `--level-templates`;
+    - script `template list|make|place`;
+    - MCP `template_list` and `template_make`;
+    - a Templates folder in the Project panel.
+  - **The first eight** ship in `templates/` as plain text with no game data: a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a treasure hunt, and a locked door with its key. Users' own templates in `LEVELS/templates` come first.
+  - **A bot fix on the way:** the player bot run without a window now reads the world's chests, so it can open them.
+  - **Checked:**
+    - unit tests;
+    - scenarios "templates": all eight are made with their defaults and checked, and the solver finishes every quest. The bot plays the fetch quest and the treasure hunt. Wrong values are refused with the file unchanged. The Templates folder works in the editor;
+    - the "mcp server" rows;
+    - 54 scenarios on the merged build.
+  - **Not verified:** the bot can't finish the escort (it can't set off `enters`), the time trial (`won`) or the arena (it doesn't pick up the sword). It strays after picking up key item 16. These are part 75 limits.
+- **Editor part 78 (2026-12-10): the level report, and tests kept with a world.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 78; docs/LEVEL-AI.md "The level report", "Tests kept with a world").
+  - **The level report.** One report per world, or per campaign, from every tool, each analysis run once (level_report.rs). It covers:
+    - the pieces by kind;
+    - the quests and their steps;
+    - the flags and values set and tested;
+    - `--level-check`'s problems, tagged by where they came from;
+    - the solver's answer;
+    - balance verdicts;
+    - text warnings;
+    - part 74's reach: how much the hero gets to, each piece out of reach and each trap, with its fix;
+    - a labelled grid picture and the tinted reach picture.
+  - **How to get one:** `--level-report WORLD|campaign [--json] [--out DIR] [--no-bot] [--no-picture] [--tests]` writes Markdown, JSON and PNGs. The MCP tool `report` and the script command `report` give the same.
+  - **Tests kept with a world.** These live in `WORLD.tests.txt` beside the level (world_tests.rs). Each line is one test, in one of these kinds:
+    - a player-bot goal with what should happen;
+    - a solver expectation;
+    - a script whose flags or values should hold;
+    - `check => no errors`;
+    - `reach => everything | ID... | not ID... | no traps`.
+  - **Running the tests:** `--level-test WORLD [--json]` answers pass or fail for each, with what happened. They can also be run from the MCP tool `world_test` (which can write the file, all or none), File > Run this world's tests, and the script commands `holds` and `filemenu tests`.
+  - **Checked:**
+    - unit tests of the tests-file parser and answers;
+    - scenario "level report": a report of the reachable copy of the rebuild, every section checked, plus the files and pictures. A tests file in it has passing tests and failing ones, answered correctly. A breaking change (an event's count taken out) fails the solve test, and putting it back passes it;
+    - the "mcp server" rows;
+    - 30 editor scenarios on the merged build.
+  - **Not done:** flag meanings wait on part 84 (a hook). A campaign report was not tried on a real campaign. Script tests on the rebuild must skip its arrival cutscene first. Each picture is a separate hidden game run, so the reach picture takes about a minute.
+- **Editor part 79 (2026-12-10): put it by something.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 79; docs/LEVEL-AI.md "Put it by something").
+  - **Placing by relation instead of coordinates** (neopets-sim level_place.rs, play/place.rs). A piece can go:
+    - in front of, behind, left of, right of or on top of a piece, a point or the start;
+    - against the nearest wall;
+    - in a ring of N round something;
+    - along a path every N units.
+    It can also face a thing, outward, inward, along the path, or the same way as its target.
+  - **Where it ends up.** Sizes come from the level and the catalogue. Each standing piece is set on the ground. If the spot asked for isn't free (water, solids, other pieces), it moves to the nearest free spot and says how far and why; `strict` refuses instead. Part 74's map says whether the hero can get to it, and if he can't, that is a warning.
+  - **How to use it:** a `place` field on part 67's add, move and turn operations. The MCP tool `world_change` accepts it, and `world_place`, `--level-place` and the script command `place` give a dry run.
+  - **Checked:**
+    - unit tests on synthetic ground;
+    - scenario "put it by something":
+      - 8 lamps in a ring of radius 6 round a well, the east one up on the hill;
+      - a lamp asked for in a pond, moved out;
+      - a chest against a box, facing away;
+      - a visitor in front of a character, facing it;
+      - 5 lamps along a path;
+      - a lamp in a shut pen, flagged as out of reach;
+    - the grid picture, looked at;
+    - the "mcp server" rows;
+    - 39 scenarios on the merged build.
+  - **Not verified:** the script `place` command in the open editor. Solids and walls added by the same batch are kept clear of only by their size and aren't on the map.
+- **Editor part 74 (2026-12-10): where the hero can go.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 74; docs/LEVEL-AI.md "Where the hero can go").
+  - **The map.** It covers what the hero can reach from the world's start and from every point other worlds send him to (play/reach.rs, on part 68's headless world). It counts:
+    - walking, with steps up to 1.5;
+    - drops;
+    - the spec's running jump (3.2 up, about 14 across), tried with a run-up;
+    - ladders, climbing walls, grab lines and ledges;
+    - Rope Gun anchors when the level gives the Rope Gun;
+    - sliding movers;
+    - doors and warps inside the world.
+  - **Reports:**
+    - the pieces he must reach but can't (quest pickups, talk targets, event areas, chests, exits), each with a fix such as "lower piece N to the ground at ..." or a way up;
+    - places that trap him;
+    - a grid picture tinted green, red and orange.
+  - **The solver uses it.** Part 73's solver now asks this map through `Atlas::unreached`, so a quest step that waits on a piece out of reach is named with its fix. `--level-check` and `--level-solve` use the map when the world is named by number.
+  - **Where to find it:** `--level-reach WORLD [--json] [--picture OUT.png]`, `--level-shot WORLD reach`, script commands `reach` and `reachshot`, and MCP `world_reach`.
+  - **What it found in the part 58 rebuild of the village:**
+    - sword pieces 10–12 out of reach, 9 to 18 above the ground under them;
+    - stall items 15–18 inside a house's walls in Meridell's land;
+    - a fenced yard near -126 692 that traps him.
+    It maps the village in about 4 seconds.
+  - **Checked:**
+    - unit tests on synthetic ground: an island, gaps, boxes and a ladder, a well that traps;
+    - scenario "where the hero can go": an island chest out of reach with a bridge as the fix; reachable with a bridge and with a sliding platform; the rebuild's pieces 10–12 reported and named by the solver and the check; the picture's pixels;
+    - the "mcp server" rows;
+    - all 29 editor scenarios on the merged build.
+  - **Not verified:**
+    - Nothing has been checked against real play. The jump, reach, pickup and step distances are this build's own, asked in R-0362.
+    - Turning or swinging movers aren't followed, locked doors count as open, and enemies are ignored.
 - **Editor part 87 (2026-12-10): buttons and modes.** Roadmap 2, phase 4, the first part ("minigames anyone can make"). All of it is this build's own (docs/LEVEL-EDITOR.md part 87; docs/LEVEL-AI.md "Buttons and modes").
   - **A trigger, `button BUTTON [hold SECONDS] [mode MODE]`.** Buttons are named by the game's actions: jump, attack, talk, items, guard, run, l2, r2, l3, r3 and the directions. The PS2 names are read too.
     - Presses come from the virtual pad, so the player's key and controller bindings apply.

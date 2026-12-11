@@ -1,0 +1,37 @@
+neo-rs template 1
+# A village square (docs/LEVEL-AI.md, Templates): paving round a fountain, lamps on posts round it, townsfolk who
+# talk, and a sign with its name. Its numbers are examples from the catalogue, checked when it is made.
+about "A village square: paving round a fountain, lamps on posts round it, townsfolk who talk, and a sign with its name."
+blank name text default "Market Square" "the square's name, on its sign"
+blank size number default 14 min 6 max 60 "the square's half width"
+blank ground word default stone "its paving: stone, grass, sand, snow, dirt or dark"
+blank lamps whole default 4 min 0 max 12 "how many lamps round it"
+blank folk whole default 3 min 0 max 3 "how many townsfolk stand in it (0 to 3)"
+blank first character default 724 0 "the first of them"
+blank second character default 724 1 "the second"
+blank third character default 750 2 "the third"
+blank greeting text default "Lovely day for it." "what they say"
+paint 1 {ground} at 0 0 0 size {size * 2} 2 {size * 2}
+solid 2 cylinder at 0 0 0 size 5 0.7 5
+water 3 wade at 0 0.72 0 size 4.2 1 4.2
+sign 4 "{name}" at 0 0 {-size + 1} turn 180 0 0
+repeat lamps
+let a = n * 360 / lamps + 45
+solid {10 + n} cylinder at {(size - 1.5) * sin(a)} 0 {(size - 1.5) * cos(a)} size 0.3 3 0.3
+lamp {30 + n} colour 255 220 160 strength 1.5 radius 12 at {(size - 1.5) * sin(a)} 3.2 {(size - 1.5) * cos(a)}
+end
+if folk >= 1
+add 51 character {first} at -5 0 3 turn 120 0 0
+talk 61 51 at -5 2 3
+node 61 1 "{first.name}" "{greeting}"
+end
+if folk >= 2
+add 52 character {second} at 5 0 2 turn 240 0 0
+talk 62 52 at 5 2 2
+node 62 1 "{second.name}" "Welcome to {name}."
+end
+if folk >= 3
+add 53 character {third} at 0 0 -6 turn 0 0 0
+talk 63 53 at 0 2 -6
+node 63 1 "{third.name}" "Have you seen the fountain? It's the pride of {name}."
+end

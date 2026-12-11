@@ -1411,6 +1411,32 @@ pub fn haste_left_world(floor: bool, gap: f32, dropped: f32) -> bool {
     !floor && (gap < 1.0 || dropped > 20.0)
 }
 
+/// The flight of the hero's running jump as this build's `Locomotion` flies it (SPEC-0033 Behavior 50: state 10's
+/// launch, its air steering with the stick held forward all the way, the gravity gains of its phases), from level
+/// ground with no ground ahead of the take-off: after each pass, how far forward of the take-off he is and how high
+/// above it, from the take-off until he is `lowest` under it (or 600 passes). Its highest point is the jump's height
+/// (3.2, the spec's flight curve) and where it comes down through the take-off's height its reach (14.0 at the
+/// landing on flat ground, the spec's distance). Part 74's map of where the hero can go (this build's own tool) takes
+/// its jumps from it.
+pub fn running_jump_arc(lowest: f32) -> Vec<[f32; 2]> {
+    const FWD: Vec3 = [0.0, 0.0, 1.0];
+    const LEFT: Vec3 = [1.0, 0.0, 0.0];
+    let mut h = Locomotion::spawn([0.0; 3], FWD);
+    let probe = |_x: f32, z: f32, _c: f32| (if z < 0.5 { 0.0 } else { -1.0e4 }, [0.0, 1.0, 0.0]);
+    let mut out = vec![[0.0, 0.0]];
+    for t in 0..600 {
+        let input = HeroInput { forward: 1.0, jump: t == 0, ..Default::default() };
+        h.update(&input, FWD, LEFT, ClipState::default());
+        h.record_tick([0.0; 3], probe, |_, _, _| false);
+        let p = h.position();
+        out.push([p[2], p[1]]);
+        if p[1] < -lowest.abs() {
+            break;
+        }
+    }
+    out
+}
+
 /// SPEC-0033 Hero idle picker, run for the standing hero (state 1) each pass: the base idle B
 /// (1 with the weapon out, 35 while L2 is held, else 0); after a long-idle timer of 600 to 720
 /// ticks the long idle (157 with the weapon out, 35 with L2, else one of 158 to 161) with a
@@ -1997,6 +2023,21 @@ mod tests {
             }
             assert!((h.position()[2] - want).abs() < 0.02, "held {held}: {}", h.position()[2]);
         }
+    }
+
+    #[test]
+    fn the_running_jump_arc_has_the_spec_height_and_reach() {
+        // Part 74's jumps: the running jump flown with no ground ahead. Its top is the flight curve's (3.2028 at tick
+        // 24 of the standing jump: the launch is the same), and it comes down through the take-off's height about the
+        // 14.0 the spec's held-stick jump lands at; then on down, forward all the way.
+        let arc = running_jump_arc(20.0);
+        let top = arc.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!((top - 3.2028).abs() < 0.01, "{top}");
+        let down = arc.windows(2).find(|w| w[0][1] >= 0.0 && w[1][1] < 0.0).expect("it comes down");
+        let cross = down[0][0] + (down[1][0] - down[0][0]) * down[0][1] / (down[0][1] - down[1][1]);
+        assert!((cross - 14.0).abs() < 0.5, "{cross} {down:?}");
+        assert!(arc.last().is_some_and(|p| p[1] < -20.0), "{:?}", arc.last());
+        assert!(arc.windows(2).all(|w| w[1][0] >= w[0][0] - 1e-4), "always forward");
     }
 
     #[test]

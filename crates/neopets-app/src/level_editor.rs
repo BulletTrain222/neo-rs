@@ -3086,6 +3086,22 @@ pub(crate) fn prefab_save(ed: &mut Editor, play: &crate::play::Play, name: Optio
 /// Prefab file `file` put into this world with its middle at `at` (one undo step), its pieces picked.
 pub(crate) fn prefab_place(ed: &mut Editor, play: &mut crate::play::Play, file: &std::path::Path, at: [f32; 3]) -> Vec<u32> {
     let name = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // Part 80: a template (the Project panel's Templates folder) is filled in with its blanks' defaults first.
+    if crate::templates::is_template_file(file) {
+        return match crate::templates::editor_copied(&ed.edits, ed.pack, file) {
+            Ok((c, values)) => {
+                let new = put_copied(ed, play, &c, at, &format!("Template \"{name}\""));
+                if !new.is_empty() && !values.is_empty() {
+                    ed.say(format!("Template \"{name}\": {} put in ({values})", pieces_word(new.len())));
+                }
+                new
+            }
+            Err(e) => {
+                ed.say(format!("Template \"{name}\" can't be put in: {e}"));
+                Vec::new()
+            }
+        };
+    }
     match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| Copied::read(&t)) {
         Ok(c) => {
             let by = (Vec3::from(at) - Vec3::from(c.middle)).to_array();
@@ -8362,6 +8378,21 @@ pub fn editor_mouse(
                     println!("script: prefab {} put {new:?} into world {}", name.join(" "), ed.pack);
                 }
             }
+            // Part 80: `template place NAME X Y Z`, one of the templates (`templates::files`) put in with its blanks'
+            // defaults, as a double-click in the Project panel's Templates folder puts one in.
+            ["template", "place", rest @ ..] if rest.len() >= 4 => {
+                let (name, at) = rest.split_at(rest.len() - 3);
+                let v: Vec<f32> = at.iter().filter_map(|w| w.parse().ok()).collect();
+                let name = name.join(" ");
+                match crate::templates::files().into_iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                    Some((_, file)) if v.len() == 3 => {
+                        let new = prefab_place(&mut ed, play, &file, [v[0], v[1], v[2]]);
+                        println!("script: template {name} put {new:?} into world {}", ed.pack);
+                    }
+                    Some(_) => println!("script: template place NAME X Y Z"),
+                    None => println!("script: template {name}: there's no template of that name (--level-templates lists them)"),
+                }
+            }
             ["world", "export"] => {
                 if let Some(f) = world_export(&mut ed) {
                     println!("script: world {} exported to {}", ed.pack, f.display());
@@ -10207,7 +10238,8 @@ pub fn editor_script(
             run.next = Some(now + 0.5);
         }
         ["quit"] => run.quit_at = Some(now + 1.5),
-        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`.
+        // Pictures for AIs (part 69, ai_pics.rs): `gridshot FILE [X0 Z0 X1 Z1]`, `pieceshot ID FILE`, `pair B A OUT`;
+        // part 74's `reachshot FILE [X0 Z0 X1 Z1]`.
         [w, ..] if crate::ai_pics::COMMANDS.contains(w) => match ai.script(&line) {
             crate::ai_pics::Answer::Started => run.ai = true,
             crate::ai_pics::Answer::Said(lines) => {
@@ -10220,7 +10252,7 @@ pub fn editor_script(
         // Part 67: a batch of operations (JSON, on the rest of the line) on the world being edited, or the one it
         // names as "world"; an open editor reads the file again at once, the batch one undo step.
         ["op", ..] => {
-            for a in crate::level_op::script_op(line["op".len()..].trim(), play.edit_pack()) {
+            for a in crate::level_op::script_op(line["op".len()..].trim(), play) {
                 println!("script: op {a}");
             }
             ed.file_check = 0.0;
@@ -10230,6 +10262,20 @@ pub fn editor_script(
         ["quest", "read" | "write", ..] => {
             for a in crate::quest_outline::script_quest(line["quest".len()..].trim(), play.edit_pack()) {
                 println!("script: quest {a}");
+            }
+            ed.file_check = 0.0;
+        }
+        // Part 79: where a placement by relation (words, or an operation's JSON) would put its pieces in the world being
+        // played, its ground as the game has it now; nothing written (`op` with a "place" writes it).
+        ["place", ..] => {
+            for a in crate::level_op::script_place(line["place".len()..].trim(), play) {
+                println!("script: place {a}");
+            }
+        }
+        // Part 80: the templates listed, or one filled in and put into the world being edited (or the one it names).
+        ["template", "list" | "make", ..] => {
+            for a in crate::templates::script_template(line["template".len()..].trim(), play.edit_pack()) {
+                println!("script: template {a}");
             }
             ed.file_check = 0.0;
         }
@@ -10503,9 +10549,12 @@ pub fn editor_script(
         // Part 70: the live link turned on or off for this run (File > AI live link keeps it for the next), or how it
         // stands.
         ["link", rest @ ..] => println!("script: {}", live_link::script(rest)),
-        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`).
+        // Part 73: can the open world be finished, as the editor has it now (`--level-solve`); part 74: with the pieces
+        // the hero can't get to in it as it is now.
         ["solve"] => {
-            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::new(), neopets_sim::level_solve::MOST);
+            let reach = crate::play::reach::of_play(play, &ed.edits).unreached();
+            let atlas = crate::level_tools::SolveAtlas::new().with_reach(ed.pack, &reach);
+            let a = neopets_sim::level_solve::solve_world(ed.pack, &ed.edits, &atlas, neopets_sim::level_solve::MOST);
             for l in a.lines() {
                 println!("script: {l}");
             }
@@ -10515,6 +10564,39 @@ pub fn editor_script(
             let b = crate::level_balance::world(ed.pack, &ed.edits, &crate::level_tools::SolveAtlas::of(None));
             for l in b.lines() {
                 println!("script: {l}");
+            }
+        }
+        // Part 74: where the hero can go in the open world as it is now (`--level-reach`): sentences, or with `json`
+        // its JSON lines.
+        ["reach", rest @ ..] => {
+            let map = crate::play::reach::of_play(play, &ed.edits);
+            if rest.first() == Some(&"json") {
+                for v in map.answers() {
+                    println!("script: reach {v}");
+                }
+            } else {
+                for l in map.said() {
+                    println!("script: {l}");
+                }
+            }
+        }
+        // Part 78: the level's tests (as an event's `if` has them, `and` between them) looked at in the game as it is
+        // now, a JSON line each `{test, holds, now}` (the tests kept with a world end their scripts with it).
+        ["holds", ..] => match crate::world_tests::read_tests(line["holds".len()..].trim()) {
+            Ok(tests) => {
+                for t in &tests {
+                    let (holds, now) = play.test_now(t);
+                    println!("script: holds {}", serde_json::json!({"test": neopets_sim::level_edit::test_text(t), "holds": holds, "now": now}));
+                }
+            }
+            Err(e) => println!("script: holds {}", serde_json::json!({"error": e, "fix": "holds TEST [and TEST...], as an event's `if` has them: holds flag 300 on and value gongs >= 3"})),
+        },
+        // Part 78: the open world's level report as the editor has it now (`--level-report`, without its pictures, the
+        // player bot or the world's tests run; where the hero can go as part 74's `reach` has it), a JSON line each.
+        ["report"] => {
+            let reach = crate::level_report::Reach::of(&crate::play::reach::of_play(play, &ed.edits));
+            for l in crate::level_report::script_report(ed.pack, &ed.edits, reach) {
+                println!("script: report {l}");
             }
         }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a

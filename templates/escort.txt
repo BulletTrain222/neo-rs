@@ -1,0 +1,31 @@
+neo-rs template 1
+# An escort (docs/LEVEL-AI.md, Templates): someone walks to a safe place along the template's +z, going on to each
+# stop only while the hero is near. Its numbers are examples from the catalogue, checked when it is made.
+about "An escort: someone walks to a safe place, going on from stop to stop only while the hero stays near."
+blank who character default 724 2 piece 1 "who is walked to safety (a character, or one already in the world)"
+blank length number default 40 min 10 max 300 "how far the way goes, along the template's +z"
+blank stops whole default 3 min 1 max 8 "how many stops on the way (the last is the end)"
+blank quest text default "Safe passage" "the quest's name"
+blank reward whole default 60 min 0 max 10000 "the NeoPoints when they are there"
+blank ambush whole default 0 min 0 max 5 "how many enemies wait halfway (0: none)"
+blank enemy character default 754 0 "who waits halfway, when there is an ambush"
+add 1 character {who} at 0 0 0
+repeat stops
+point {10 + n} at 0 0 {length * n / stops}
+end
+quest 2 {quest} side about "{who.name} needs to get somewhere safe." reward money {reward}
+step 2 1 "Walk with {who.name}: stay close" marker 1
+step 2 2 "Talk to {who.name}" marker {10 + stops}
+talk 3 1 at 0 2 0 if quest "{quest}" new
+node 3 1 "{who.name}" "Will you walk with me? I'll only go on while you're near." ask "Yes" 2 "Not now" 0
+node 3 2 "{who.name}" "Thank you! Stay close." do step "{quest}" 1
+repeat stops
+event {20 + n} when if step "{quest}" = 1 and value escort{uid} = {n - 1} and near 1 6 do walk 1 {10 + n} wait; set escort{uid} {n}
+end
+event 4 enters 1 cylinder at 0 0 {length} size 4 4 4 if step "{quest}" = 1 do step "{quest}" next; say "{who.name}" "We made it!"
+talk 5 1 at 0 2 {length} if step "{quest}" = 2
+node 5 1 "{who.name}" "Thank you for keeping me safe." do step "{quest}" next
+if ambush > 0
+spawner 6 character {enemy} count {ambush} off at 5 0 {length / 2} size 10 4 10
+event 7 when once if value escort{uid} >= {ceil(stops / 2)} do spawn 6
+end
