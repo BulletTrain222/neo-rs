@@ -1,0 +1,46 @@
+neo-rs template 1
+# Hide and seek (docs/LEVEL-AI.md, Minigame templates; roadmap part 92, this build's own: the game's minigames are
+# fixed code). A field of covers in a ring round the Play spot at the template's 0 0 0: Square there starts a round
+# (mode 1: a camera following the hero; the stick only walks him). Each of the things to find hides behind one of
+# three covers its list holds, picked at random (pick, then a spawn at the list), and may run from the hero as he
+# comes near (flee). Walking up to one finds it (a touch); finding them all before the time runs out wins, and the
+# score is how many were found. Its numbers are examples from the catalogue, checked when it is made.
+about "Hide and seek: things hide behind covers round a field; find them all before the time runs out."
+blank thing model default 1023 4 "what hides (--level-catalog model)"
+blank cover model default 880 10 "what it hides behind"
+blank count whole default 4 min 1 max 12 "how many things hide (each behind one of three covers of its own)"
+blank spread number default 14 min 8 max 100 "how far the ring of covers reaches from the Play spot"
+blank run number default 0 min 0 max 20 "how fast a thing runs from the hero when he comes within 12 (0: it stays put)"
+blank time whole default 60 min 5 max 600 "the seconds to find them all"
+blank prize whole default 50 min 1 max 10000 "the NeoPoints for finding them all"
+blank bonus item default 57 "an item for finding them all too"
+blank title text default "Hide and seek" "the game's name, on its sign"
+let spots = count * 3
+mode 1 camera follow 10 controls move score found{uid} prize {count} money {prize} prize {count} item {bonus} at 0 0 0 turn 0 25 0
+sign 2 "{title}: press Square here to play. Find the {count} things hiding behind the covers in {time} seconds." at -3 0 -1 turn 180 0 0
+paint 3 grass at 0 0 0 size {spread * 2 + 8} 2 {spread * 2 + 8}
+add 5 model {thing} at 0 -50 0 hide
+# Spot j: a cover on the ring (at one of three reaches from the Play spot, by turns) and, just behind it as seen from
+# there, the point a thing hides at.
+repeat spots as j
+let a = j * 360 / spots + 15
+let r = spread * (0.55 + 0.225 * (j % 3))
+add {100 + j} model {cover} at {r * sin(a)} 0 {r * cos(a)} turn {a % 360} 0 0
+point {300 + j} at {(r + 1.8) * sin(a)} 0 {(r + 1.8) * cos(a)}
+end
+# Thing n hides at one of spots n, n + count and n + 2 count (a third of the ring apart); a shared timer hides
+# them all.
+repeat count
+list {500 + n} {300 + n} {300 + n + count} {300 + n + count * 2} at 0 0 0
+if run > 0
+event {700 + n} timer hide{uid} do pick {500 + n}; spawn 5 at {500 + n} flee speed {run}
+else
+event {700 + n} timer hide{uid} do pick {500 + n}; spawn 5 at {500 + n}
+end
+end
+event 6 press "Play" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set found{uid} 0; despawn 5; timer hide{uid} 0.1; counter found{uid} "Found" of {count} score; counter left{uid} "Time"; timer left{uid} {time}; message "Things to find: {count}" 2; mode 1 on
+event 7 touch hero 5 if value on{uid} = 1 do despawn 5; add found{uid} 1; message "Found one!" 1
+event 8 when if value on{uid} = 1 and value found{uid} >= {count} do timer left{uid} off; counter left{uid} off; mode 1 win; counter found{uid} off; set on{uid} 0
+event 9 timer left{uid} if value on{uid} = 1 do counter left{uid} off; despawn 5; mode 1 lose; counter found{uid} off; set on{uid} 0
+event 10 button guard hold 1 mode 1 do timer left{uid} off; set on{uid} 0; counter left{uid} off; despawn 5; mode 1 lose; counter found{uid} off
+event 11 enter do set on{uid} 0

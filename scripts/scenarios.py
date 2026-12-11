@@ -5415,11 +5415,11 @@ def mcp_server(env):
             a = ask(n, 'tools/call', {'name': name, 'arguments': {}})
             if 'error' not in a and not a.get('result', {}).get('isError'):
                 return f'{name} with no world: {a}'
-        # Part 80: the templates listed (the eight that come with the game), the fetch quest made into the world with
+        # Part 80: the templates listed (the sixteen that come with the game), the fetch quest made into the world with
         # two to find (the solver finishing it), then refused: a value of the wrong type (its blank named, the file as
         # it was) and a template there isn't.
         bad, lines, _ = tool(110, 'template_list', {})
-        if bad or sorted(l.get('template') for l in lines) != ['arena', 'door', 'escort', 'fetch', 'hunt', 'shop', 'square', 'trial'] or not all(l.get('blanks') for l in lines):
+        if bad or sorted(l.get('template') for l in lines) != TEMPLATE_NAMES or not all(l.get('blanks') for l in lines):
             return f'template_list: {lines}'
         bad, lines, _ = tool(111, 'template_make', {'world': world, 'template': 'fetch', 'at': [0, 0, -30], 'turn': 180, 'values': {'count': 2, 'reward': 20, 'quest': 'MCP errand'}}, 600)
         head = lines[0] if lines else {}
@@ -7630,16 +7630,16 @@ SCENARIOS.append(("put it by something (roadmap part 79): a ring of 8 lamps roun
                   0, 91000, ['--py', 'place'], {'NEOPETS_LEVELS_DIR': os.path.abspath(PLACE)}, None))
 
 
-# Part 80 (templates): the eight templates that come with the game (its folder's templates) listed with their blanks;
-# each made with its defaults in a fresh world, checked, and its quest (all but the shop's and the square's) finished
-# by the solver; the fetch quest made into a world whose character Hector stands in for its giver and played through
-# by the player bot, as the treasure hunt is; the locked door made turned a quarter; a value of the wrong type, a blank
-# the template hasn't, a piece the world hasn't and a needed blank left out refused with their blank and fix, the file
-# left as it was; a user's template (the levels folder's templates folder) listed first, one with a mistake listed with
-# its line. Then in the editor: the Project panel's Templates folder, the treasure hunt put in by the script, and the
-# world solved.
+# Part 80 (templates): the sixteen templates that come with the game (its folder's templates; part 92's eight minigames
+# among them) listed with their blanks; each made with its defaults in a fresh world, checked, and its quest (where it
+# has one: not the shop's, the square's or the minigames') finished by the solver; the fetch quest made into a world
+# whose character Hector stands in for its giver and played through by the player bot, as the treasure hunt is; the
+# locked door made turned a quarter; a value of the wrong type, a blank the template hasn't, a piece the world hasn't
+# and a needed blank left out refused with their blank and fix, the file left as it was; a user's template (the levels
+# folder's templates folder) listed first, one with a mistake listed with its line. Then in the editor: the Project
+# panel's Templates folder, the treasure hunt put in by the script, and the world solved.
 TEMPLATE_LEVELS = os.path.abspath(os.path.join(LEVELS, 'templates'))
-TEMPLATE_NAMES = ['arena', 'door', 'escort', 'fetch', 'hunt', 'shop', 'square', 'trial']
+TEMPLATE_NAMES = ['arena', 'catch', 'defend', 'door', 'escort', 'fetch', 'hunt', 'maze', 'pattern', 'race', 'seek', 'shop', 'square', 'targets', 'trial', 'whack']
 TEMPLATE_QUESTS = {'arena': 'The arena', 'door': 'The locked door', 'escort': 'Safe passage', 'fetch': 'Lost and found', 'hunt': 'Treasure hunt', 'trial': 'Beat the clock'}
 TEST_LEVELS['templates'] = {
     91000: 'name "Hector\'s field"\nground grass\nstart at 0 0 0\nadd 1 character 914 0 at 6 0 4 turn 180 0 0\nname 1 "Hector"',
@@ -7711,7 +7711,7 @@ def templates_made(env):
         return None
 
     try:
-        # The list: the eight that come with the game, each with its blanks.
+        # The list: the sixteen that come with the game, each with its blanks.
         code, out, err = run('--level-templates', '--json')
         lines = jl(out)
         if code != 0 or [l.get('template') for l in lines] != TEMPLATE_NAMES or any(not l.get('blanks') or not l.get('about') or 'error' in l for l in lines):
@@ -7812,20 +7812,20 @@ def templates_made(env):
 
 
 PY_DRIVERS['templates'] = templates_made
-SCENARIOS.append(("templates (roadmap part 80): the eight that come with the game listed with their blanks, each made with its defaults in a fresh world, checked "
+SCENARIOS.append(("templates (roadmap part 80): the sixteen that come with the game listed with their blanks, each made with its defaults in a fresh world, checked "
                   "and its quest finished by the solver; the fetch quest made with a piece of the world (Hector) standing in for its giver and played through "
                   "by the player bot, as the treasure hunt is; the locked door turned a quarter; values of the wrong type, a blank it hasn't, a piece and a "
                   "thing that aren't, and a needed blank left out refused with their blank and fix and the file left as it was; a user's templates listed "
                   "first (one with a mistake, with its line)",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91000, ['--py', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS}, None))
-SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the eight, the script's template place puts the "
+SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the sixteen, the script's template place puts the "
                   "treasure hunt in with its defaults and the world can be finished; a template it hasn't, the script's template list, and a refused template make",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91001, ['--level-script', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS},
                   lambda out: (has(r'add window: hunt \| template: A treasure hunt')(out) or has(r'add window: fetch \| template: ')(out)
                                or has(r'script: template hunt put \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\] into world 91001')(out)
                                or has(r'script: world 91001: can be finished')(out) or has(r'script: quest "Treasure hunt" \(quest 2 in world 91001\): can be finished')(out)
                                or has(r"script: template nothing: there's no template of that name")(out)
-                               or count(r'script: template \{"about"', 8)(out)
+                               or count(r'script: template \{"about"', 16)(out)
                                or has(r'script: template \{"blank":"count","error":[^\n]*"fix"')(out) or has(r'script: template \{"ok":false,"template":"fetch","world":91001,"written":false\}')(out))))
 
 
@@ -8370,6 +8370,121 @@ SCENARIOS.append(("hits and touches: three of the hero's attacks on a target eac
                   "minigames are fixed code, nothing here is the game's)",
                   0, 91000, ['--level-script', 'hits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hits'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
                   hits_and_touches))
+
+
+# Part 92 (minigame templates): the eight minigames that come with the game as templates (whack-a-mole, catching what
+# falls, target shooting, a maze against the clock, following a pattern, hide and seek, a race, defending a post), each
+# made with small blanks into a fresh world (the template checked with 0 errors and its solver run), then played by a
+# level script to its win and, after the end screen's retry (Circle, part 91), to its loss, each end screen's score
+# read from the script's `end` and the game's END line; the maze walked by part 75's bot, the rest by presses and the
+# hero put where the game wants him. Like all of phase 4 it is this build's own: the game's minigames are fixed code.
+MINIGAME_LEVELS = os.path.abspath(os.path.join(LEVELS, 'minigame_templates'))
+MINIGAME_START = 'world open {w}\nwait 4\nplay\nwait 3\ntest panel off\npad SQUARE\n'
+# Each play: the template, its blanks, the script after Square at the Play spot (`{w}` the world; `{points}` the
+# hide-and-seek spots' `hero to` lines), and the end screens it reaches in order: won or lost, the score's label and
+# the least and most score.
+MINIGAME_PLAYS = [
+    ('whack', ['size=1', 'need=3', 'time=8', 'up=2', 'every=1', 'chance=0'],
+     'wait 1.2\nshot private/shots/p92_whack.png\n' + 'hero to 0 0 -1.4\npad ATTACK 0.1\nwait 1\n' * 4 + 'wait 5\nend\npad CROSS\nwait 9\nend\n',
+     [('won', 'Hits', 3, 99), ('lost', 'Hits', 0, 0)]),
+    ('catch', ['lanes=1', 'time=8', 'every=2', 'lives=1'],
+     'wait 2.6\nshot private/shots/p92_catch.png\nwait 7\nend\npad CROSS\nwait 0.3\nhero to 6 0 0\nwait 5\nend\n',
+     [('won', 'Caught', 2, 4), ('lost', 'Caught', 0, 0)]),
+    ('targets', ['count=1', 'hits=2', 'sway=0', 'away=5', 'time=8'],
+     'wait 0.5\n' + 'hero to 0 0 1\nwait 0.3\npad ATTACK 0.1\nwait 1.2\n' * 2 + 'wait 1\nend\npad CROSS\nwait 9.5\nend\n',
+     [('won', 'Time left', 1, 8), ('lost', 'Time left', 0, 0)]),
+    ('maze', ['rows=3', 'across=3', 'cell=7', 'time=15'],
+     'wait 1\nshot private/shots/p92_maze.png\nplaytest reach 0 0 24.5\nwait 7\nplaytest off\nend\npad CROSS\nwait 16\nend\n',
+     [('won', 'Time left', 1, 15), ('lost', 'Time left', 0, 0)]),
+    ('pattern', ['buttons=1', 'rounds=2', 'lives=1', 'think=4'],
+     'wait 3.2\nshot private/shots/p92_pattern.png\nwait 1.3\npad JUMP\nwait 6\npad JUMP\nwait 0.6\npad JUMP\nwait 1\nend\npad CROSS\nwait 4.5\npad ATTACK\nwait 1\nend\n',
+     [('won', 'Rounds', 2, 2), ('lost', 'Rounds', 0, 0)]),
+    ('seek', ['count=1', 'spread=8', 'time=8'],
+     'wait 1\n{points}end\nhero to 0 0 0\nwait 0.3\npad CROSS\nwait 9\nend\n',
+     [('won', 'Found', 1, 1), ('lost', 'Found', 0, 0)]),
+    # The race: the start line and the far gates out of order count for nothing (no end yet), then in order a lap.
+    ('race', ['width=12', 'length=16', 'laps=1', 'pace=0', 'time=20'],
+     'wait 0.5\nhero to 0 0 16\nwait 0.4\nhero to 6 0 8\nwait 0.4\nhero to 0 0 0\nwait 0.6\nend\n'
+     'hero to -6 0 8\nwait 0.4\nshot private/shots/p92_race.png\nhero to 0 0 16\nwait 0.4\nhero to 6 0 8\nwait 0.4\nhero to 0 0 0\nwait 0.6\nend\n',
+     [('won', 'Time left', 1, 20)]),
+    ('race', ['width=12', 'length=16', 'laps=1', 'pace=30', 'time=20'], 'wait 3\nend\n', [('lost', 'Time left', 0, 0)]),
+    ('defend', ['entries=1', 'waves=1', 'count=1', 'speed=1', 'spread=12'],
+     'wait 5.4\nhero to 0 0 11.4\nwait 0.2\npad ATTACK 0.1\nwait 0.3\nshot private/shots/p92_defend.png\nwait 1.9\nend\n',
+     [('won', 'Defeated', 1, 1)]),
+    ('defend', ['entries=1', 'waves=1', 'count=1', 'speed=6', 'spread=12', 'health=1'], 'wait 8\nend\n', [('lost', 'Defeated', 0, 0)]),
+]
+
+
+def minigame_templates(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    script = os.path.join(folder, 'minigame-script.txt')
+    made = []
+
+    def run(*args, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    try:
+        for name, values, steps, ends in MINIGAME_PLAYS:
+            code, out, err = run('--level-new', f'Minigame {name}')
+            try:
+                w = int(out.split()[0])
+            except (IndexError, ValueError):
+                return f'--level-new: {code} {out} {err[-200:]}'
+            made.append(w)
+            # Made with its blanks: no errors, and the solver run on it (it has no quest: nothing to finish).
+            code, out, err = run('--level-make', name, str(w), 'at', '0', '0', '0', 'with', *values, '--json')
+            lines = jl(out)
+            head = lines[0] if lines else {}
+            if code != 0 or not head.get('ok') or head.get('errors') != 0 or head.get('template') != name or len(lines) < 2 or 'finished' not in lines[1]:
+                return f'--level-make {name} {values}: {code} {lines[:2]} {err[-300:]}'
+            code, out, _ = run('--level-check', str(w), '--json')
+            if code != 0 or (jl(out) or [{}])[-1].get('errors') != 0:
+                return f'--level-check of {name} in world {w}: {code} {out[-400:]}'
+            with open(os.path.join(folder, f'{w}.txt'), encoding='utf-8') as f:
+                text = f.read()
+            points = ''.join(f'hero to {x} {y} {z}\nwait 0.6\n' for x, y, z in re.findall(r'^point \d+ at (\S+) (\S+) (\S+)', text, re.M))
+            with open(script, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(MINIGAME_START.format(w=w) + steps.replace('{points}', points))
+            code, out, err = run('--level-script', script, wait=600)
+            trace = out + err
+            # Each end screen: the game's END line and the script's `end` (its score as the screen shows it).
+            got = re.findall(r'END mode 1 (won|lost): score (.+?) (\d+), best before', trace)
+            shown = re.findall(r'script: end mode 1 (won|lost) \| score (.+?) (\d+) \|', out)
+            want = [(e, label) for e, label, _, _ in ends]
+            if [(e, l) for e, l, _ in got] != want or [(e, l) for e, l, _ in shown] != want:
+                said = re.findall(r'script: (?:end|score|playtest [{].goal).*', out)
+                return f'{name} {values}: the end screens {got}, the script\'s {shown}, wanted {want}: {said} {err[-300:]}'
+            for (e, label, least, most), (_, _, n), (_, _, m) in zip(ends, got, shown):
+                if not least <= int(n) <= most or n != m:
+                    return f'{name} {values}: {e} with {label} {n} (shown {m}), wanted {least} to {most}'
+            if name == 'race' and 'pace=0' in values and 'script: end none' not in out:
+                return f'the race\'s gates out of order ended it: {re.findall(r"script: end.*", out)}'
+        if not all(os.path.exists(os.path.join('private', 'shots', f'p92_{n}.png')) for n in ('whack', 'catch', 'maze', 'pattern', 'race', 'defend')):
+            return 'no pictures of the minigames'
+        return None
+    finally:
+        for w in made:
+            remove_world_files(folder, w)
+        if os.path.exists(script):
+            os.remove(script)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['minigame_templates'] = minigame_templates
+SCENARIOS.append(("minigame templates (roadmap part 92): whack-a-mole, catching what falls, target shooting, a maze against the clock, "
+                  "following a pattern, hide and seek, a race and defending a post, each made from its template into a fresh world "
+                  "with 0 errors and the solver run, and played to its win and (after the end screen's retry, or in a world of its own) "
+                  "its loss with the end screen's score; the maze walked by the player bot (the level editor's roadmap part 92)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 92: minigames anyone can make; the game's minigames "
+                  "are fixed code, nothing here is the game's)",
+                  0, 91000, ['--py', 'minigame_templates'], {'NEOPETS_LEVELS_DIR': MINIGAME_LEVELS, 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'}, None))
 
 
 def main():

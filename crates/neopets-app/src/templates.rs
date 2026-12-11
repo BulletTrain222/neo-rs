@@ -642,6 +642,26 @@ mod tests {
             names.push(name);
         }
         names.sort();
-        assert_eq!(names, ["arena", "door", "escort", "fetch", "hunt", "shop", "square", "trial"]);
+        assert_eq!(names, ["arena", "catch", "defend", "door", "escort", "fetch", "hunt", "maze", "pattern", "race", "seek", "shop", "square", "targets", "trial", "whack"]);
+    }
+
+    /// Part 92: each of the eight minigame templates, made with its defaults, is a whole minigame with no problem: a
+    /// mode with its camera, score and prizes, turned on by Square at its Play spot, a give-up button, and actions that
+    /// win and lose it.
+    #[test]
+    fn the_minigame_templates_make_whole_minigames() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates");
+        let open = CatLookup { lines: BTreeMap::new(), names: neopets_sim::names::Names::default(), open: true };
+        for name in ["catch", "defend", "maze", "pattern", "race", "seek", "targets", "whack"] {
+            let t = Template::read(name, &std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap()).unwrap_or_else(|m| panic!("{name}: {m:?}"));
+            let made = tp::make("neo-rs level 1\nstart at 0 0 -6\n", 91000, true, &t, &[], [0.0; 3], 0.0, &open, &|_: &str, _: &Edits| Vec::new()).unwrap_or_else(|m| panic!("{name}: {m:?}"));
+            assert!(made.problems.is_empty(), "{name}: {:?}", made.problems);
+            let mode = made.text.lines().find(|l| l.starts_with("mode ")).unwrap_or_else(|| panic!("{name}: no mode"));
+            let id = mode.split_whitespace().nth(1).unwrap();
+            assert!(mode.contains(" camera ") && mode.contains(" score ") && mode.contains(" prize "), "{name}: {mode}");
+            for want in [format!("mode {id} on"), format!("mode {id} win"), format!("mode {id} lose"), "button guard hold 1".into(), " press \"".into()] {
+                assert!(made.text.contains(&want), "{name}: no {want}");
+            }
+        }
     }
 }

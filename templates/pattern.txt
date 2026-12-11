@@ -1,0 +1,82 @@
+neo-rs template 1
+# Following a pattern (docs/LEVEL-AI.md, Minigame templates; roadmap part 92, this build's own: the game's minigames
+# are fixed code). A row of posts ahead of the Play spot at the template's 0 0 0 (along its +z), one for each button
+# the pattern uses (Cross, Circle, Square, Triangle, each named on a sign before it): Square at the spot starts a
+# round (mode 1: a fixed camera on the posts; the hero hidden and still, the buttons answering the pattern). The
+# pattern is dealt at random at the start (a value for each step: random). Each round the posts light up in the
+# pattern's order, one step more each round (a copy of the lamp over the post, with the button's name); then the
+# player presses the buttons in that order. A wrong press, or none in time, costs a life and shows the round again;
+# every round done wins, and the lives running out loses. The score is the rounds done. Its numbers are examples from
+# the catalogue, checked when it is made.
+about "Following a pattern: posts light up in an order one step longer each round; press their buttons in the same order."
+blank rounds whole default 5 min 1 max 20 "the rounds: the pattern is one step long in the first and one step longer in each next"
+blank buttons whole default 4 min 1 max 4 "how many buttons the pattern uses (Cross, then Circle, Square and Triangle)"
+blank show number default 1 min 0.9 max 10 "the seconds between the steps as the pattern is shown"
+blank think number default 5 min 1 max 60 "the seconds the player has for each press"
+blank lives whole default 3 min 1 max 20 "the lives: a wrong press or a slow one takes one and shows the round again"
+blank lamp model default 880 10 "what lights up over a post (--level-catalog model)"
+blank apart number default 4 min 2.5 max 20 "how far apart the posts stand"
+blank prize_at whole default 3 min 1 max 20 "the rounds done that win the NeoPoints"
+blank prize whole default 50 min 1 max 10000 "the NeoPoints"
+blank bonus item default 57 "the item for doing every round"
+blank title text default "Follow the pattern" "the game's name, on its sign"
+let ahead = 8
+let tall = 2
+let lit = max(0.5, show * 0.6)
+mode 1 camera fixed controls none hide score done{uid} prize {prize_at} money {prize} prize {rounds} item {bonus} at 0 {tall + 4} {ahead - 13} turn 0 12 0
+sign 2 "{title}: press Square here to play. Watch the posts light up, then press their buttons in the same order." at -3 0 -1 turn 180 0 0
+add 5 model {lamp} at 0 -50 0 hide
+repeat buttons as b
+let x = (b - (buttons + 1) / 2) * apart
+solid {10 + b} cylinder at {x} 0 {ahead} size 1.4 {tall} 1.4
+point {20 + b} at {x} {tall} {ahead}
+if b = 1
+sign {30 + b} "Cross" at {x} 0 {ahead - 1.6} turn 180 0 0
+end
+if b = 2
+sign {30 + b} "Circle" at {x} 0 {ahead - 1.6} turn 180 0 0
+end
+if b = 3
+sign {30 + b} "Square" at {x} 0 {ahead - 1.6} turn 180 0 0
+end
+if b = 4
+sign {30 + b} "Triangle" at {x} 0 {ahead - 1.6} turn 180 0 0
+end
+end
+event 40 press "Play" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set round{uid} 1; set done{uid} 0; set lives{uid} {lives}; set phase{uid} 0; counter done{uid} "Rounds" of {rounds} score; counter lives{uid} "Lives" lives; timer deal{uid} 0.1; timer again{uid} 2; message "Watch the posts, then press their buttons in the same order." 2; mode 1 on
+event 41 timer again{uid} if value on{uid} = 1 do set phase{uid} 1; set shown{uid} 0; set pos{uid} 0; timer beat{uid} {show} repeat
+event 42 timer think{uid} if value phase{uid} = 2 do set phase{uid} 3; add lives{uid} -1; message "Too slow!" 1.5; timer again{uid} 1.5
+event 43 out lives{uid} if value on{uid} = 1 do timer beat{uid} off; timer think{uid} off; timer again{uid} off; set phase{uid} 0; mode 1 lose; counter done{uid} off; counter lives{uid} off; set on{uid} 0
+event 44 button guard hold 1 mode 1 do timer beat{uid} off; timer think{uid} off; timer again{uid} off; set on{uid} 0; set phase{uid} 0; mode 1 lose; counter done{uid} off; counter lives{uid} off
+event 45 enter do set on{uid} 0
+# Step k of the pattern (phase 1: being shown; 2: the player's turn; 3: between). A line can't name a value by
+# another value, so each step has events of its own: its deal, its showing and the presses that answer it.
+repeat rounds as k
+event {100 + k * 20} timer deal{uid} do random q{uid}n{k} 1 {buttons}
+event {101 + k * 20} timer beat{uid} if value phase{uid} = 1 and value round{uid} = {k} and value shown{uid} = {k} do timer beat{uid} off; set phase{uid} 2; set pos{uid} 0; message "Your turn!" 1; timer think{uid} {think}
+if k = rounds
+event {102 + k * 20} when if value phase{uid} = 2 and value round{uid} = {k} and value pos{uid} = {k} do timer think{uid} off; timer beat{uid} off; timer again{uid} off; set phase{uid} 0; add done{uid} 1; mode 1 win; counter done{uid} off; counter lives{uid} off; set on{uid} 0
+else
+event {102 + k * 20} when if value phase{uid} = 2 and value round{uid} = {k} and value pos{uid} = {k} do timer think{uid} off; set phase{uid} 3; add done{uid} 1; add round{uid} 1; message "Well done!" 1.5; timer again{uid} 1.5
+end
+if buttons >= 1
+event {103 + k * 20 + 1} timer beat{uid} if value phase{uid} = 1 and value round{uid} >= {k} and value shown{uid} = {k - 1} and value q{uid}n{k} = 1 do spawn 5 at {20 + 1} for {lit}; message "Cross" {lit}; add shown{uid} 1
+event {108 + k * 20 + 1} button jump mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} = 1 do add pos{uid} 1; spawn 5 at {20 + 1} for 0.4; timer think{uid} {think}
+end
+event {113 + k * 20 + 1} button jump mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} != 1 do timer think{uid} off; set phase{uid} 3; add lives{uid} -1; message "Wrong!" 1.5; timer again{uid} 1.5
+if buttons >= 2
+event {103 + k * 20 + 2} timer beat{uid} if value phase{uid} = 1 and value round{uid} >= {k} and value shown{uid} = {k - 1} and value q{uid}n{k} = 2 do spawn 5 at {20 + 2} for {lit}; message "Circle" {lit}; add shown{uid} 1
+event {108 + k * 20 + 2} button attack mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} = 2 do add pos{uid} 1; spawn 5 at {20 + 2} for 0.4; timer think{uid} {think}
+end
+event {113 + k * 20 + 2} button attack mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} != 2 do timer think{uid} off; set phase{uid} 3; add lives{uid} -1; message "Wrong!" 1.5; timer again{uid} 1.5
+if buttons >= 3
+event {103 + k * 20 + 3} timer beat{uid} if value phase{uid} = 1 and value round{uid} >= {k} and value shown{uid} = {k - 1} and value q{uid}n{k} = 3 do spawn 5 at {20 + 3} for {lit}; message "Square" {lit}; add shown{uid} 1
+event {108 + k * 20 + 3} button talk mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} = 3 do add pos{uid} 1; spawn 5 at {20 + 3} for 0.4; timer think{uid} {think}
+end
+event {113 + k * 20 + 3} button talk mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} != 3 do timer think{uid} off; set phase{uid} 3; add lives{uid} -1; message "Wrong!" 1.5; timer again{uid} 1.5
+if buttons >= 4
+event {103 + k * 20 + 4} timer beat{uid} if value phase{uid} = 1 and value round{uid} >= {k} and value shown{uid} = {k - 1} and value q{uid}n{k} = 4 do spawn 5 at {20 + 4} for {lit}; message "Triangle" {lit}; add shown{uid} 1
+event {108 + k * 20 + 4} button items mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} = 4 do add pos{uid} 1; spawn 5 at {20 + 4} for 0.4; timer think{uid} {think}
+end
+event {113 + k * 20 + 4} button items mode 1 if value phase{uid} = 2 and value pos{uid} = {k - 1} and value q{uid}n{k} != 4 do timer think{uid} off; set phase{uid} 3; add lives{uid} -1; message "Wrong!" 1.5; timer again{uid} 1.5
+end

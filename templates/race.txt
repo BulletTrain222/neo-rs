@@ -1,0 +1,59 @@
+neo-rs template 1
+# A race (docs/LEVEL-AI.md, Minigame templates; roadmap part 92, this build's own: the game's minigames are fixed
+# code). A loop of track (a path) ahead of the template's 0 0 0, where the Play spot and the start line are: Square
+# there starts the race (mode 1: a camera following the hero; the controls as ever). Three gates stand on the track,
+# each between two posts, and they and the start line must be passed in order (a touch, counted only when it is the
+# next: a marker stands at the next); the start line after the other three ends a lap. A rival (a copy of a character
+# that follows the track's path, if its pace isn't 0) races too, its own gates counted the same way. Finishing the
+# laps before the time runs out and before the rival wins, with the seconds left as the score (0 for a race lost, so
+# that no prize is given for it). Its numbers are examples from the catalogue, checked when it is made.
+about "A race: run the laps of a track through its gates in order, against the clock and a rival."
+blank width number default 24 min 8 max 300 "how wide the loop of track is (across)"
+blank length number default 40 min 8 max 300 "how long it is (ahead)"
+blank track number default 5 min 2 max 40 "how wide the track is"
+blank laps whole default 2 min 1 max 20 "the laps to run"
+blank rival character default 724 3 "who races against the hero (--level-catalog character)"
+blank pace number default 5 min 0 max 100 "how fast the rival runs, units a second (0: no rival, only the clock)"
+blank marker model default 880 10 "what shows the next gate"
+blank time whole default 90 min 5 max 3600 "the seconds to finish in"
+blank prize whole default 50 min 1 max 10000 "the NeoPoints for winning (any seconds left)"
+blank bonus_at whole default 30 min 1 max 3600 "the seconds left that win the item too"
+blank bonus item default 57 "that item"
+blank title text default "The race" "the game's name, on its sign"
+let w = width / 2
+mode 1 camera follow 9 score left{uid} prize 1 money {prize} prize {bonus_at} item {bonus} at 0 0 0 turn 0 20 0
+sign 2 "{title}: press Square here to start. Run {laps} laps through the gates in order, in {time} seconds." at {-track - 1} 0 -2 turn 180 0 0
+path 3 dirt width {track} loop at 0 0 0 points 0 0 0 {-w} 0 0 {-w} 0 {length} {w} 0 {length} {w} 0 0
+add 4 model {marker} at 0 -50 0 hide
+add 5 character {rival} at 0 -50 0 hide
+# The gates: 1 on the track's -x side, 2 at the far end, 3 on its +x side, each a point between two posts across the
+# track, and 4 the start line (a point with no posts, where the Play spot is).
+point 11 at {-w} 0 {length / 2}
+point 12 at 0 0 {length}
+point 13 at {w} 0 {length / 2}
+point 14 at 0 0 0
+solid 21 cylinder at {-w - track / 2 - 0.6} 0 {length / 2} size 0.6 3 0.6
+solid 22 cylinder at {-w + track / 2 + 0.6} 0 {length / 2} size 0.6 3 0.6
+solid 23 cylinder at 0 0 {length - track / 2 - 0.6} size 0.6 3 0.6
+solid 24 cylinder at 0 0 {length + track / 2 + 0.6} size 0.6 3 0.6
+solid 25 cylinder at {w - track / 2 - 0.6} 0 {length / 2} size 0.6 3 0.6
+solid 26 cylinder at {w + track / 2 + 0.6} 0 {length / 2} size 0.6 3 0.6
+# The hero's gates: the next one passed moves the marker on; the start line after the other three is a lap.
+event 31 touch hero 11 within {track / 2} if value on{uid} = 1 and value next{uid} = 1 do set next{uid} 2; despawn 4; spawn 4 at 12
+event 32 touch hero 12 within {track / 2} if value on{uid} = 1 and value next{uid} = 2 do set next{uid} 3; despawn 4; spawn 4 at 13
+event 33 touch hero 13 within {track / 2} if value on{uid} = 1 and value next{uid} = 3 do set next{uid} 4; despawn 4; spawn 4 at 14
+event 34 touch hero 14 within {track / 2} if value on{uid} = 1 and value next{uid} = 4 do set next{uid} 1; despawn 4; add lap{uid} 1; if value lap{uid} >= {laps}; timer tick{uid} off; despawn 4; despawn 5; counter lap{uid} off; mode 1 win; counter left{uid} off; set on{uid} 0; else; spawn 4 at 11; message "Lap!" 1; end
+event 35 timer tick{uid} do add left{uid} -1
+event 36 out left{uid} if value on{uid} = 1 do timer tick{uid} off; despawn 4; despawn 5; counter lap{uid} off; mode 1 lose; counter left{uid} off; set on{uid} 0
+event 37 button guard hold 1 mode 1 do timer tick{uid} off; set on{uid} 0; set left{uid} 0; despawn 4; despawn 5; counter lap{uid} off; mode 1 lose; counter left{uid} off
+event 38 enter do set on{uid} 0
+if pace > 0
+event 30 press "Start" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set next{uid} 1; set lap{uid} 0; set rnext{uid} 1; set rlap{uid} 0; set left{uid} {time}; despawn 4; despawn 5; spawn 4 at 11; spawn 5 at 0 0 0 follow 3 speed {pace}; counter left{uid} "Time left" score; counter lap{uid} "Laps" of {laps}; timer tick{uid} 1 repeat; message "Go!" 1; mode 1 on
+# The rival's gates, counted the same way: its laps done first loses the race.
+event 41 touch 11 5 within {track / 2} if value on{uid} = 1 and value rnext{uid} = 1 do set rnext{uid} 2
+event 42 touch 12 5 within {track / 2} if value on{uid} = 1 and value rnext{uid} = 2 do set rnext{uid} 3
+event 43 touch 13 5 within {track / 2} if value on{uid} = 1 and value rnext{uid} = 3 do set rnext{uid} 4
+event 44 touch 14 5 within {track / 2} if value on{uid} = 1 and value rnext{uid} = 4 do set rnext{uid} 1; add rlap{uid} 1; if value rlap{uid} >= {laps}; timer tick{uid} off; despawn 4; despawn 5; counter lap{uid} off; set left{uid} 0; message "The rival won!" 2; mode 1 lose; counter left{uid} off; set on{uid} 0; end
+else
+event 30 press "Start" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set next{uid} 1; set lap{uid} 0; set left{uid} {time}; despawn 4; despawn 5; spawn 4 at 11; counter left{uid} "Time left" score; counter lap{uid} "Laps" of {laps}; timer tick{uid} 1 repeat; message "Go!" 1; mode 1 on
+end

@@ -1,0 +1,43 @@
+neo-rs template 1
+# Catching what falls (docs/LEVEL-AI.md, Minigame templates; roadmap part 92, this build's own: the game's minigames
+# are fixed code). A row across the template's x through its 0 0 0, where the Play spot is: Square there starts a
+# round (mode 1: a fixed camera behind the row; the stick only walks the hero). Every so often a thing falls from
+# above at a random place along the row (its value picked by random, then that place's event spawns it); walking
+# under one catches it (a touch) and scores, and each that lands is a life lost. Lasting the time wins; the lives
+# running out loses. Its numbers are examples from the catalogue, checked when it is made.
+about "Catching what falls: things drop from above at random along a row; walk under them to catch them, and each that lands is a life lost."
+blank thing model default 1023 4 "what falls (--level-catalog model)"
+blank lanes whole default 5 min 1 max 16 "the places along the row it may fall at"
+blank width number default 16 min 2 max 80 "how long the row is"
+blank height number default 12 min 3 max 60 "how high they fall from"
+blank speed number default 6 min 1 max 50 "how fast they fall, at most (units a second)"
+blank every number default 1.6 min 0.3 max 30 "one falls every so many seconds"
+blank lives whole default 3 min 1 max 20 "the lives: each thing that lands takes one"
+blank time whole default 40 min 5 max 600 "the seconds to last: still playing then wins"
+blank prize_at whole default 10 min 1 max 10000 "the catches that win the NeoPoints"
+blank prize whole default 50 min 1 max 10000 "the NeoPoints"
+blank bonus_at whole default 20 min 1 max 10000 "the catches that win the item too"
+blank bonus item default 57 "that item"
+blank title text default "Catch!" "the game's name, on its sign"
+# The seconds a thing falls (gravity 25 a second each second, no faster than speed), and one more lying there.
+let life = height / speed + speed / 50 + 1
+# The camera looks along the row's +z from behind it, far enough back to see the whole row and the top of the fall.
+let back = max(max(14, width * 0.9), height * 1.6)
+mode 1 camera fixed controls move score caught{uid} prize {prize_at} money {prize} prize {bonus_at} item {bonus} at 0 {height * 0.9} {-back} turn 0 12 0
+sign 2 "{title}: press Square here to play. Walk under what falls to catch it; each that lands costs a life." at {width / 2 + 3} 0 -1 turn 180 0 0
+paint 3 sand square at 0 0 0 size {width + 4} 2 5
+add 4 model {thing} at 0 -50 0 hide
+repeat lanes
+let x = -width / 2 + width * (n - 0.5) / lanes
+point {20 + n} at {x} {height} 0
+paint {40 + n} dark at {x} 0 0 size 1.6 2 1.6
+event {60 + n} when if value lane{uid} = {n} do set lane{uid} 0; spawn 4 at {20 + n} for {life} fall speed {speed}
+end
+event 5 press "Play" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set caught{uid} 0; set lives{uid} {lives}; set lane{uid} 0; counter caught{uid} "Caught" score; counter lives{uid} "Lives" lives; counter left{uid} "Time"; timer left{uid} {time}; timer drop{uid} {every} repeat; message "Catch them!" 2; mode 1 on
+event 6 timer drop{uid} do random lane{uid} 1 {lanes}
+event 7 touch hero 4 do add caught{uid} 1; despawn 4
+event 8 gone 4 if value on{uid} = 1 do add lives{uid} -1
+event 9 out lives{uid} if value on{uid} = 1 do timer drop{uid} off; timer left{uid} off; counter left{uid} off; despawn 4; mode 1 lose; counter caught{uid} off; counter lives{uid} off; set on{uid} 0
+event 10 timer left{uid} do timer drop{uid} off; counter left{uid} off; despawn 4; mode 1 win; counter caught{uid} off; counter lives{uid} off; set on{uid} 0
+event 11 button guard hold 1 mode 1 do timer drop{uid} off; timer left{uid} off; counter left{uid} off; despawn 4; mode 1 lose; counter caught{uid} off; counter lives{uid} off; set on{uid} 0
+event 12 enter do set on{uid} 0

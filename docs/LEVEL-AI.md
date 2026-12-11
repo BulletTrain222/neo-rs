@@ -1372,14 +1372,15 @@ its value, works out its sums and repeated lines, and puts the pieces into a wor
 ids (the world's next free ones, as a prefab's paste gives them): a whole working quest, fight, shop or place in one
 call, which you then change as any other lines.
 
-Eight come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few things
-lying round them), `escort` (someone walks to a safe place while the hero stays near), `arena` (an arena of waves:
-walls, a gate that shuts behind the hero and opens when the last wave falls, a weapon outside it), `shop` (a shop
-with its keeper: a counter with three things for sale), `square` (a village square: paving, a fountain, lamps,
+Sixteen come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few
+things lying round them), `escort` (someone walks to a safe place while the hero stays near), `arena` (an arena of
+waves: walls, a gate that shuts behind the hero and opens when the last wave falls, a weapon outside it), `shop` (a
+shop with its keeper: a counter with three things for sale), `square` (a village square: paving, a fountain, lamps,
 townsfolk who talk, a sign), `trial` (a time trial: a gate, a finish, a prize), `hunt` (a treasure hunt: chests round
-a sign, each with a piece of the treasure) and `door` (a locked door and its key: a walled room with a chest inside).
-Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is used instead of the
-game's).
+a sign, each with a piece of the treasure) and `door` (a locked door and its key: a walled room with a chest inside);
+and part 92's eight minigames (Minigame templates, below): `whack`, `catch`, `targets`, `maze`, `pattern`, `seek`,
+`race` and `defend`. Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is
+used instead of the game's).
 
 - `neopets-app --level-templates [--json]` lists them: with `--json` one line each, `{"template", "file", "about",
   "blanks": [{"name", "type", "needed", "default", "min", "max", "piece", "about"}]}` (`needed`: it has no default, so
@@ -1952,6 +1953,105 @@ event 33 gone 30 if hits 20 >= 3 do add missed 1; mode 2 win
   Not tried online.
 - **MCP**: no tool of its own: `world_change` and `world_write` make the triggers and the test, `check` checks them,
   `schema` has their forms.
+
+### Minigame templates (part 92)
+
+Eight of the templates that come with the game (part 80's, in its folder's `templates` folder) are whole minigames
+built from the words of parts 87 to 91: `whack`, `catch`, `targets`, `maze`, `pattern`, `seek`, `race` and
+`defend`. Like all of phase 4 (parts 85 to 94, minigames anyone can make) they are this build's own: the game's own
+minigames are fixed code, and nothing in these is the original's. Make one as any template (`--level-make whack
+91000 at 0 0 20 with size=4 time=45`, the MCP server's `template_make`, or the editor's Templates folder), then
+change its lines as any others.
+
+Each one makes the same shape, so one played is the others learnt:
+
+- **A Play spot** at the template's 0 0 0: a sign saying what to do, and a `press "Play"` box (the race's says
+  "Start") where Square starts a round: it sets the game's values, shows its counters, starts its timers and turns
+  its mode on. A value `on{uid}` keeps a second press from starting it again while it runs (and goes back to 0 when
+  the hero comes into the world).
+- **A mode** (part 87) with its camera and controls: a fixed camera over a board (`whack`, `targets`, `pattern`), one
+  behind a row (`catch`), one above the hero (`maze`), or one following him (`seek`, `race`, `defend`). The stick
+  only walks the hero in `catch`, `maze` and `seek` (`controls move`), nothing moves him in `pattern` (`controls none
+  hide`: he is hidden, and the buttons answer the pattern), and the controls are as ever where he fights or runs.
+- **A score** on the HUD (part 88's `counter ... score`), and lives where it has them (`catch` and `pattern`; the
+  post's health in `defend`), and its time: a counter of a timer (`whack`, `catch`, `seek`) or of seconds counted
+  down that are the score themselves (`targets`, `maze`, `race`: the seconds left).
+- **A win and a loss** (part 91's `mode 1 win|lose`), with prizes by the score on the mode line (money from a score,
+  an item from a better one; given won or lost, so a game against the clock sets its seconds left to 0 when it is
+  lost some other way). The end screen's retry starts the round again; Done ends it. Holding L1 (guard) a second
+  gives up (a loss).
+- **The hitting games** (`whack`, `targets`, `defend`) give the hero their `weapon` blank's item at the start when he
+  holds none of it (he attacks only with a weapon). His first blow steps him about 3.5 forward: stand about 5 back
+  from what he is to hit.
+
+Each one's blanks (all have defaults; the catalogue's things among them are examples, checked when it is made):
+
+- `whack` (whack-a-mole): a board of `size` by `size` holes (1 to 4 a side, `apart` apart) ahead of the Play spot;
+  every `every` seconds a copy of `mole` (or, `chance` in 100, of `rare`, worth `worth`) pops up at a hole the list
+  picks, for `up` seconds; each blow on one scores. When the `time` runs out, `need` or more wins (`prize` NP;
+  `bonus_at` wins the `bonus` item too), less loses. `title` is on its sign.
+- `catch` (catching what falls): a row `width` long with `lanes` places along it; every `every` seconds a copy of
+  `thing` falls from `height` at a random place (no faster than `speed`); walking under one catches it (a touch,
+  the score) and each that lands costs one of `lives`. Lasting the `time` wins, the lives running out loses;
+  `prize_at` catches win `prize` NP and `bonus_at` the `bonus` item.
+- `targets` (target shooting): `count` targets (`target`) on stands (`stand` high) in a row `away` ahead, `apart`
+  apart, each sliding `sway` to and fro at `speed` (0: still), each falling after `hits` blows. All down before the
+  `time` runs out wins, with the seconds left as the score (any wins `prize` NP; `bonus_at` left wins the `bonus`).
+- `maze` (a maze against the clock): `rows` rows of walls (solids `tall` high) across a maze `across` cells wide,
+  each cell `cell` across, each row with one way through and dead ends between (`pockets` in 100 of the places that
+  may have one; `seed` changes where they are); the camera `view` above the hero. Walking onto the grass in the far
+  corridor before the `time` runs out wins, with the seconds left as the score.
+- `pattern` (following a pattern, like Simon): a post for each of the `buttons` it uses (1 to 4: Cross, Circle,
+  Square, Triangle, each named on a sign). Each round the posts light up in the pattern's order (a copy of `lamp`
+  over the post and the button's name, `show` seconds apart), one step longer each round; then the player presses
+  their buttons in that order, with `think` seconds for each press. A wrong or late press costs one of `lives` and
+  shows the round again. All `rounds` done wins; the score is the rounds done (`prize_at` of them win `prize` NP,
+  every round the `bonus`).
+- `seek` (hide and seek): `count` things (`thing`) each hiding behind one of three covers (`cover`) of its own in a
+  ring `spread` round the Play spot, picked at random each round, each running from the hero at `run` (0: it stays)
+  when he comes within 12. Finding (touching) them all in the `time` wins; the score is how many were found.
+- `race` (a race): a loop of track `width` by `length`, `track` wide, with three gates between posts and the start
+  line, passed in order (a copy of `marker` stands at the next); `laps` laps to run in the `time`. With `pace` above
+  0 a copy of `rival` runs the track's path at that speed, its gates counted the same way: its laps done first lose
+  the race. The seconds left are the score (0 for a race lost).
+- `defend` (defending a post): a post with `entries` places round it, `spread` away; `waves` waves of `count`
+  raiders (copies of `raider`), `gap` seconds apart and `rest` seconds between waves, each coming from a place the
+  list picks straight for the post at `speed`. A raider the hero hits `hits` times goes and scores; one that touches
+  the post goes and takes one of its `health`. Every wave seen off with the post standing wins, its health running
+  out loses; the score is the raiders defeated.
+
+A small one to try (the scenario plays it): one hole, always up, three hits in eight seconds to win. Made with
+`--level-make whack 91000 at 0 0 0 with size=1 need=3 time=8 up=2 every=1 chance=0`; in a script, `pad SQUARE` at
+the Play spot, then `hero to 0 0 -1.4` and `pad ATTACK 0.1` a second apart a few times, and `end` prints
+`end mode 1 won | score Hits 4 | best none new | prizes 50 NP | ready`.
+
+Checked by the scenario "minigame templates": each made with small blanks into a fresh world (0 errors, the solver
+run), then played by a script to its win and, after the end screen's retry or in a world of its own, its loss, each
+end screen's score read (the maze walked by the player bot from part 75; the others by presses, the hero put where
+the game wants him).
+
+What the level's words don't have yet (built round, for parts 93 and 94 to look at):
+
+- **A line as long as a blank**: a template line has a fixed number of words, so a `list` of as many pieces as a
+  blank says (`whack`'s holes, `defend`'s entries) is written once for each count under `if`, and a mover's `things`
+  and a `follow` through points can't grow with one.
+- **A value named by another value, and two values compared**: a test is `value NAME OP N` with N a number, so
+  `pattern` has events of its own for each step of the pattern and each button (`value q1n3 = 2` and the like),
+  where one would do with `value step[pos]` or `value pos = round`.
+- **Something done for each of a set**: one shared `timer` trigger with an event for each piece (`targets` stands
+  them all again, `seek` hides them all) stands in for a `for each`.
+- **A kit piece or scenery as a blank, and a thing's size in a sum**: the maze's walls are plain solids, not a kit's
+  walls, since a blank can't be a kit or scenery piece and a sum can't read a model's size to set them end to end.
+- **A test for any weapon held**: the hitting games give their `weapon` blank's item when the hero holds none of it,
+  not when he holds no weapon at all.
+- **Prizes for a win only**: prizes go by the score won or lost, so a game against the clock sets its seconds left
+  to 0 before a loss by other means (the race's rival, a give-up).
+- **A copy's mover changed after it is spawned** (a raider that speeds up, a mole that ducks): a copy's mover and
+  speed are fixed when it comes.
+- **The player bot and minigames**: `--level-playtest` doesn't press Square at a Play spot to start a mode, so the
+  bot is started in a script after the press (`playtest reach X Y Z`); it doesn't stop at an end screen it didn't
+  aim for, and ways under about 7 wide aren't in its walking mesh (the maze is walked with cells of 7 in the
+  scenario).
 
 ## The world
 

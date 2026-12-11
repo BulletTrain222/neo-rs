@@ -1,0 +1,45 @@
+neo-rs template 1
+# Target shooting (docs/LEVEL-AI.md, Minigame templates; roadmap part 92, this build's own: the game's minigames are
+# fixed code). A row of targets on stands across the template's +z ahead of the Play spot at its 0 0 0, each sliding
+# to and fro on a mover of its own: Square at the spot starts a round (mode 1: a fixed camera behind the spot; the
+# controls as ever, so Tor's blows and Roberta's shots both count). Each target falls (is hidden) after so many hits;
+# all down before the clock runs out wins, with the seconds left as the score. Its numbers are examples from the
+# catalogue, checked when it is made.
+about "Target shooting: a row of targets, each falling after so many hits; bring them all down before the time runs out."
+blank target model default 909 9 "a target (--level-catalog model)"
+blank count whole default 5 min 1 max 20 "how many targets"
+blank hits whole default 3 min 1 max 100 "the hits each takes before it falls"
+blank apart number default 5 min 2.5 max 40 "how far apart they stand"
+blank away number default 12 min 3 max 200 "how far ahead of the Play spot their row is"
+blank stand number default 1 min 0.3 max 10 "how high the stand each target stands on is"
+blank sway number default 3 min 0 max 40 "how far each slides to and fro (0: they stand still)"
+blank speed number default 1.5 min 0.1 max 50 "how fast they slide (units a second)"
+blank time whole default 45 min 5 max 600 "the seconds to bring them all down"
+blank prize whole default 60 min 1 max 10000 "the NeoPoints for a win (any seconds left)"
+blank bonus_at whole default 20 min 1 max 600 "the seconds left that win the item too"
+blank bonus item default 57 "that item"
+blank weapon item default 98 "a weapon given at the start to a hero who holds none of it (he attacks only with one)"
+blank title text default "Target practice" "the game's name, on its sign"
+let wide = (count - 1) * apart + sway + 4
+# The camera looks down 25 degrees at the middle between the Play spot and the row, far enough back to see both.
+let far = max(max(11, wide * 0.75), away * 1.3)
+mode 1 camera fixed score left{uid} prize 1 money {prize} prize {bonus_at} item {bonus} at 0 {1 + far * sin(25)} {away / 2 - far * cos(25)} turn 0 25 0
+sign 2 "{title}: press Square here to play. Bring down all {count} targets ({hits} hits each) in {time} seconds." at -3 0 -1 turn 180 0 0
+paint 3 dirt square at 0 0 {away} size {wide + 2} 2 4
+repeat count
+let x = (n - (count + 1) / 2) * apart - sway / 2
+# Each target stands on a stand (a solid, so the hero's lunge stops at it), and the mover carries both.
+solid {130 + n} box at {x} 0 {away} size 1.6 {stand} 1.6
+add {10 + n} model {target} at {x} {stand} {away}
+event {40 + n} hit {10 + n} times {hits} do hide {10 + n}; add down{uid} 1
+event {70 + n} timer stand{uid} do show {10 + n}
+if sway > 0
+mover {100 + n} slide {sway} 0 0 {sway / speed} things {10 + n} {130 + n} at {x} 0 {away}
+end
+end
+event 4 press "Play" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set down{uid} 0; set left{uid} {time}; if item {weapon} < 1; give {weapon} 1; end; timer stand{uid} 0.1; counter left{uid} "Time left" score; counter down{uid} "Down" of {count}; timer tick{uid} 1 repeat; message "Bring them down!" 2; mode 1 on
+event 5 timer tick{uid} do add left{uid} -1
+event 6 when if value on{uid} = 1 and value down{uid} >= {count} do timer tick{uid} off; counter down{uid} off; mode 1 win; counter left{uid} off; set on{uid} 0
+event 7 out left{uid} if value on{uid} = 1 do timer tick{uid} off; counter down{uid} off; mode 1 lose; counter left{uid} off; set on{uid} 0
+event 8 button guard hold 1 mode 1 do timer tick{uid} off; set on{uid} 0; set left{uid} 0; counter down{uid} off; mode 1 lose; counter left{uid} off
+event 9 enter do set on{uid} 0

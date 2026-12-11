@@ -1,0 +1,57 @@
+neo-rs template 1
+# A maze against the clock (docs/LEVEL-AI.md, Minigame templates; roadmap part 92, this build's own: the game's
+# minigames are fixed code). A walled maze along the template's +z, its way in at its 0 0 0, where the Play spot is:
+# Square there starts the clock (mode 1: a camera straight above the hero; the stick only walks him, so no jumping
+# over). Rows of walls cross it, each with one way through (where, a sum of the seed works out), and between them
+# short walls make dead ends, never across the way on; walking onto the grass in the middle of the far corridor
+# before the time runs out wins, with the seconds left as the score. The walls are solids (drawn as plain blocks).
+about "A maze against the clock: rows of walls, each with one way through and dead ends between; reach the far end before the time runs out."
+blank rows whole default 6 min 1 max 20 "the rows of walls between the way in and the far end"
+blank across whole default 5 min 2 max 12 "how many cells wide the maze is (a row's way through is one of them)"
+blank cell number default 4 min 3 max 12 "a cell's size: how far apart the rows are, and how wide each way through"
+blank tall number default 3 min 2 max 12 "how high the walls are"
+blank seed whole default 7 min 0 max 9999 "a number that changes where the ways through and the dead ends are"
+blank pockets whole default 45 min 0 max 100 "the chance in 100 of a dead end at each place one may go"
+blank view number default 20 min 6 max 200 "how high above the hero the camera looks down from"
+blank time whole default 60 min 5 max 600 "the seconds to reach the far end"
+blank prize whole default 50 min 1 max 10000 "the NeoPoints for reaching it (any seconds left)"
+blank bonus_at whole default 30 min 1 max 600 "the seconds left that win the item too"
+blank bonus item default 57 "that item"
+blank title text default "The maze" "the game's name, on its sign"
+let wide = across * cell
+let deep = (rows + 1) * cell
+mode 1 camera above {view} controls move score left{uid} prize 1 money {prize} prize {bonus_at} item {bonus} at 0 0 0
+sign 2 "{title}: press Square here to play. Reach the far end in {time} seconds." at {-wide / 2 - 2} 0 -1 turn 180 0 0
+paint 3 stone square at 0 0 {deep / 2} size {wide} 2 {deep}
+paint 4 grass square at 0 0 {deep - cell / 2} size {cell - 1} 2 {cell - 1}
+solid 5 box at {-wide / 2} 0 {deep / 2} turn 90 0 0 size {deep} {tall} 0.5
+solid 6 box at {wide / 2} 0 {deep / 2} turn 90 0 0 size {deep} {tall} 0.5
+solid 7 box at 0 0 {deep} size {wide + 0.5} {tall} 0.5
+sign 8 "The end!" at 0 0 {deep - 0.8} turn 180 0 0
+# Row r's way through is cell g of the row (0 to across - 1); a short wall between rows r and r + 1 at the line
+# between cells b - 1 and b stands only off the way from row r's way through to row r + 1's.
+repeat rows as r
+let g = floor(abs(sin(r * 127.1 + seed * 311.7)) * 43758.5453) % across
+let h = floor(abs(sin((r + 1) * 127.1 + seed * 311.7)) * 43758.5453) % across
+let z = r * cell
+if g > 0
+solid {100 + r * 2} box at {-wide / 2 + g * cell / 2} 0 {z} size {g * cell} {tall} 0.5
+end
+if g < across - 1
+solid {101 + r * 2} box at {wide / 2 - (across - 1 - g) * cell / 2} 0 {z} size {(across - 1 - g) * cell} {tall} 0.5
+end
+if r < rows
+repeat across - 1 as b
+# (A sum has no and nor or: a comparison is 1 or 0, so + is either and * is both.)
+if ((b <= min(g, h)) + (b > max(g, h))) * (floor(abs(sin(r * 53.3 + b * 91.9 + seed * 17.1)) * 24634.6345) % 100 < pockets)
+solid {200 + r * 12 + b} box at {-wide / 2 + b * cell} 0 {z + cell / 2} turn 90 0 0 size {cell} {tall} 0.5
+end
+end
+end
+end
+event 9 press "Play" box at 0 0 0 size 3 4 3 if value on{uid} = 0 do set on{uid} 1; set left{uid} {time}; counter left{uid} "Time left" score; timer tick{uid} 1 repeat; message "Find the way through!" 2; mode 1 on
+event 10 timer tick{uid} do add left{uid} -1
+event 11 box at 0 0 {deep - cell / 2} size {cell - 1} 4 {cell - 1} if value on{uid} = 1 do timer tick{uid} off; mode 1 win; counter left{uid} off; set on{uid} 0
+event 12 out left{uid} if value on{uid} = 1 do timer tick{uid} off; mode 1 lose; counter left{uid} off; set on{uid} 0
+event 13 button guard hold 1 mode 1 do timer tick{uid} off; set on{uid} 0; set left{uid} 0; mode 1 lose; counter left{uid} off
+event 14 enter do set on{uid} 0
