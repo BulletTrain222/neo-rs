@@ -3224,7 +3224,10 @@ pub(crate) fn keep_version(pack: u32, state: &(String, Option<Vec<u8>>), saved: 
         std::fs::write(file.with_extension("land"), land).map_err(|e| e.to_string())?;
     }
     std::fs::write(&file, &state.0).map_err(|e| e.to_string())?;
-    for old in all.iter().skip(VERSIONS_KEPT - 1) {
+    // Past VERSIONS_KEPT the oldest kept as the world was found go first (the editor keeps one each run, and part 67
+    // one before each batch of operations, which an AI may send many of), then the oldest saves.
+    let over = (all.len() + 1).saturating_sub(VERSIONS_KEPT);
+    for old in all.iter().rev().filter(|v| !v.saved).chain(all.iter().rev().filter(|v| v.saved)).take(over) {
         let _ = std::fs::remove_file(&old.file);
         let _ = std::fs::remove_file(old.file.with_extension("land"));
     }
@@ -8149,6 +8152,11 @@ pub fn editor_mouse(
             ["undo"] => {
                 ed.undo_step(play);
             }
+            // Part 67: the undo and redo steps there are, and the level's pieces now.
+            ["history"] => {
+                let ids: Vec<String> = ed.edits.pieces.keys().map(u32::to_string).collect();
+                println!("script: history undo {} redo {} | pieces {}", ed.undo.len(), ed.redo.len(), ids.join(" "));
+            }
             ["redo"] => {
                 ed.redo_step(play);
             }
@@ -9624,10 +9632,14 @@ fn reload(ed: &mut Editor, play: &mut crate::play::Play, force: bool) {
         }
         return;
     }
+    // One undo step for all the file's change, however many pieces it touched (part 67: a batch of operations is
+    // written at once, so it is one).
     ed.undo.push(std::mem::replace(&mut ed.edits, edits));
     ed.redo.clear();
     ed.skipped = skipped;
     ed.apply(play);
+    // The changed mark (part 64) follows the file's change too.
+    ed.unsaved = ed.saved.as_ref().is_some_and(|s| *s != state_of(&ed.edits));
     let file = path(ed.pack);
     ed.say(if skipped > 0 {
         format!("{} changed and was read again; {skipped} lines couldn't be read and were left out (Ctrl+Z goes back)", file.display())
@@ -9906,6 +9918,14 @@ pub fn editor_script(
             }
         },
         ["log", ..] => println!("script: {}", line["log".len()..].trim()),
+        // Part 67: a batch of operations (JSON, on the rest of the line) on the world being edited, or the one it
+        // names as "world"; an open editor reads the file again at once, the batch one undo step.
+        ["op", ..] => {
+            for a in crate::level_op::script_op(line["op".len()..].trim(), play.edit_pack()) {
+                println!("script: op {a}");
+            }
+            ed.file_check = 0.0;
+        }
         ["hero"] => {
             let p = play.player.loco.position();
             // Part 59: and the world he is in (a land world says whose land it is).

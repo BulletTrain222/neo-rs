@@ -19,6 +19,7 @@
 //!   id written on it. Part 69's pictures for AIs (ai_pics.rs): `grid [X0 Z0 X1 Z1]` (from straight above with a
 //!   grid, a north arrow, a scale and the pieces' ids and names) and `piece ID` (one piece from four sides);
 //!   `--before FILE.png` puts an earlier picture beside the new one; `--json` prints the picture's JSON line alone.
+//! - `--level-op WORLD [FILE.json|-]`: a batch of operations on a world (part 67, `level_op`), answered in JSON.
 //! - `--level-sheet KIND [PACK|all] FILE.png [--page N] [--json]` (part 69): a contact sheet of a catalogue kind's
 //!   pictures, each tile with the numbers the level file uses.
 //! - `--campaign-check [FILE]`: the user's campaign (docs/EDITOR-ROADMAP.md part 51; the levels folder's campaign.txt
@@ -71,6 +72,7 @@ pub fn run() -> Option<i32> {
         "--level-sheet" => sheet(rest),
         "--level-import" => import(rest),
         "--level-export" => export(rest),
+        "--level-op" => crate::level_op::run(rest),
         "--campaign-check" => campaign_check(rest),
         "--level-schema" => {
             let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
@@ -542,6 +544,20 @@ fn summary(edits: &Edits, pack: u32) -> String {
 /// tools that answer from it (part 71's names, the MCP server).
 pub(crate) fn catalog_lines() -> Result<Vec<String>, String> {
     Catalog::get(false).map(|c| c.lines)
+}
+
+/// Part 67: a check of the disc's own things a level names (its characters, models, items, worlds, ...) against the
+/// catalogue the levels folder keeps, without reading the disc; None when there is none yet (`--level-catalog` makes
+/// it) or it is of an older form.
+pub(crate) fn kept_catalog_check() -> Option<impl Fn(&str, &Edits, u32) -> Vec<le::Problem>> {
+    let text = std::fs::read_to_string(folder().join("catalog.txt")).ok().filter(|t| t.lines().next() == Some(CATALOG_HEADER))?;
+    let mut cat = Catalog { lines: text.lines().skip(1).map(str::to_string).collect() };
+    cat.user_worlds();
+    Some(move |text: &str, edits: &Edits, pack: u32| {
+        let mut out = Vec::new();
+        cat.problems(edits, &le::piece_lines(text), pack, &mut out);
+        out
+    })
 }
 
 /// What the disc has to put in a level, one entry a line (`KIND NUMBERS... NAME`), as `--level-catalog` lists it.
