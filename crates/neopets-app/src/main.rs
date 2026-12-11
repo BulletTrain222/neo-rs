@@ -1299,6 +1299,8 @@ fn main() {
     // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
+    // Bug report 406: the open editor's undo steps kept in the levels folder as the game quits.
+    app.add_systems(Last, level_editor::keep_history_on_exit);
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
     app.add_systems(PreUpdate, level_editor::hush_keys.after(bevy::input::InputSystems).before(level_editor::editor_script));
     app.add_systems(PreUpdate, level_editor::editor_script.after(bevy::input::InputSystems));

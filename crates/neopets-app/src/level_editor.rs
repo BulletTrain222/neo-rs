@@ -802,6 +802,9 @@ pub struct Editor {
     /// Part 64: the worlds a version was kept of as the editor first opened them in this run (carried across its
     /// openings).
     pub(crate) opened: std::collections::HashSet<u32>,
+    /// Bug report 406: each world's undo and redo steps as the editor last closed on it in this run (carried across its
+    /// openings; also kept in the levels folder, `history_folder`).
+    kept: HashMap<u32, Kept>,
     /// Part 64: a Project folder to show (the File menu's Open world, Saved versions and Import), taken up by the
     /// Project panel (`level_add`).
     pub(crate) folder_ask: Option<&'static str>,
@@ -2027,6 +2030,10 @@ pub fn editor_keys(
             }
             let saved = versions(pack).first().and_then(version_state).or(before).unwrap_or_else(|| state.clone());
             let unsaved = saved != state;
+            // Bug report 406: the world's undo and redo steps from when the editor last closed on it (in this run, or
+            // kept in the levels folder from an earlier one).
+            let mut kept = std::mem::take(&mut ed.kept);
+            let (undo, redo, changed) = history_back(&mut kept, pack, &state);
             *ed = Editor {
                 open: true,
                 pack,
@@ -2044,8 +2051,11 @@ pub fn editor_keys(
                 saved: Some(saved),
                 unsaved,
                 opened,
+                kept,
                 ..default()
             };
+            let steps = (undo.len(), redo.len());
+            (ed.undo, ed.redo) = (undo, redo);
             dev.free = played.filter(|(p, _)| *p == pack).map(|(_, f)| f).or_else(|| cameras.iter().next().map(FreeCam::from_transform));
             dev.editor_open = true;
             ed.apply(play);
@@ -2056,6 +2066,19 @@ pub fn editor_keys(
                     "The Whinny races mod's racetrack: changes are saved as you make them, as your own copy of it".to_string()
                 }
             } else if skipped > 0 { format!("{skipped} lines of {} couldn't be read and were left out", path(pack).display()) } else { format!("Editing world {pack}; changes are saved as you make them. F1 shows the controls") });
+            // Report 406: the steps brought back said, and a file changed while the editor was shut.
+            if changed {
+                ed.say(format!("World {pack}'s file changed while the editor was shut: that change is one undo step (Ctrl+Z goes back to how the editor left it; {} undo steps in all)", steps.0));
+            } else if steps != (0, 0) {
+                let said = std::mem::take(&mut ed.note);
+                ed.say(format!("{said} ({} undo and {} redo steps kept from before)", steps.0, steps.1));
+            }
+            if steps != (0, 0) {
+                info!("World {pack}: {} undo and {} redo steps kept from before{}", steps.0, steps.1, if changed { "; its file changed while the editor was shut (one undo step)" } else { "" });
+                if std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() {
+                    println!("script: kept steps of {pack}: undo {} redo {}{}", steps.0, steps.1, if changed { " (the file changed while the editor was shut: one of them)" } else { "" });
+                }
+            }
             for e in &panels {
                 commands.entity(e).despawn();
             }
@@ -2101,6 +2124,8 @@ pub fn editor_keys(
         ed.search = None;
         ed.typing = None;
         ed.ev_typing = None;
+        // Report 406: the world's undo and redo steps kept for its next opening (and in the levels folder).
+        keep_history(&mut ed);
         ed.played = if play_now && settings.dev_mode && play.edit_pack() == ed.pack { dev.free.map(|f| (ed.pack, f)) } else { None };
         // A play-test's log begins again, and Play here or Play from this point puts the hero there first (part 37).
         let from = ed.play_from.take();
@@ -3288,6 +3313,197 @@ pub(crate) fn keep_version(pack: u32, state: &(String, Option<Vec<u8>>), saved: 
         let _ = std::fs::remove_file(old.file.with_extension("land"));
     }
     Ok(Some(file))
+}
+
+/// Bug report 406 ("If I close my editor it forgets the undo and redos"): how many of a world's undo steps are kept
+/// when the editor closes on it (the newest), and as many redo steps (the nearest).
+pub(crate) const HISTORY_KEPT: usize = 100;
+
+/// The first line of a world's kept steps' list (`history_folder`).
+const HISTORY_HEADER: &str = "neo-rs editor history 1";
+
+/// Report 406: a world's undo and redo steps as the editor closed on it, and the world as it was then (its level text
+/// and land), which tells whether its file was changed while the editor was shut.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Kept {
+    pub undo: Vec<Edits>,
+    pub redo: Vec<Edits>,
+    pub now: (String, Option<Vec<u8>>),
+}
+
+/// Report 406: a world's kept steps in the levels folder, `history/<pack>`: `steps.txt` names the world as the editor
+/// left it (`now`) and each undo and redo step (the oldest first, in the order the editor holds them), each a state
+/// `<name>.txt` with its land beside it (`<name>.land`) when it has sculpted ground; a state's name is made from what
+/// it holds, so a state kept again is written once.
+pub(crate) fn history_folder(pack: u32) -> PathBuf {
+    folder().join("history").join(pack.to_string())
+}
+
+/// Whether the steps are kept in the levels folder as well as for the run: not in a host's game (its levels are the
+/// host's), and not in a test's run (a script's) unless NEOPETS_EDITOR_HISTORY asks for it.
+fn history_on_disc() -> bool {
+    edits_on() && received().is_none() && (!scripted() || std::env::var_os("NEOPETS_EDITOR_HISTORY").is_some())
+}
+
+/// A state's file name: 64-bit FNV-1a of its text and land, in hex.
+fn state_name(state: &(String, Option<Vec<u8>>)) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |b: u8| {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    state.0.bytes().for_each(&mut eat);
+    if let Some(land) = &state.1 {
+        // 0xFF is never in UTF-8 text: the land can't run into the text.
+        eat(0xFF);
+        land.iter().copied().for_each(&mut eat);
+    }
+    format!("{h:016x}")
+}
+
+/// A state's edits: its text read, and its land's heights (None when the land doesn't fit its terrain).
+fn state_edits(state: &(String, Option<Vec<u8>>)) -> Option<Edits> {
+    let (mut edits, _) = Edits::parse(&state.0);
+    if let (Some(t), Some(land)) = (edits.terrain.as_mut(), state.1.as_deref()) {
+        t.read_bytes(land).ok()?;
+    }
+    Some(edits)
+}
+
+/// Report 406: a world's steps trimmed to the kept ones (`HISTORY_KEPT`): the oldest undo steps and the farthest redo
+/// steps go.
+fn trim_history(undo: &mut Vec<Edits>, redo: &mut Vec<Edits>) {
+    undo.drain(..undo.len().saturating_sub(HISTORY_KEPT));
+    redo.drain(..redo.len().saturating_sub(HISTORY_KEPT));
+}
+
+/// Report 406: the editor closing: its world's undo and redo steps (the newest `HISTORY_KEPT` of each) kept for its next
+/// opening in this run, and written to the levels folder.
+fn keep_history(ed: &mut Editor) {
+    let (mut undo, mut redo) = (std::mem::take(&mut ed.undo), std::mem::take(&mut ed.redo));
+    trim_history(&mut undo, &mut redo);
+    let kept = Kept { undo, redo, now: state_of(&ed.edits) };
+    if history_on_disc() {
+        if let Err(e) = write_history(ed.pack, &kept) {
+            warn!("World {}'s undo steps couldn't be kept in {}: {e}", ed.pack, history_folder(ed.pack).display());
+        }
+    }
+    ed.kept.insert(ed.pack, kept);
+}
+
+/// Report 406: the game quitting with the editor open: its world's steps written to the levels folder (the editor's own
+/// are left as they are).
+pub fn keep_history_on_exit(mut exit: MessageReader<AppExit>, ed: Res<Editor>) {
+    if exit.read().count() == 0 || !ed.open || !history_on_disc() {
+        return;
+    }
+    let (mut undo, mut redo) = (ed.undo.clone(), ed.redo.clone());
+    trim_history(&mut undo, &mut redo);
+    if let Err(e) = write_history(ed.pack, &Kept { undo, redo, now: state_of(&ed.edits) }) {
+        warn!("World {}'s undo steps couldn't be kept in {}: {e}", ed.pack, history_folder(ed.pack).display());
+    }
+}
+
+/// Report 406: a world's kept steps written to its folder (`history_folder`): the states not there yet, then the list,
+/// then the states no longer named go. A world with no steps has no folder.
+pub(crate) fn write_history(pack: u32, kept: &Kept) -> Result<(), String> {
+    write_history_in(&history_folder(pack), kept)
+}
+
+/// `write_history` into folder `dir`.
+fn write_history_in(dir: &std::path::Path, kept: &Kept) -> Result<(), String> {
+    if kept.undo.is_empty() && kept.redo.is_empty() {
+        return match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut named = std::collections::HashSet::new();
+    let mut put = |state: &(String, Option<Vec<u8>>)| -> Result<String, String> {
+        let name = state_name(state);
+        if named.insert(name.clone()) && !dir.join(format!("{name}.txt")).exists() {
+            if let Some(land) = &state.1 {
+                std::fs::write(dir.join(format!("{name}.land")), land).map_err(|e| e.to_string())?;
+            }
+            // The text last, through a file of its own: a state is there only once whole.
+            let tmp = dir.join(format!("{name}.tmp"));
+            std::fs::write(&tmp, &state.0).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, dir.join(format!("{name}.txt"))).map_err(|e| e.to_string())?;
+        }
+        Ok(name)
+    };
+    let mut list = format!("{HISTORY_HEADER}\nnow {}\n", put(&kept.now)?);
+    for (word, steps) in [("undo", &kept.undo), ("redo", &kept.redo)] {
+        list.push_str(word);
+        for e in steps {
+            list.push(' ');
+            list.push_str(&put(&state_of(e))?);
+        }
+        list.push('\n');
+    }
+    let tmp = dir.join("steps.tmp");
+    std::fs::write(&tmp, list).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join("steps.txt")).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let stem = file.split('.').next().unwrap_or_default();
+        if file != "steps.txt" && !named.contains(stem) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// Report 406: a world's kept steps read from its folder; None when there are none, or the list or one of its states
+/// can't be read (the steps are then dropped, not guessed at).
+pub(crate) fn read_history(pack: u32) -> Option<Kept> {
+    read_history_in(&history_folder(pack))
+}
+
+/// `read_history` from folder `dir`.
+fn read_history_in(dir: &std::path::Path) -> Option<Kept> {
+    let list = std::fs::read_to_string(dir.join("steps.txt")).ok()?;
+    let mut lines = list.lines();
+    if lines.next()? != HISTORY_HEADER {
+        return None;
+    }
+    let state = |name: &str| -> Option<(String, Option<Vec<u8>>)> {
+        let text = std::fs::read_to_string(dir.join(format!("{name}.txt"))).ok()?;
+        let land = std::fs::read(dir.join(format!("{name}.land"))).ok();
+        Some((text, land))
+    };
+    let mut kept = Kept::default();
+    for line in lines {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("now") => kept.now = state(words.next()?)?,
+            Some("undo") => kept.undo = words.map(|n| state(n).as_ref().and_then(state_edits)).collect::<Option<_>>()?,
+            Some("redo") => kept.redo = words.map(|n| state(n).as_ref().and_then(state_edits)).collect::<Option<_>>()?,
+            _ => {}
+        }
+    }
+    Some(kept)
+}
+
+/// Report 406: the editor opening on world `pack`, whose state is `now`: the undo and redo steps kept from when it last
+/// closed on it (this run's, else the levels folder's), and whether the world's file was changed while it was shut. A
+/// change made meanwhile (a text editor, an AI's tools, another copy of the game) is one more undo step, as the open
+/// editor reads such a change (`reload`): Ctrl+Z goes back to the world as the editor left it, and the redo steps go.
+fn history_back(kept: &mut HashMap<u32, Kept>, pack: u32, now: &(String, Option<Vec<u8>>)) -> (Vec<Edits>, Vec<Edits>, bool) {
+    let found = kept.remove(&pack).or_else(|| if history_on_disc() { read_history(pack) } else { None });
+    let Some(k) = found else { return (Vec::new(), Vec::new(), false) };
+    if k.now == *now {
+        return (k.undo, k.redo, false);
+    }
+    let mut undo = k.undo;
+    match state_edits(&k.now) {
+        Some(left) => undo.push(left),
+        None => return (Vec::new(), Vec::new(), false),
+    }
+    let mut redo = Vec::new();
+    trim_history(&mut undo, &mut redo);
+    (undo, redo, true)
 }
 
 /// Part 64: File > Save (Ctrl+S). The world's file is already written as each change is made; Save keeps a version
@@ -11110,6 +11326,60 @@ pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A world's edits from a level's text (synthetic).
+    fn level(text: &str) -> Edits {
+        let (e, errors) = Edits::parse(&format!("neo-rs level 1\n{text}"));
+        assert!(errors.is_empty(), "{text}");
+        e
+    }
+
+    /// Report 406: a world's kept undo and redo steps written to their folder and read back as they were; written
+    /// again with fewer, the states no longer named go; with none, the folder goes.
+    #[test]
+    fn kept_steps_are_written_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("neopets-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (a, b, c) = (level(""), level("solid 1 box at 0 0 10 size 4 2 4\n"), level("solid 1 box at 0 0 10 size 4 2 4\nsolid 2 box at 5 0 10 size 1 1 1\n"));
+        let kept = Kept { undo: vec![a.clone(), b.clone()], redo: vec![a.clone()], now: state_of(&c) };
+        write_history_in(&dir, &kept).unwrap();
+        assert_eq!(read_history_in(&dir), Some(kept.clone()));
+        // a is named twice but written once: three states and the list.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        let fewer = Kept { undo: vec![b.clone()], redo: Vec::new(), now: state_of(&c) };
+        write_history_in(&dir, &fewer).unwrap();
+        assert_eq!(read_history_in(&dir), Some(fewer));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        // A state gone from the folder: the steps are dropped, not guessed at.
+        let gone = state_name(&state_of(&b));
+        std::fs::remove_file(dir.join(format!("{gone}.txt"))).unwrap();
+        assert_eq!(read_history_in(&dir), None);
+        write_history_in(&dir, &Kept { now: state_of(&c), ..Kept::default() }).unwrap();
+        assert!(!dir.exists());
+    }
+
+    /// Report 406: the steps brought back as the editor opens: as they were when the world is as the editor left it; when
+    /// its file changed meanwhile, that change is one more undo step and the redo steps go. Past `HISTORY_KEPT` the
+    /// oldest undo steps go.
+    #[test]
+    fn kept_steps_come_back_and_a_change_made_meanwhile_is_one_more() {
+        let (a, b, c) = (level(""), level("solid 1 box at 0 0 10 size 4 2 4\n"), level("solid 1 box at 1 0 10 size 4 2 4\n"));
+        let mut kept = HashMap::new();
+        kept.insert(7, Kept { undo: vec![a.clone()], redo: vec![c.clone()], now: state_of(&b) });
+        assert_eq!(history_back(&mut kept, 7, &state_of(&b)), (vec![a.clone()], vec![c.clone()], false));
+        assert!(kept.is_empty());
+        assert_eq!(history_back(&mut kept, 7, &state_of(&b)), (Vec::new(), Vec::new(), false));
+        kept.insert(7, Kept { undo: vec![a.clone()], redo: vec![c.clone()], now: state_of(&b) });
+        assert_eq!(history_back(&mut kept, 7, &state_of(&c)), (vec![a.clone(), b.clone()], Vec::new(), true));
+        let (mut undo, mut redo) = (vec![a.clone(); HISTORY_KEPT + 3], vec![b.clone(); HISTORY_KEPT + 1]);
+        undo.push(c.clone());
+        trim_history(&mut undo, &mut redo);
+        assert_eq!((undo.len(), redo.len(), undo.last()), (HISTORY_KEPT, HISTORY_KEPT, Some(&c)));
+        // A state's name follows what it holds, its land too.
+        let land = (String::from("x"), Some(vec![1u8, 2]));
+        assert_ne!(state_name(&land), state_name(&(String::from("x"), None)));
+        assert_eq!(state_name(&land).len(), 16);
+    }
 
     /// Part 87: the Hierarchy's mode label keeps whole words.
     #[test]

@@ -5908,6 +5908,142 @@ def live_link(env):
 
 PY_DRIVERS = {'mcp': mcp_server, 'json': level_tools_json, 'live': live_link}
 
+# Bug report 406 (the user: "If I close my editor it forgets the undo and redos, so I have to manually delete or undo
+# stuff"): in a world of its own, three points added (one batch each) and one undone, the editor closed to play and
+# opened again: the two undo steps and the redo step are still there. The game quits and starts again: they come back
+# from the levels folder (history/91000), and the redo step is done. The world's file is then changed outside the
+# editor (a line added, as a text editor or an AI's tools would): the next opening has that change as one more undo
+# step, whose undo takes the file back to how the editor left it. The steps' files are taken away after.
+R406 = os.path.join(LEVELS, 'r406')
+TEST_LEVELS['r406'] = {91000: 'name "Kept steps"\nstart at 0 0 0\nsolid 1 box at 0 0 10 size 2 2 2\n'}
+EDITOR_SCRIPTS['r406a'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+op [{"op": "add", "line": "point _ at 5 0 5"}]
+wait 1
+op [{"op": "add", "line": "point _ at 6 0 5"}]
+wait 1
+op [{"op": "add", "line": "point _ at 7 0 5"}]
+wait 1
+undo
+wait 1
+history
+play
+wait 3
+editor
+wait 3
+history
+'''
+EDITOR_SCRIPTS['r406b'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+redo
+wait 1
+history
+'''
+EDITOR_SCRIPTS['r406c'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+undo
+wait 1
+history
+'''
+
+
+def undo_steps_kept(env):
+    """Report 406: the editor's undo and redo steps kept when it closes (`EDITOR_SCRIPTS['r406a']`), across quitting
+    the game (`r406b`, from the levels folder's history/91000), and a change made to the file while the editor was shut
+    as one more undo step (`r406c`)."""
+    env = dict(env, NEOPETS_EDITOR_HISTORY='1')
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    steps = os.path.join(folder, 'history', '91000')
+    made = []
+
+    def run(name):
+        path = os.path.join(folder, name + '-script.txt')
+        made.append(path)
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(EDITOR_SCRIPTS[name])
+        r = subprocess.run([exe, '--level-script', path], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        out = r.stdout + r.stderr
+        if 'panicked' in out:
+            raise RuntimeError('the game panicked: ' + out[out.index('panicked'):][:300])
+        return out
+
+    def history(out):
+        return [(int(u), int(r), p.split()) for u, r, p in re.findall(r'^script: history undo (\d+) redo (\d+) \| pieces ([\d ]*)$', out, re.M)]
+
+    def kept(out):
+        return re.findall(r'^script: kept steps of 91000: undo (\d+) redo (\d+)( \(the file changed while the editor was shut: one of them\))?$', out, re.M)
+
+    def clear():
+        # The kept steps, and the versions the editor kept as it opened (part 67).
+        for kind in ('history', 'versions'):
+            d = os.path.join(folder, kind, '91000')
+            if os.path.isdir(d):
+                for f in os.listdir(d):
+                    os.remove(os.path.join(d, f))
+                os.rmdir(d)
+            if os.path.isdir(os.path.join(folder, kind)) and not os.listdir(os.path.join(folder, kind)):
+                os.rmdir(os.path.join(folder, kind))
+
+    try:
+        clear()
+        out = run('r406a')
+        h = history(out)
+        if len(h) != 3 or h[0][:2] != (0, 0) or h[1][:2] != (2, 1) or len(h[1][2]) != 3 or h[2] != h[1]:
+            return f'the steps before and after the editor closed and opened again: {h} {out[-1500:]}'
+        if kept(out) != [('2', '1', '')]:
+            return f'the opening\'s kept steps: {kept(out)}'
+        listing = os.path.join(steps, 'steps.txt')
+        if not os.path.exists(listing):
+            return f'no {listing} after the game quit'
+        with open(listing, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        if lines[:1] != ['neo-rs editor history 1'] or len(lines) != 4 or len(lines[2].split()) != 3 or len(lines[3].split()) != 2:
+            return f'{listing}: {lines}'
+        out = run('r406b')
+        h = history(out)
+        if len(h) != 2 or h[0][:2] != (2, 1) or h[1][:2] != (3, 0) or len(h[1][2]) != 4:
+            return f'the steps after the game started again, and the redo: {h} {out[-1500:]}'
+        if kept(out) != [('2', '1', '')]:
+            return f'the second run\'s kept steps: {kept(out)}'
+        with open(level, encoding='utf-8') as f:
+            before = f.read()
+        with open(level, 'a', encoding='utf-8', newline='\n') as f:
+            f.write('point 50 at 9 0 9\n')
+        out = run('r406c')
+        h = history(out)
+        if len(h) != 2 or h[0][:2] != (4, 0) or '50' not in h[0][2] or h[1][:2] != (3, 1) or '50' in h[1][2] or len(h[1][2]) != 4:
+            return f'the steps with the file changed while the editor was shut, and its undo: {h} {out[-1500:]}'
+        if kept(out) != [('4', '0', ' (the file changed while the editor was shut: one of them)')]:
+            return f'the third run\'s kept steps: {kept(out)}'
+        with open(level, encoding='utf-8') as f:
+            after = f.read()
+        if 'point 50' in after or after.count('point ') != before.count('point '):
+            return f'the file after undoing the outside change: {after}'
+        return None
+    finally:
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        clear()
+
+
+PY_DRIVERS['r406'] = undo_steps_kept
+SCENARIOS.append(("bug report 406: the editor keeps its undo and redo steps when it closes and when the game quits (two undo steps and a redo step "
+                  "back after closing to play and opening again, and after the game started again; the redo done), and a change made to the world's file "
+                  "while the editor was shut is one more undo step, whose undo takes the file back",
+                  "this build's own level editor (part 25's Undo and Redo, part 67's reload of a file changed outside; not the game's)",
+                  0, 91000, ['--py', 'r406'], {'NEOPETS_LEVELS_DIR': R406, 'NEOPETS_NO_MOVIES': '1'}, None))
+
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
 # characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line
