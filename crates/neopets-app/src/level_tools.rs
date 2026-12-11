@@ -72,6 +72,8 @@
 //! - `--level-layout WORLD FILE.json|- [--dry]` (part 83, play/layout.rs): a place laid out in big steps (the ground
 //!   from a description, rooms, streets and plots from a sketch, paths between places, things scattered by rules),
 //!   all or none.
+//! - `--level-proposal WORLD [read | accept N...|all | reject N...|all | clear]` (part 85, proposal.rs): the changes
+//!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -143,6 +145,7 @@ pub fn run() -> Option<i32> {
         "--level-notes" => crate::story_notes::command(rest),
         "--level-talk" => crate::talk_outline::run(rest),
         "--level-layout" => crate::play::layout::cli(rest),
+        "--level-proposal" => crate::proposal::command(rest),
         _ => return None,
     })
 }

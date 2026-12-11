@@ -159,10 +159,12 @@ pub(crate) enum Ask {
     Stop,
     /// The story flags asked about.
     Read { flags: Vec<u16> },
+    /// Part 85: the world's proposal read again at once (one was just made), and what the editor shows of it.
+    Proposal,
 }
 
 /// The words a request's `do` may be.
-pub(crate) const ASKS: [&str; 6] = ["state", "picture", "select", "play", "stop", "read"];
+pub(crate) const ASKS: [&str; 7] = ["state", "picture", "select", "play", "stop", "read", "proposal"];
 
 /// A request's line read: its id (null when it has none) and what it asks, or the answer that says what is wrong.
 pub(crate) fn parse_ask(line: &str) -> Result<(Value, Ask), Value> {
@@ -227,6 +229,7 @@ pub(crate) fn parse_ask(line: &str) -> Result<(Value, Ask), Value> {
             };
             Ask::Read { flags }
         }
+        Some("proposal") => Ask::Proposal,
         Some(w) => return Err(bad(&id, format!("there is no request \"{w}\""), &format!("do is one of {}", ASKS.join(", ")))),
         None => return Err(bad(&id, "a request has do".into(), &format!("do is one of {}", ASKS.join(", ")))),
     };
@@ -762,6 +765,13 @@ pub fn live_link(
         match ask {
             Ask::State => link.answer(conn, &with_id(state_json(&ed, play, &dev, camera), &id)),
             Ask::Read { flags } => link.answer(conn, &with_id(read_json(&ed, play, &panel, &flags), &id)),
+            // Part 85: the proposal file read again now, and what the editor shows of it (`proposal_view`).
+            Ask::Proposal => {
+                if ed.open {
+                    super::proposal_view::refresh(&mut ed, true);
+                }
+                link.answer(conn, &with_id(super::proposal_view::shown_json(&ed), &id));
+            }
             // The script's `shot`.
             Ask::Picture => {
                 *shots += 1;
@@ -1027,6 +1037,8 @@ mod tests {
         assert_eq!(ask("{\"do\": \"play\", \"at\": [1, 0.5, -3], \"turn\": 90}"), Ok(Ask::Play(Start::At([1.0, 0.5, -3.0], 90.0))));
         assert_eq!(ask("{\"do\": \"read\", \"flags\": [300, 65535]}"), Ok(Ask::Read { flags: vec![300, 65535] }));
         assert_eq!(ask("{\"do\": \"read\"}"), Ok(Ask::Read { flags: vec![] }));
+        // Part 85: a proposal just made, shown at once.
+        assert_eq!(ask("{\"do\": \"proposal\"}"), Ok(Ask::Proposal));
         // What is wrong comes back with the id, the error and the fix.
         for (line, id) in [
             ("not json", Value::Null),

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout. Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, the world `world_query` (or a placement, part 79) last loaded, and the map of where the hero
@@ -310,13 +310,15 @@ pub(crate) const TOOLS: &[Tool] = &[
     // Part 67: changes as operations (level_op.rs).
     Tool {
         name: "world_change",
-        description: "The preferred way to change a world: typed operations instead of writing its whole file again. ops is one operation or a list of them, a batch that goes in all or none: each is checked as it comes (its line read back, and the level checked as the check tool checks it, but not the walks), and when one is refused nothing is written. The file is written once, its other lines and comments kept as they were; a version of it as it was is kept first (the editor's File > Saved versions brings it back), and an editor open on the world takes the whole batch as one undo step (Ctrl+Z). An operation is {\"op\": NAME, ...}; field names are the level file's own keywords, values as the file writes them after the keyword (at, turn and size as [x, y, z]; true or false for a word that stands alone; null takes a field away). The operations: add (line: a piece's line as the file writes it, _ for the next free id; or kind with its fields, and name), set (id, field, value; with step or node, a quest's step or a talk's node; with no id, the world's settings), move (id, to or by), turn (id, yaw, pitch, roll, or by), delete (id; strict refuses while anything names it), add_event (trigger, at, size, once, if, do; or line), add_action (id, action, at, node), add_quest (name, side, about, reward, steps), add_step (id, text, marker, reward), add_node (id, speaker, text, then, ask, do), rename (id, name). Read the guide's section \"Changing a world by operations\" (resources/read neopets://guide) for each operation's fields. An add, a move or a turn may carry place instead of coordinates, to put the piece by something: {\"near\": ID, \"side\": \"front\", \"gap\": 2}, {\"wall\": true}, {\"ring\": 8, \"round\": ID, \"radius\": 6}, {\"along\": PATH, \"every\": 5}, with \"facing\" (world_place says where it would go without writing; its answer adds placed, each piece's at and turn). Only the user's worlds (91000 to 91999), unless allow_disc. Returns one JSON object a line for each operation, {ok, op, id, line (the piece's lines as the file now has them), warnings} or {error, fix, op (its index)}, then {summary, ok, written, file, version, errors, warnings}.",
+        description: "The preferred way to change a world: typed operations instead of writing its whole file again. ops is one operation or a list of them, a batch that goes in all or none: each is checked as it comes (its line read back, and the level checked as the check tool checks it, but not the walks), and when one is refused nothing is written. The file is written once, its other lines and comments kept as they were; a version of it as it was is kept first (the editor's File > Saved versions brings it back), and an editor open on the world takes the whole batch as one undo step (Ctrl+Z). An operation is {\"op\": NAME, ...}; field names are the level file's own keywords, values as the file writes them after the keyword (at, turn and size as [x, y, z]; true or false for a word that stands alone; null takes a field away). The operations: add (line: a piece's line as the file writes it, _ for the next free id; or kind with its fields, and name), set (id, field, value; with step or node, a quest's step or a talk's node; with no id, the world's settings), move (id, to or by), turn (id, yaw, pitch, roll, or by), delete (id; strict refuses while anything names it), add_event (trigger, at, size, once, if, do; or line), add_action (id, action, at, node), add_quest (name, side, about, reward, steps), add_step (id, text, marker, reward), add_node (id, speaker, text, then, ask, do), rename (id, name). Read the guide's section \"Changing a world by operations\" (resources/read neopets://guide) for each operation's fields. An add, a move or a turn may carry place instead of coordinates, to put the piece by something: {\"near\": ID, \"side\": \"front\", \"gap\": 2}, {\"wall\": true}, {\"ring\": 8, \"round\": ID, \"radius\": 6}, {\"along\": PATH, \"every\": 5}, with \"facing\" (world_place says where it would go without writing; its answer adds placed, each piece's at and turn). Only the user's worlds (91000 to 91999), unless allow_disc. With propose: true the batch is kept as a proposal for the user to look at first instead of being written (as world_propose does). Returns one JSON object a line for each operation, {ok, op, id, line (the piece's lines as the file now has them), warnings} or {error, fix, op (its index)}, then {summary, ok, written, file, version, errors, warnings}.",
         schema: || {
             object(
                 &[
                     ("world", world_prop("the world's number")),
                     ("ops", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "one operation ({\"op\": \"add\", \"line\": \"point _ at 3 0 3\"}), or a list of them done in order, all or none"})),
                     ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                    ("propose", json!({"type": "boolean", "description": "keep the batch as a proposal for the user to accept or reject in the editor, nothing written (world_propose)"})),
+                    ("about", json!({"type": "string", "description": "with propose: what the changes are for, in a few words, shown above them"})),
                 ],
                 &["world", "ops"],
             )
@@ -800,6 +802,35 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: world_layout,
     },
+    // Part 85: changes to look at first (proposal.rs, `--level-op WORLD FILE --propose`, `--level-proposal`).
+    Tool {
+        name: "world_propose",
+        description: "Propose changes to a world instead of making them: world_change's operations (the same ops, places included) checked as a dry run and kept beside the level as a proposal (WORLD.proposal.json), nothing written into it. The user sees the proposal over the world in the level editor (new pieces see-through in green, changed ones outlined in orange with a moved one's old place faint, removed ones crossed out in red) and accepts or rejects each change in its Proposal panel; what is accepted is written as one batch (one undo step), what is rejected dropped. Use it for changes the user should look at first: a big round of changes, ones you aren't sure of, or when asked to. Each operation is one change; a change that needs another (a talk on a character another change adds, a node on a new talk) is accepted with it, and rejecting one rejects the changes that need it. A new proposal replaces the one waiting. With the live link on (live_state) the open editor shows it at once, else when it next looks (at most a moment). There is no tool to accept: the user decides; proposal_read says what is still waiting and the world's file what went in. Returns world_change's answers for each operation (each \"written\": false) with its change: {change (its number), what (in words), adds, changes, removes (piece ids), settings (it changes the world's settings), needs [{change, why}], ops (what accepting it writes)}, then {summary, ok, written: false, proposed, proposal (its file), changes, replaced (how many changes the proposal it replaced had), shown (whether the editor shows it now; null without the live link), errors, warnings}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("ops", json!({"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}], "description": "one operation, or a list of them, as world_change takes them: each one change of the proposal"})),
+                    ("about", json!({"type": "string", "description": "what the changes are for, in a few words, shown above them"})),
+                    ("allow_disc", json!({"type": "boolean", "description": "allow a world of the disc's file of changes"})),
+                ],
+                &["world", "ops"],
+            )
+        },
+        run: world_propose,
+    },
+    Tool {
+        name: "proposal_read",
+        description: "The proposal waiting for a world (world_propose made it; the user accepts or rejects its changes in the editor): what is still waiting. Returns one JSON object a line: {world, proposal (its file, or null when none is waiting), by, about, made (seconds since 1970), changes (how many)}, then each change {change, what, adds, changes, removes, settings, needs [{change, why}], asked (the operation as given), ops (what accepting it writes), lines (its pieces' lines as they would be)}.",
+        schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
+        run: proposal_read,
+    },
+    Tool {
+        name: "proposal_clear",
+        description: "Take back the proposal waiting for a world (world_propose's) whole: none of its changes go in, its file is removed and the editor stops showing it. Returns {world, cleared (how many changes it had)}.",
+        schema: || object(&[("world", world_prop("the world's number"))], &["world"]),
+        run: proposal_clear,
+    },
 ];
 
 /// A picture tool's `before`: an earlier picture's file.
@@ -901,15 +932,16 @@ fn world_write(server: &mut Server, args: &Value) -> Done {
 }
 
 /// Part 67: a batch of operations on a world (`level_op::apply_ops`); a batch that didn't go in is the tool's failure,
-/// with every answer. Operations placed by relation (part 79) read the world kept as `world_query` keeps it.
+/// with every answer. Operations placed by relation (part 79) read the world kept as `world_query` keeps it. With
+/// "propose": true, world_propose's.
 fn world_change(server: &mut Server, args: &Value) -> Done {
-    batch(server, args, false)
+    batch(server, args, if arg_bool(args, "propose")? { Mode::Propose } else { Mode::Apply })
 }
 
 /// Part 79: world_change's operations tried without writing (`level_op::place_ops`), on the world kept as
 /// `world_query` keeps it.
 fn world_place(server: &mut Server, args: &Value) -> Done {
-    batch(server, args, true)
+    batch(server, args, Mode::Dry)
 }
 
 /// Part 83: `world_layout`. The world kept for queries is used when it is this one as its files are (the layout
@@ -936,7 +968,35 @@ fn world_layout(server: &mut Server, args: &Value) -> Done {
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
-fn batch(server: &mut Server, args: &Value, dry: bool) -> Done {
+/// Part 85: world_change's operations kept as a proposal (`proposal::propose`), nothing written into the level.
+fn world_propose(server: &mut Server, args: &Value) -> Done {
+    batch(server, args, Mode::Propose)
+}
+
+fn proposal_read(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let answers = crate::proposal::read_answers(pack);
+    if answers.iter().any(|a| a.get("error").is_some()) { Err(Fail::Tool(json!({"content": [lines(answers)]}))) } else { Ok(vec![lines(answers)]) }
+}
+
+fn proposal_clear(_: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    let answers = crate::proposal::clear(pack);
+    if answers.iter().any(|a| a.get("error").is_some()) { Err(Fail::Tool(json!({"content": [lines(answers)]}))) } else { Ok(vec![lines(answers)]) }
+}
+
+/// What a batch of operations is for: written, tried (a dry run), or kept as a proposal (part 85).
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Apply,
+    Dry,
+    Propose,
+}
+
+fn batch(server: &mut Server, args: &Value, mode: Mode) -> Done {
+    let dry = mode == Mode::Dry;
+    let about = arg_str(args, "about")?.map(str::to_string);
+    let propose = |pack: u32, input: &Value, g: Option<&mut dyn neopets_sim::level_place::Ground>| crate::proposal::propose(pack, input, g, "mcp", about.as_deref(), true);
     let pack = need(arg_u32(args, "world")?, "world")?;
     let ops = match args.get("ops") {
         Some(Value::Array(a)) => Value::Array(a.clone()),
@@ -963,11 +1023,17 @@ fn batch(server: &mut Server, args: &Value, dry: bool) -> Done {
             None => crate::play::place::WorldGround::new(&view),
         };
         let mut g = g.with_map(&reached.map);
-        if dry { crate::level_op::place_ops(pack, &input, Some(&mut g)) } else { crate::level_op::apply_ops_on(pack, &input, Some(&mut g)) }
-    } else if dry {
-        crate::level_op::place_ops(pack, &input, None)
+        match mode {
+            Mode::Dry => crate::level_op::place_ops(pack, &input, Some(&mut g)),
+            Mode::Propose => propose(pack, &input, Some(&mut g)),
+            Mode::Apply => crate::level_op::apply_ops_on(pack, &input, Some(&mut g)),
+        }
     } else {
-        crate::level_op::apply_ops(pack, &input)
+        match mode {
+            Mode::Dry => crate::level_op::place_ops(pack, &input, None),
+            Mode::Propose => propose(pack, &input, None),
+            Mode::Apply => crate::level_op::apply_ops(pack, &input),
+        }
     };
     let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
@@ -1764,7 +1830,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

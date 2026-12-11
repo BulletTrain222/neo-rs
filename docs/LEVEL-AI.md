@@ -145,7 +145,10 @@ notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in
 below): `talk_read` (`world`, `character`: a character's talks as outlines, with its sheet) and `talk_write`
 (`world`, `outline`, `allow_disc`: a conversation compiled into the world's talk, all or none); and laying out a place
 (part 83, below): `world_layout` (`world`, `steps`, `dry`, `reach`: the ground from a description, rooms, streets and
-plots from a sketch, paths between places and things scattered by rules, all or none). Its resources:
+plots from a sketch, paths between places and things scattered by rules, all or none); and changes to look at first
+(part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
+proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
+`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`). Its resources:
 `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
@@ -468,7 +471,8 @@ still works on the files.
   each request is `{"id": ID, "do": WHAT, ...}` and is answered `{"id": ID, ...}` or `{"id": ID, "error": "...",
   "fix": "..."}`, one at a time in order. WHAT and its fields: `state`; `picture` (answered with `png`, the PNG in
   base64, and `width` and `height`); `select` (`piece`, `also`, `frame`); `play` (`from: "hero"|"camera"`, `point`,
-  or `at` and `turn`); `stop`; `read` (`flags`). A connection must give its key within 5 seconds; the game takes 4
+  or `at` and `turn`); `stop`; `read` (`flags`); `proposal` (part 85: the world's proposal read again at once,
+  answered with what the editor shows of it). A connection must give its key within 5 seconds; the game takes 4
   connections at once and lines up to 64 KB.
 - **On the command line**: `neopets-app --level-live state` sends one request to the open game and prints its
   answer as a JSON line (exit 0), or `{"error", "fix"}` (exit 1; 2 when the command itself is wrong). The request
@@ -1953,6 +1957,69 @@ event 33 gone 30 if hits 20 >= 3 do add missed 1; mode 2 win
   Not tried online.
 - **MCP**: no tool of its own: `world_change` and `world_write` make the triggers and the test, `check` checks them,
   `schema` has their forms.
+
+### Changes to look at first
+
+Part 85 (this build's own, not the game's): changes can go to the user as a proposal instead of straight into the
+level file, for the user to look at in the editor first and accept or reject one by one. Use it for a big round of
+changes, ones you aren't sure of, or when the user asks to see changes before they go in.
+
+A proposal is a batch of operations, as `world_change` takes them ("Changing a world by operations" above, `"place"`
+included), each operation one change. It is tried as a dry run (checked as a batch is checked; nothing written) and
+kept beside the level as `WORLD.proposal.json` in the levels folder. Each change is kept as what the dry run did: an
+add with its piece's lines and id (a placed add's pieces where the placement put them; a ring's or a path's each
+its own add), a placed move or turn as a move and a turn to where it went, a step's or a node's number as it was
+given. So what goes in later is what was shown, whichever of the others go in with it. A new proposal for a world
+replaces the one waiting.
+
+- `neopets-app --level-op WORLD FILE.json --propose [--about "WORDS"]` (or `-` for standard input): the batch kept
+  as a proposal (`--about`: what it is for, shown above it). The answers: each operation's as `--level-op` gives
+  them (each `"written": false`) with its change's `"change"` (its number, from 1), `"what"` (in words), `"adds"`,
+  `"changes"`, `"removes"` (piece ids), `"settings"` (it changes the world's settings), `"needs"` (`[{"change",
+  "why"}]`) and `"ops"` (the operations accepting it writes); then the summary, `{"summary": true, "ok", "world",
+  "ops", "written": false, "proposed": true, "proposal" (its file), "changes", "replaced" (how many changes the
+  proposal it replaced had), "shown", "errors", "warnings"}` (`shown`: whether an editor open on the world shows it
+  now, told through the live link; null when the live link isn't on). A batch that wouldn't go in isn't kept: its
+  answers say why, `"proposed": false`, and exit code 1.
+- `neopets-app --level-proposal WORLD [read]`: the proposal waiting, `{"world", "proposal" (its file, or null when
+  none is waiting), "by" (mcp, cli or script), "about", "made" (seconds since 1970), "changes"}`, then each change
+  `{"change", "what", "adds", "changes", "removes", "settings", "needs", "asked" (the operation as given), "ops",
+  "lines" (its pieces' lines as they would be)}`.
+- `--level-proposal WORLD accept N...|all`: those changes written into the level as one batch (checked, a version
+  of the world kept first, as `--level-op` writes), with the changes they need; `{"world", "accepted", "with" (the
+  ones taken along), "written", "file", "version", "warnings", "left", "proposal"}`. A change that can't go in now
+  (the level changed since it was proposed) is refused with why and its number (`{"error", "fix", "change"}`), and
+  nothing is written.
+- `--level-proposal WORLD reject N...|all`: those changes dropped, with the changes that need them; `{"world",
+  "rejected", "with", "left", "proposal"}`. `--level-proposal WORLD clear`: the whole proposal dropped, `{"world",
+  "cleared"}`. When no change is left the proposal's file is taken away.
+- The MCP server's tools: `world_propose` (`world`, `ops`, `about`, `allow_disc`; or `world_change` with `"propose":
+  true`), `proposal_read` (`world`) and `proposal_clear` (`world`). There is no tool to accept: the user decides in
+  the editor. `proposal_read` says what is still waiting, and the world's file what went in.
+- In a script: `propose {JSON}` (the operations, or `{"ops": [...], "about": "WORDS"}`, on the world being edited
+  or `"world": N`; shown at once), each answer printed as `propose {...}`; `proposal [read]`, `proposal accept
+  N...|all`, `proposal reject N...|all` and `proposal clear` as `--level-proposal`'s (an open editor takes what is
+  accepted as one undo step), printed as `proposal {...}`; `proposal click accept|reject N|all` clicks the panel's
+  button for it; `proposal shown` prints what the editor shows, `{"world", "editor", "shown", "changes", "new",
+  "changed", "moved", "removed", "cant" [{"change", "why"}]}`.
+
+Changes that go together: a change needs another when it names a piece the other adds (a talk on a new character, an
+event on a new item, a step's marker), when it changes or takes away a piece an earlier change adds (a node added to
+a new talk, a move of a new piece), and when it adds a piece with the id an earlier change frees by taking a piece
+away. Accepting a change accepts what it needs with it, and rejecting a change rejects what needs it; the answers'
+`with` says which came along. Changes to a piece the world already has stand alone: each is its own operations, done
+on the piece as it is when it goes in.
+
+In the editor: when it is open on a world with a proposal (or one comes while it is open; the live link tells it at
+once, else it looks at the file four times a second), the proposal is shown over the world: new pieces see-through in
+green (an added thing in its own shape once its drawing is made), changed pieces outlined in orange where they would
+be, a moved one's old place outlined faintly with a line to the new, and removed pieces in a red see-through box,
+crossed out. The Proposal panel, at the scene's top left, lists the changes (eight at a time; `<` and `>` page), each
+with its mark (`+` adds, `-` removes, `~` changes), number, words and the changes it needs, and its own Accept and
+Reject, with Accept all and Reject all at the top. A change that can't go in on the level as it is now says why, in
+red. What is accepted goes in as one undo step (Ctrl+Z takes it all back out; the proposal keeps only what is still
+waiting). The panel goes away when no change is left. The live link's request `{"do": "proposal"}` makes the editor
+read the proposal again at once and answers what it shows (as `proposal shown`).
 
 ### Minigame templates (part 92)
 
@@ -3456,6 +3523,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   `layout {JSON}` (part 83): a place laid out in big steps (as `--level-layout`, "Laying out a place" above) in the
   world being edited, or in `"world": N`; each answer printed as `layout {...}`; an open editor reads the file again
   at once.
+  `propose {JSON}` and `proposal ...` (part 85): a batch kept as a proposal, and the proposal read, accepted,
+  rejected, cleared or its panel clicked (Changes to look at first above).
 - `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
   and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
   above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.

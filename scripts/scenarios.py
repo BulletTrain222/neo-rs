@@ -4515,7 +4515,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5017,8 +5017,9 @@ def mcp_server(env):
     talk_write and talk_read (a character added, a conversation of two choices written for her and read back with her
     sheet; one going to a part there isn't refused), and part 83's world_layout (a place laid out in a new world: a
     dry run, then the ground, a sketch with a hall of the catalogue's kit and plots, a path and lamps; a step it
-    doesn't take and a disc world refused), each answer checked; it ends when its input ends. The files it made are
-    taken away."""
+    doesn't take and a disc world refused), and part 85's world_propose, proposal_read, world_change with propose
+    and proposal_clear (a proposal kept, read, replaced and cleared, nothing written into the level; one that
+    wouldn't go in refused), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5063,7 +5064,7 @@ def mcp_server(env):
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
-                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout'):
+                  'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5519,6 +5520,36 @@ def mcp_server(env):
         with open(place_file, encoding='utf-8') as f:
             if f.read() != laid:
                 return 'a refused world_layout changed the file'
+        # Part 85: changes to look at first. A proposal of three (a point, its move, a lamp; the move needs the point),
+        # nothing written; read back; replaced by world_change's propose; cleared; and one that wouldn't go in refused.
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            unproposed = f.read()
+        proposal_file = os.path.join(folder, f'{world}.proposal.json')
+        made_files.append(proposal_file)
+        bad, lines, _ = tool(160, 'world_propose', {'world': world, 'about': 'MCP proposal', 'ops': [{'op': 'add', 'line': 'point 900 at 5 0 5'}, {'op': 'move', 'id': 900, 'to': [6, 0, 6]}, {'op': 'add', 'line': 'lamp _ at 0 3 0'}]})
+        last = lines[-1] if lines else {}
+        if bad or last.get('proposed') is not True or last.get('written') is not False or last.get('changes') != 3 or last.get('shown') is not None or [l.get('change') for l in lines[:3]] != [1, 2, 3] or (lines[1].get('needs') or [{}])[0].get('change') != 1:
+            return f'world_propose: {bad} {lines}'
+        with open(os.path.join(folder, f'{world}.txt'), encoding='utf-8') as f:
+            if f.read() != unproposed:
+                return 'world_propose wrote into the level'
+        if not os.path.exists(proposal_file):
+            return f'world_propose kept no {proposal_file}'
+        bad, lines, _ = tool(161, 'proposal_read', {'world': world})
+        if bad or len(lines) != 4 or lines[0].get('changes') != 3 or lines[0].get('about') != 'MCP proposal' or lines[0].get('by') != 'mcp' or lines[2].get('ops') != [{'op': 'move', 'id': 900, 'to': [6, 0, 6]}]:
+            return f'proposal_read: {bad} {lines}'
+        bad, lines, _ = tool(162, 'world_change', {'world': world, 'propose': True, 'ops': {'op': 'delete', 'id': 1}})
+        if bad or lines[-1].get('proposed') is not True or lines[-1].get('replaced') != 3 or lines[-1].get('changes') != 1 or lines[0].get('removes') != [1]:
+            return f'world_change with propose: {bad} {lines}'
+        bad, lines, _ = tool(163, 'proposal_clear', {'world': world})
+        if bad or lines != [{'world': world, 'cleared': 1}] or os.path.exists(proposal_file):
+            return f'proposal_clear: {bad} {lines}'
+        bad, lines, _ = tool(164, 'proposal_read', {'world': world})
+        if bad or lines != [{'world': world, 'proposal': None, 'changes': 0}]:
+            return f'proposal_read with none waiting: {bad} {lines}'
+        bad, lines, _ = tool(165, 'world_propose', {'world': world, 'ops': [{'op': 'move', 'id': 99999, 'to': [0, 0, 0]}]})
+        if not bad or 'error' not in lines[0] or lines[-1].get('ok') is not False or lines[-1].get('proposed') is not False or os.path.exists(proposal_file):
+            return f'world_propose of a move of a piece there isn\'t: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -8370,6 +8401,196 @@ SCENARIOS.append(("hits and touches: three of the hero's attacks on a target eac
                   "minigames are fixed code, nothing here is the game's)",
                   0, 91000, ['--level-script', 'hits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hits'), 'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_EVENTS': '1'},
                   hits_and_touches))
+
+
+# Part 85: changes to look at first. A field with two boxes, an entry point and Hector; a proposal of six changes made
+# on the command line (a character Lucy added, a talk event on her, the east box moved, the point deleted, the north
+# box made bigger, a lamp added), nothing written into the level; then the editor open on it, the proposal shown over
+# the world (a picture), the panel's Reject clicked for the deletion, the talk and the move accepted (Lucy taken along:
+# the talk needs her), the file then holding exactly those, the rest rejected (the proposal's file taken away), and one
+# Undo taking the accepted changes all back out; a proposal made by the script while the editor is open, shown at once.
+PROPOSAL = os.path.join(LEVELS, 'proposal')
+PROPOSAL_LEVEL = ('name "Look first"\nground grass\nstart at 0 0 -10 turn 0 0 0\n'
+                  'solid 1 box at 0 0 10 size 2 2 2\nsolid 2 box at 10 0 0 size 2 2 2\npoint 3 at -8 0 0\n'
+                  'add 4 character 914 0 at -4 0 8 turn 180 0 0\nname 4 "Hector"\n')
+TEST_LEVELS['proposal'] = {91000: PROPOSAL_LEVEL}
+PROPOSAL_OPS = [
+    {'op': 'add', 'kind': 'character', 'id': 10, 'character': [914, 0], 'at': [4, 0, 6], 'turn': [180, 0, 0], 'name': 'Lucy'},
+    {'op': 'add_event', 'trigger': 'talk 10', 'once': True, 'do': 'say "Lucy" "Have a look first."'},
+    {'op': 'move', 'id': 2, 'to': [14, 0, 4]},
+    {'op': 'delete', 'id': 3},
+    {'op': 'set', 'id': 1, 'field': 'size', 'value': [3, 3, 3]},
+    {'op': 'add', 'line': 'lamp _ at -4 3 -4'},
+]
+EDITOR_SCRIPTS['proposal'] = '''world open 91000
+wait 3
+proposal shown
+history
+view all
+wait 2
+shot private/shots/p85_proposal.png
+proposal click reject 4
+wait 1
+proposal shown
+proposal accept 2 3
+wait 1
+log check the file now
+wait 2
+proposal shown
+shot private/shots/p85_accepted.png
+proposal reject all
+wait 1
+proposal shown
+undo
+wait 1
+history
+propose {"op": "add", "line": "point _ at 2 0 -4", "about": "A point by the start"}
+wait 1
+proposal shown
+shot private/shots/p85_script.png
+proposal clear
+wait 1
+proposal shown
+'''
+
+
+def changes_to_look_at_first(env):
+    """Part 85: the proposal made with --level-op --propose (six changes, the talk needing Lucy; nothing written),
+    read back with --level-proposal, a change it hasn't refused; then the editor (EDITOR_SCRIPTS['proposal']): shown
+    over the world, the deletion rejected by the panel's own button, the talk and the move accepted with Lucy taken
+    along, the level file then (read while the editor waits) holding exactly them, the rest rejected and the proposal's
+    file gone, one Undo taking them all back; a proposal made by the script shown at once, then cleared. Its files are
+    taken away after (the pictures kept in private/shots)."""
+    import json
+    import threading
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    proposal = os.path.join(folder, '91000.proposal.json')
+    made = [os.path.join(folder, f) for f in ('proposal-ops.json', 'proposal-script.txt')]
+
+    def run(*args):
+        r = subprocess.run([exe] + list(args), env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+        return r.returncode, lines, r.stdout + r.stderr
+
+    def text_of():
+        with open(level, encoding='utf-8') as f:
+            return f.read()
+
+    def said(out, word):
+        return [json.loads(m) for m in re.findall(r'^script: ' + word + r' (\{.*\})\s*$', out, re.M)]
+
+    try:
+        before = text_of()
+        with open(made[0], 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(PROPOSAL_OPS, f)
+        code, lines, text = run('--level-op', '91000', made[0], '--propose', '--about', 'A friend for Hector')
+        summary = lines[-1] if lines else {}
+        if code != 0 or len(lines) != 7 or summary.get('proposed') is not True or summary.get('written') is not False or summary.get('changes') != 6 or summary.get('replaced') != 0 or 'shown' not in summary:
+            return f'--level-op --propose: exit {code}: {text[-1500:]}'
+        if [l.get('change') for l in lines[:6]] != [1, 2, 3, 4, 5, 6] or any(l.get('written') is not False for l in lines[:6]):
+            return f'the changes of the proposal: {lines[:6]}'
+        lucy, talk, move, gone, size, lamp = lines[:6]
+        if lucy.get('adds') != [10] or talk.get('needs') != [{'change': 1, 'why': 'it names piece 10, which change 1 adds'}] or move.get('changes') != [2] or gone.get('removes') != [3] or size.get('changes') != [1] or len(lamp.get('adds', [])) != 1:
+            return f'what each change does: {lines[:6]}'
+        if any(l.get('needs') for l in (lucy, move, gone, size, lamp)) or 'Lucy' not in lucy.get('what', '') or 'move box 2 to 14 0 4' != move.get('what'):
+            return f'the changes\' needs and words: {lines[:6]}'
+        if text_of() != before:
+            return 'the proposal wrote into the level'
+        if not os.path.exists(proposal):
+            return f'no proposal file at {proposal}'
+        code, lines, text = run('--level-proposal', '91000')
+        head = lines[0] if lines else {}
+        if code != 0 or head.get('changes') != 6 or head.get('by') != 'cli' or head.get('about') != 'A friend for Hector' or len(lines) != 7 or lines[1].get('ops') != [{'op': 'add', 'line': 'add 10 character 914 0 at 4 0 6 turn 180 0 0\nname 10 "Lucy"'}]:
+            return f'--level-proposal read: exit {code}: {text[-1500:]}'
+        code, lines, text = run('--level-proposal', '91000', 'accept', '9')
+        if code != 1 or 'no change 9' not in (lines[0].get('error', '') if lines else '') or text_of() != before:
+            return f'--level-proposal accept of a change it hasn\'t: exit {code}: {text[-600:]}'
+        # The editor: the file read when its script says so, while it waits.
+        with open(made[1], 'w', encoding='utf-8', newline='\n') as f:
+            f.write(EDITOR_SCRIPTS['proposal'])
+        p = subprocess.Popen([exe, '--level-script', made[1]], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        timer = threading.Timer(400, p.kill)
+        timer.start()
+        out, mid = [], None
+        try:
+            for line in p.stdout:
+                out.append(line)
+                if 'script: check the file now' in line:
+                    mid = text_of()
+            p.wait(timeout=60)
+        finally:
+            timer.cancel()
+        out = ''.join(out)
+        if 'panicked' in out:
+            return 'the game panicked: ' + out[out.index('panicked'):][:300]
+        shown = said(out, 'proposal')
+        views = [s for s in shown if 'shown' in s]
+        if len(views) != 6:
+            return f'proposal shown {len(views)} times: {out[-2500:]}'
+        first, after_reject, after_accept, emptied, scripted, cleared = views
+        if first.get('shown') is not True or first.get('changes') != 6 or first.get('new') != [10, 11, 12] or first.get('changed') != [1, 2] or first.get('moved') != [2] or first.get('removed') != [3] or first.get('cant'):
+            return f'the proposal over the world: {first}'
+        clicked = said(out, 'proposal click')
+        if not clicked or clicked[0].get('rejected') != [4] or clicked[0].get('left') != 5 or after_reject.get('changes') != 5 or after_reject.get('removed') != []:
+            return f'the panel\'s Reject of change 4: {clicked} {after_reject}'
+        accepted = [s for s in shown if 'accepted' in s]
+        if not accepted or accepted[0].get('accepted') != [2, 3] or accepted[0].get('with') != [1] or accepted[0].get('written') is not True or accepted[0].get('left') != 2:
+            return f'accept 2 3: {accepted} {out[-1500:]}'
+        if after_accept.get('changes') != 2 or after_accept.get('new') != [12] or after_accept.get('changed') != [1]:
+            return f'the proposal after the accept: {after_accept}'
+        # Exactly the accepted changes in the file: Lucy and her talk, the box moved; the point, the other box's size
+        # and no lamp as they were.
+        if mid is None:
+            return f'the script never said to check the file: {out[-1500:]}'
+        want_in = ['add 10 character 914 0 at 4 0 6 turn 180 0 0', 'name 10 "Lucy"', 'event 11 talk 10 once do say "Lucy" "Have a look first."', 'solid 2 box at 14 0 4 size 2 2 2', 'point 3 at -8 0 0', 'solid 1 box at 0 0 10 size 2 2 2']
+        if any(w not in mid for w in want_in) or 'lamp ' in mid or 'at 10 0 0' in mid:
+            return f'the file after accept 2 3: {mid}'
+        rejected = [s for s in shown if 'rejected' in s]
+        if len(rejected) != 1 or rejected[0].get('rejected') != [5, 6] or rejected[0].get('left') != 0 or rejected[0].get('proposal') is not None or emptied.get('shown') is not False or emptied.get('changes') != 0:
+            return f'reject all: {rejected} {emptied}'
+        # One undo took the accepted changes back out.
+        history = re.findall(r'^script: history undo (\d+) redo (\d+) \| pieces ([\d ]*)$', out, re.M)
+        if len(history) != 2 or history[0][2].split() != ['1', '2', '3', '4'] or history[1][2].split() != ['1', '2', '3', '4'] or history[1][1] != '1':
+            return f'the history before and after the undo: {history}'
+        end = text_of()
+        if 'Lucy' in end or 'event ' in end or 'solid 2 box at 10 0 0 size 2 2 2' not in end or 'point 3 at -8 0 0' not in end or 'lamp ' in end or 'point 13' in end:
+            return f'the file after the undo: {end}'
+        # A proposal made by the script, shown at once; cleared.
+        proposed = said(out, 'propose')
+        if not proposed or proposed[-1].get('proposed') is not True or proposed[-1].get('changes') != 1 or scripted.get('shown') is not True or scripted.get('new') != [5]:
+            return f'the script\'s proposal: {proposed} {scripted}'
+        if cleared.get('shown') is not False or os.path.exists(proposal):
+            return f'proposal clear: {cleared}'
+        for f in ('p85_proposal.png', 'p85_accepted.png', 'p85_script.png'):
+            path = os.path.join('private', 'shots', f)
+            if not os.path.exists(path):
+                return f'no picture {path}'
+            with open(path, 'rb') as g:
+                problem = png_problem(g.read())
+            if problem:
+                return f'{f}: {problem}'
+        return None
+    finally:
+        for f in made + [proposal]:
+            if os.path.exists(f):
+                os.remove(f)
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+        if os.path.isdir(os.path.join(folder, 'versions')) and not os.listdir(os.path.join(folder, 'versions')):
+            os.rmdir(os.path.join(folder, 'versions'))
+
+
+PY_DRIVERS['proposal'] = changes_to_look_at_first
+SCENARIOS.append(("changes to look at first in the editor (roadmap part 85): a proposal of six changes made with --level-op --propose and read back, nothing "
+                  "written; the editor shows it over the world (new, changed, moved and removed pieces), the panel's Reject clicked for the deletion, the talk "
+                  "and the move accepted with the character the talk needs, the level file then holding exactly those, the rest rejected and the proposal's "
+                  "file gone, one Undo taking them all back; a script's proposal shown at once and cleared",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 85, docs/LEVEL-AI.md Changes to look at first; not in the original game)",
+                  0, 91000, ['--py', 'proposal'], {'NEOPETS_LEVELS_DIR': os.path.abspath(PROPOSAL)}, None))
 
 
 # Part 92 (minigame templates): the eight minigames that come with the game as templates (whack-a-mole, catching what
