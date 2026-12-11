@@ -233,7 +233,11 @@ impl Campaign {
 
     fn read_line(&mut self, t: &str) -> Result<(), String> {
         let mut c = Words { w: words(t)?, at: 0 };
-        match c.bare("a keyword")?.as_str() {
+        let w = c.bare("a keyword")?;
+        if !le::has_form(le::CAMPAIGN_FORMS, &w) {
+            return Err(format!("unknown line \"{w}\""));
+        }
+        match w.as_str() {
             "name" => self.name = c.quoted("the campaign's name")?,
             "world" => {
                 let w: u32 = c.number("the world")?;

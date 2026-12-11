@@ -71,6 +71,8 @@ mod sign_view;
 mod quest_view;
 mod race_view;
 mod level_tools;
+mod mcp;
+mod thing_names;
 mod map_shot;
 
 use bevy::asset::RenderAssetUsages;
@@ -790,7 +792,7 @@ fn main() {
     // at its title screen.
     setup::find_game_folder();
     // The level tools (level_tools.rs, docs/LEVEL-AI.md): --level-help, --level-new, --level-check, --level-catalog,
-    // --level-script and --level-shot, each run and the program ended.
+    // --level-script, --level-shot, --level-schema and --mcp (the MCP server, mcp.rs), each run and the program ended.
     if let Some(code) = level_tools::run() {
         std::process::exit(code);
     }

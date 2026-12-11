@@ -693,6 +693,11 @@ fn near(v: &View, edits: &Edits, folk: &[Folk], names: &dyn Fn(u32, &Thing) -> O
             }
             _ => {}
         }
+        // A piece whose place is only where the editor shows it (an event not of an area, a conversation, a quest) is
+        // not in the world.
+        if matches!(piece, Piece::Talk(_) | Piece::Quest(_)) || matches!(piece, Piece::Event(e) if !matches!(e.trigger, le::Trigger::Area)) {
+            continue;
+        }
         let q = piece.place().at;
         if dist(p, q) <= radius {
             pieces += 1;
@@ -1329,6 +1334,8 @@ hill 2 round at -40 0 0 size 20 6 20
 water 3 deep at 0 1 40 size 10 2 10
 water 4 wade at 0 0.5 -40 size 10 1 10
 add 5 character 1026 3 at 6 0 6
+event 6 enter at 5 0 5 do text \"Hello\"
+event 7 box at 5 0 -5 size 2 2 2 do text \"Hi\"
 ";
         let (edits, errors) = Edits::parse(text);
         assert!(errors.is_empty(), "{errors:?}");
@@ -1462,10 +1469,11 @@ add 5 character 1026 3 at 6 0 6
         let v = View::bare(&w);
         let r = near(&v, &edits, &[], &|_, _| None, [5.0, 0.0, 5.0], 20.0);
         let ids: Vec<i64> = r["things"].as_array().unwrap().iter().map(|t| t["id"].as_i64().unwrap()).collect();
-        assert_eq!(ids, vec![5, 1], "{r}");
-        assert_eq!(r["pieces"], 2);
+        // The enter event (its place only the editor's) isn't listed; the area event is.
+        assert_eq!(ids, vec![5, 7, 1], "{r}");
+        assert_eq!(r["pieces"], 3);
         assert_eq!(r["things"][0]["kind"], "character");
         assert_eq!(r["things"][0]["of"], "level");
-        assert_eq!(r["things"][1]["distance"], json!(15.81), "{r}");
+        assert_eq!(r["things"][2]["distance"], json!(15.81), "{r}");
     }
 }
