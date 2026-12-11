@@ -10072,6 +10072,33 @@ pub fn editor_script(
                 println!("script: story {l}");
             }
         }
+        // Part 76: the open dialogue box's page as it is drawn (its lines), and words measured where the game shows
+        // them (`textfit WHERE [BUTTON] WORDS`, as --level-text-fit).
+        ["textbox"] => match art.as_deref() {
+            Some(a) if play.dialogue_open && play.textbox.open => {
+                for l in crate::text_fit::box_report(&a.f, &play.box_words, play.textbox.page()) {
+                    println!("script: {l}");
+                }
+            }
+            Some(_) => println!("script: textbox closed"),
+            None => println!("script: textbox (no fonts)"),
+        },
+        ["textfit", place, ..] => match (art.as_deref(), menu.as_deref()) {
+            (Some(a), Some(m)) => {
+                let after = line.trim_start()["textfit".len()..].trim_start()[place.len()..].trim_start();
+                let (button, words) = match after.split_once(' ') {
+                    Some((b, rest)) if ["l1", "l2", "r1", "r2", "square", "cross", "circle", "triangle"].contains(&b) => (Some(b), rest),
+                    _ => (None, after),
+                };
+                let measures = crate::text_fit::Measures { fe: &a.f, words: play.box_words, row_wrap: m.flow.rows.wrap, bar_width: m.flow.rows.bar_width, design: Some(&play.design) };
+                let mut args = vec![words.to_string(), "--where".to_string(), place.to_string()];
+                args.extend(button.map(|b| ["--button".to_string(), b.to_string()]).into_iter().flatten());
+                for v in crate::text_fit::answers(&measures, &args) {
+                    println!("script: textfit {v}");
+                }
+            }
+            _ => println!("script: textfit (no fonts)"),
+        },
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
         ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
             (Ok(x), Ok(y), Ok(z)) => play.player.loco.teleport([x, y, z], [0.0, 0.0, 1.0]),

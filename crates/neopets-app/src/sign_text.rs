@@ -552,18 +552,27 @@ pub fn fit(text: &[u8], size: [f32; 2], measure: &dyn Fn(&[u8]) -> i32, wrap: &d
     best.map(|(_, l, b)| (l, b))
 }
 
-/// The text drawn for a board of `size` (world units): the lines centred on a clear canvas of
-/// the board's shape in the marks' colour, at twice the font's pixels.
-pub(crate) fn draw(font: &Font, text: &[u8], size: [f32; 2], colour: [u8; 3]) -> Option<Image> {
-    let fnt = font.f.fonts.get(FONT)?;
+/// A board's words laid out as `draw` draws them (`fit` with the font's measures): the lines, the block's size in
+/// pixels, the step from one line to the next and the size of one of the font's pixels on the board (world units).
+pub(crate) fn board_layout(f: &Frontend, text: &[u8], size: [f32; 2]) -> Option<(Vec<(usize, usize)>, [i32; 2], i32, f32)> {
+    let fnt = f.fonts.get(FONT)?;
     let up = fnt.glyphs.iter().map(|g| g.height as i32 - g.descent as i32).max().unwrap_or(0).max(fnt.line_height());
     let down = fnt.glyphs.iter().map(|g| g.descent as i32).max().unwrap_or(0).max(0);
     let step = fnt.line_height() + LEADING;
     let measure = |t: &[u8]| fnt.measure(t, 0);
-    let wrap = |w: i32| font.f.wrap(FONT, text, w, 0);
+    let wrap = |w: i32| f.wrap(FONT, text, w, 0);
     let height = |n: usize| up + down + step * (n as i32 - 1);
     let (lines, [bw, bh]) = fit(text, size, &measure, &wrap, &height)?;
     let px = (size[0] * FILL[0] / bw as f32).min(size[1] * FILL[1] / bh as f32);
+    Some((lines, [bw, bh], step, px))
+}
+
+/// The text drawn for a board of `size` (world units): the lines centred on a clear canvas of
+/// the board's shape in the marks' colour, at twice the font's pixels.
+pub(crate) fn draw(font: &Font, text: &[u8], size: [f32; 2], colour: [u8; 3]) -> Option<Image> {
+    let fnt = font.f.fonts.get(FONT)?;
+    let measure = |t: &[u8]| fnt.measure(t, 0);
+    let (lines, [bw, bh], step, px) = board_layout(font.f, text, size)?;
     let (cw, ch) = (((size[0] / px).round() as i32).max(bw), ((size[1] / px).round() as i32).max(bh));
     let mut rgba: Vec<u8> = std::iter::repeat_n([colour[0], colour[1], colour[2], 0], (cw * ch) as usize).flatten().collect();
     let top = (ch - bh) / 2;

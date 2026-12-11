@@ -2028,6 +2028,35 @@ def open_ground_fought(out):
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
 TEST_FRESH = ['shop_import']
+# Part 76 (text that fits): a world of the user's with two `say`s of Tor's, each fired by the script (their boxes are
+# out of the way): one short line that fits the dialogue box, and one too long for it (more lines than the box shows
+# with its Next row on the screen).
+TEXTFIT_SHORT = 'Hello there! Lovely day for a walk.'
+TEXTFIT_LONG = ('Welcome to the meadow, traveller. The wind here carries the smell of the sea from far away, and on a clear '
+                'day you can see the towers of Meridell over the hills. Many have walked this path before you, and few came '
+                'back the same. Take this lantern, and keep it lit when the sun goes down, for the woods grow dark and the '
+                'paths turn about themselves. If you find the old well, drop a coin in it and make a wish, for they say it '
+                'listens to those who are kind.')
+TEST_LEVELS['textfit'] = {91000: 'name "Text that fits"\nstart at 0 0 0\n'
+                                 f'event 3 box at 300 0 300 size 2 2 2 do say "Tor" "{TEXTFIT_SHORT}"\n'
+                                 f'event 4 box at 300 0 -300 size 2 2 2 do say "Tor" "{TEXTFIT_LONG}"\n'}
+# Played: the short line's box opened and read, closed, then the long line's, each pictured once typed out.
+EDITOR_SCRIPTS['textfit'] = '''world open 91000
+wait 6
+play
+wait 3
+fire 3
+wait 4
+textbox
+shot private/shots/textfit_short.png
+pad SQUARE 0.1
+wait 2
+textbox
+fire 4
+wait 30
+textbox
+shot private/shots/textfit_long.png
+'''
 # Part 64 (the user: "is there the ability to save and load levels yet?"): the File menu in world 91000 of the user's.
 # Opened, a version of it as it was found is kept; a box makes it changed; Save keeps a version; two more boxes,
 # then Revert to saved takes them away; the version as found brought back, and saved; the menu pictured; the Saved
@@ -4239,7 +4268,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 81's quest_read, quest_write and a refused quest_write", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 81's quest_read, quest_write and a refused quest_write", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4767,7 +4796,7 @@ def mcp_server(env):
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
-                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'quest_read', 'quest_write'):
+                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'quest_read', 'quest_write'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -4966,6 +4995,23 @@ def mcp_server(env):
             bad, lines, _ = tool(31 + n, name, args)
             if not bad or "isn't open with its live link on" not in lines[0].get('error', '') or 'File > AI live link' not in lines[0].get('fix', ''):
                 return f'{name} with no game open: {bad} {lines}'
+        # Part 76: a long line measured in the dialogue box (too long: more than its 7 lines, cut into pieces), a
+        # prompt's brackets the prompts' font hasn't got, the three fonts, and the long line's warning from check
+        # with its fix.
+        long = ' '.join(['The wind here carries the smell of the sea from far away.'] * 8)
+        bad, lines, _ = tool(41, 'text_fit', {'text': long, 'speaker': 'Tor'})
+        if bad or len(lines) != 1 or lines[0].get('fits') is not False or lines[0].get('most_lines') != 7 or len(lines[0].get('split', [])) < 2 or not lines[0].get('speaker', {}).get('fits'):
+            return f'text_fit: {lines}'
+        bad, lines, _ = tool(42, 'text_fit', {'text': 'Open (slowly)', 'where': 'prompt', 'button': 'l1'})
+        if bad or [m.get('char') for m in lines[0].get('missing', [])] != ['(', ')'] or lines[0].get('button') != 'l1':
+            return f'text_fit of a prompt: {lines}'
+        bad, lines, _ = tool(43, 'fonts', {})
+        if bad or [l.get('font') for l in lines] != [0, 1, 2] or not any(i.get('char') == '@' for i in lines[0].get('icons', [])) or '(' not in lines[1].get('lacks', ''):
+            return f'fonts: {lines}'
+        bad, lines, _ = tool(44, 'check', {'world': world, 'text': good + f'event 4 enter once do say "Tor" "{long}"\n'}, 600)
+        said = [l for l in lines if l.get('line') == 7 and l.get('level') == 'warning' and 'dialogue box' in l.get('message', '')]
+        if bad or len(said) != 1 or not (said[0].get('fix') or '').startswith('put it in') or 'put it in' in said[0]['message']:
+            return f'check of a long say: {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -5514,6 +5560,55 @@ SCENARIOS.append(("pictures for AIs: a world from straight above with a grid, a 
                   "their JSON lines alone on standard output, and the grid's lines read from the pixels (roadmap part 69)",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 69: pictures for AI tools; not the game's)", 0, 91000, ['--py', 'aipics'],
                   {'NEOPETS_LEVELS_DIR': AIPICS, 'NEOPETS_NO_MOVIES': '1'}, ai_pictures_checked))
+
+
+def text_that_fits(out):
+    """Part 76: the dialogue box's lines as the game draws them (the script's `textbox`) are the lines
+    --level-text-fit gives, for the short line (which fits) and the long one (which doesn't); --level-check warns of
+    the long line only, with the lines it takes, the lines the box shows and where to split it."""
+    boxes = []
+    for l in out.splitlines():
+        if re.match(r'script: textbox \d+ lines$', l):
+            boxes.append([])
+        elif boxes and l.startswith('script: textbox line '):
+            boxes[-1].append(l.split(': ', 2)[2] if l.count(': ') >= 2 else '')
+    if len(boxes) != 2 or 'script: textbox closed' not in out:
+        return f'the script printed {len(boxes)} open boxes (not 2) or no closed one: {out[-800:]}'
+    env = dict(env0, NEOPETS_LEVELS_DIR=os.path.join(LEVELS, 'textfit'))
+    fits = []
+    for words in (TEXTFIT_SHORT, TEXTFIT_LONG):
+        r = subprocess.run([exe, '--level-text-fit', words, '--where', 'dialogue', '--speaker', 'Tor', '--json'], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=120)
+        lines = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+        if len(lines) != 1 or 'error' in lines[0]:
+            return f'--level-text-fit answered {r.stdout[:300]} {r.stderr[:300]}'
+        fits.append(lines[0])
+    short, long = fits
+    if not short['fits'] or long['fits']:
+        return f"--level-text-fit says the short line fits {short['fits']}, the long one {long['fits']}"
+    for name, fit, drawn in (('short', short, boxes[0]), ('long', long, boxes[1])):
+        if [l.rstrip() for l in drawn] != fit['lines']:
+            return f"the {name} line's box draws {drawn}, --level-text-fit gives {fit['lines']}"
+    if not (long['line_count'] > long['most_lines'] and len(long['split']) >= 2 and long['speaker']['fits']):
+        return f"the long line's answer: {long}"
+    if ' '.join(long['split']).split() != TEXTFIT_LONG.split():
+        return f"the long line's pieces aren't its words: {long['split']}"
+    r = subprocess.run([exe, '--level-check', '91000'], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=120)
+    warned = re.findall(r'91000\.txt:(\d+): warning: ([^\n]*)(?:\n    fix: ([^\n]*))?', r.stdout)
+    text_warnings = [(n, m, f) for n, m, f in warned if 'dialogue box' in m or 'font' in m or 'empty' in m or 'character of this world' in m]
+    if [w[0] for w in text_warnings] != ['5'] or f"{long['line_count']} lines" not in text_warnings[0][1] or not text_warnings[0][2].startswith('put it in ') or 'put it in' in text_warnings[0][1]:
+        return f'--level-check warned of {text_warnings}, not of the long line (line 5) alone: {r.stdout[-600:]}'
+    r = subprocess.run([exe, '--level-check', '91000', '--json'], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=120)
+    problems = [json.loads(l) for l in r.stdout.splitlines() if l.startswith('{')]
+    fixed = [p for p in problems if p.get('line') == 5 and 'dialogue box' in p.get('message', '')]
+    if len(fixed) != 1 or not (fixed[0].get('fix') or '').startswith('put it in 3 `say` actions'):
+        return f'--level-check --json gave the long line {fixed}, not its fix'
+    print(f"      the long line: {long['line_count']} lines, {long['most_lines']} shown; the warning: {text_warnings[0][1]}; its fix: {text_warnings[0][2]}")
+    return None
+
+
+SCENARIOS.append(("text that fits (roadmap part 76): a short say of Tor's and a long one each drawn in the dialogue box with the lines --level-text-fit gives, the long one too long for it and --level-check warning of it alone",
+                  "SPEC-0022 (Text layout and glyph drawing: the wrap; Dialogue box layout: the box's size by its lines and its prompt row); the measuring tool, the warnings and what counts as too long are this build's own (docs/EDITOR-ROADMAP.md part 76)",
+                  0, 91000, ['--level-script', 'textfit'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'textfit'), 'NEOPETS_NO_MOVIES': '1'}, text_that_fits))
 
 
 # Part 81, quests as outlines: the rebuilt village's quest "The broken sword" (world 91000, as "can it be finished"

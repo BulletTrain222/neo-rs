@@ -74,6 +74,7 @@ mod level_tools;
 mod mcp;
 mod thing_names;
 mod level_op;
+mod text_fit;
 mod map_shot;
 mod ai_pics;
 mod quest_outline;
@@ -10238,18 +10239,8 @@ fn setup_play(mut commands: Commands, request: Option<Res<PlayRequest>>, archive
                     }
                     // SPEC-0035 section 14.3: the row drawer's words (wrap 0x2DCDA8, pulse
                     // 0x2DCDB4 to 0x2DCDBC, bar width 0x2DCDC0, colours 0x2DCDC8 and 0x2DCDD0).
-                    match neopets_data::archive::verified_boot_program(disc).and_then(|b| neopets_data::archive::boot_u32_table(&b, 0x002D_CDA8, 11)) {
-                        Ok(w) => {
-                            flow.rows = menus::RowWords {
-                                wrap: w[0] as i32,
-                                pulse_min: f32::from_bits(w[3]),
-                                pulse_max: f32::from_bits(w[4]),
-                                pulse_step: f32::from_bits(w[5]),
-                                bar_width: w[6] as f32,
-                                title_colour: w[8].to_le_bytes(),
-                                text_colour: w[10].to_le_bytes(),
-                            };
-                        }
+                    match neopets_data::archive::verified_boot_program(disc).and_then(|b| menus::RowWords::read(&b)) {
+                        Ok(w) => flow.rows = w,
                         Err(e) => error!("No row drawer words: {e}"),
                     }
                     // SPEC-0025 Card message records: table 9 of resource 533, the substitution

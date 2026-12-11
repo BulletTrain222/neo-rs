@@ -488,6 +488,29 @@ pub(crate) const TOOLS: &[Tool] = &[
         schema: || object(&[("flags", json!({"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 65535}, "description": "story flags' numbers to say on or off"}))], &[]),
         run: live_read,
     },
+    // Part 76: words measured where the game shows them, with the disc's fonts and the app's own layout (text_fit.rs).
+    Tool {
+        name: "text_fit",
+        description: "Measure words before you write them into a level: they are laid out with the game's own fonts and boxes, as the game draws them, and the answer says whether they fit where they are shown. where (default dialogue): dialogue (a say, text or conversation node: the box wraps at 410 pixels and shows at most 7 lines; with more its bottom runs off the screen), sign (read in the same box, 7 lines; its board shrinks the letters to fit), message (wraps at 448 pixels; the first 3 lines show and the rest is cut), journal (a quest's words, or a step as the journal shows it with the quest's about and rewards: wraps at 316 pixels; at most 18 lines show, fewer lower down the page, the rest is cut), title (a quest's name: one line, 320 pixels), prompt (a button prompt: one line, 72 pixels for l1 and l2, 185 for r1, r2, square and cross; button picks it, default square), choice (one of a question's two choices: one line, 168 pixels for circle, the first, and 149 for triangle, the second; button picks it, default circle), name (a speaker's name over the box: one line, 406 pixels), counter (a counter's label as the quest list shows it, LABEL: 99 / 99: 29 letters a line). Write the words as the level file has them (\\n a new line; each {NAME} is measured as 999). The box, message, prompts and signs show plain ASCII only (anything else shows as ?). Returns one JSON object: {where, fits, lines (as the game breaks them), widths (pixels), line_count, room, most_lines, pages, what_happens, empty, missing ([{char, shows, write}]: characters the font doesn't draw as written, and what to write instead)}, and when it doesn't fit too_long and either split (the words cut into pieces that each fit, at sentence ends where it can: put each in its own say, node or message) or shorten (a one-line place's words cut back to what fits); with speaker, speaker (the name measured as name); for a sign, board ({lines, letter_height}).",
+        schema: || {
+            object(
+                &[
+                    ("text", json!({"type": "string", "description": "the words, as the level file has them"})),
+                    ("where", json!({"type": "string", "enum": ["dialogue", "prompt", "choice", "sign", "message", "journal", "title", "counter", "name"], "description": "where the game shows them (default dialogue)"})),
+                    ("button", json!({"type": "string", "enum": ["l1", "l2", "r1", "r2", "square", "cross", "circle", "triangle"], "description": "a prompt's button (l1 to cross) or a choice's (circle or triangle)"})),
+                    ("speaker", json!({"type": "string", "description": "the speaker's name, measured over the box too"})),
+                ],
+                &["text"],
+            )
+        },
+        run: text_fit,
+    },
+    Tool {
+        name: "fonts",
+        description: "What each of the game's three fonts can draw, read from the disc: one JSON object a font, {font, used_for, line_height, draws (the plain letters and marks it has), lacks (those it hasn't: they draw nothing), latin1 (letters and marks past ASCII it has a glyph for), composites (the accented vowels the game builds from a vowel and an accent; this build doesn't draw them yet), icons ([{char, draws}])}. Font 0 is the dialogue box's, the speaker's name's, the message's and the signs'; in it @ # ^ ~ _ = $ are the Triangle, Circle, Cross, Square, SELECT and START buttons' icons and NeoPoints'. Font 1 is the prompts' and choices' (it has no ( ) / & # @ and more); font 2 the journal's. Look here before writing marks other than letters, digits and . , ! ? ' \" - : ; (text_fit's missing says the same for one text).",
+        schema: || object(&[], &[]),
+        run: fonts,
+    },
     // Part 81: quests as outlines (quest_outline.rs, `--level-quest`).
     Tool {
         name: "quest_read",
@@ -521,6 +544,25 @@ fn before_prop() -> Value {
 fn names_kind(about: &str) -> Value {
     let kinds: Vec<&str> = neopets_sim::names::KINDS.iter().map(|k| k.word).collect();
     json!({"type": "string", "enum": kinds, "description": about})
+}
+
+/// The disc's fonts and box words (text_fit.rs, read once and kept), or why not.
+fn disc_text() -> Result<&'static crate::text_fit::DiscText, Fail> {
+    crate::text_fit::disc().map_err(|e| fail(format!("the game's fonts weren't read: {e}"), "set the game's ISO (Set-ISO.cmd, private/iso-path.txt)"))
+}
+
+fn text_fit(_: &mut Server, args: &Value) -> Done {
+    let text = need(arg_str(args, "text")?, "text")?;
+    let place = arg_str(args, "where")?.unwrap_or("dialogue");
+    let v = crate::text_fit::answer(&disc_text()?.measures(), text, place, arg_str(args, "button")?, arg_str(args, "speaker")?);
+    if v.get("error").is_some() {
+        return Err(Fail::Tool(v));
+    }
+    Ok(vec![lines([v])])
+}
+
+fn fonts(_: &mut Server, _: &Value) -> Done {
+    Ok(vec![lines(crate::text_fit::font_answers(&disc_text()?.measures()))])
 }
 
 fn world_new(_: &mut Server, args: &Value) -> Done {
@@ -1133,7 +1175,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "quest_read", "quest_write"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "quest_read", "quest_write"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.
