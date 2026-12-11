@@ -1728,7 +1728,11 @@ BALANCE_DEAR = ('name "Dear"\nstart at 0 0 0\nchest 1 757 1 money 50 at 0 0 10 t
 BALANCE_FAIR = ('name "Fair"\nstart at 0 0 0\nadd 1 item 99 at 0 0 4\nchest 2 757 1 money 10 at 0 0 10 turn 180 0 0\n'
                 'shop 3 at 8 0 0 size 8 4 8\nadd 4 item 150 at 8 0 0 price 25\n'
                 'spawner 5 character 754 0 count 1 waves 2 money 10 at 0 0 40 size 20 4 20')
-TEST_LEVELS['balance'] = {91000: BALANCE_HARD, 91001: BALANCE_DEAR, 91002: BALANCE_FAIR}
+# A time trial whose 4 s clock is shorter than the player bot's run from its gate to a finish 120 away (part 75's bot,
+# about 6.4 s), and one that ends back at its own gate (not judged).
+BALANCE_CLOCK = ('name "Clock"\nstart at 0 0 0\ntrial 1 limit 4 finish 2 at 0 0 10 size 6 4 2\npoint 2 at 0 0 130\n'
+                 'trial 3 limit 60 at 30 0 10')
+TEST_LEVELS['balance'] = {91000: BALANCE_HARD, 91001: BALANCE_DEAR, 91002: BALANCE_FAIR, 91003: BALANCE_CLOCK}
 EDITOR_SCRIPTS['balance'] = '''world open 91000
 wait 6
 editor
@@ -3628,6 +3632,27 @@ def balance_fair(out):
     return None
 
 
+def balance_clock(out):
+    """Part 77 with part 75: trial 1 judged against the player bot's time (too short, a warning with a limit to raise
+    it to), trial 3 (back to its own gate) not judged, and why."""
+    import math
+    got, problem = balance_json(out)
+    if problem:
+        return problem
+    head, fights, findings, lines = got
+    trials = {l['trial']: l for l in lines if 'trial' in l}
+    one, three = trials.get(1), trials.get(3)
+    if not one or one['verdict'] != 'too strong' or not isinstance(one.get('bot'), (int, float)) or not 4 < one['bot'] < 30:
+        return f'trial 1 is not judged too short against the bot: {one}'
+    warn = [f for f in findings if f['finding'] == 'trial' and f['id'] == 1]
+    need = math.ceil(one['bot'] * 1.25)
+    if not warn or f'`limit` to {need} or more' not in warn[0]['fix']:
+        return f'no trial warning on trial 1 with a limit of {need}: {findings}'
+    if not three or three['verdict'] != 'not judged' or three.get('bot') is not None or 'own gate' not in three['why']:
+        return f'trial 3 is not left unjudged with why: {three}'
+    return None
+
+
 def balance_spawner_line():
     """The line of the hard world's file (after its header) that spawner 2 is on."""
     return 2 + BALANCE_HARD.split('\n').index(next(l for l in BALANCE_HARD.split('\n') if l.startswith('spawner 2 ')))
@@ -4787,6 +4812,7 @@ SCENARIOS = [
     ("fair fights and prices (roadmap part 77): a wave far too strong for the hero with the start's things and the sword by the start warns, with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91000, ['--level-balance', '91000', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_too_strong),
     ("fair fights and prices (roadmap part 77): a shop nobody can afford warns (part 73's finding, said once), its price never paid", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91001, ['--level-balance', '91001', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_dear),
     ("fair fights and prices (roadmap part 77): a balanced world has no warnings, its one fight fair, its Juppie paid for after it", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91002, ['--level-balance', '91002', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_fair),
+    ("fair fights and prices (roadmap part 77): a time trial's clock shorter than the player bot's run (part 75) warns with a limit to raise it to; one back to its own gate is not judged", "this build's own level editor (docs/EDITOR-ROADMAP.md parts 77 and 75; not in the original game)", 0, 91003, ['--level-balance', '91003', '--json'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_clock),
     ("fair fights and prices (roadmap part 77): --level-check gives the wave as a warning on the spawner's line with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91000, ['--level-check', '91000'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, balance_checked),
     ("fair fights and prices (roadmap part 77): the editor's script command balance judges the open world's wave too strong", "this build's own level editor (docs/EDITOR-ROADMAP.md part 77; not in the original game)", 0, 91000, ['--level-script', 'balance'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'balance')}, both(has(r'script: world 91000: \d+ fights? judged, [1-9]\d* warnings?'), has(r'script: fight: spawner 2 \([^\n]*\(world 91000\): too strong: '))),
     ("can it be finished (roadmap part 73): the editor's script command solve gives the open copy's step 2 with its fix", "this build's own level editor (docs/EDITOR-ROADMAP.md part 73; not in the original game)", 0, 91001, ['--level-script', 'solve'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'solve')}, both(has(r"script: world 91001: can't be finished"), has(r'script: step: quest "The broken sword" can\'t reach step 2 [^\n]*event 31 \(when\)[^\n]*\nscript:     fix: change it in event 28'))),

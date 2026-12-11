@@ -1,7 +1,8 @@
 //! Fair fights and prices (docs/EDITOR-ROADMAP.md part 77; this build's own check, not the original game's): the
 //! enemies a world, or a campaign's worlds in their order, puts in front of the hero against what he is likely to have
 //! by then; the NeoPoints there are to find, in the order he can get them, against the prices he must pay; and the
-//! time trials, against the player bot's own time once part 75 gives it (`Numbers::trial_times`).
+//! time trials, against the player bot's own time through them (part 75; the app runs the bot and hands its times
+//! over in `Numbers::trial_times`).
 //!
 //! It goes by the game's own numbers: the monster rows (SPEC-0038 Layout 2, SPEC-0029 section 4), the item stats and
 //! carry limits (SPEC-0021), the hero's growth words and the damage rules (SPEC-0036), read from the disc by the app
@@ -56,6 +57,11 @@ pub const GROUP_NEAR: f32 = 20.0;
 pub const HEALS_MOST: u32 = 9;
 /// A time trial is trivially easy when its clock gives more than this many times the bot's time.
 pub const TRIAL_EASY: f32 = 3.0;
+/// A time trial is hard (not a warning) when its clock gives less than this many times the bot's time: the bot walks
+/// the shortest way at full speed, so a player has little to spare. A too-short clock's fix asks for at least this.
+pub const TRIAL_ROOM: f32 = 1.25;
+/// Why a time trial isn't judged when the player bot wasn't run.
+pub const NO_BOT: &str = "not judged: the player bot wasn't run through it (`--level-balance` runs it; `--level-check` and the editor's `balance` don't)";
 /// The common enemies' behaviour class (SPEC-0038): the ones whose rows this check reads.
 pub const COMMON: i16 = 17;
 /// The approach routine that keeps its distance: never held back by the attack manager (SPEC-0038 Behavior 45).
@@ -139,9 +145,11 @@ pub struct Numbers {
     pub start_grants: BTreeMap<u32, Vec<(u32, u32)>>,
     /// The game's own things for each boss fight, by its number in `level_edit::BOSS_FIGHTS`.
     pub boss_kits: BTreeMap<u32, BossKit>,
-    /// The hook for part 75: the player bot's time in seconds through each time trial, by (world, piece). Until the bot
-    /// gives them, the trials are "not judged".
+    /// The player bot's time in seconds through each time trial (part 75: from its gate to its finish), by (world,
+    /// piece). A trial with none isn't judged, for the reason in `trial_why` (or `NO_BOT`).
     pub trial_times: BTreeMap<(u32, u32), f32>,
+    /// Why the bot gave no time for a trial (it couldn't run it, or didn't get through), by (world, piece).
+    pub trial_why: BTreeMap<(u32, u32), String>,
     /// Why the disc's numbers couldn't be read, when they couldn't: the fights aren't judged then.
     pub missing: Option<String>,
 }
@@ -471,10 +479,13 @@ pub fn judge(n: &Numbers, kit: &Kit, waves: &[Wave]) -> Result<Outcome, String> 
     Ok(Outcome { verdict, health, heals, seconds: Some(secs), damage: Some(taken), why, harmless: false })
 }
 
-/// A time trial against the bot's time through it (part 75): too short a clock, trivially long, or fair.
+/// A time trial against the bot's time through it (part 75): too short a clock, little to spare, trivially long, or
+/// fair.
 pub fn judge_trial(limit: u32, bot: f32) -> (&'static str, String) {
     if bot > limit as f32 {
         (TOO_STRONG, format!("the player bot needs {bot:.0} s, more than the {limit} s on its clock"))
+    } else if bot * TRIAL_ROOM > limit as f32 {
+        (HARD, format!("the player bot needs {bot:.0} s of its {limit} s, the shortest way at full speed: a player has little to spare"))
     } else if limit as f32 > TRIAL_EASY * bot.max(1.0) {
         (TOO_WEAK, format!("its {limit} s clock is more than {TRIAL_EASY} times the player bot's {bot:.0} s"))
     } else {
@@ -1126,10 +1137,10 @@ impl<'a> Run<'a> {
                         let bot = n.trial_times.get(&(w, id)).copied();
                         let (verdict, why) = match bot {
                             Some(t) => judge_trial(limit, t),
-                            None => (NOT_JUDGED, "not judged until part 75 (the player bot's own time through it)".to_string()),
+                            None => (NOT_JUDGED, n.trial_why.get(&(w, id)).cloned().unwrap_or_else(|| NO_BOT.to_string())),
                         };
                         if verdict == TOO_STRONG {
-                            let more = bot.map_or(limit, |t| (t * 1.25).ceil() as u32);
+                            let more = bot.map_or(limit, |t| (t * TRIAL_ROOM).ceil() as u32);
                             self.out.findings.push(Finding { kind: "trial", world: w, id: Some(id), message: format!("time trial game {id}'s clock is too short: {why}"), fix: format!("raise its `limit` to {more} or more, or bring its finish nearer") });
                         }
                         self.out.trials.push(Trial { world: w, id, limit, bot, verdict, why });
@@ -1446,7 +1457,7 @@ mod tests {
         assert!(b.fights.iter().any(|f| f.why.contains("isn't one of the common enemies")), "{:?}", b.fights);
         assert!(b.fights.iter().any(|f| f.why.contains("character 999 9's numbers aren't known")), "{:?}", b.fights);
         assert_eq!(b.trials.len(), 1);
-        assert_eq!((b.trials[0].verdict, b.trials[0].why.as_str()), (NOT_JUDGED, "not judged until part 75 (the player bot's own time through it)"));
+        assert_eq!((b.trials[0].verdict, b.trials[0].why.as_str()), (NOT_JUDGED, NO_BOT));
         // Roberta's fights wait for her shots.
         let mut c = Campaign { worlds: vec![91000], act: Some(2), ..Campaign::default() };
         c.items.push((98, 1));
@@ -1464,11 +1475,16 @@ mod tests {
         assert_eq!(judge_trial(60, 75.0).0, TOO_STRONG);
         assert_eq!(judge_trial(600, 75.0).0, TOO_WEAK);
         assert_eq!(judge_trial(120, 75.0).0, FAIR);
+        assert_eq!(judge_trial(90, 75.0).0, HARD);
         let mut n = numbers();
         n.trial_times.insert((91000, 3), 90.0);
-        let b = balance_world(91000, &level("name \"T\"\nstart at 0 0 0\ntrial 3 limit 60 at 0 0 9"), &n, &ls::NoAtlas);
+        n.trial_why.insert((91000, 4), "not judged: the player bot got stuck on its way (no route)".into());
+        let b = balance_world(91000, &level("name \"T\"\nstart at 0 0 0\ntrial 3 limit 60 at 0 0 9\ntrial 4 limit 60 at 0 0 30"), &n, &ls::NoAtlas);
         let f = b.findings.iter().find(|x| x.kind == "trial").expect("a trial warning");
         assert!(f.fix.contains("`limit` to 113"), "{}", f.fix);
+        assert_eq!(b.findings.iter().filter(|x| x.kind == "trial").count(), 1);
+        let t4 = b.trials.iter().find(|t| t.id == 4).expect("trial 4");
+        assert_eq!((t4.verdict, t4.bot, t4.why.as_str()), (NOT_JUDGED, None, "not judged: the player bot got stuck on its way (no route)"));
     }
 
     #[test]

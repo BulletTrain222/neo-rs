@@ -43,9 +43,9 @@
 //!   play/autopilot/playbot.rs): the player bot plays the world headless at full speed toward its goals (with
 //!   `--solve`, following part 73's way through), and answers with what it did, the goals it reached and when, and
 //!   where it got stuck and why, with a picture from above each place it got stuck.
-//! - `--level-balance WORLD|FILE|campaign [FILE] [--json]`: fair fights and prices (docs/EDITOR-ROADMAP.md part 77;
-//!   `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the prices
-//!   against the NeoPoints there are by then, the time trials.
+//! - `--level-balance WORLD|FILE|campaign [FILE] [--json] [--no-bot]`: fair fights and prices (docs/EDITOR-ROADMAP.md
+//!   part 77; `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the
+//!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};

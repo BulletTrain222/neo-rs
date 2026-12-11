@@ -174,25 +174,102 @@ fn campaign_with(pack: u32) -> Option<Campaign> {
 }
 
 /// One world, as its level is given (the file's, or the editor's own not yet saved): in the campaign's order when the
-/// levels folder's campaign holds it (the worlds before it counted), else on its own from a new game.
+/// levels folder's campaign holds it (the worlds before it counted), else on its own from a new game. Its time trials
+/// aren't timed (`judge_world` with `bot` does that).
 pub(crate) fn world(pack: u32, edits: &Edits, atlas: &SolveAtlas) -> Balance {
+    judge_world(pack, edits, atlas, false)
+}
+
+/// `world`, and with `bot` the player bot (part 75) timed through each of its time trials first: a headless run of
+/// the game for each (`bot_times`), so only for the world's own level file in the levels folder.
+pub(crate) fn judge_world(pack: u32, edits: &Edits, atlas: &SolveAtlas, bot: bool) -> Balance {
+    let times = if bot { bot_times(&[(pack, edits)]) } else { Times::default() };
     if let Some(c) = campaign_with(pack) {
         let others: Vec<Edits> = c.worlds.iter().chain(c.start.iter().map(|s| &s.0)).filter(|&&w| w != pack).filter_map(|&w| atlas.level(w)).map(|t| Edits::parse(&t).0).collect();
         let mut all: Vec<&Edits> = others.iter().collect();
         all.push(edits);
-        let n = numbers(&all);
+        let n = times.apply(numbers(&all));
         if let Ok(b) = lb::balance_campaign(&c, &n, atlas, Some((pack, edits))) {
             return b;
         }
     }
-    lb::balance_world(pack, edits, &numbers(&[edits]), atlas)
+    lb::balance_world(pack, edits, &times.apply(numbers(&[edits])), atlas)
 }
 
-/// A campaign's worlds in its order, from its start.
-pub(crate) fn campaign(c: &Campaign, atlas: &SolveAtlas) -> Result<Balance, String> {
-    let worlds: Vec<Edits> = c.worlds.iter().chain(c.start.iter().map(|s| &s.0)).filter_map(|&w| atlas.level(w)).map(|t| Edits::parse(&t).0).collect();
-    let n = numbers(&worlds.iter().collect::<Vec<_>>());
+/// A campaign's worlds in its order, from its start; with `bot`, the player bot timed through their time trials.
+pub(crate) fn campaign(c: &Campaign, atlas: &SolveAtlas, bot: bool) -> Result<Balance, String> {
+    let worlds: Vec<(u32, Edits)> = c.worlds.iter().chain(c.start.iter().map(|s| &s.0)).filter_map(|&w| atlas.level(w).map(|t| (w, Edits::parse(&t).0))).collect();
+    let n = numbers(&worlds.iter().map(|(_, e)| e).collect::<Vec<_>>());
+    let n = if bot { bot_times(&worlds.iter().map(|(w, e)| (*w, e)).collect::<Vec<_>>()).apply(n) } else { n };
     lb::balance_campaign(c, &n, atlas, None)
+}
+
+/// The player bot's times through time trials and why it has none for the others, by (world, piece).
+#[derive(Default)]
+struct Times {
+    times: BTreeMap<(u32, u32), f32>,
+    why: BTreeMap<(u32, u32), String>,
+}
+
+impl Times {
+    /// These times in the numbers handed to the check.
+    fn apply(&self, mut n: Numbers) -> Numbers {
+        n.trial_times.extend(self.times.iter().map(|(k, v)| (*k, *v)));
+        n.trial_why.extend(self.why.iter().map(|(k, v)| (*k, v.clone())));
+        n
+    }
+}
+
+/// The player bot (part 75, `level_tools::playtest`) through each time trial of these worlds: for a trial with a
+/// `finish` point, a run with the goals `reach X Y Z` at its gate, then at its finish (places, as the bot finds no
+/// route to a game piece's own id), its time the game time between reaching the two (the bot walks the shortest way at
+/// full speed). A trial without a finish (back to its own gate), or one the bot
+/// didn't get through, gets why instead.
+fn bot_times(worlds: &[(u32, &Edits)]) -> Times {
+    let mut t = Times::default();
+    for &(w, e) in worlds {
+        for (&id, p) in &e.pieces {
+            let Piece::Game(g) = p else { continue };
+            let GameKind::Trial { finish, .. } = g.kind else { continue };
+            let got = match finish.map(|f| (f, e.pieces.get(&f))) {
+                None => Err("not judged: it ends back at its own gate, which the player bot can't time (give it a `finish POINT`)".to_string()),
+                Some((f, None)) => Err(format!("not judged: its finish point {f} isn't in the world")),
+                Some((f, Some(end))) => bot_time(w, g.place.at, f, end.place().at),
+            };
+            match got {
+                Ok(s) => {
+                    t.times.insert((w, id), s);
+                }
+                Err(why) => {
+                    t.why.insert((w, id), why);
+                }
+            }
+        }
+    }
+    t
+}
+
+/// The bot's seconds from a trial's gate (at `gate`) to its finish point `finish` (at `end`) in world `world`, or why
+/// there are none.
+fn bot_time(world: u32, gate: [f32; 3], finish: u32, end: [f32; 3]) -> Result<f32, String> {
+    let mut goals: Vec<String> = Vec::new();
+    for at in [gate, end] {
+        goals.push("reach".into());
+        goals.extend(at.iter().map(f32::to_string));
+    }
+    let lines = crate::level_tools::playtest(world, &goals, crate::level_tools::PLAYTEST_TICKS, &[], false);
+    if let Some(e) = lines.iter().find_map(|l| l.get("error").and_then(Value::as_str)) {
+        return Err(format!("not judged: the player bot couldn't run it ({e})"));
+    }
+    // Each goal's own line (`{"goal", "reached", "tick", "seconds"}`; the `did` and `stuck` lines name a goal too).
+    let goal = |k: usize| lines.iter().filter(|l| l.get("goal").is_some() && l.get("reached").is_some()).nth(k).filter(|l| l.get("reached").and_then(Value::as_bool) == Some(true)).and_then(|l| l.get("seconds").and_then(Value::as_f64));
+    let stuck = || lines.iter().find_map(|l| Some(format!("{}: {}", l.get("stuck")?.as_str()?, l.get("why").and_then(Value::as_str).unwrap_or("")))).unwrap_or_else(|| "it ran out of time".into());
+    match (goal(0), goal(1)) {
+        (Some(a), Some(b)) if b >= a => Ok((b - a) as f32),
+        (Some(_), Some(_)) => Err(format!("not judged: the player bot reached finish point {finish} before the gate")),
+        (None, _) => Err(format!("not judged: the player bot didn't get to its gate ({})", stuck())),
+        (Some(_), None) => Err(format!("not judged: the player bot didn't get from its gate to finish point {finish} ({})", stuck())),
+    }
 }
 
 /// The answers as JSON lines (for `--level-balance --json` and the MCP server's `balance`): first
@@ -237,15 +314,16 @@ fn foe_json(f: &Foe) -> Value {
     json!({"name": f.name, "class": f.class, "health": f.hp, "defence": f.defence, "weight": f.weight, "approach": f.approach, "recovery": [f.recovery.0, f.recovery.1], "strikes": strikes})
 }
 
-/// What `--level-balance` and the MCP server's `balance` judge: a world by number or file, or `campaign [FILE]`.
-/// Err: (what went wrong, what to do).
-pub(crate) fn answer(words: &[&str], atlas: &SolveAtlas) -> Result<Balance, (String, String)> {
-    let usage = "--level-balance WORLD (a number), FILE, or campaign [FILE]; add --json for JSON lines";
+/// What `--level-balance` and the MCP server's `balance` judge: a world by number or file, or `campaign [FILE]`; with
+/// `bot`, the player bot timed through its time trials (only a world's own level file in the levels folder: a file
+/// elsewhere isn't what the bot would play). Err: (what went wrong, what to do).
+pub(crate) fn answer(words: &[&str], atlas: &SolveAtlas, bot: bool) -> Result<Balance, (String, String)> {
+    let usage = "--level-balance WORLD (a number), FILE, or campaign [FILE]; add --json for JSON lines, --no-bot to leave the time trials unjudged";
     let Some(&target) = words.first() else { return Err(("--level-balance needs a world".into(), usage.into())) };
     if target == "campaign" {
         let file = words.get(1).map_or_else(crate::play::campaign::path, std::path::PathBuf::from);
         let text = std::fs::read_to_string(&file).map_err(|e| (format!("{}: {e}", shown(&file)), "write the campaign first (docs/LEVEL-AI.md, A campaign), or name its file".to_string()))?;
-        return campaign(&Campaign::parse(&text).0, atlas).map_err(|e| (e, "check the campaign (--campaign-check)".into()));
+        return campaign(&Campaign::parse(&text).0, atlas, bot).map_err(|e| (e, "check the campaign (--campaign-check)".into()));
     }
     let (file, pack) = match target.parse::<u32>() {
         Ok(n) => (path(n), n),
@@ -256,19 +334,22 @@ pub(crate) fn answer(words: &[&str], atlas: &SolveAtlas) -> Result<Balance, (Str
         }
     };
     let text = std::fs::read_to_string(&file).map_err(|e| (format!("{}: {e}", shown(&file)), "name one of the user's worlds (--level-catalog userworld) or a level file".to_string()))?;
-    Ok(world(pack, &Edits::parse(&text).0, atlas))
+    let own = std::fs::canonicalize(&file).ok().is_some_and(|f| std::fs::canonicalize(path(pack)).ok() == Some(f));
+    Ok(judge_world(pack, &Edits::parse(&text).0, atlas, bot && own))
 }
 
 /// `--level-balance WORLD|FILE|campaign [FILE] [--json]` (part 77): the fights against what the hero has by then, the
 /// prices against the NeoPoints there are by then, the time trials, and the warnings with their fixes. With `--json`
-/// the answers are JSON lines (`json_lines`) and nothing else is on standard output. The exit code is 1 when there
-/// are warnings, 2 when there was nothing to judge.
+/// the answers are JSON lines (`json_lines`) and nothing else is on standard output. The player bot is run through
+/// each time trial (part 75) unless `--no-bot`. The exit code is 1 when there are warnings, 2 when there was nothing
+/// to judge.
 pub(crate) fn command(rest: &[String]) -> i32 {
     let json = rest.iter().any(|a| a == "--json");
-    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| *a != "--json").collect();
+    let bot = !rest.iter().any(|a| a == "--no-bot");
+    let words: Vec<&str> = rest.iter().map(String::as_str).filter(|a| *a != "--json" && *a != "--no-bot").collect();
     // The catalogue isn't needed (the numbers come from the disc here), so a levels folder with none isn't held up
     // building one.
-    let b = match answer(&words, &SolveAtlas::of(None)) {
+    let b = match answer(&words, &SolveAtlas::of(None), bot) {
         Ok(b) => b,
         Err((error, fix)) => {
             if json {

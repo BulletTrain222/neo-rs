@@ -624,8 +624,13 @@ The model (this build's own; it doesn't play the fight):
 - **Prices**: each thing for sale with the point of his way by which there are that many NeoPoints to find
   (`on reaching world W`, `in world W before its fights`, `after spawner 20 ... in world W`, `by the end of world W`),
   or never.
-- **Time trials**: not judged until part 75's player bot gives its own time through each; then a clock shorter
-  than the bot's time warns, and one more than three times it is called weak.
+- **Time trials**: against the player bot's time (part 75, Playtests below): `--level-balance` and the MCP server's
+  `balance` run the bot headless through each trial that has a `finish` point, with the goals `reach` its gate, then
+  `reach` its finish point, and take the game time between the two (the shortest way at full speed; a run of some
+  seconds for each trial). A clock shorter than the bot's time warns, its fix a `limit` of at least 1.25 times it; one
+  under 1.25 times it is `hard` (a player has little to spare; not a warning); one more than three times it is `weak`
+  (not a warning). A trial that ends back at its own gate, or one the bot doesn't get through (its why says where it
+  stuck), isn't judged; `--level-check`, the script's `balance` and `--no-bot` don't run the bot.
 
 The warnings, each with its fix on the next line (`    fix: ...`):
 
@@ -634,7 +639,7 @@ The warnings, each with its fix on the next line (`    fix: ...`):
 - `weak`: a trivially weak fight whose `defeat`, `cleared` or `won` event ends a quest (`done`) or rolls the credits.
 - `price`: something for sale in the world that would make a fight there winnable, but costs more than he has by then.
 - `shop`: part 73's: a price above all the NeoPoints there are to find (said once, with `--level-solve`'s words).
-- `trial`: a time trial's clock shorter than the bot's time (once part 75 gives it).
+- `trial`: a time trial's clock shorter than the player bot's time from its gate to its finish.
 
 `--level-balance campaign [FILE]` judges the campaign's worlds in order (the levels folder's campaign.txt when no file
 is named); `--level-balance FILE` takes a level file. The text answer is a head line (the worlds, how many fights and
@@ -653,9 +658,9 @@ W|null, "id": ID|null}`; a failure is `{"error": "...", "fix": "..."}`. The exit
 when the world or campaign couldn't be read.
 
 `--level-check` gives the same warnings, each on its piece's line with its fix (in `--level-check --json` and the MCP
-server's `check`, the problem's `fix`). The MCP server's `balance` tool takes `world` (or `campaign: true`) and answers
-with the JSON lines above. In a script (below), `balance` prints the open world's answers as the editor has it now, a
-`script:` line each.
+server's `check`, the problem's `fix`). The MCP server's `balance` tool takes `world` (or `campaign: true`) and `bot`
+(false: the time trials aren't run) and answers with the JSON lines above. In a script (below), `balance` prints the
+open world's answers as the editor has it now, a `script:` line each.
 
 ## The world
 
