@@ -488,7 +488,7 @@ map until the world's level or land file changes; its `check` and `solve` use th
 
 What it doesn't know: how the game's own scripts move the hero (a cut scene, a lift a disc world's script runs), a
 mover that turns or swings, keys and locked doors (a door is taken as open), enemies in the way, and the numbers the
-specs don't give yet (specs/REQUESTS.md R-0361: how far a longer run jumps, whether falls hurt, how near he must be to
+specs don't give yet (specs/REQUESTS.md R-0362: how far a longer run jumps, whether falls hurt, how near he must be to
 pick things up); these are this build's own, as above.
 
 ## The world

@@ -20,7 +20,7 @@
 //! Then each piece he has to get to (an item, a character he talks to or defeats, a chest, a dig site, a door, an
 //! event's area he walks into, a boss, a breakable or a spawner the story waits on) is looked for among the places, and
 //! the places he gets into but can't get back out of (nothing leads from them to the biggest part he can go round
-//! freely, or out of the world) are found as traps. This build's own, as no spec gives it (R-0361): how near a piece
+//! freely, or out of the world) are found as traps. This build's own, as no spec gives it (R-0362): how near a piece
 //! he must be, that his hands reach his height over his feet, that any drop is safe, how a ledge, ladder or mover is
 //! taken, and that the jump's distance holds onto higher and lower ground.
 
@@ -56,7 +56,7 @@ const JUMP_DOWN: f32 = 12.0;
 /// How far a jump is looked along at most.
 const JUMP_FAR: f32 = 22.0;
 /// How high over his feet the hero's hands take hold of a ledge, a line or an item: his height (this build's own,
-/// R-0361).
+/// R-0362).
 const HANDS: f32 = HERO_HEIGHT;
 /// The hero's body radius against the added models' and placed objects' solid parts.
 const BODY: f32 = contact::HERO_RADIUS;

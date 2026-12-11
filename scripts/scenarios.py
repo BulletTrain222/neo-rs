@@ -5437,7 +5437,7 @@ def reach_pictured(out):
 
 SCENARIOS.extend([
     ("where the hero can go (roadmap part 74): an island in deep water, its chest out of the hero's reach with a bridge, steps, a platform or a ladder as the fix, the item on the near shore got to",
-     "this build's own level tool (docs/EDITOR-ROADMAP.md part 74, docs/LEVEL-AI.md Where the hero can go; the jump from SPEC-0033 Behavior 50, the rest this build's own, specs/REQUESTS.md R-0361)",
+     "this build's own level tool (docs/EDITOR-ROADMAP.md part 74, docs/LEVEL-AI.md Where the hero can go; the jump from SPEC-0033 Behavior 50, the rest this build's own, specs/REQUESTS.md R-0362)",
      0, 91000, ['--level-reach', '91000', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_island),
     ("where the hero can go (roadmap part 74): the island with a bridge to it, everything got to",
      "this build's own level tool (docs/EDITOR-ROADMAP.md part 74)", 0, 91001, ['--level-reach', '91001', '--json'], {'NEOPETS_LEVELS_DIR': REACH}, reach_joined('walk')),
