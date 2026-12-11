@@ -4507,7 +4507,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files and grid picture; no world refused)", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4999,8 +4999,10 @@ def mcp_server(env):
     that can't be finished, part 69's pictures on that world (the grid, a piece from four sides, a pair, a contact
     sheet page), and part 68's world_query (the five queries and a bad one on the box level written again, the world
     kept for the next call, and loaded again once world_write moves the box), part 70's live tools (each refused with
-    no game open), part 76's text_fit, fonts and check's text-fit warning, part 75's playtest, and part 77's balance
-    (a wave far too strong warned of, and refused with no world), each answer checked; it ends when its input ends.
+    no game open), part 76's text_fit, fonts and check's text-fit warning, part 75's playtest, part 77's balance
+    (a wave far too strong warned of, and refused with no world), and part 78's world_test (tests written, one failing;
+    a line that can't be read refused) and report (its sections, files and picture), each answer checked; it ends when
+    its input ends.
     The files it made are taken away."""
     import base64
     import json
@@ -5014,6 +5016,7 @@ def mcp_server(env):
     threading.Thread(target=lambda: [answers.put(l) for l in p.stdout], daemon=True).start()
     threading.Thread(target=lambda: [said.append(l.decode('utf-8', 'replace')) for l in p.stderr], daemon=True).start()
     made, made_files = [], []
+    report_dir = os.path.abspath(os.path.join(folder, 'mcp-report'))
 
     def send(msg):
         p.stdin.write((json.dumps(msg) + '\n').encode('utf-8'))
@@ -5044,7 +5047,7 @@ def mcp_server(env):
         names = [t['name'] for t in ask(2, 'tools/list')['result']['tools']]
         for n in ('world_new', 'catalog', 'schema', 'world_read', 'world_write', 'world_change', 'check', 'picture', 'run_script', 'import', 'export', 'names_find', 'names_unnamed', 'name_set', 'name_clear', 'solve',
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
-                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write'):
+                  'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'report', 'world_test'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5294,6 +5297,51 @@ def mcp_server(env):
         a = ask(72, 'tools/call', {'name': 'balance', 'arguments': {}})
         if 'error' not in a and not a.get('result', {}).get('isError'):
             return f'balance with no world: {a}'
+        # Part 78: tests kept with the wave's world, written and run by world_test: check finds no errors (passes) but
+        # warns of the wave (fails), and the solver finds nothing (passes). A tests file with a line that can't be read
+        # is refused, nothing written. Then the level report (no bot; its tests run): its head, sections, files and
+        # grid picture; and report and world_test with no world refused.
+        tests_file = os.path.join(folder, f'{world}.tests.txt')
+        made_files.extend([tests_file] + [os.path.join(report_dir, f'{world}{e}') for e in ('.md', '.json', '-grid.png')])
+        tests = 'neo-rs tests 1\n"no errors": check => no errors\ncheck => no warnings\nsolve => no findings\n'
+        bad, lines, _ = tool(120, 'world_test', {'world': world, 'text': tests}, 600)
+        res = {l['line']: l for l in lines if 'pass' in l}
+        if bad or lines[0].get('written') is None or lines[0].get('tests') != 3 or set(res) != {2, 3, 4} or lines[-1].get('passed') != 2 or lines[-1].get('failed') != 1:
+            return f'world_test: {bad} {lines}'
+        if res[2]['pass'] is not True or res[2].get('name') != 'no errors' or res[3]['pass'] is not False or res[3].get('warnings', 0) < 1 or 'warnings' not in res[3].get('got', '') or res[4]['pass'] is not True or res[4].get('kind') != 'solve':
+            return f'world_test answers: {res}'
+        bad, lines, _ = tool(121, 'world_test', {'world': world, 'text': 'neo-rs tests 1\nsolve => finished\nfly => high\n'})
+        if not bad or "can't be read" not in lines[0].get('error', '') or [l.get('line') for l in lines[0].get('lines', [])] != [3]:
+            return f'world_test with a line that can\'t be read: {bad} {lines}'
+        with open(tests_file, encoding='utf-8') as f:
+            if f.read() != tests:
+                return 'the refused world_test changed the tests file'
+        bad, lines, images = tool(122, 'report', {'world': world, 'bot': False, 'tests': True, 'out': report_dir}, 600)
+        head = lines[0] if lines else {}
+        sections = [l.get('section') for l in lines[1:]]
+        sm = head.get('summary', {})
+        if bad or head.get('report') != [world] or head.get('of') != 'world' or sections != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'picture', 'tests', 'solve', 'balance']:
+            return f'report: {bad} {head} {sections}'
+        if sm.get('pieces') != 2 or sm.get('errors') != 0 or sm.get('balance_warnings', 0) < 1 or sm.get('fights', {}).get('too strong') != 1 or sm.get('tests') != 3 or sm.get('tests_passed') != 2 or sm.get('tests_failed') != 1:
+            return f'report summary: {sm}'
+        by = {l.get('section'): l for l in lines[1:]}
+        if by['pieces'].get('kinds') != {'item': 1, 'spawner': 1} or by['pieces'].get('count') != 2:
+            return f'report pieces: {by["pieces"]}'
+        if not [p for p in by['check'].get('problems', []) if p.get('from') == 'balance'] or by['reach'].get('checked') is not False:
+            return f'report check and reach: {by["check"]} {by["reach"]}'
+        if len(images) != 1 or images[0]['mimeType'] != 'image/png' or png_problem(base64.b64decode(images[0]['data']), by['picture'].get('width'), by['picture'].get('height')):
+            return f'report picture: {len(images)} images, {by["picture"]}'
+        for f in (head.get('markdown', ''), head.get('json', ''), os.path.join(report_dir, f'{world}-grid.png')):
+            if not (os.path.exists(f) or os.path.exists(os.path.join(os.path.dirname(exe), '..', f))):
+                return f'report wrote no {f}'
+        with open(os.path.join(report_dir, f'{world}.md'), encoding='utf-8') as f:
+            md = f.read()
+        if f'# Level report: world {world}' not in md or '| spawner 2' not in md or 'too strong' not in md or '**pass**' not in md or '**fail**' not in md:
+            return f'report markdown: {md[:600]}'
+        for n, name in ((123, 'report'), (124, 'world_test')):
+            a = ask(n, 'tools/call', {'name': name, 'arguments': {}})
+            if 'error' not in a and not a.get('result', {}).get('isError'):
+                return f'{name} with no world: {a}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -5310,6 +5358,8 @@ def mcp_server(env):
                 os.remove(f)
         if os.path.exists(os.path.join(folder, 'names.txt')):
             os.remove(os.path.join(folder, 'names.txt'))
+        if os.path.isdir(report_dir) and not os.listdir(report_dir):
+            os.rmdir(report_dir)
 
 
 def level_tools_json(env):
@@ -6043,6 +6093,185 @@ SCENARIOS.append(("quests as outlines (roadmap part 81): the editor's script com
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 81; not in the original game)", 0, 91000, ['--level-script', 'outline'], {'NEOPETS_LEVELS_DIR': OUTLINES},
                   both(has(r'script: quest \{"about":"Sir Aldwin[^\n]*"giver":\{[^\n]*"needs":\{"talk":6\}[^\n]*"quest":"The broken sword"'), has(r'script: quest \{"error":"the world has no quest line named \\"No such quest\\"","fix":"give one of its quests\' names exactly: \\"The broken sword\\""\}'))))
 
+
+# Part 78, the level report and tests kept with a world: the rebuilt village (world 91000, as "can it be finished" has
+# it) reported with --level-report (its sections, its Markdown and JSON files and its grid picture); tests kept beside
+# it, four passing (the solver, the check, a script whose blade counts once the arrival cutscene is skipped and Sir
+# Aldwin's greeting closed, a short walk by the player bot) and one failing
+# (three blades counted after one), answered by --level-test as JSON and in words; then a smaller tests file across a
+# breaking change (event 28's count taken out: the solver's test fails, saying why) and its fix (passes again), run
+# within the report too; and a world with no tests file and a report of no world, each refused. The tests files and
+# the report's files are then taken away.
+REPORTS = os.path.abspath(os.path.join(LEVELS, 'report'))
+TEST_LEVELS['report'] = {91000: REBUILD_LEVEL}
+REPORT_TESTS = ('neo-rs tests 1\n'
+                '# The broken sword stays finishable, its blades count, and the bot can walk off.\n'
+                '"finishable": solve => finished\n'
+                'check => no errors\n'
+                '"a blade counts": script play; wait 3; pad SQUARE; wait 5; pad SQUARE; wait 2; fire 28; wait 1 => value pieces = 1 and quest "The broken sword" new\n'
+                '"three blades": script play; wait 3; pad SQUARE; wait 5; pad SQUARE; wait 2; fire 28; wait 1 => value pieces >= 3\n'
+                '"a short walk": playtest reach -30 27.6 522 ticks 7200 => reached within 120\n')
+EDITOR_SCRIPTS['report'] = '''world open 91000
+wait 6
+editor
+wait 3
+report
+play
+wait 3
+pad SQUARE
+wait 5
+pad SQUARE
+wait 2
+fire 28
+wait 1
+holds value pieces = 1 and flag 300 off and quest "The broken sword" new
+holds weather sunny
+'''
+
+
+def level_report(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    out_dir = os.path.join(folder, 'report-out')
+    tests_file = os.path.join(folder, '91000.tests.txt')
+    made = [tests_file] + [os.path.join(out_dir, f'91000{e}') for e in ('.md', '.json', '-grid.png')]
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.strip()]
+
+    def write(path, text):
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    level = os.path.join(folder, '91000.txt')
+    with open(level, encoding='utf-8') as f:
+        world = f.read()
+    try:
+        # The report, with the player bot (no time trials here) and the picture; no tests kept yet.
+        code, out, err = run('--level-report', '91000', '--json', '--out', out_dir)
+        lines = jl(out)
+        if code != 0 or not lines:
+            return f'--level-report: {code} {out[:300]} {err[-400:]}'
+        head, by = lines[0], {l.get('section'): l for l in lines[1:]}
+        names = [l.get('section') for l in lines[1:]]
+        if head.get('report') != [91000] or head.get('of') != 'world' or head.get('name') != 'World 1 (Meridell Village)' or names != ['world', 'pieces', 'quests', 'flags', 'check', 'text', 'reach', 'picture', 'tests', 'solve', 'balance']:
+            return f'the report\'s head and sections: {head} {names}'
+        sm = head.get('summary', {})
+        if sm.get('pieces') != 33 or sm.get('quests') != 1 or sm.get('errors') != 0 or sm.get('finished') is not True or sm.get('tests') != 0 or sm.get('tests_passed') is not None:
+            return f'the summary: {sm}'
+        k = by['pieces'].get('kinds', {})
+        if by['pieces'].get('count') != 33 or k.get('event') != 7 or k.get('character') != 10 or k.get('item') != 7 or k.get('quest') != 1 or k.get('talk') != 2 or k.get('camera') != 2:
+            return f'pieces by kind: {k}'
+        q = by['quests'].get('quests', [])
+        if len(q) != 1 or q[0].get('name') != 'The broken sword' or q[0].get('reward') != ['money 100'] or [st.get('step') for st in q[0].get('steps', [])] != [1, 2, 3] or q[0]['steps'][2].get('reward') != ['item 106 1'] or q[0].get('done') is not True:
+            return f'the quests: {q}'
+        v = [x for x in by['flags'].get('values', []) if x.get('value') == 'pieces']
+        if not v or v[0].get('set') is not True or v[0].get('tested') is not True or v[0].get('shown') is not True or 'event 28 adds to it' not in v[0].get('uses', []) or 'meaning' not in v[0]:
+            return f'the values: {by["flags"]}'
+        if by['check'].get('errors') != 0 or any('from' not in x for x in by['check'].get('problems', [])) or by['reach'].get('checked') is not False or 'part 74' not in by['reach'].get('why', ''):
+            return f'the check and the reach: {by["check"]} {by["reach"]}'
+        if by['solve'].get('finished') is not True or not by['solve'].get('way') or [x.get('quest') for x in by['solve'].get('quests', [])] != ['The broken sword']:
+            return f'the solver\'s section: {by["solve"]}'
+        fights = [x for x in by['balance'].get('fights', []) if x.get('id') == 20]
+        if not fights or fights[0].get('fight') != 'spawner' or not fights[0].get('verdict'):
+            return f'the balance\'s section: {by["balance"]}'
+        pic = by['picture']
+        grid = os.path.join(out_dir, '91000-grid.png')
+        if 'error' in pic or not os.path.exists(grid) or not pic.get('grid') or not pic.get('pieces'):
+            return f'the picture: {pic}'
+        with open(grid, 'rb') as f:
+            bad = png_problem(f.read(), pic.get('width'), pic.get('height'))
+        if bad:
+            return f'the grid picture: {bad}'
+        with open(os.path.join(out_dir, '91000.md'), encoding='utf-8') as f:
+            md = f.read()
+        for want in ('# Level report: world 91000 "World 1 (Meridell Village)"', '## Summary', '### Pieces by kind', '| event | 7 |', '### Quests', '**"The broken sword"** (id 21)',
+                     '1. Find the blade, the guard and the tip', '### Story flags and values', '| pieces |', '### Problems (`--level-check`)', '### Text that fits',
+                     '### Where the hero can go', 'Not checked:', '### Picture', '](91000-grid.png)', '### Tests kept with the world', '## Can it be finished (the solver)',
+                     'It can be finished (', 'states looked at). The way through:', '## Fair fights and prices', '| spawner 20'):
+            if want not in md:
+                return f'the Markdown has no {want!r}: {md[:1500]}'
+        with open(os.path.join(out_dir, '91000.json'), encoding='utf-8') as f:
+            whole = json.load(f)
+        if whole.get('report') != [91000] or [x.get('section') for x in whole.get('sections', [])] != names or whole.get('summary') != sm:
+            return f'the JSON file: {str(whole)[:400]}'
+        # The tests kept with it: four pass, one fails (as JSON, then in words).
+        write(tests_file, REPORT_TESTS)
+        code, out, err = run('--level-test', '91000', '--json')
+        lines = jl(out)
+        res = {l.get('line'): l for l in lines if 'pass' in l}
+        last = lines[-1] if lines else {}
+        if code != 1 or set(res) != {3, 4, 5, 6, 7} or last.get('tests') != 5 or last.get('passed') != 4 or last.get('failed') != 1 or last.get('unreadable') != 0:
+            return f'--level-test: {code} {lines} {err[-600:]}'
+        want = {3: ('solve', True), 4: ('check', True), 5: ('script', True), 6: ('script', False), 7: ('playtest', True)}
+        for n, (kind, ok) in want.items():
+            if res[n].get('kind') != kind or res[n].get('pass') is not ok:
+                return f'test {n} answered {res[n]}'
+        if res[3].get('name') != 'finishable' or res[5].get('holds', [{}])[0].get('now') != 'pieces is 1' or [h.get('holds') for h in res[5].get('holds', [])] != [True, True]:
+            return f'the passing tests: {res[3]} {res[5]}'
+        if 'pieces is 1' not in res[6].get('got', '') or "doesn't hold" not in res[6].get('got', '') or res[6].get('holds', [{}])[0].get('holds') is not False:
+            return f'the failing test: {res[6]}'
+        if res[7].get('ended') != 'all goals reached' or not res[7].get('game_seconds'):
+            return f'the playtest test: {res[7]}'
+        # A breaking change and its fix, with only the solver's test kept (fast).
+        write(tests_file, 'neo-rs tests 1\n"finishable": solve => finished\n')
+        write(level, world.replace('event 28 pickup 10 do add pieces 1', 'event 28 pickup 10 do text "The blade!"'))
+        code, out, err = run('--level-test', '91000')
+        if code != 1 or 'FAIL line 2 "finishable": solve => finished: can\'t be finished' not in out or 'World 91000: 1 tests, 0 passed, 1 failed' not in out:
+            return f'--level-test after the breaking change: {code} {out[-600:]} {err[-300:]}'
+        write(level, world)
+        code, out, err = run('--level-test', '91000')
+        if code != 0 or 'PASS line 2 "finishable": solve => finished: can be finished' not in out:
+            return f'--level-test after the fix: {code} {out[-600:]} {err[-300:]}'
+        # The report runs them too (no picture, no bot).
+        code, out, err = run('--level-report', '91000', '--json', '--out', out_dir, '--tests', '--no-picture', '--no-bot')
+        lines = jl(out)
+        t = [l for l in lines if l.get('section') == 'tests']
+        if code != 0 or not t or t[0].get('kept') != 1 or t[0].get('passed') != 1 or t[0].get('failed') != 0 or 'picture' in [l.get('section') for l in lines] or lines[0].get('summary', {}).get('tests_passed') != 1:
+            return f'the report with its tests: {code} {lines[:1]} {t} {err[-300:]}'
+        # Nothing to run, and nothing to report.
+        os.remove(tests_file)
+        code, out, err = run('--level-test', '91000', '--json')
+        if code != 2 or 'no tests file' not in out:
+            return f'--level-test with no tests file: {code} {out} {err[-300:]}'
+        code, out, err = run('--level-report', '91999', '--json', '--out', out_dir)
+        if code != 2 or 'error' not in (jl(out) or [{}])[0]:
+            return f'--level-report of no world: {code} {out} {err[-300:]}'
+        return None
+    finally:
+        write(level, world)
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        if os.path.isdir(out_dir) and not os.listdir(out_dir):
+            os.rmdir(out_dir)
+        # The versions the editor kept of the world as it opened it (the script tests open it).
+        versions = os.path.join(folder, 'versions', '91000')
+        if os.path.isdir(versions):
+            for f in os.listdir(versions):
+                os.remove(os.path.join(versions, f))
+            os.rmdir(versions)
+
+
+PY_DRIVERS['report'] = level_report
+SCENARIOS.append(("level report (roadmap part 78): the rebuilt village reported (its pieces by kind, quest, values, problems, the solver's and balance's sections, the reach "
+                  "not checked yet, its Markdown and JSON files and its grid picture); its kept tests answered by --level-test (four pass, one fails, each saying what "
+                  "happened); the solver's test failing after a breaking change and passing after its fix, and run by the report; no tests file and no world refused",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 78; not in the original game)", 0, 91000, ['--py', 'report'], {'NEOPETS_LEVELS_DIR': REPORTS}, None))
+SCENARIOS.append(("level report (roadmap part 78): the editor's script commands report (the open world's sections as JSON lines) and holds (the level's tests looked at in play "
+                  "after a blade's event: the count 1, a flag off, the quest new; a test that isn't one refused with its fix)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 78; not in the original game)", 0, 91000, ['--level-script', 'report'], {'NEOPETS_LEVELS_DIR': REPORTS},
+                  both(both(both(has(r'script: report \{"name":"World 1 \(Meridell Village\)","of":"world","report":\[91000\],"summary":\{[^\n]*"pieces":33'),
+                                 has(r'script: report \{"count":33,"kinds":\{[^\n]*"event":7')),
+                            both(has(r'script: report \{[^\n]*"section":"solve"'),
+                                 has(r'script: holds \{"holds":true,"now":"pieces is 1","test":"value pieces = 1"\}'))),
+                       both(both(has(r'script: holds \{"holds":true,"now":"flag 300 is off","test":"flag 300 off"\}'),
+                                 has(r'script: holds \{"holds":true,"now":"quest \\"The broken sword\\" is new","test":"quest \\"The broken sword\\" new"\}')),
+                            has(r'script: holds \{"error":"[^\n]*isn\'t a test[^\n]*","fix":"holds TEST')))))
 
 # Part 87 (buttons and modes): a counting game. Walking into event 3's box turns mode 2 on (a fixed camera 20 over the
 # box looking straight down, the controls taking nothing) and shows the count; each Jump adds one, the attack held half

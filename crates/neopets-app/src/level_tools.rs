@@ -48,6 +48,11 @@
 //!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
 //! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
 //!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
+//! - `--level-report WORLD|campaign [FILE] [--json] [--out DIR] [--no-bot] [--no-picture] [--tests]` (part 78,
+//!   level_report.rs): one report of a world or a campaign, from the other tools' answers, as Markdown and JSON files
+//!   and a grid picture.
+//! - `--level-test WORLD [--json]` (part 78, world_tests.rs): the tests a world keeps beside its level file
+//!   (`WORLD.tests.txt`), each answered pass or fail with what happened.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -110,6 +115,8 @@ pub fn run() -> Option<i32> {
         "--level-playtest" => playtest_command(rest),
         "--level-balance" => crate::level_balance::command(rest),
         "--level-quest" => crate::quest_outline::run(rest),
+        "--level-report" => crate::level_report::command(rest),
+        "--level-test" => crate::world_tests::command(rest),
         _ => return None,
     })
 }
@@ -202,13 +209,31 @@ pub(crate) struct Checked {
     /// The fixes that come apart from their problems' messages (the text's, part 76, and the solver's, part 73), by
     /// the problem's line and message.
     pub(crate) fixes: BTreeMap<(usize, String), String>,
+    /// Which check found a problem, by its line and message, for those the file's own lines and the disc's things
+    /// didn't (part 78's report sorts them by it): "text" (part 76), "walk" (the walking meshes), "solve" (part 73) or
+    /// "balance" (part 77).
+    pub(crate) from: BTreeMap<(usize, String), &'static str>,
     pub(crate) notes: Vec<String>,
     pub(crate) summary: String,
+}
+
+/// Analyses a check runs, already run by its caller so that each runs once (part 78's report): the solver's answers
+/// (part 73) and the fights and prices judged (part 77), the world's own findings taken from them. None: the check
+/// runs its own.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Ran<'a> {
+    pub(crate) solved: Option<&'a neopets_sim::level_solve::Answers>,
+    pub(crate) balanced: Option<&'a neopets_sim::level_balance::Balance>,
 }
 
 impl Checked {
     pub(crate) fn errors(&self) -> usize {
         self.problems.iter().filter(|p| p.error).count()
+    }
+
+    /// Which check found problem `p` (`from`): "file" for the file's own lines and the disc's things.
+    pub(crate) fn found_by(&self, p: &le::Problem) -> &'static str {
+        self.from.get(&(p.line, p.message.clone())).copied().unwrap_or("file")
     }
 
     /// What to write instead for problem `p`: its own fix (the solver's), else the one its message holds
@@ -235,6 +260,11 @@ impl Checked {
 /// its walks against its walking meshes: a flat world's made from its land file `land_file`, a world on a disc
 /// world's land read by `lands`).
 pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&Catalog, &str>, lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>) -> Checked {
+    check_level_with(text, pack, land_file, cat, lands, Ran::default())
+}
+
+/// `check_level`, with the solver's answers and the balance taken from `ran` when its caller has run them (part 78).
+pub(crate) fn check_level_with(text: &str, pack: u32, land_file: &Path, cat: Result<&Catalog, &str>, lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>, ran: Ran) -> Checked {
     let user = crate::play::quests::is_user_world(pack);
     let (edits, mut problems) = le::check(text, pack, user);
     let mut notes = Vec::new();
@@ -245,6 +275,7 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
     // Part 76: the text against where the game shows it, in the disc's fonts (read once and kept), each warning with
     // its fix apart (as the solver's below).
     let mut fixes = BTreeMap::new();
+    let mut from = BTreeMap::new();
     let measures = match crate::text_fit::disc() {
         Ok(d) => Some(d.measures()),
         Err(e) => {
@@ -254,6 +285,7 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
     };
     for (p, fix) in crate::text_fit::check(&edits, text, pack, cat.ok().map(|c| &c.lines[..]), measures.as_ref()) {
         fixes.insert((p.line, p.message.clone()), fix);
+        from.insert((p.line, p.message.clone()), "text");
         problems.push(p);
     }
     // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
@@ -265,7 +297,9 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
         }
         let lines = le::piece_lines(text);
         for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &src.build().meshes) {
-            problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message });
+            let line = lines.get(&id).copied().unwrap_or(0);
+            from.insert((line, message.clone()), "walk");
+            problems.push(le::Problem { line, error: false, message });
         }
     }
     // Part 58: a user's world on a disc world's land, against that land's walking meshes (read from the disc).
@@ -274,7 +308,9 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
             Ok(meshes) => {
                 let lines = le::piece_lines(text);
                 for (id, message) in neopets_sim::navbuild::walk_problems(&edits, &meshes) {
-                    problems.push(le::Problem { line: lines.get(&id).copied().unwrap_or(0), error: false, message: format!("{message} (world {land}'s land)") });
+                    let (line, message) = (lines.get(&id).copied().unwrap_or(0), format!("{message} (world {land}'s land)"));
+                    from.insert((line, message.clone()), "walk");
+                    problems.push(le::Problem { line, error: false, message });
                 }
             }
             Err(e) => notes.push(format!("the walks and spawners weren't checked against world {land}'s walking mesh: {e}")),
@@ -283,11 +319,19 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere
     // and the quests nothing starts are said above already).
     if edits.pieces.values().any(|p| matches!(p, Piece::Quest(_) | Piece::Event(_) | Piece::Talk(_))) {
-        let answers = neopets_sim::level_solve::solve_world(pack, &edits, &SolveAtlas::of(cat.ok()), neopets_sim::level_solve::MOST_CHECK);
+        let own;
+        let answers = match ran.solved {
+            Some(a) => a,
+            None => {
+                own = neopets_sim::level_solve::solve_world(pack, &edits, &SolveAtlas::of(cat.ok()), neopets_sim::level_solve::MOST_CHECK);
+                &own
+            }
+        };
         let lines = le::piece_lines(text);
         for f in answers.findings.iter().filter(|f| f.world == pack && !matches!(f.kind, "way" | "start")) {
             let line = f.id.and_then(|i| lines.get(&i).copied()).unwrap_or(0);
             fixes.insert((line, f.message.clone()), f.fix.clone());
+            from.insert((line, f.message.clone()), "solve");
             problems.push(le::Problem { line, error: false, message: f.message.clone() });
         }
     }
@@ -295,15 +339,24 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
     // prices out of reach when a fight needs what they buy, each on its piece's line with its fix (a price above all
     // the NeoPoints there are is part 73's, said once).
     if crate::level_balance::judges(&edits) {
-        let b = crate::level_balance::world(pack, &edits, &SolveAtlas::of(cat.ok()));
+        let own;
+        let b = match ran.balanced {
+            Some(b) => b,
+            None => {
+                own = crate::level_balance::world(pack, &edits, &SolveAtlas::of(cat.ok()));
+                &own
+            }
+        };
         let lines = le::piece_lines(text);
         for f in b.findings.iter().filter(|f| f.world == pack) {
             let line = f.id.and_then(|i| lines.get(&i).copied()).unwrap_or(0);
             if fixes.insert((line, f.message.clone()), f.fix.clone()).is_none() {
+                from.insert((line, f.message.clone()), "balance");
                 problems.push(le::Problem { line, error: false, message: f.message.clone() });
             }
         }
-        notes.extend(b.notes.iter().filter(|n| n.message.contains("weren't judged")).map(|n| n.message.clone()));
+        // (A campaign's balance handed in has every world's notes: this world's alone.)
+        notes.extend(b.notes.iter().filter(|n| n.message.contains("weren't judged") && (ran.balanced.is_none() || n.world.is_none_or(|w| w == pack))).map(|n| n.message.clone()));
     }
     // A terrain layer's problem (part 40) is on its line.
     for p in problems.iter_mut().filter(|p| p.line == 0) {
@@ -312,7 +365,7 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
         }
     }
     problems.sort_by_key(|p| (p.line, !p.error));
-    Checked { summary: summary(&edits, pack), problems, fixes, notes }
+    Checked { summary: summary(&edits, pack), problems, fixes, from, notes }
 }
 
 /// A problem as `--level-check --json` gives it: `{file, line, level, message, fix}`.
@@ -2312,6 +2365,12 @@ fn playtest_command(rest: &[String]) -> i32 {
 /// goals. The answer, one JSON object a line: with `solve` first the way handed on (`way`); what it did (`did`), where
 /// it got stuck (`stuck`, with `picture`), each goal (`goal`), and a summary (`world`); or `{"error", "fix"}`.
 pub fn playtest(world: u32, goals: &[String], ticks: u64, give: &[u16], solve: bool) -> Vec<serde_json::Value> {
+    playtest_with(world, goals, ticks, give, solve, true)
+}
+
+/// `playtest`, with a picture of each place it got stuck only when `pictures` (part 78's tests kept with a world take
+/// none, to be quick).
+pub fn playtest_with(world: u32, goals: &[String], ticks: u64, give: &[u16], solve: bool, pictures: bool) -> Vec<serde_json::Value> {
     use neopets_sim::playbot as pb;
     use serde_json::json;
     let fail = |e: String, fix: String| vec![json!({"error": e, "fix": fix})];
@@ -2376,7 +2435,7 @@ pub fn playtest(world: u32, goals: &[String], ticks: u64, give: &[u16], solve: b
     // A picture from above each place it got stuck (places within 6 of one pictured share its picture).
     let dir = folder().join("playtest");
     let mut pictured: Vec<([f32; 3], String)> = Vec::new();
-    for line in lines.iter_mut().filter(|l| l.get("stuck").is_some()) {
+    for line in lines.iter_mut().filter(|l| pictures && l.get("stuck").is_some()) {
         let Some(at) = line.get("at").and_then(|a| a.as_array()).map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect::<Vec<f32>>()).filter(|a| a.len() == 3) else { continue };
         let at = [at[0], at[1], at[2]];
         if let Some((_, pic)) = pictured.iter().find(|(p, _)| (p[0] - at[0]).hypot(p[2] - at[2]) < 6.0 && (p[1] - at[1]).abs() < 6.0) {

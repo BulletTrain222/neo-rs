@@ -131,8 +131,11 @@ draws); and the player bot (part 75, below): `playtest` (`world`, `goals`, `tick
 the goals it reached, and where it got stuck and why, with a picture of each place it got stuck as an image); and
 `balance` (`world`, or `campaign`, and `bot`: fair fights and prices, part 77, below); and quests as outlines (part
 81, below): `quest_read` (`world`, `name`: the quest as an outline) and `quest_write` (`world`, `outline`,
-`allow_disc`: the outline compiled into the world's lines, all or none, then the solver's answer). Its resources:
-`neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
+`allow_disc`: the outline compiled into the world's lines, all or none, then the solver's answer); and part 78's
+`report` (`world`, or `campaign`, and `bot`, `picture`, `tests`, `out`: the level report below, written as files, its
+lines and pictures) and `world_test` (`world`, `text`, `run`: the tests a world keeps, below, written and run). Its
+resources: `neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check,
+play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -908,6 +911,107 @@ event 5 when once if value presses >= 3 do mode 2 off; counter presses off; text
   or `jump mode 5` as its target; its action "Mode" names the mode, then on or off.
 - **MCP**: no tool of its own: `world_change` (an `add` of a `mode` line, an `event` line with a `button` trigger
   or a `mode` action) and `world_write` make them, `check` checks them, `schema` has their forms.
+
+### The level report
+
+`neopets-app --level-report 91003` makes one report of a world from what the other tools find, so you (or the
+user) can see it whole before and after a round of changes. `--level-report campaign [FILE]` reports the campaign's
+worlds together (its start world first; the levels folder's campaign.txt when no file is named). It has:
+
+- **Pieces by kind** (how many of each, their ids and names), **the quests** and their steps (text, marker,
+  rewards) with how far the solver gets in each, and **the story flags and values** the world uses: what sets,
+  clears, tests or shows each (`event 4 sets it on`), the game's own words for a story flag of its quests, the
+  user's note on it (the flag browser's, `flags.txt`) and its meaning (`meaning`: the campaign's story notes give it
+  once roadmap part 84 is built; null until then).
+- **Problems**: `--level-check`'s errors and warnings, each with where it came from (`from`: `file`, `walk`,
+  `text`, `solve` or `balance`), and the text that doesn't fit (part 76) apart.
+- **Can it be finished**: `--level-solve`'s answer (the way through, each quest, the findings).
+- **Fair fights and prices**: `--level-balance`'s verdicts (the player bot through the time trials unless
+  `--no-bot`).
+- **Where the hero can go**: roadmap part 74's answer once it is built; until then the section says it wasn't checked.
+- **A picture**: the grid view from above (part 69's `picture_grid`), as `WORLD-grid.png` (`--no-picture`: none).
+- **The tests the world keeps** (below): each, and with `--tests` each run and answered.
+
+Each tool runs once on one catalogue: the check takes the solver's and the balance's answers already found instead of
+finding them again. Most of the time is the picture (a run of the game, some seconds) and the bot's time trials.
+
+It writes `WORLD.md` (for people: a summary, then a section each) and `WORLD.json` (`{"report", "of", "name",
+"summary", "markdown", "json", "pictures", "sections": [...]}`) and the picture into the levels folder's `reports`
+folder, or `--out DIR` (for a campaign, `campaign.md` and `campaign.json`, a picture for each world). With `--json`
+it prints the report's head, then each section, one JSON object a line, and nothing else on standard output:
+
+- the head `{"report": [WORLDS], "of": "world"|"campaign", "name", "summary": {"pieces", "quests", "errors",
+  "warnings", "text_warnings", "finished" (null: no quests), "solver_findings", "fights": {VERDICT: N},
+  "balance_warnings", "reach", "tests", "tests_passed", "tests_failed"}, "markdown", "json", "pictures": [FILES]}`;
+- for each world `{"section": "world", "world", "name", "file", "base", "start", "summary"}`, `{"section":
+  "pieces", "world", "count", "kinds": {KIND: N}, "pieces": [{"id", "kind", "name", "at"}]}`, `{"section":
+  "quests", "world", "quests": [{"id", "name", "side", "about", "reward", "steps": [{"step", "text", "marker",
+  "reward"}], "started", "done", "reached"}]}`, `{"section": "flags", "world", "flags": [{"flag", "uses", "set",
+  "cleared", "tested", "game", "note", "meaning"}], "values": [{"value", "uses", "set", "tested", "shown", "note",
+  "meaning"}]}`, `{"section": "check", "world", "errors", "warnings", "summary", "notes", "problems": [...]}` (each
+  problem as `--level-check --json` has it, and `from`), `{"section": "text", "world", "warnings": [...]}`,
+  `{"section": "reach", "world", "checked": false, "why"}`, `{"section": "picture", "world", "file", "width",
+  "height", "grid", "pieces"}` (as `--level-shot WORLD grid` has them) and `{"section": "tests", "world", "file",
+  "kept", "tests", "unreadable", "ran"}` (with `--tests` also `passed`, `failed` and `results`, each as
+  `--level-test` answers it);
+- then `{"section": "solve", ...}` (`--level-solve --json`'s first line, with `way`, `quests`, `findings` and
+  `notes` lists of its other lines) and `{"section": "balance", "worlds", "start", "fights", "prices", "trials",
+  "findings", "notes"}` (`--level-balance --json`'s lines).
+
+Without `--json` it prints the summary and the files written. The exit code is 0 when it was written, 2 when it
+couldn't be made (`{"error", "fix"}`). The MCP server's `report` tool takes `world` (or `campaign: true`), `bot`,
+`picture`, `tests` and `out`, and answers with the lines above and each picture as an image. In a script, `report`
+prints the open world's report as the editor has it now (no picture, no bot, its tests listed but not run), a
+`script: report {...}` line each.
+
+### Tests kept with a world
+
+A world can keep its own tests in a file beside its level file: `91003.tests.txt` in the levels folder for world
+91003. Keep a test for each thing the world must go on doing (its quest can be finished, a gate opens, a fight can be
+won) and run them after every round of changes: they say at once what a change broke. The file's first line is
+`neo-rs tests 1`; then a test a line (blank lines and `#` lines are skipped), each what to run, `=>`, and what should
+come of it, with a name in quotes and a colon first if you like (`"the gate": script ...`):
+
+- `playtest GOAL... [give ID...] [ticks N] [solve] => reached [within SECONDS] | not reached | stuck [WHY]`: the
+  player bot (Playtests above) toward the goals, as `--level-playtest` takes them (a quest's name in quotes),
+  headless and without pictures. `reached within 300`: every goal reached, the last by 300 s of game time. `stuck
+  no route`: not every goal reached, and stuck that way at least once (`WHY` one of `no route`, `blocked`, `same
+  spot`, `nothing to do`, `dead`, `no progress`, `out of time`).
+- `solve [most N] => finished | not finished | quest "NAME" done | quest "NAME" not done | quest "NAME" started |
+  quest "NAME" not started | finding KIND | no finding KIND | no findings`: the solver (Can it be finished above;
+  `KIND` one of its findings' kinds: `step`, `start`, `lock`, `flag`, `item`, `shop`, `way`, `bound`).
+- `script STEP; STEP; ... => TEST [and TEST...]`: the game run hidden with the world open in the editor, the steps (a
+  script's commands, below; `play` first to play the world), then the level's tests, written as an event's `if` has
+  them (`flag 300 on`, `value gongs >= 3`, `item 98 >= 1`, `quest "Bells" done`, `step "Bells" = 2`, `hp hero < 50`),
+  looked at in the game as it is then (the script command `holds`). A `;` or `=>` inside quotes is part of its step.
+- `check => no errors | no warnings`: `--level-check`.
+
+```text
+neo-rs tests 1
+# The broken sword stays finishable, its blades count, and the bot can do it.
+"can be finished": solve => finished
+check => no errors
+"a blade counts": script play; wait 3; pad SQUARE; wait 5; pad SQUARE; wait 2; fire 28; wait 1 => value pieces = 1
+"the quest": playtest quest "The broken sword" give 98 => reached within 600
+```
+
+(The script skips the arrival cutscene and closes the greeting with Square first: an event's actions wait behind a
+running cutscene's.) `neopets-app --level-test 91003` runs them and answers each `PASS` or `FAIL` with what happened
+(`FAIL line 5 "a blade counts": script ... => value pieces = 1: value pieces = 1 doesn't hold (pieces is 0)`). With
+`--json`, one JSON object a line and nothing else on standard output: each test `{"line", "test", "name", "kind",
+"expect", "pass", "got", "seconds"}` and what its kind adds (a playtest's `ended`, `reached`, `goals`, `game_seconds`
+and `stuck` list; a solve's `finished` and `findings`; a script's `holds`, each `{"test", "holds", "now"}`, and
+`exit`; a check's `errors` and `warnings`), a line that can't be read `{"line", "test", "pass": false, "error",
+"fix"}`, and last `{"world", "file", "tests", "passed", "failed", "unreadable", "seconds"}`. The exit code is 0 when
+every test passed, 1 when one failed or a line can't be read, 2 when there was nothing to run (`{"error", "fix"}`: no
+level file or no tests file). The catalogue is read only when a solve or check test asks it.
+
+The MCP server's `world_test` tool takes `world`, `text` (the tests file's whole text, written first; refused, and
+nothing written, while a line can't be read) and `run` (false: only write them), and answers with `{"written",
+"tests", "unreadable"}` when it wrote them, then the lines above. In the editor, File > Run this world's tests runs
+them in the background; the menu's line then says how many passed and which lines failed (`--level-test` gives each
+answer). In a script, `holds TEST [and TEST...]` prints `script: holds {"test", "holds", "now"}` for each test now
+(`now`: what the game has for it, as `flag 300 is on`, `pieces is 1`, `quest "Bells" is active`).
 
 ## The world
 
@@ -2276,6 +2380,11 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `quest read NAME` and `quest write {JSON}` (part 81): a quest of the world being edited read back as an outline,
   and an outline (on the rest of the line; `"world": N` for another world) compiled into it, as "Quests as outlines"
   above has them; each answer printed as `quest {...}`. An open editor reads the file again at once.
+- `report` (part 78): the open world's level report as the editor has it now (The level report above; no picture,
+  no bot, its tests listed but not run), a `script: report {...}` line each. `holds TEST [and TEST...]`: the
+  level's tests, as an event's `if` has them, looked at in the game now, `script: holds {"test", "holds", "now"}`
+  each (a world's script tests end with it; Tests kept with a world above). `filemenu tests`: File > Run this world's
+  tests, as a click on it (`filemenu on` then shows how they went once they end).
 - `eye`: prints where the camera is and the way it looks (to check a ride or a glide).
 - `sounds`: prints the area sound bank, the music chosen (and what chose it: the world, a music zone or an event),
   the looping sounds events started, and each point's looping sound, playing or not (a hidden window's sound is

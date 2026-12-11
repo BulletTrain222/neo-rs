@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, and the world `world_query` last loaded.
@@ -80,6 +80,20 @@ impl Server {
         let lands = &mut self.lands;
         let mut read = |land: u32| lands.entry(land).or_insert_with(|| lt::land_meshes(land)).clone();
         lt::check_level(text, pack, &path(pack).with_extension("land"), cat, &mut read)
+    }
+
+    /// Work that asks the catalogue (read the first time) and the lands' walking meshes (each read once), as the check
+    /// asks them (part 78's report and world tests).
+    fn with_disc<R>(&mut self, work: impl FnOnce(Result<&Catalog, &str>, &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>) -> R) -> R {
+        let _ = self.catalog();
+        let cat = match &self.catalog {
+            Some(Ok(c)) => Ok(c),
+            Some(Err(e)) => Err(e.as_str()),
+            None => Err("no catalogue"),
+        };
+        let lands = &mut self.lands;
+        let mut read = |land: u32| lands.entry(land).or_insert_with(|| lt::land_meshes(land)).clone();
+        work(cat, &mut read)
     }
 }
 
@@ -566,6 +580,41 @@ pub(crate) const TOOLS: &[Tool] = &[
             )
         },
         run: quest_write,
+    },
+    // Part 78: the level report (level_report.rs, `--level-report`) and the tests kept with a world (world_tests.rs,
+    // `--level-test`).
+    Tool {
+        name: "report",
+        description: "One report of a world (or of the user's campaign's worlds) that brings together what the other tools find, each run once: its pieces by kind, its quests and their steps (with how far the solver gets in each), the story flags and values it sets, tests and shows (with the game's own words for a story flag and the user's notes), check's problems (each with from: file, walk, text, solve or balance), the text that doesn't fit, solve's answer, balance's verdicts (the player bot through the time trials unless bot: false), where the hero can go (not in this build yet: reach says so), a grid picture from above (picture: false skips it) and the tests the world keeps (tests: true runs them, as world_test does). Use it to see a world whole before and after a round of changes. It is written as a Markdown file for people and a JSON file beside it (in the levels folder's reports folder, or out). Give world, or campaign: true. Returns one JSON object a line: first {report (the worlds), of (world or campaign), name, summary {pieces, quests, errors, warnings, text_warnings, finished, solver_findings, fights (how many by verdict), balance_warnings, reach, tests, tests_passed, tests_failed}, markdown, json, pictures (files)}; then each section {section, ...}: for each world world {world, name, file, base, start, summary}, pieces {count, kinds {kind: n}, pieces [{id, kind, name, at}]}, quests {quests [{id, name, side, about, reward, steps [{step, text, marker, reward}], started, done, reached}]}, flags {flags [{flag, uses, set, cleared, tested, game, note, meaning}], values [{value, uses, set, tested, shown, note, meaning}]}, check {errors, warnings, summary, notes, problems [check's, + from]}, text {warnings}, reach {checked: false, why}, picture {world, file, width, height, grid, pieces} (as the picture tool's grid view), tests {file, kept, tests, unreadable, ran, passed, failed, results}; then solve {solve, start, finished, goals, states, most, bound, way, quests, findings, notes} and balance {worlds, start, fights, prices, trials, findings, notes} for them all. Then each grid picture.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("campaign", json!({"type": "boolean", "description": "report the user's campaign (the levels folder's campaign.txt), its worlds in order, instead of one world"})),
+                    ("bot", json!({"type": "boolean", "description": "run the player bot through the time trials (default true)"})),
+                    ("picture", json!({"type": "boolean", "description": "take a grid picture of each world (default true; some seconds each)"})),
+                    ("tests", json!({"type": "boolean", "description": "run the tests the world keeps (default false: they are listed)"})),
+                    ("out", json!({"type": "string", "description": "the folder to write the report's files in (default the levels folder's reports folder)"})),
+                ],
+                &[],
+            )
+        },
+        run: report,
+    },
+    Tool {
+        name: "world_test",
+        description: "Run the tests a world keeps beside its level file (WORLD.tests.txt in the levels folder), each answered pass or fail with what happened; with text, write the tests file first (refused, and nothing written, when a line can't be read). Keep a test for each thing a world must go on doing, and run them after every round of changes: they say at once what a change broke. The file: its first line `neo-rs tests 1`, then a test a line (# lines are notes), what to run, =>, and what should come of it, a name in quotes and a colon first if wanted: `playtest GOAL... [give ID...] [ticks N] [solve] => reached [within SECONDS] | not reached | stuck [WHY]` (the playtest tool's bot, headless; goals as playtest's, a quest's name in quotes), `solve [most N] => finished | not finished | quest \"NAME\" done | not done | started | not started | finding KIND | no finding KIND | no findings` (the solve tool), `script STEP; STEP; ... => TEST [and TEST...]` (the game run hidden with the world open: run_script's commands, play first to play it, then the level's tests as an event's if has them, such as flag 300 on and value gongs >= 3, looked at), `check => no errors | no warnings` (the check tool). Read the guide's section Tests kept with a world. Returns one JSON object a line: with text first {written (the file), tests, unreadable}; then each test {line, test, name, kind, expect, pass, got (what happened in words), seconds, ...: a playtest's ended, reached, goals, game_seconds, stuck; a solve's finished, findings; a script's holds [{test, holds, now}], exit; a check's errors, warnings}, a line that can't be read {line, test, pass: false, error, fix}; and last {world, file, tests, passed, failed, unreadable, seconds}.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the world's number")),
+                    ("text", json!({"type": "string", "description": "the tests file's whole text to write first (its first line neo-rs tests 1)"})),
+                    ("run", json!({"type": "boolean", "description": "run the tests (default true; false with text only writes them)"})),
+                ],
+                &["world"],
+            )
+        },
+        run: world_test,
     },
 ];
 
@@ -1081,6 +1130,55 @@ fn quest_write(server: &mut Server, args: &Value) -> Done {
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
 }
 
+/// Part 78: a world's or the campaign's report made and written (`level_report::make`, `write`), its lines, then each
+/// grid picture.
+fn report(server: &mut Server, args: &Value) -> Done {
+    let campaign = arg_bool(args, "campaign")?;
+    let world = arg_u32(args, "world")?;
+    let of = match world.filter(|_| !campaign) {
+        Some(pack) => {
+            read_world(pack)?;
+            crate::level_report::Of::World(pack)
+        }
+        None if campaign => crate::level_report::Of::Campaign(crate::play::campaign::path()),
+        None => return Err(Fail::Params("world is needed (or campaign: true)".into())),
+    };
+    let flag = |k: &str, default: bool| args.get(k).and_then(Value::as_bool).unwrap_or(default);
+    let opts = crate::level_report::Options { bot: flag("bot", true), picture: flag("picture", true), tests: flag("tests", false) };
+    let out = arg_str(args, "out")?.map_or_else(crate::level_report::reports_folder, PathBuf::from);
+    let mut r = server.with_disc(|cat, lands| crate::level_report::make(&of, opts, &out, cat, lands)).map_err(Fail::Tool)?;
+    crate::level_report::write(&mut r, &out, &crate::level_report::file_stem(&of)).map_err(|e| fail(e, "give out a folder that can be written"))?;
+    let mut content = vec![lines(std::iter::once(r.head.clone()).chain(r.sections.iter().cloned()))];
+    for p in &r.pictures {
+        if let Ok(bytes) = std::fs::read(p) {
+            content.push(image(&bytes));
+        }
+    }
+    Ok(content)
+}
+
+/// Part 78: a world's tests run (`world_tests::run_tests`), its tests file written first when `text` is given.
+fn world_test(server: &mut Server, args: &Value) -> Done {
+    let pack = need(arg_u32(args, "world")?, "world")?;
+    read_world(pack)?;
+    let mut out = Vec::new();
+    if let Some(text) = arg_str(args, "text")? {
+        let t = crate::world_tests::parse(text);
+        let file = crate::world_tests::file(pack);
+        if !t.unread.is_empty() {
+            let unread: Vec<Value> = t.unread.iter().map(|u| json!({"line": u.line, "test": u.text, "error": u.error, "fix": u.fix})).collect();
+            return Err(Fail::Tool(json!({"error": format!("{} lines of the tests can't be read; nothing was written", unread.len()), "fix": "write each line as the guide's Tests kept with a world has them", "lines": unread})));
+        }
+        std::fs::write(&file, text).map_err(|e| fail(format!("{}: {e}", lt::shown(&file)), "check that the levels folder can be written"))?;
+        out.push(json!({"written": lt::shown(&file), "tests": t.tests.len(), "unreadable": 0}));
+    }
+    if args.get("run").and_then(Value::as_bool).unwrap_or(true) {
+        let tests = crate::world_tests::read(pack).map_err(Fail::Tool)?;
+        out.extend(server.with_disc(|cat, lands| crate::world_tests::run_tests(pack, &tests, cat, lands)));
+    }
+    Ok(vec![lines(out)])
+}
+
 fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
@@ -1263,7 +1361,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "report", "world_test"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

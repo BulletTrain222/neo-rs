@@ -361,6 +361,8 @@ const FILE_MENU: &[(&str, Hit)] = &[
     ("Import world file...", Hit::FileImport),
     // Part 70: its words say whether it is on (`Txt::LiveLink`).
     ("AI live link", Hit::FileLiveLink),
+    // Part 78: its words say how the last run went (`Txt::WorldTests`).
+    ("Run this world's tests", Hit::FileTests),
 ];
 
 /// Whether a hit is an entry of the + menu.
@@ -383,6 +385,8 @@ pub(crate) enum Hit {
     FileImport,
     /// Part 70: the AI live link turned on or off (`live_link::switch`).
     FileLiveLink,
+    /// Part 78: the world's tests run in the background (`world_tests::start`).
+    FileTests,
     /// A panel's border (0 the Hierarchy's, 1 the Inspector's, 2 the Project's), dragged to size it (report 379).
     Border(usize),
     Tool(Tool),
@@ -768,6 +772,8 @@ pub(crate) enum Txt {
     TextureHelp,
     /// Part 70: the File menu's AI live link, on or off.
     LiveLink,
+    /// Part 78: the File menu's world tests, and how the last run went.
+    WorldTests,
 }
 
 /// A part shown, hidden or moved.
@@ -1312,6 +1318,9 @@ pub(crate) fn spawn(commands: &mut Commands) {
                     let mut t = r.spawn((Text::new(label), font(12.0), TextColor(TEXT), TextLayout::no_wrap()));
                     if hit == Hit::FileLiveLink {
                         t.insert(Txt::LiveLink);
+                    }
+                    if hit == Hit::FileTests {
+                        t.insert(Txt::WorldTests);
                     }
                 });
             }
@@ -2865,6 +2874,13 @@ fn group_script(ed: &mut Editor, ui: &mut EditorUi, play: &mut crate::play::Play
                 super::live_link::switch(ed);
                 println!("script: {}", super::live_link::script(&[]));
             }
+            // Part 78: the File menu's Run this world's tests, as a click on it (they run in the background; the menu's
+            // line says how they went once they end).
+            ["filemenu", "tests"] => {
+                let said = crate::world_tests::start(ed.pack);
+                println!("script: {said}");
+                ed.say(said);
+            }
             // Part 64: the File menu shown or shut (for a picture of it).
             ["filemenu", rest @ ..] => ui.file_menu = on(rest, ui.file_menu),
             _ => println!("script: didn't understand \"{act}\""),
@@ -4259,6 +4275,10 @@ pub fn ui_input(
             world_export(&mut ed);
         }
         Hit::FileLiveLink => super::live_link::switch(&mut ed),
+        Hit::FileTests => {
+            let said = crate::world_tests::start(ed.pack);
+            ed.say(said);
+        }
         Hit::FileImport => {
             ed.folder_ask = Some("World files");
             ed.say("The world files in the levels folder's worlds folder: double-click one to bring it in as a new world of yours");
@@ -5731,6 +5751,7 @@ pub fn ui_show(
             }
             Txt::Note => (ed.note.clone(), TEXT),
             Txt::LiveLink => (super::live_link::menu_label(), TEXT),
+            Txt::WorldTests => (crate::world_tests::menu_label(), TEXT),
             Txt::GridStep => (format!("Step {}", number(ed.grid.step)), TEXT),
             Txt::Sculpt(s) => (
                 match s {

@@ -10344,6 +10344,24 @@ pub fn editor_script(
                 println!("script: {l}");
             }
         }
+        // Part 78: the level's tests (as an event's `if` has them, `and` between them) looked at in the game as it is
+        // now, a JSON line each `{test, holds, now}` (the tests kept with a world end their scripts with it).
+        ["holds", ..] => match crate::world_tests::read_tests(line["holds".len()..].trim()) {
+            Ok(tests) => {
+                for t in &tests {
+                    let (holds, now) = play.test_now(t);
+                    println!("script: holds {}", serde_json::json!({"test": neopets_sim::level_edit::test_text(t), "holds": holds, "now": now}));
+                }
+            }
+            Err(e) => println!("script: holds {}", serde_json::json!({"error": e, "fix": "holds TEST [and TEST...], as an event's `if` has them: holds flag 300 on and value gongs >= 3"})),
+        },
+        // Part 78: the open world's level report as the editor has it now (`--level-report`, without its picture, the
+        // player bot or the world's tests run), a JSON line each.
+        ["report"] => {
+            for l in crate::level_report::script_report(ed.pack, &ed.edits) {
+                println!("script: report {l}");
+            }
+        }
         // Sculpting (part 32): on or off, the brush, its size and strength, the terrain's spacing, a stroke held at a
         // place, the sculpted ground taken away; and the land's height and slope at a place.
         ["sculpt", "on" | "off"] => {
