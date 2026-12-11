@@ -83,6 +83,8 @@ mod quest_outline;
 mod level_report;
 mod world_tests;
 mod templates;
+mod story_notes;
+mod talk_outline;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;

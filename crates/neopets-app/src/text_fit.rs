@@ -432,6 +432,19 @@ pub fn fit(m: &Measures, place: Place, text: &str) -> Fit {
     f
 }
 
+/// A conversation's line with its three or four choices listed under it (`quests::talk_box_text`), measured in the
+/// dialogue box as the game shows them together, as `check` measures such a node (part 82's outlines).
+pub fn fit_listed(m: &Measures, text: &str, labels: &[String]) -> Fit {
+    let asks: Vec<(String, u32)> = labels.iter().map(|l| (l.clone(), 0)).collect();
+    let measured = filled(text);
+    let (bytes, _) = quests::talk_box_text(quests::box_bytes(&measured), &asks);
+    let mut f = measure(m, Place::Dialogue, &bytes);
+    f.missing = missing(m, Place::Dialogue, &measured);
+    f.measured = measured;
+    f.empty = text.trim().is_empty();
+    f
+}
+
 /// The lines of a wrapped place, as byte ranges with their breaks.
 fn layout_lines(m: &Measures, place: Place, bytes: &[u8]) -> Vec<(usize, usize)> {
     match place {
