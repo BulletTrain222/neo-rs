@@ -60,7 +60,7 @@ pub(crate) enum PicKey {
 }
 
 /// The effect table and its sprite images, as the game has them (the effects' pictures are made from them).
-type FxSource = (Arc<neopets_sim::effect::EffectTable>, Arc<Vec<neopets_data::effect::GroupImage>>);
+pub(crate) type FxSource = (Arc<neopets_sim::effect::EffectTable>, Arc<Vec<neopets_data::effect::GroupImage>>);
 
 impl PicKey {
     /// A Project entry's picture, in the world `here` (an item's model can come with the world).
@@ -387,6 +387,39 @@ fn effect_picture(table: &neopets_sim::effect::EffectTable, images: &[neopets_da
         }
     }
     Some(out)
+}
+
+/// The tiles' pictures made on the caller's own thread at any size (part 69's contact sheets, ai_pics.rs): the same
+/// drawing as a tile's (`render`'s view and framing), `side` pixels square, with its own disc handle and kept reads.
+pub(crate) struct Painter {
+    disc: Disc,
+    index: ArchiveIndex,
+    cache: Cache,
+    fx: Option<FxSource>,
+}
+
+impl Painter {
+    pub(crate) fn new(disc: Disc, index: ArchiveIndex, fx: Option<FxSource>) -> Painter {
+        Painter { disc, index, cache: Cache::default(), fx }
+    }
+
+    /// The picture of `key` (RGBA, see-through round it; a ground texture's and an effect's opaque), None when
+    /// nothing can be drawn.
+    pub(crate) fn picture(&mut self, key: PicKey, side: u32) -> Option<Vec<u8>> {
+        let (disc, index, cache, fx) = (&mut self.disc, &self.index, &mut self.cache, self.fx.as_ref());
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match key {
+            PicKey::Ground(pack, group) => ground_of(disc, index, cache, pack, group, side),
+            PicKey::Effect(id) => fx.and_then(|(table, images)| effect_picture(table, images, id, side)),
+            _ => {
+                let d = drawing(disc, index, cache, key)?;
+                let s = side as usize;
+                let (out, shown) = draw(&d.paints(), View { side: s, ss: SS as usize, yaw: YAW.to_radians(), pitch: PITCH.to_radians(), frame: None })?;
+                (shown >= s * s / 100).then_some(out)
+            }
+        }))
+        .ok()
+        .flatten()
+    }
 }
 
 /// A worker: pictures made for the keys asked, each world's and region's bytes kept for the next (the tiles come world
