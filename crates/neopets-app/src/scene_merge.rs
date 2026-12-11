@@ -667,13 +667,14 @@ pub fn spawn(
             Some(t) => {
                 let image = env_textures.entry(t).or_insert_with(|| images.add(model_texture(&m.textures[t]))).clone();
                 // Bug report 415: a part no pixel of which passes the alpha test only blends (1411's evening-sky card,
-                // solid purple with the 0.5 mask of `env_base`). NEOPETS_TRACE_LAYER names each (diagnostic).
+                // solid purple with the 0.5 mask of `env_base`), as the GS blends, over a sky's brightness
+                // (`pass1::ENV_LAYER_FLOOR`); NEOPETS_SPRITE_FLOOR=linear blends it in linear light. NEOPETS_TRACE_LAYER
+                // names each (diagnostic).
                 let material = if crate::fails_alpha_test(m, p) {
                     if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
                         println!("ENVLAYER {pack} part {i} tex {:?} verts {}", p.texture, p.positions.len());
                     }
-                    let colour = p.raw_colors.iter().copied().max_by_key(|c| c[3]).unwrap_or([128; 4]);
-                    pass1::env_layer(image, crate::foliage_view::gamma_blend_factor_over(m, i, colour, pass1::ENV_LAYER_FLOOR))
+                    pass1::layer(image, true, crate::foliage_view::sprite_floor().map(|_| pass1::ENV_LAYER_FLOOR))
                 } else {
                     pass1::env_base_for(image, p.alpha)
                 };

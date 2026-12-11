@@ -116,21 +116,25 @@ pub fn env_base(texture: Handle<Image>) -> Pass1Material {
     Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 3.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true, dst_alpha: false }
 }
 
-/// The material of an environment-mapped pass 0 with the ordinary blend none of whose pixels passes the alpha test
-/// (`crate::fails_alpha_test`; SPEC-0003 TEST): view-generated UVs, blended by its alpha, no depth written. Bug report
-/// 415: 1411's evening-sky card outside the tower windows (vertex alpha 96 of 128) drew as a solid purple sheet with
-/// the 0.5 mask of `env_base`; the original lays it over sky dome 3, whose clouds show faintly through it.
-/// `opacity` scales its alpha (mode z, 1 for every other blended pass): the GS blends display bytes, so this build
-/// matches its result over a floor (`crate::foliage_view::gamma_blend_factor_over` with `ENV_LAYER_FLOOR`).
-pub fn env_layer(texture: Handle<Image>, opacity: f32) -> Pass1Material {
-    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 2.0, opacity, 0.0), offset: Vec4::ZERO }, texture, blend: true, mask: false, dst_alpha: false }
+/// The material of a part with the ordinary blend none of whose pixels passes the alpha test (`crate::fails_alpha_test`;
+/// SPEC-0003 TEST): a layer, blended and writing no depth, unlit (its colour the texel times the vertex colour, the
+/// modulate of SPEC-0046 Colour pipeline), with view-generated UVs when `env`. The GS blends display bytes (Colour
+/// pipeline, step 7) and Bevy blends linear light, so with a `floor` (a display value, 0 to 1) the shader gives each
+/// pixel the alpha 1 - (1 - a)^2.2, which makes a channel the layer does not add to exact over anything, and the
+/// colour that makes the GS's result exact over that floor (mode w is 1 + the floor); without one it blends in linear
+/// light. Mode z scales the alpha (the object's draw opacity, `LayerFade`). Bug reports 408 and 409: 1299's misty
+/// clouds and wisps, cut by the 0.5 mask; 415: 1411's evening-sky card outside the tower windows (its colour a dark
+/// purple, vertex alpha 96 of 128), drawn solid with the mask of `env_base`, then a pale tan in linear light.
+pub fn layer(texture: Handle<Image>, env: bool, floor: Option<f32>) -> Pass1Material {
+    let mode = Vec4::new(if env { 1.0 } else { 0.0 }, 2.0, 1.0, floor.map_or(0.0, |f| 1.0 + f.clamp(0.0, 1.0)));
+    Pass1Material { params: Pass1Params { mode, offset: Vec4::ZERO }, texture, blend: true, mask: false, dst_alpha: false }
 }
 
-/// The floor an environment-mapped layer's opacity is matched over (`env_layer`; a display value). This build's
-/// choice: such a layer is a card of the level laid over the sky dome (1411's evening-sky card, bug report 415), and
-/// in linear light its dark purple at the GS's weight let the bright yellow sky through as a pale tan, where the
-/// GS's blend of display bytes keeps a mauve. Matched over the far sprites' dark floor it stayed tan.
-pub const ENV_LAYER_FLOOR: f32 = 0.8;
+/// The floor an environment-mapped layer is matched over (`layer`; a display value). This build's choice: such a
+/// layer is a card laid over the sky dome (1411's evening-sky card, bug report 415), so the floor is about a sky's
+/// brightness; over 1411's dome every channel then lands within about a dozen levels of the GS's blend of display
+/// bytes. Placed objects' layers use the far sprites' dark floor (`crate::foliage_view::sprite_floor`).
+pub const ENV_LAYER_FLOOR: f32 = 0.6;
 
 /// The material of an environment-mapped pass 0 by its ALPHA register: an additive one (0x48,
 /// 0x58, 0x68 with FIX; SPEC-0003 ALPHA) adds over what is below, as a pass 1 does, instead of
@@ -347,6 +351,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(c, 1.0);
     }
+    // Mode w above 0.5 (`layer`): blended as the GS blends display bytes, matched over the floor mode w - 1; unlit.
+    if pass1.mode.w > 0.5 {
+        var lc = t.rgb;
+        var la = t.a;
+#ifdef VERTEX_COLORS
+        lc = lc * in.color.rgb;
+        la = la * in.color.a;
+#endif
+        let la1 = clamp(la * pass1.mode.z, 0.0, 1.0);
+        let a2 = 1.0 - pow(max(1.0 - la1, 0.000001), 2.2);
+        let f = clamp(pass1.mode.w - 1.0, 0.000001, 1.0);
+        let g = pow(max(lc, vec3<f32>(0.000001)), vec3<f32>(1.0 / 2.2));
+        let want = pow(max(la1 * g + vec3<f32>((1.0 - la1) * f), vec3<f32>(0.000001)), vec3<f32>(2.2));
+        let lc2 = clamp((want - vec3<f32>((1.0 - a2) * pow(f, 2.2))) / max(a2, 0.0001), vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(lc2, a2);
+    }
     return vec4<f32>(c, a * pass1.mode.z);
 }
 "#;
@@ -370,10 +390,14 @@ mod tests {
 
     #[test]
     fn an_environment_mapped_layer_blends_and_writes_no_depth() {
-        // Report 415: a part no pixel of which passes the alpha test is blended by its alpha with view-generated UVs
-        // (mode x 1, the ordinary blend's mode y 2), where `env_base` is solid with the 0.5 mask.
-        let l = env_layer(Handle::default(), 1.2);
-        assert!(matches!(l.alpha_mode(), AlphaMode::Blend) && l.params.mode.x == 1.0 && l.params.mode.y == 2.0 && l.params.mode.z == 1.2 && !l.dst_alpha);
+        // Reports 408, 409 and 415: a part no pixel of which passes the alpha test is blended (the ordinary blend's mode
+        // y 2, at full opacity, mode z 1), with view-generated UVs when environment-mapped (mode x 1), matched over its
+        // floor (mode w 1 + the floor) or in linear light (mode w 0); `env_base` is solid with the 0.5 mask.
+        let l = layer(Handle::default(), true, Some(0.6));
+        assert!(matches!(l.alpha_mode(), AlphaMode::Blend) && l.params.mode.x == 1.0 && l.params.mode.y == 2.0 && l.params.mode.z == 1.0 && !l.dst_alpha);
+        assert!((l.params.mode.w - 1.6).abs() < 1e-6);
+        let o = layer(Handle::default(), false, None);
+        assert!(matches!(o.alpha_mode(), AlphaMode::Blend) && o.params.mode.x == 0.0 && o.params.mode.w == 0.0);
         assert!(matches!(env_base(Handle::default()).alpha_mode(), AlphaMode::Mask(_)));
     }
 

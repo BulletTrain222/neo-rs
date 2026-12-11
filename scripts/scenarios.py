@@ -6139,8 +6139,8 @@ SCENARIOS.append(("bug report 407: scroll bars on the editor's Hierarchy, the Pr
 # objects of pack 1299 are the starry void around the endless staircase (a dark starfield shell, a misty purple cloud
 # shell and three grey wisp shells). They stayed in state 3, so nothing drew them and sky dome 1's blue sky and sea
 # showed behind the stairs. The puzzle's build turns them on (SPEC-0028 Pack 1299 looping-door puzzle, Resets), and
-# their cloud and wisp layers, which no pixel of passes the alpha test, draw blended (SPEC-0003 TEST), at the far sprites'
-# gamma-space opacity (`gamma_blend_factor`). Pictured from
+# their cloud and wisp layers, which no pixel of passes the alpha test, draw blended (SPEC-0003 TEST) as the GS blends
+# display bytes (`pass1::layer`, over the far sprites' dark floor). Pictured in the Original grade (NEOPETS_GFX) from
 # the report's eye at the door; the top right of the picture, sky before, is to be the void: no dome blue there, and
 # the void's purple mist (blue and red above green on the whole).
 def void_behind_stairs(out):
@@ -6165,16 +6165,17 @@ SCENARIOS.append(("bug reports 408 and 409: in Fyora's Library (1299) the starry
                   "SPEC-0028 Pack 1299 looping-door puzzle (Resets: the build re-activates every placed object; the spin and the offset); SPEC-0003 TEST "
                   "(a pixel failing the alpha test is still blended); SPEC-0046 Sky domes (dome 1 for 1299, drawn first, covered by everything)",
                   0, 1299, ['--window', '--pack', '1299', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r408_void.png')],
-                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_FREECAM': '-113.66,64.68,-79.33,0.3586,-0.0118,90'}, void_behind_stairs))
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_FREECAM': '-113.66,64.68,-79.33,0.3586,-0.0118,90'}, void_behind_stairs))
 
 
 # Bug report 415 (the user, in the Altador tower, world 1411: "The window shows only purple"): outside the tower's
 # windows stands a card of the level (scene part 288, environment-mapped, the ordinary blend, vertex colour
 # (38, 0, 51) at alpha 96 of 128). No pixel of it passes the alpha test, so the original lays it over sky dome 3's
-# yellow cloudy sky as a see-through mauve wash (SPEC-0003 TEST; its opacity matched to the GS's blend of display
-# bytes over a bright floor, `pass1::ENV_LAYER_FLOOR`); drawn solid with the 0.5 mask, it hid the sky behind
-# a flat purple (77, 0, 76). Pictured from the report's eye at the window: inside the window the purple is gone (green
-# well above 0), the sky is warm (red above green) and the dome's clouds show through (not one flat colour).
+# yellow cloudy sky as a see-through purple wash (SPEC-0003 TEST; blended as the GS blends display bytes, `pass1::layer`,
+# over a sky's brightness, `pass1::ENV_LAYER_FLOOR`); drawn solid with the 0.5 mask, it hid the sky behind a flat
+# purple (77, 0, 76). Pictured in the Original grade (NEOPETS_GFX) from the report's eye at the window: inside the
+# window the purple is gone (green well above 0), the sky is warm (red above green) and the dome's clouds show through
+# (not one flat colour).
 def window_sky(out):
     if 'ENVLAYER 1411 part 288 ' not in out:
         return 'the sky card (1411 part 288) was not drawn as a blended layer'
@@ -6199,7 +6200,7 @@ SCENARIOS.append(("bug report 415: in the Altador tower (1411) the evening sky s
                   "not a flat purple",
                   "SPEC-0003 TEST (a pixel failing the alpha test is still blended and writes no depth); SPEC-0046 Sky domes (dome 3 for 1411, drawn first)",
                   0, 1411, ['--window', '--pack', '1411', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r415_window.png')],
-                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_LAYER': '1', 'NEOPETS_FREECAM': '-68.954,153.004,142.686,0.4385,0.3931,90'}, window_sky))
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_TRACE_LAYER': '1', 'NEOPETS_FREECAM': '-68.954,153.004,142.686,0.4385,0.3931,90'}, window_sky))
 
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's

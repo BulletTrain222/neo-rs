@@ -1284,6 +1284,7 @@ fn main() {
     app.add_systems(Update, sync_blocks.after(sync_objects));
     app.add_systems(Update, sync_fuses.after(sync_objects));
     app.add_systems(Update, sync_object_fades.after(sync_objects));
+    app.add_systems(Update, sync_layer_fades.after(sync_objects));
     app.add_systems(Update, send_rumble);
     app.add_systems(Update, sync_uv_flip);
     app.add_systems(Startup, (setup_movies, movie_view::spawn_screen));
@@ -4043,7 +4044,7 @@ fn only_blended(m: &neopets_data::model::ModelData, p: &neopets_data::model::Mes
 
 /// A textured part with the ordinary blend none of whose pixels passes the alpha test (SPEC-0003 TEST: GEQUAL 120 of
 /// 128): its texture's largest alpha times its largest vertex alpha is below 120 of 128, so the original only blends it
-/// and writes no depth. Placed objects (`only_blended`) and environment-mapped scene parts (`pass1::env_layer`; bug
+/// and writes no depth. Placed objects (`only_blended`) and environment-mapped scene parts (`pass1::layer`; bug
 /// report 415: 1411's evening-sky card outside the tower windows, vertex alpha 96, drawn solid purple over the sky)
 /// are drawn so. NEOPETS_NO_LAYER_BLEND turns the rule off (diagnostic).
 pub(crate) fn fails_alpha_test(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
@@ -4384,6 +4385,33 @@ fn sync_object_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut ObjFa
     }
 }
 
+/// A placed object's layer part (`pass1::layer`; bug reports 408 and 409), for the object's draw opacity as `ObjFade`
+/// has it: the opacity is its own layer material's mode z, which scales the alpha before the blend.
+#[derive(Component)]
+struct LayerFade {
+    pack: u32,
+    obj: usize,
+    opacity: f32,
+}
+
+/// Each frame: a layer part takes its object's opacity (`sync_object_fades`). NEOPETS_NO_OBJ_FADE: none (diagnostic).
+fn sync_layer_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut LayerFade, &MeshMaterial3d<pass1::Pass1Material>)>, mut materials: ResMut<Assets<pass1::Pass1Material>>) {
+    let Some(state) = state else { return };
+    if std::env::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
+        return;
+    }
+    for (mut f, mat) in &mut parts {
+        let want = state.play.object_opacity(f.pack, f.obj).min(1.0);
+        if (want - f.opacity).abs() < 1e-4 {
+            continue;
+        }
+        f.opacity = want;
+        if let Some(mut m) = materials.get_mut(&mat.0) {
+            m.params.mode.z = want;
+        }
+    }
+}
+
 fn sync_objects(state: Option<Res<PlayState>>, mut roots: Query<(&ObjectRoot, &mut Transform, &mut Visibility)>) {
     let _span = crate::perf::span("sync_objects");
     let Some(state) = state else { return };
@@ -4684,9 +4712,12 @@ fn sync_worlds(
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
                         // Bug reports 408 and 409: a part no pixel of which passes the alpha test is a blended layer,
                         // with every triangle (`only_blended`): 1299's misty purple clouds and grey wisps around the
-                        // stairs were cut away by the 0.5 mask, or left as hard black shapes. The GS blends in gamma
-                        // space, so its opacity takes the far sprites' factor (`gamma_blend_factor`): in linear light
-                        // the purple mist lifted the dark starfield behind it to a bright violet.
+                        // stairs were cut away by the 0.5 mask, or left as hard black shapes. It is drawn by the pass-1
+                        // layer (`pass1::layer`), which blends as the GS does, in display bytes, matched over the far
+                        // sprites' dark floor: in linear light the purple mist lifted the dark starfield behind it to a
+                        // bright violet. A fuse's copies keep a blended standard material, its opacity scaled by
+                        // `gamma_blend_factor`.
+                        let mut layers = std::collections::HashMap::new();
                         let parts: Vec<_> = parts
                             .into_iter()
                             .map(|(k, mesh, material, flip)| match m.parts.get(k).filter(|p| only_blended(&m, p)) {
@@ -4699,6 +4730,9 @@ fn sync_worlds(
                                     let colour = p.raw_colors.iter().copied().max_by_key(|c| c[3]).unwrap_or([128; 4]);
                                     let a = own.base_color.alpha() * foliage_view::gamma_blend_factor(&m, k, colour);
                                     own.base_color.set_alpha(a);
+                                    if let Some(t) = own.base_color_texture.clone() {
+                                        layers.insert(k, pass1_materials.add(pass1::layer(t, false, foliage_view::sprite_floor())));
+                                    }
                                     (k, mesh, materials.add(own), flip)
                                 }
                                 None => (k, mesh, material, flip),
@@ -4751,6 +4785,12 @@ fn sync_worlds(
                                     if let Some(s) = scroll {
                                         e.insert(pass1::Pass1Scroll(*s));
                                     }
+                                    continue;
+                                }
+                                // Bug reports 408 and 409: a layer, drawn by the pass-1 layer (above), with the object's
+                                // draw opacity (`LayerFade`).
+                                if let Some(l) = layers.get(&k) {
+                                    c.spawn((Mesh3d(mesh), MeshMaterial3d(l.clone()), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0)), LayerFade { pack, obj: i, opacity: 1.0 }));
                                     continue;
                                 }
                                 let fade = ObjFade { pack, obj: i, own: material.clone(), twin: None, opacity: 1.0 };
