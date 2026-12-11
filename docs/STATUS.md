@@ -534,6 +534,50 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 102 (2026-12-11): an editable copy of a game world.** The plan from 2026-12-11. This build's own editor feature; it runs this build's level-script code for the specs' level scripts (SPEC-0045, SPEC-0022, SPEC-0006) in a user's world (docs/LEVEL-EDITOR.md part 102; docs/LEVEL-AI.md "An editable copy of a game world").
+  - **The copy.** `base PACK script` keeps the disc world's own script running in a user's world: its triggers, characters, scenes and doors.
+    - `script trigger N off` and `script character REGION RECORD off` switch parts of it off.
+    - A user's character with `own` stands in for the game's one; a user's door over a game door takes it over.
+  - **Making one.** `--level-copy PACK [WORLD] [--import]` makes the copy in one step, and the editor's + and File menus have "Editable copy of this world". `--import` brings the script's characters in as stand-ins and its entries as points.
+  - **Listing the script.** `--level-script-info WORLD` lists what the script does: triggers, doors, characters, objects and flags (neopets-sim land_script.rs, app script_info.rs). The Inspector's World section shows the same, and MCP has `world_copy` and `script_info`.
+  - **The check warns** where the user's changes clash with the script, each with a fix: a stand-in far from where the script walks it, a hidden object the script uses, and others.
+  - **A fix on the way:** a door going to point 0 of the world the hero is in did nothing; it now goes to the world's start.
+  - **Checked:**
+    - unit tests;
+    - scenario "an editable copy of a game world": Meridell Village copied, with these checked in play:
+      - the chase start's scene runs with the game's lines;
+      - an imported character says his line;
+      - a switched-off sign shows no caption;
+      - a taken-over guard stands where the user put him;
+      - a user's quest runs to the end;
+    - scenario "the doors of an editable copy": the game's inn door and back, a door to the copy's start, and a part 104 interior from a copy's door;
+    - pictures of the copy and the game from the same spot;
+    - the "mcp server" rows;
+    - 42 editor scenarios.
+  - **Not verified:**
+    - **Characters stay put:** characters brought in or stood in for stay for good. The game's zones no longer bring them in or take them away, so after the chase the copy's guards stay where the game's are gone.
+    - **The listing** comes from 16 sampled sets of flags, so a flag read only in another state is missed.
+    - **The import** doesn't bring items, shops or doors.
+- **Editor part 124 (2026-12-11): quests across worlds.** The plan from 2026-12-11; this build's own (docs/LEVEL-EDITOR.md part 124; docs/LEVEL-AI.md "Quests across worlds").
+  - **One quest, declared once.** A quest's lines live in one world, its home; a step done elsewhere says `in WORLD` and has its marker in that world. The talks and events that move it are written in the worlds where they happen. Saves, the journal and the solver already worked by the quest's name, so nothing new was needed at run time.
+  - **Reading and writing.** `--level-quest campaign|W1,W2,W3 read|write` reads a quest across the worlds as one outline and writes it to every world it touches. The write is all or none: each file is checked unchanged, a version kept, and the files put back if any write fails (neopets-sim quest_span.rs). MCP `quest_read` and `quest_write` take `campaign` or `worlds`.
+  - **In play:**
+    - the journal says which world a step is in, and the world on the way;
+    - the map marker sits on the door toward that world, or on the step itself once there.
+  - **Solver and report:** they name the world a step is stuck in.
+  - **Checked:**
+    - unit tests;
+    - scenario "quests across worlds": a village, a farm and a wood built with the tools; then:
+      - the quest written, read back as JSON and as text, and written again unchanged;
+      - a mistake in one world refused, with every file unchanged;
+      - the quest played through the doors, with a save in the wood and a load in a new run, finished at the giver;
+      - the journal and markers checked in each world;
+    - map pictures looked at;
+    - the "mcp server" rows.
+  - **Not verified:**
+    - **Markers** show in a user's world only once it has a map picture.
+    - **The way there** is the first door toward the world, not the nearest.
+    - **The game's own quests** aren't compared yet; part 125 surveys how they are shaped.
 - **Editor part 104 (2026-12-11): houses you can enter.** The plan from 2026-12-11 (good-looking levels and quests across worlds). Mostly this build's own; the trip's fade timing follows SPEC-0026 (docs/LEVEL-EDITOR.md part 104; docs/LEVEL-AI.md "Houses you can enter").
   - **Interiors.** A user's world marked `interior` is entered through a door piece of an outside world and left by its way out. The hero comes back out in front of the door he took, after the game's fade out and in (play/houses.rs). A save made inside loads outside that door.
   - **Making one.** `--level-interior OUTSIDE DOOR [like PACK] [size W D H] [kit PACK] [into WORLD] [--dry]` makes an interior in one step, all or none, linked both ways (neopets-sim level_house.rs, level_interior.rs).

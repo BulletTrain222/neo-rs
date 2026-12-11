@@ -687,6 +687,7 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      from world to world. Part 73's solver and part 78's report treat it as one quest across the campaign.
      Checked by: a quest over three worlds (a village, a farm, a wood, then back) compiled, solved, and played
      through by script across the worlds, with a save and a load halfway; a round trip of the outline.
+     Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 124).
 125. **How the game's own quests are shaped (AI, story).** A survey of the original's quests, made from the specs
      and from the quest rows this build reads off the disc: the kinds of step they use, how they move between
      areas, how one character hands on to the next, and what they give. It becomes a guide section the AI follows,
@@ -756,6 +757,7 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      triggers and objects, so the user's events can add to it or take parts over. Any disc world becomes an editable
      copy in one step.
      Checked by: Meridell Village as such a copy plays as the game's own, with one event of the user's added.
+     Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 102: `base PACK script`, `--level-copy`).
 103. **The story's acts (story).** The game's acts and adventure state as tests and actions, so a campaign can
      follow the story, change it or re-order it.
      Checked by: a trace of a campaign that starts in a later act.

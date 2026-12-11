@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::level_edit::{self as le, Action, Edits, Node, NodeNext, Once, Op as Cmp, Piece, Place, Problem, Prize, QuestIs, Shape, Speaker, Talk, TalkWho, Test, Trigger};
+use crate::level_edit::{self as le, Action, Edits, Node, NodeNext, Once, Op as Cmp, Piece, Place, Problem, Prize, QuestIs, Shape, Speaker, Talk, TalkWho, Test, Trigger, UserQuest};
 use crate::level_ops as ops;
 
 /// A piece an outline names: by its id, or by its name in the editor's Hierarchy (a `name ID "..."` line).
@@ -132,17 +132,22 @@ pub struct Said {
     pub after: Vec<String>,
 }
 
-/// Who gives the quest, and what is said.
+/// Who gives the quest, and what is said. `world` (part 124, a quest across worlds): the world it is in (None: the
+/// outline's own).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Giver {
+    pub world: Option<u32>,
     pub needs: Needs,
     pub said: Said,
 }
 
 /// A step: its number (None: the one after the last), its words in the journal, the piece its marker points to, what
-/// passing it gives (`money 20`, `item 12 2`, `flag 600`), what it needs and what is said when it is done.
+/// passing it gives (`money 20`, `item 12 2`, `flag 600`), what it needs and what is said when it is done. `world`
+/// (part 124): the world it is done in, its pieces and its marker there (None: the outline's own world; its step line
+/// then says `in WORLD` when that isn't the quest line's world).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Step {
+    pub world: Option<u32>,
     pub n: Option<u32>,
     pub text: String,
     pub marker: Option<Pick>,
@@ -151,11 +156,13 @@ pub struct Step {
     pub said: Said,
 }
 
-/// A piece made when the outline asks for it (part 67's add operation), named so the outline can name it.
+/// A piece made when the outline asks for it (part 67's add operation), named so the outline can name it; `world`
+/// (part 124): the world it is made in (None: the outline's own).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Make {
     pub name: String,
     pub op: ops::Op,
+    pub world: Option<u32>,
 }
 
 /// A quest as an outline.
@@ -173,6 +180,10 @@ pub struct Outline {
     /// The quest's own lines the outline can't say, each piece's lines as the file writes them: written back as they
     /// are.
     pub kept: Vec<String>,
+    /// Part 124, a quest across worlds: the world whose level holds the quest's line and its steps (None: the outline is
+    /// one world's), and the lines kept in each world, by world.
+    pub home: Option<u32>,
+    pub kept_in: Vec<(u32, String)>,
 }
 
 /// What each piece of a quest is to its outline.
@@ -194,7 +205,7 @@ pub struct Refusal {
     pub fix: String,
 }
 
-fn refuse(part: &str, error: impl Into<String>, fix: impl Into<String>) -> Refusal {
+pub fn refuse(part: &str, error: impl Into<String>, fix: impl Into<String>) -> Refusal {
     Refusal { part: part.to_string(), error: error.into(), fix: fix.into() }
 }
 
@@ -614,8 +625,21 @@ fn build_quest(o: &Outline, numbers: &[u32], id: u32, place: Place, ctx: &Ctx) -
     for (step, n) in o.steps.iter().zip(numbers) {
         let part = format!("step {n}");
         let mut t = format!("step {id} {n} {}", q(&step.text));
-        if let Some(m) = &step.marker {
-            let _ = write!(t, " marker {}", ctx.id_of(m, &part, "marker")?);
+        // Part 124: a step done in another world, its marker a piece of that world (looked for there).
+        if let Some(w) = step.world {
+            let _ = write!(t, " in {w}");
+        }
+        match (&step.marker, step.world) {
+            (Some(Pick::Id(m)), Some(_)) => {
+                let _ = write!(t, " marker {m}");
+            }
+            (Some(Pick::Name(m)), Some(w)) => {
+                return Err(refuse(&part, format!("step {n} is done in world {w}, and its marker \"{m}\" is named, not given by id"), "give the marker's id in that world, or write the quest across worlds (campaign or worlds), where names are looked for in each step's world"));
+            }
+            (Some(m), None) => {
+                let _ = write!(t, " marker {}", ctx.id_of(m, &part, "marker")?);
+            }
+            (None, _) => {}
         }
         for r in &step.reward {
             let _ = write!(t, " reward {r}");
@@ -630,7 +654,7 @@ fn build_quest(o: &Outline, numbers: &[u32], id: u32, place: Place, ctx: &Ctx) -
 }
 
 /// The steps' numbers: each its own, or the one after the last (from 1).
-fn numbers(o: &Outline) -> Result<Vec<u32>, Refusal> {
+pub fn numbers(o: &Outline) -> Result<Vec<u32>, Refusal> {
     let mut out: Vec<u32> = Vec::new();
     for (i, s) in o.steps.iter().enumerate() {
         let n = s.n.unwrap_or_else(|| out.last().map_or(1, |l| l + 1));
@@ -709,10 +733,69 @@ fn shown_only(p: &Piece) -> bool {
     }
 }
 
+/// What of a quest one world's level holds (part 124, a quest across worlds; `Share::one()` for a quest of one world):
+/// whether it holds the quest's line and steps (`home`), the quest's line as it stands, when it is another world's
+/// (`old`: that world, and the line; None: this level's own, if it has one), and whether the quest spans worlds
+/// (`span`: the warnings about the whole quest are then the caller's).
+#[derive(Clone, Copy, Debug)]
+pub struct Share<'a> {
+    pub home: bool,
+    pub old: Option<(u32, &'a UserQuest)>,
+    pub span: bool,
+}
+
+impl Share<'_> {
+    pub fn one() -> Share<'static> {
+        Share { home: true, old: None, span: false }
+    }
+}
+
 /// Outline `o` compiled into level `text` (world `pack`, one of the user's when `user_world`): a quest of its name
 /// there replaced, all or nothing. `more` adds the caller's checks (the disc's things).
 pub fn compile(text: &str, pack: u32, user_world: bool, o: &Outline, more: &dyn Fn(&str, &Edits) -> Vec<Problem>) -> Result<Compiled, Vec<Refusal>> {
+    compile_in(text, pack, user_world, o, Share::one(), more)
+}
+
+/// A quest's line in a level by its name: its id and the line.
+pub fn quest_line<'a>(e: &'a Edits, name: &str) -> Option<(u32, &'a UserQuest)> {
+    e.pieces.iter().find_map(|(id, p)| match p {
+        Piece::Quest(x) if x.name == name => Some((*id, x)),
+        _ => None,
+    })
+}
+
+/// Outline `o` compiled into level `text` as `compile` does, the level holding what `share` says of the quest (part
+/// 124): its line only when it is the quest's home, its giver when `o` has one, and the parts of the steps done here
+/// (those whose `world` is None; the others' steps are only lines of the quest's, `in` their worlds).
+pub fn compile_in(text: &str, pack: u32, user_world: bool, o: &Outline, share: Share, more: &dyn Fn(&str, &Edits) -> Vec<Problem>) -> Result<Compiled, Vec<Refusal>> {
     let one = |r: Refusal| vec![r];
+    // A world that is this one's is no other's.
+    let mut o = o.clone();
+    for s in &mut o.steps {
+        if s.world == Some(pack) {
+            s.world = None;
+        }
+    }
+    if let Some((w, _)) = o.kept_in.iter().find(|(w, _)| *w != pack) {
+        return Err(one(refuse("kept", format!("lines are kept in world {w}, not world {pack}"), "write the quest across worlds (campaign or worlds), or keep them in this world")));
+    }
+    let more_kept: Vec<String> = o.kept_in.drain(..).map(|(_, k)| k).collect();
+    o.kept.extend(more_kept);
+    let o = &o;
+    if let Some(w) = o.giver.as_ref().and_then(|g| g.world).filter(|w| *w != pack) {
+        return Err(one(refuse("giver", format!("the giver is in world {w}, not world {pack}"), "write the quest across worlds (--level-quest campaign, or quest_write with campaign or worlds), or give the giver in this world")));
+    }
+    if let Some((i, m)) = o.make.iter().enumerate().find(|(_, m)| m.world.is_some_and(|w| w != pack)) {
+        return Err(one(refuse(&format!("make[{i}]"), format!("\"{}\" is made in world {}, not world {pack}", m.name, m.world.unwrap_or(pack)), "write the quest across worlds (campaign or worlds), or make it in this world")));
+    }
+    if o.home.is_some_and(|h| h != pack) && share.home && !share.span {
+        return Err(one(refuse("home", format!("the quest's line is in world {}, not world {pack}", o.home.unwrap_or(pack)), "write the quest across worlds (campaign or worlds)")));
+    }
+    for (i, s) in o.steps.iter().enumerate() {
+        if let (Some(w), true) = (s.world, s.needs.way != Way::Nothing || s.said != Said::default()) {
+            return Err(one(refuse(&format!("steps[{i}]"), format!("the step is done in world {w}, but what it needs and says is written for world {pack}"), "write the quest across worlds (campaign or worlds) to give a step in another world its needs, or leave its needs out here")));
+        }
+    }
     if o.name.trim().is_empty() {
         return Err(one(refuse("quest", "the quest has no name", "give \"quest\": its name, as the journal shows it")));
     }
@@ -727,10 +810,19 @@ pub fn compile(text: &str, pack: u32, user_world: bool, o: &Outline, more: &dyn 
     };
     let text = if text.trim().is_empty() { format!("{}\n", le::HEADER) } else { text.to_string() };
     let (old, before) = checked(&text);
-    // The quest as it stands: its own pieces and what each is.
-    let (roles, owned, old_quest) = match read(&old, &o.name) {
-        Ok(r) => (r.roles, r.owned, Some(r.quest)),
-        Err(_) => (BTreeMap::new(), BTreeSet::new(), None),
+    // The quest as it stands: its own pieces and what each is (part 124: its line may be another world's, and only
+    // the steps done here are this level's to have).
+    let here_line = quest_line(&old, &o.name);
+    let (roles, owned, old_quest) = match (share.old, here_line) {
+        (Some((home, def)), line) => {
+            let f = find(&old, &o.name, line.map(|l| l.0), def, &|n| def.steps.get(&n).is_some_and(|s| s.world.unwrap_or(home) == pack), true);
+            (f.roles, f.owned, line.map(|l| l.0))
+        }
+        (None, Some((qid, def))) => {
+            let f = find(&old, &o.name, Some(qid), def, &|n| def.steps.get(&n).is_some_and(|s| s.world.is_none()), true);
+            (f.roles, f.owned, Some(qid))
+        }
+        (None, None) => (BTreeMap::new(), BTreeSet::new(), None),
     };
     let mut cur = old.clone();
     for id in &owned {
@@ -775,7 +867,7 @@ pub fn compile(text: &str, pack: u32, user_world: bool, o: &Outline, more: &dyn 
     // The quest and its parts, each with its old piece's id when it had one.
     let ctx = Ctx { name: &o.name, first: numbers[0], world: &cur.clone() };
     let mut ids = Ids { roles: roles.clone(), taken: cur.pieces.keys().chain(cur.groups.keys()).copied().collect(), next: old.next_id().max(cur.next_id()) };
-    let quest_id = ids.give(Role::Quest);
+    let quest_id = if share.home { ids.give(Role::Quest) } else { 0 };
     let old_place = old_quest.and_then(|id| old.pieces.get(&id)).map(Piece::place);
     let mut quest_place = old_place.unwrap_or_default();
     if let Some(at) = o.at {
@@ -789,9 +881,12 @@ pub fn compile(text: &str, pack: u32, user_world: bool, o: &Outline, more: &dyn 
             }
         }
     }
-    let mut built = vec![build_quest(o, &numbers, quest_id, quest_place, &ctx).map_err(one)?];
+    let mut built = Vec::new();
     let mut parts: BTreeMap<u32, String> = BTreeMap::new();
-    parts.insert(quest_id, "the quest".into());
+    if share.home {
+        built.push(build_quest(o, &numbers, quest_id, quest_place, &ctx).map_err(one)?);
+        parts.insert(quest_id, "the quest".into());
+    }
     if let Some(g) = &o.giver {
         for b in build_part(&ctx, Gate::Start, &g.needs, &g.said, "giver", &mut ids).map_err(one)? {
             parts.insert(b.id, "giver".into());
@@ -799,11 +894,15 @@ pub fn compile(text: &str, pack: u32, user_world: bool, o: &Outline, more: &dyn 
         }
     }
     let mut warnings = Vec::new();
-    if o.giver.as_ref().is_none_or(|g| g.needs.way == Way::Nothing) && o.kept.is_empty() {
+    if !share.span && o.giver.as_ref().is_none_or(|g| g.needs.way == Way::Nothing) && o.kept.is_empty() {
         warnings.push(format!("nothing in the outline starts quest \"{}\" (give a giver)", o.name));
     }
     for (s, &n) in o.steps.iter().zip(&numbers) {
         let part = format!("step {n}");
+        // A step done in another world has its parts there (part 124).
+        if s.world.is_some() {
+            continue;
+        }
         if s.needs.way == Way::Nothing {
             warnings.push(format!("step {n} has no needs: nothing in the outline moves the quest past it"));
         }
@@ -1320,23 +1419,32 @@ fn makes_again(ctx: &Ctx, gate: Gate, needs: &Needs, said: &Said, roles: BTreeMa
     }
 }
 
-/// Quest `name` of a level read back as an outline. Fails (with how to put it right) when the level has no quest line
-/// of that name.
-pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
-    let Some((qid, quest)) = e.pieces.iter().find_map(|(id, p)| match p {
-        Piece::Quest(x) if x.name == name => Some((*id, x)),
-        _ => None,
-    }) else {
-        let names: Vec<String> = e.pieces.values().filter_map(|p| if let Piece::Quest(x) = p { Some(q(&x.name)) } else { None }).collect();
-        return Err(if names.is_empty() {
-            (format!("the world has no quest line named \"{name}\" (it has no quest lines)"), "write the quest as an outline (quest_write) to make it".into())
-        } else {
-            (format!("the world has no quest line named \"{name}\""), format!("give one of its quests' names exactly: {}", names.join(", ")))
-        });
-    };
-    let first = quest.steps.keys().next().copied().unwrap_or(1);
+/// What of a quest one level holds, read back (`find`): the giver, the parts of its steps (by number) as an outline
+/// says them, each piece's role, the pieces that are the quest's own, and those of them no part says (kept as they
+/// are).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub giver: Option<Giver>,
+    pub parts: BTreeMap<u32, (Needs, Said)>,
+    pub roles: BTreeMap<Role, u32>,
+    pub owned: BTreeSet<u32>,
+    pub kept: Vec<u32>,
+}
+
+/// Whether a level has anything of quest `name`'s: its line, or a piece that tests it or moves it on (part 124: the
+/// worlds a quest across worlds touches).
+pub fn touches(e: &Edits, name: &str) -> bool {
+    quest_line(e, name).is_some() || e.pieces.values().any(|p| mentions(p, name))
+}
+
+/// The pieces of quest `name` in level `e` and what each is to an outline: `qid` its quest line's piece when this level
+/// holds it, `def` the quest's line (this level's, or another world's for a quest across worlds, part 124), `mine` the
+/// steps done in this world (the only ones whose pieces are looked for here), `giver_here` whether the giver is looked
+/// for here (a quest across worlds has one; a second is kept as it is).
+pub fn find(e: &Edits, name: &str, qid: Option<u32>, def: &UserQuest, mine: &dyn Fn(u32) -> bool, giver_here: bool) -> Found {
+    let first = def.steps.keys().next().copied().unwrap_or(1);
     // Its own pieces: the quest, what tests or moves it, and what only counts a value they test.
-    let mut owned: BTreeSet<u32> = [qid].into();
+    let mut owned: BTreeSet<u32> = qid.into_iter().collect();
     owned.extend(e.pieces.iter().filter(|(_, p)| mentions(p, name)).map(|(id, _)| *id));
     let mut feeders: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     let tested: BTreeSet<String> = owned.iter().flat_map(|id| tested_values(&e.pieces[id])).collect();
@@ -1352,8 +1460,8 @@ pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
         }
     }
     let ctx = Ctx { name, first, world: e };
-    let mut roles: BTreeMap<Role, u32> = [(Role::Quest, qid)].into();
-    let candidates: Vec<u32> = owned.iter().copied().filter(|id| *id != qid && !feeders.values().any(|f| f.contains(id))).collect();
+    let mut roles: BTreeMap<Role, u32> = qid.map(|id| (Role::Quest, id)).into_iter().collect();
+    let candidates: Vec<u32> = owned.iter().copied().filter(|id| Some(*id) != qid && !feeders.values().any(|f| f.contains(id))).collect();
     // A part read, tried with its value counted by its feeders first, then without.
     let try_part = |id: u32, gate: Gate, roles: &mut BTreeMap<Role, u32>| -> Option<(Needs, Said)> {
         let key = match gate {
@@ -1384,19 +1492,22 @@ pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
         })
     };
     let mut giver = None;
-    if let Some(&id) = candidates.iter().find(|id| piece_tests(&e.pieces[id]).iter().any(|t| gate_test(Gate::Start, name, t))) {
-        giver = try_part(id, Gate::Start, &mut roles).map(|(needs, said)| Giver { needs, said });
+    if giver_here {
+        if let Some(&id) = candidates.iter().find(|id| piece_tests(&e.pieces[id]).iter().any(|t| gate_test(Gate::Start, name, t))) {
+            giver = try_part(id, Gate::Start, &mut roles).map(|(needs, said)| Giver { world: None, needs, said });
+        }
     }
+    let steps: Vec<u32> = def.steps.keys().copied().filter(|n| mine(*n)).collect();
     let mut parts: BTreeMap<u32, (Needs, Said)> = BTreeMap::new();
     let mut claimed: BTreeSet<u32> = BTreeSet::new();
-    for &n in quest.steps.keys() {
+    for &n in &steps {
         let Some(&id) = candidates.iter().find(|id| Some(**id) != roles.get(&Role::Giver).copied() && piece_tests(&e.pieces[id]).iter().any(|t| gate_test(Gate::Step(n), name, t))) else { continue };
         claimed.insert(n);
         if let Some(x) = try_part(id, Gate::Step(n), &mut roles) {
             parts.insert(n, x);
         }
     }
-    // Pieces that move the quest on with no test of its step: each to the next step nothing moves on.
+    // Pieces that move the quest on with no test of its step: each to the next step (done here) nothing moves on.
     let done: BTreeSet<u32> = roles.values().copied().collect();
     for &id in &candidates {
         let p = &e.pieces[&id];
@@ -1409,7 +1520,7 @@ pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
             Piece::Talk(t) => t.nodes.values().any(|n| n.actions.iter().any(next_step)),
             _ => false,
         };
-        let Some(&n) = quest.steps.keys().find(|n| !claimed.contains(n)) else { break };
+        let Some(&n) = steps.iter().find(|n| !claimed.contains(n)) else { break };
         if !moves {
             continue;
         }
@@ -1420,44 +1531,74 @@ pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
     }
     let expressed: BTreeSet<u32> = roles.values().copied().collect();
     let kept: Vec<u32> = owned.iter().copied().filter(|id| !expressed.contains(id)).collect();
+    Found { giver, parts, roles, owned, kept }
+}
+
+/// The steps of a quest's line as an outline gives them, each with its part (`parts`, by number; taken from it).
+pub fn steps_of(quest: &UserQuest, parts: &mut BTreeMap<u32, (Needs, Said)>) -> Vec<Step> {
     let mut steps = Vec::new();
     let mut last = 0;
     for (&n, s) in &quest.steps {
         let (needs, said) = parts.remove(&n).unwrap_or_default();
-        steps.push(Step { n: (n != last + 1).then_some(n), text: s.text.clone(), marker: s.marker.map(Pick::Id), reward: s.rewards.iter().map(prize_words).collect(), needs, said });
+        steps.push(Step { world: s.world, n: (n != last + 1).then_some(n), text: s.text.clone(), marker: s.marker.map(Pick::Id), reward: s.rewards.iter().map(prize_words).collect(), needs, said });
         last = n;
     }
-    let outline = Outline {
+    steps
+}
+
+/// An outline's head (its name, side, about, rewards and where the editor shows it) from a quest's line, with no
+/// giver, steps or lines kept yet.
+pub fn head_of(name: &str, quest: &UserQuest) -> Outline {
+    Outline {
         name: name.to_string(),
         side: quest.side,
         about: quest.about.clone(),
         reward: quest.rewards.iter().map(prize_words).collect(),
         at: (quest.place.at != [0.0; 3]).then_some(quest.place.at),
-        make: Vec::new(),
-        giver,
-        steps,
-        kept: kept.iter().map(|id| ops::piece_block(e, *id)).collect(),
+        ..Outline::default()
+    }
+}
+
+/// Quest `name` of a level read back as an outline. Fails (with how to put it right) when the level has no quest line
+/// of that name. A step done in another world (part 124: `in WORLD` on its line) is read as its line alone, with its
+/// world; its pieces are that world's.
+pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
+    let Some((qid, quest)) = quest_line(e, name) else {
+        let names: Vec<String> = e.pieces.values().filter_map(|p| if let Piece::Quest(x) = p { Some(q(&x.name)) } else { None }).collect();
+        return Err(if names.is_empty() {
+            (format!("the world has no quest line named \"{name}\" (it has no quest lines)"), "write the quest as an outline (quest_write) to make it".into())
+        } else {
+            (format!("the world has no quest line named \"{name}\""), format!("give one of its quests' names exactly: {}", names.join(", ")))
+        });
     };
-    let refs = outline.picks().into_iter().filter_map(|p| if let Pick::Id(id) = p { Some(id) } else { None }).collect();
+    let Found { giver, mut parts, roles, owned, kept } = find(e, name, Some(qid), quest, &|n| quest.steps.get(&n).is_some_and(|s| s.world.is_none()), true);
+    let outline = Outline { giver, steps: steps_of(quest, &mut parts), kept: kept.iter().map(|id| ops::piece_block(e, *id)).collect(), ..head_of(name, quest) };
+    let refs = outline.picks_of(&|w| w.is_none()).into_iter().filter_map(|p| if let Pick::Id(id) = p { Some(id) } else { None }).collect();
     Ok(Reading { outline, quest: qid, roles, owned, kept, refs })
 }
 
 impl Outline {
     /// The pieces the outline names (who it is given by, markers, what is picked up, defeated, cleared or reached).
     pub fn picks(&self) -> Vec<Pick> {
+        self.picks_of(&|_| true)
+    }
+
+    /// The pieces the outline's parts in some worlds name (part 124): those whose world (the giver's or a step's, None
+    /// for the outline's own) `here` takes.
+    pub fn picks_of(&self, here: &dyn Fn(Option<u32>) -> bool) -> Vec<Pick> {
         let mut out = Vec::new();
         let mut needs = |n: &Needs| match &n.way {
             Way::Talk(Who::Piece(p)) | Way::Cleared(p, _) | Way::Reach(Spot::Piece(p)) => out.push(p.clone()),
             Way::Pickup(l) | Way::Defeat(l) => out.extend(l.iter().cloned()),
             _ => {}
         };
-        if let Some(g) = &self.giver {
+        if let Some(g) = self.giver.as_ref().filter(|g| here(g.world)) {
             needs(&g.needs);
         }
-        for s in &self.steps {
+        for s in self.steps.iter().filter(|s| here(s.world)) {
             needs(&s.needs);
         }
-        for s in &self.steps {
+        for s in self.steps.iter().filter(|s| here(s.world)) {
             out.extend(s.marker.clone());
         }
         let mut seen = Vec::new();
@@ -1472,7 +1613,12 @@ impl Outline {
     /// The outline as text for people to read (the JSON form is the one written back), each piece given by id with
     /// its name in the Hierarchy when `names` has one.
     pub fn text(&self, names: &BTreeMap<u32, String>) -> String {
-        let pick_text = |p: &Pick| pick_named(p, names);
+        self.text_across(&|_| names)
+    }
+
+    /// The outline as text, as `text` gives it, each part's pieces named by the names of its world (part 124, a quest
+    /// across worlds: `names` takes the giver's or a step's world, None for the outline's own).
+    pub fn text_across<'n>(&self, names: &dyn Fn(Option<u32>) -> &'n BTreeMap<u32, String>) -> String {
         let mut s = format!("quest {}", q(&self.name));
         if self.side {
             s.push_str(" side");
@@ -1484,9 +1630,14 @@ impl Outline {
             let _ = write!(s, " reward {r}");
         }
         s.push('\n');
+        if let Some(h) = self.home {
+            let _ = writeln!(s, "  its line in world {h}");
+        }
+        let in_world = |w: Option<u32>| w.map_or(String::new(), |w| format!(" (in world {w})"));
         match &self.giver {
             Some(g) if g.needs.way != Way::Nothing => {
-                let _ = writeln!(s, "  given by: {}", needs_text(&g.needs, &pick_text));
+                let pick_text = |p: &Pick| pick_named(p, names(g.world));
+                let _ = writeln!(s, "  given by{}: {}", in_world(g.world), needs_text(&g.needs, &pick_text));
                 said_text(&mut s, &g.said, "    ", "starts it");
             }
             _ => s.push_str("  given by: nothing in the outline\n"),
@@ -1495,7 +1646,8 @@ impl Outline {
         for st in &self.steps {
             let n = st.n.unwrap_or(last + 1);
             last = n;
-            let _ = write!(s, "  step {n}: {}", q(&st.text));
+            let pick_text = |p: &Pick| pick_named(p, names(st.world));
+            let _ = write!(s, "  step {n}{}: {}", in_world(st.world), q(&st.text));
             if let Some(m) = &st.marker {
                 let _ = write!(s, " (marker {})", pick_text(m));
             }
@@ -1510,9 +1662,12 @@ impl Outline {
             }
             said_text(&mut s, &st.said, "    ", "does the step");
         }
-        if !self.kept.is_empty() {
+        if !self.kept.is_empty() || !self.kept_in.is_empty() {
             s.push_str("  kept as they are:\n");
-            for k in &self.kept {
+            for (w, k) in self.kept.iter().map(|k| (None, k)).chain(self.kept_in.iter().map(|(w, k)| (Some(*w), k))) {
+                if let Some(w) = w {
+                    let _ = writeln!(s, "    (in world {w})");
+                }
                 for l in k.lines() {
                     let _ = writeln!(s, "    {l}");
                 }
@@ -1706,8 +1861,9 @@ event 17 bought do say \"Bob\" \"Thanks!\"
             about: "Lucy needs neggs.".into(),
             reward: vec!["money 50".into()],
             at: None,
-            make: vec![Make { name: "The well".into(), op: ops::Op::AddLine { text: "point _ at 20 0 20".into(), id: None } }],
+            make: vec![Make { name: "The well".into(), op: ops::Op::AddLine { text: "point _ at 20 0 20".into(), id: None }, world: None }],
             giver: Some(Giver {
+                world: None,
                 needs: Needs { way: Way::Talk(Who::Piece(Pick::Name("Lucy".into()))), ..Needs::default() },
                 said: Said {
                     say: vec![Line::new(Voice::Default, "Will you help?")],
@@ -1728,6 +1884,8 @@ event 17 bought do say \"Bob\" \"Thanks!\"
                 },
             ],
             kept: Vec::new(),
+            home: None,
+            kept_in: Vec::new(),
         }
     }
 

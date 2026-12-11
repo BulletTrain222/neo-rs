@@ -48,7 +48,8 @@
 //!   part 77; `crate::level_balance`, `neopets_sim::level_balance`): the fights against what the hero has by then, the
 //!   prices against the NeoPoints there are by then, the time trials against the player bot's time (part 75).
 //! - `--level-quest WORLD read NAME [--json]` and `--level-quest WORLD write FILE.json|- [--allow-disc]` (part 81,
-//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines.
+//!   quest_outline.rs): a quest read back as an outline, and an outline compiled into the world's lines. WORLD may be
+//!   `campaign` or worlds' numbers with commas (part 124, `neopets_sim::quest_span`): a quest across worlds.
 //! - `--level-reach WORLD [--json] [--picture OUT.png [--box X0 Z0 X1 Z1]] [--show]`: where the hero can go (part 74;
 //!   play/reach.rs): the places he gets to from the world's ways in by walking, jumping, climbing, riding and doors,
 //!   the pieces he has to get to but can't (with the fix), the places that trap him, and a picture of it.
@@ -76,6 +77,9 @@
 //!   waiting for a world as a proposal (`--level-op WORLD FILE --propose` keeps them), read, accepted or rejected.
 //! - `--level-interior OUTSIDE DOOR [like PACK] [size W D H] [kit PACK] [into WORLD] [name "NAME"] [--dry]` (part 104,
 //!   level_interior.rs): an interior made for a house's door, linked both ways, all or none.
+//! - `--level-copy PACK [WORLD] [--import] [--show] [--json]` and `--level-script-info WORLD [--json]` (part 102,
+//!   script_info.rs): an editable copy of a world of the disc that keeps its own level script (`base PACK script`),
+//!   and that script listed (its triggers, characters, placed objects, story flags and doors).
 //! - `--level-style PACK [again] [--picture OUT.png]`, `--level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N]
 //!   [--no-houses] [--dry] [--propose]` and `--level-looks WORLD [like PACK] [--picture OUT.png]` (part 126,
 //!   play/style.rs): how a disc world is dressed (its things, buildings, groups and fences), measured at run time; a
@@ -154,6 +158,8 @@ pub fn run() -> Option<i32> {
         "--level-layout" => crate::play::layout::cli(rest),
         "--level-interior" => crate::level_interior::cli(rest),
         "--level-proposal" => crate::proposal::command(rest),
+        "--level-script-info" => crate::script_info::command(rest),
+        "--level-copy" => crate::script_info::copy_command(rest),
         "--level-style" => crate::play::style::style_cli(rest),
         "--level-dress" => crate::play::style::dress_cli(rest),
         "--level-looks" => crate::play::style::looks_cli(rest),
@@ -393,6 +399,22 @@ pub(crate) fn check_level_with(
                 }
             }
             Err(e) => notes.push(format!("the walks and spawners weren't checked against world {land}'s walking mesh: {e}")),
+        }
+    }
+    // Part 102: a copy that keeps its land's script, against that script: what it switches off, the characters that
+    // stand in for the land's, and where the user's changes and the script clash, each on its line with its fix.
+    if let Some(land) = edits.level.as_ref().filter(|l| l.keep_script && user).and_then(|l| l.base) {
+        match crate::script_info::read(land) {
+            Ok(s) => {
+                for (line, message, fix) in crate::script_info::problems(&s, &edits, text, pack) {
+                    if let Some(f) = fix {
+                        fixes.insert((line, message.clone()), f);
+                    }
+                    from.insert((line, message.clone()), "script");
+                    problems.push(le::Problem { line, error: false, message });
+                }
+            }
+            Err(e) => notes.push(format!("the land's script wasn't checked: {e}")),
         }
     }
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere

@@ -153,14 +153,15 @@ impl Play {
         let (rect, stamp) = self.world.user_map_rect?;
         let ascii = |t: &str| t.chars().map(|c| if (' '..='~').contains(&c) { c as u8 } else { b'?' }).collect::<Vec<u8>>();
         let name = self.world.user_level.as_ref().map(|l| l.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| format!("World {pack}"));
-        Some(crate::menus::UserMap {
-            pack,
-            name: ascii(&name),
-            rect,
-            picture: map_png(pack),
-            stamp,
-            icons: self.world.user_map_icons.values().map(|m| ([m.place.at[0], m.place.at[2]], m.kind, ascii(&m.label))).collect(),
-        })
+        let mut icons: Vec<([f32; 2], u8, Vec<u8>)> = self.world.user_map_icons.values().map(|m| ([m.place.at[0], m.place.at[2]], m.kind, ascii(&m.label))).collect();
+        // The user's quests under way (parts 49 and 124): a step's marker in this world, or the way toward the world
+        // another step is done in, as the game's quest icons (main or side), labelled with the quest's name.
+        for r in self.journal_quests() {
+            if let Some((_, x, z)) = r.marker.filter(|m| m.0 == crate::menus::USER_AREA) {
+                icons.push(([x, z], u8::from(r.side), ascii(&r.name)));
+            }
+        }
+        Some(crate::menus::UserMap { pack, name: ascii(&name), rect, picture: map_png(pack), stamp, icons })
     }
 
     /// The part of the user's world `pack` a map picture shows when none is given (part 51): its pieces' places (an
