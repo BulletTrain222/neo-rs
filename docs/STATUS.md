@@ -534,6 +534,28 @@
   - **Give healing and magic items** (HERO, under Full heal): fills the inventory to 10 of each item whose use heals or refills magic, or to its carry limit where it has a lower one (`Play::dev_give_restoratives`, `RESTORATIVE_STACK`). Which items count is read from the disc's item table by the use rule of `use_item_apply` (SPEC-0021 Consumable effects): a record outside the equipment types with a heal percent (stat E) or a magic percent (stat F), the regeneration potions 58 and 59 and the Potion of Revival 50, only in the design table's potion and food category (6). No item ids are listed in the source beyond the three the use code already names. The story items are category 7, so the Raider Boss Eye Patch, whose record has a magic value, is left out.
   - **Full heal** is now labelled "Full heal and magic" and shows MP beside HP, as it always refilled both heroes' magic too.
   - **Checked:** a hidden-window script (F1, the row, Enter) gave 12 kinds, all of the potion and food category: Potion of Revival, Kauvara's and Fyora's Potions, Chokato, Ergyfruit, Purple and Red Juppies, Silver, Speckled and Striped Neggs, Peachpa and Starberry. Pictures of the menu were looked at. Not checked: using each item afterwards (they are the game's own items, used by its own code).
+- **Editor part 79 (2026-12-10): put it by something.** Roadmap 2, phase 3. This build's own (docs/LEVEL-EDITOR.md part 79; docs/LEVEL-AI.md "Put it by something").
+  - **Placing by relation instead of coordinates** (neopets-sim level_place.rs, play/place.rs). A piece can go:
+    - in front of, behind, left of, right of or on top of a piece, a point or the start;
+    - against the nearest wall;
+    - in a ring of N round something;
+    - along a path every N units.
+    It can also face a thing, outward, inward, along the path, or the same way as its target.
+  - **Where it ends up.** Sizes come from the level and the catalogue. Each standing piece is set on the ground. If the spot asked for isn't free (water, solids, other pieces), it moves to the nearest free spot and says how far and why; `strict` refuses instead. Part 74's map says whether the hero can get to it, and if he can't, that is a warning.
+  - **How to use it:** a `place` field on part 67's add, move and turn operations. The MCP tool `world_change` accepts it, and `world_place`, `--level-place` and the script command `place` give a dry run.
+  - **Checked:**
+    - unit tests on synthetic ground;
+    - scenario "put it by something":
+      - 8 lamps in a ring of radius 6 round a well, the east one up on the hill;
+      - a lamp asked for in a pond, moved out;
+      - a chest against a box, facing away;
+      - a visitor in front of a character, facing it;
+      - 5 lamps along a path;
+      - a lamp in a shut pen, flagged as out of reach;
+    - the grid picture, looked at;
+    - the "mcp server" rows;
+    - 39 scenarios on the merged build.
+  - **Not verified:** the script `place` command in the open editor. Solids and walls added by the same batch are kept clear of only by their size and aren't on the map.
 - **Editor part 74 (2026-12-10): where the hero can go.** Roadmap 2, phase 2. This build's own (docs/LEVEL-EDITOR.md part 74; docs/LEVEL-AI.md "Where the hero can go").
   - **The map.** It covers what the hero can reach from the world's start and from every point other worlds send him to (play/reach.rs, on part 68's headless world). It counts:
     - walking, with steps up to 1.5;

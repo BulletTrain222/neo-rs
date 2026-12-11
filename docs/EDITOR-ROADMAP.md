@@ -594,6 +594,7 @@ scenario, Check.cmd, docs, a commit, no push. And:
     nearest wall, in a ring round a point, along a path every N units, facing something. Each answers with where the
     piece went.
     Checked by: unit tests, and pictures of a ring of lamps round a well.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 79: a `place` field on operations, MCP `world_place`).
 80. **Templates (AI).** A template is a prefab with blanks (`{giver}`, `{item}`, `{count}`), written by the user or
     an AI. `--level-make TEMPLATE WORLD at X Y Z with name=value ...` fills it in and checks it. The first
     templates: a fetch quest, an escort, an arena of waves, a shop with its keeper, a village square, a time trial, a
