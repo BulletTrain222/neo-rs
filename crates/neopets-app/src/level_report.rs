@@ -7,7 +7,8 @@
 //! - `--level-check`'s problems (`level_tools::check_level_with`, its solver's and balance's findings taken from the
 //!   runs below), the text that doesn't fit among them (part 76) apart;
 //! - the solver's answer (part 73), the fights', prices' and time trials' verdicts (part 77);
-//! - where the hero can go (part 74: not in this build yet, `reach_section`);
+//! - where the hero can go (part 74, play/reach.rs: the pieces he can't get to, the places that trap him, and its
+//!   picture), its map made once a world and given to the check and the solver too;
 //! - a grid picture of each world (part 69);
 //! - the tests the world keeps (part 78, world_tests.rs), run with `tests`.
 //!
@@ -64,18 +65,51 @@ pub(crate) fn file_stem(of: &Of) -> String {
 /// The lands' walking meshes as the check reads them.
 type Lands<'a> = &'a mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>;
 
-/// A report of `of`, its pictures taken into `out` (with `opts.picture`). Err: `{error, fix}`.
-pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &str>, lands: Lands) -> Result<Report, Value> {
-    let atlas = SolveAtlas::of(cat.ok());
+/// Part 74's map of a world as the report and the tests use it: its answers (`Map::answers`: the head, then each piece
+/// out of reach and each trap) and the pieces out of reach (for the check and the solver).
+#[derive(Clone, Debug)]
+pub(crate) struct Reach {
+    pub(crate) answers: Vec<Value>,
+    pub(crate) unreached: crate::play::reach::Unreached,
+}
+
+impl Reach {
+    pub(crate) fn of(map: &crate::play::reach::Map) -> Reach {
+        Reach { answers: map.answers(), unreached: map.unreached() }
+    }
+
+    /// The pieces he has to get to and gets to.
+    pub(crate) fn reached(&self) -> Vec<u32> {
+        self.answers.first().and_then(|h| h["reached"].as_array()).into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as u32)).collect()
+    }
+
+    /// The places that trap him (their JSON lines).
+    pub(crate) fn traps(&self) -> Vec<&Value> {
+        self.answers.iter().filter(|v| v["problem"] == "trap").collect()
+    }
+}
+
+/// Part 74's map of world `world`, the world loaded without a window as its file is (`play::query::load`); Err says
+/// why it couldn't be.
+pub(crate) fn reach(world: u32) -> Result<Reach, String> {
+    let scene = crate::play::query::load(world).map_err(|e| e["error"].as_str().unwrap_or("the world couldn't be loaded").to_string())?;
+    Ok(Reach::of(&crate::play::reach::of_scene(&scene)))
+}
+
+/// Where the hero can go in a world, as the report's maker is given it (`reach`, or a map already made).
+pub(crate) type Reaches<'a> = &'a mut dyn FnMut(u32) -> Result<Reach, String>;
+
+/// A report of `of`, its pictures taken into `out` (with `opts.picture`), each world's map of where the hero can go
+/// from `reaches`. Err: `{error, fix}`.
+pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &str>, lands: Lands, reaches: Reaches) -> Result<Report, Value> {
+    let mut atlas = SolveAtlas::of(cat.ok());
     let fail = |e: String, fix: &str| json!({"error": e, "fix": fix});
-    let (worlds, name, solved, balanced) = match of {
+    // Each world's text, then its map (part 74), given to the solver as `--level-solve` gives it.
+    let (worlds, name, campaign) = match of {
         Of::World(pack) => {
             let text = std::fs::read_to_string(path(*pack)).map_err(|e| fail(format!("{}: {e}", lt::shown(&path(*pack))), "give one of your worlds (--level-catalog userworld lists them)"))?;
-            let edits = Edits::parse(&text).0;
-            let name = edits.level.as_ref().map(|l| l.name.clone()).unwrap_or_default();
-            let solved = neopets_sim::level_solve::solve_text(*pack, &text, &atlas, neopets_sim::level_solve::MOST);
-            let balanced = crate::level_balance::judge_world(*pack, &edits, &atlas, opts.bot);
-            (vec![(*pack, text)], name, solved, balanced)
+            let name = Edits::parse(&text).0.level.as_ref().map(|l| l.name.clone()).unwrap_or_default();
+            (vec![(*pack, text)], name, None)
         }
         Of::Campaign(file) => {
             let text = std::fs::read_to_string(file).map_err(|e| fail(format!("{}: {e}", lt::shown(file)), "write the campaign first (docs/LEVEL-AI.md, A campaign), or report one world"))?;
@@ -86,18 +120,36 @@ pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &st
             if worlds.is_empty() {
                 return Err(fail(format!("none of the campaign's worlds ({}) has a level file", order.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")), "check the campaign (--campaign-check)"));
             }
-            let solved = neopets_sim::level_solve::solve_campaign(&c, &atlas, neopets_sim::level_solve::MOST).map_err(|e| fail(e, "check the campaign (--campaign-check)"))?;
-            let balanced = crate::level_balance::campaign(&c, &atlas, opts.bot).map_err(|e| fail(e, "check the campaign (--campaign-check)"))?;
-            (worlds, c.name.clone(), solved, balanced)
+            (worlds, c.name.clone(), Some(c))
+        }
+    };
+    let maps: Vec<Result<Reach, String>> = worlds.iter().map(|(pack, _)| reaches(*pack)).collect();
+    for ((pack, _), m) in worlds.iter().zip(&maps) {
+        if let Ok(r) = m {
+            atlas = atlas.with_reach(*pack, &r.unreached);
+        }
+    }
+    let (solved, balanced) = match &campaign {
+        None => {
+            let (pack, text) = &worlds[0];
+            let solved = neopets_sim::level_solve::solve_text(*pack, text, &atlas, neopets_sim::level_solve::MOST);
+            (solved, crate::level_balance::judge_world(*pack, &Edits::parse(text).0, &atlas, opts.bot))
+        }
+        Some(c) => {
+            let solved = neopets_sim::level_solve::solve_campaign(c, &atlas, neopets_sim::level_solve::MOST).map_err(|e| fail(e, "check the campaign (--campaign-check)"))?;
+            let balanced = crate::level_balance::campaign(c, &atlas, opts.bot).map_err(|e| fail(e, "check the campaign (--campaign-check)"))?;
+            (solved, balanced)
         }
     };
     let mut sections = Vec::new();
     let mut pictures = Vec::new();
     let notes = flag_notes();
-    for (pack, text) in &worlds {
-        let picture = opts.picture.then(|| out.join(format!("{pack}-grid.png")));
-        sections.extend(world_sections(*pack, text, &atlas, cat, lands, &solved, &balanced, &notes, picture.as_deref(), opts.tests));
-        pictures.extend(picture.filter(|p| p.exists()));
+    for ((pack, text), reach) in worlds.iter().zip(&maps) {
+        let grid = opts.picture.then(|| out.join(format!("{pack}-grid.png")));
+        let reach_png = opts.picture.then(|| out.join(format!("{pack}-reach.png")));
+        let shots = Shots { grid: grid.as_deref(), reach: reach_png.as_deref() };
+        sections.extend(world_sections(*pack, text, &atlas, cat, lands, &solved, &balanced, &notes, reach, shots, opts.tests));
+        pictures.extend([grid, reach_png].into_iter().flatten().filter(|p| p.exists()));
     }
     sections.push(solve_section(&solved));
     sections.push(balance_section(&balanced));
@@ -110,12 +162,21 @@ pub(crate) fn make(of: &Of, opts: Options, out: &Path, cat: Result<&Catalog, &st
     Ok(Report { head, sections, pictures })
 }
 
+/// The pictures a world's sections take: its grid picture and its map of where the hero can go, into these files.
+#[derive(Clone, Copy, Default)]
+struct Shots<'a> {
+    grid: Option<&'a Path>,
+    reach: Option<&'a Path>,
+}
+
 /// The report's sections of one world (`world`, `pieces`, `quests`, `flags`, `check`, `text`, `reach`, `picture` when
-/// it is taken, `tests`), the check given the solver's and the balance's answers already found.
+/// it is taken, `tests`), the check given the map of where the hero can go and the solver's and the balance's answers
+/// already found.
 #[allow(clippy::too_many_arguments)]
-fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalog, &str>, lands: Lands, solved: &neopets_sim::level_solve::Answers, balanced: &neopets_sim::level_balance::Balance, notes: &le::FlagNotes, picture: Option<&Path>, run_tests: bool) -> Vec<Value> {
+fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalog, &str>, lands: Lands, solved: &neopets_sim::level_solve::Answers, balanced: &neopets_sim::level_balance::Balance, notes: &le::FlagNotes, reach: &Result<Reach, String>, shots: Shots, run_tests: bool) -> Vec<Value> {
     let edits = Edits::parse(text).0;
-    let checked = lt::check_level_with(text, pack, &path(pack).with_extension("land"), cat, lands, Ran { solved: Some(solved), balanced: Some(balanced) });
+    let unreached = Some(reach.as_ref().map(|r| &r.unreached).map_err(String::clone));
+    let checked = lt::check_level_with(text, pack, &path(pack).with_extension("land"), cat, lands, unreached, Ran { solved: Some(solved), balanced: Some(balanced) });
     let file = lt::shown(&path(pack));
     let level = edits.level.as_ref();
     let mut out = vec![json!({
@@ -138,11 +199,11 @@ fn world_sections(pack: u32, text: &str, atlas: &SolveAtlas, cat: Result<&Catalo
     out.push(json!({"section": "check", "world": pack, "errors": errors, "warnings": checked.problems.len() - errors, "summary": checked.summary, "notes": checked.notes, "problems": problems}));
     let text_warnings: Vec<&Value> = problems.iter().filter(|p| p["from"] == "text").collect();
     out.push(json!({"section": "text", "world": pack, "warnings": text_warnings}));
-    out.push(reach_section(pack, &edits));
-    if let Some(p) = picture {
+    out.push(reach_section(pack, reach, shots.reach));
+    if let Some(p) = shots.grid {
         out.push(picture_section(pack, p));
     }
-    out.push(tests_section(pack, run_tests, cat, lands));
+    out.push(tests_section(pack, run_tests, cat, lands, &mut |_| reach.clone()));
     out
 }
 
@@ -228,35 +289,58 @@ fn flags_section(pack: u32, edits: &Edits, atlas: &SolveAtlas, notes: &le::FlagN
     json!({"section": "flags", "world": pack, "flags": flags, "values": values})
 }
 
-/// Part 74's hook: where the hero can go (its map of what he can reach by walking, jumping, climbing and doors, the
-/// pieces he has to reach but can't, and the places that trap him) goes here once that part is built (play/reach.rs,
-/// `Atlas::unreached`). Until then the section says it wasn't checked.
-fn reach_section(pack: u32, _edits: &Edits) -> Value {
-    json!({"section": "reach", "world": pack, "checked": false, "why": "where the hero can go (roadmap part 74) isn't in this build yet: the solver takes every place as reachable, and the player bot (--level-playtest) walks there for real"})
+/// Where the hero can go (part 74, `--level-reach`'s answers): `{section, world, checked: true, from, places, area,
+/// ..., reached, unreached, traps, problems}` (each problem a piece he can't get to or a place that traps him, with its
+/// fix), with its picture (`{file, width, height, grid, unreached}`) when `picture` names its file; `{section, world,
+/// checked: false, why}` when the map couldn't be made.
+fn reach_section(pack: u32, reach: &Result<Reach, String>, picture: Option<&Path>) -> Value {
+    let r = match reach {
+        Ok(r) => r,
+        Err(e) => return json!({"section": "reach", "world": pack, "checked": false, "why": e}),
+    };
+    let mut v = r.answers.first().cloned().unwrap_or_else(|| json!({}));
+    if let Some(o) = v.as_object_mut() {
+        o.remove("reach");
+        o.insert("section".into(), json!("reach"));
+        o.insert("world".into(), json!(pack));
+        o.insert("checked".into(), json!(true));
+        o.insert("problems".into(), json!(r.answers[1.min(r.answers.len())..]));
+    }
+    if let Some(p) = picture {
+        v["picture"] = shot(pack, "reach", p);
+    }
+    v
 }
 
-/// The world's grid picture (part 69, `level_tools::take_shot`'s `grid`): its file, size, grid mapping and pieces' pixels.
-fn picture_section(pack: u32, file: &Path) -> Value {
+/// A picture for the report (part 69's grid, part 74's reach: `level_tools::take_shot`) into `file`: its JSON line with
+/// `file`, or `{error, fix}`.
+fn shot(pack: u32, view: &str, file: &Path) -> Value {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
     let full = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-    match lt::take_shot(pack, "grid", &full.display().to_string(), None, false, Some(std::time::Duration::from_secs(240))) {
+    match lt::take_shot(pack, view, &full.display().to_string(), None, false, Some(std::time::Duration::from_secs(240))) {
         Ok(mut v) => {
             if let Some(o) = v.as_object_mut() {
                 o.remove("picture");
                 o.remove("view");
-                o.insert("section".into(), json!("picture"));
                 o.insert("file".into(), json!(lt::shown(file)));
             }
             v
         }
-        Err(e) => json!({"section": "picture", "world": pack, "error": e["error"], "fix": e["fix"]}),
+        Err(e) => json!({"world": pack, "error": e["error"], "fix": e["fix"]}),
     }
 }
 
+/// The world's grid picture (part 69, `level_tools::take_shot`'s `grid`): its file, size, grid mapping and pieces' pixels.
+fn picture_section(pack: u32, file: &Path) -> Value {
+    let mut v = shot(pack, "grid", file);
+    v["section"] = json!("picture");
+    v
+}
+
 /// The tests the world keeps (part 78): each, and the lines that can't be read; with `run`, each answered.
-fn tests_section(pack: u32, run: bool, cat: Result<&Catalog, &str>, lands: Lands) -> Value {
+fn tests_section(pack: u32, run: bool, cat: Result<&Catalog, &str>, lands: Lands, reaches: Reaches) -> Value {
     let file = lt::shown(&crate::world_tests::file(pack));
     let tests = match crate::world_tests::read(pack) {
         Ok(t) => t,
@@ -266,7 +350,7 @@ fn tests_section(pack: u32, run: bool, cat: Result<&Catalog, &str>, lands: Lands
     let unread: Vec<Value> = tests.unread.iter().map(|u| json!({"line": u.line, "test": u.text, "error": u.error, "fix": u.fix})).collect();
     let mut v = json!({"section": "tests", "world": pack, "file": file, "kept": tests.tests.len(), "tests": listed, "unreadable": unread, "ran": run});
     if run {
-        let answers = crate::world_tests::run_tests(pack, &tests, cat, lands);
+        let answers = crate::world_tests::run_tests(pack, &tests, cat, lands, reaches);
         if let Some(t) = answers.last() {
             v["passed"] = t["passed"].clone();
             v["failed"] = t["failed"].clone();
@@ -299,8 +383,8 @@ fn balance_section(b: &neopets_sim::level_balance::Balance) -> Value {
 }
 
 /// The report in numbers: pieces, quests, the check's errors and warnings, the text's warnings, the solver's verdict and
-/// findings, the fights by verdict and the balance's warnings, the tests kept (and passed and failed when run), and
-/// whether the reach was checked.
+/// findings, the fights by verdict and the balance's warnings, the pieces the hero can't get to and the places that
+/// trap him (null when no world's map was made), and the tests kept (and passed and failed when run).
 fn summary(sections: &[Value]) -> Value {
     fn of<'a>(sections: &'a [Value], name: &'a str) -> impl Iterator<Item = &'a Value> {
         sections.iter().filter(move |s| s["section"] == name)
@@ -315,6 +399,8 @@ fn summary(sections: &[Value]) -> Value {
         *verdicts.entry(f["verdict"].as_str().unwrap_or("").to_string()).or_default() += 1;
     }
     let tests_ran = of("tests").any(|t| t["ran"] == true);
+    let mapped = of("reach").any(|r| r["checked"] == true);
+    let reach = |f: &dyn Fn(&Value) -> u64| if mapped { json!(of("reach").filter(|r| r["checked"] == true).map(f).sum::<u64>()) } else { Value::Null };
     json!({
         "pieces": sum("pieces", &|s| s["count"].as_u64().unwrap_or(0)),
         "quests": sum("quests", &|s| len(&s["quests"])),
@@ -325,7 +411,8 @@ fn summary(sections: &[Value]) -> Value {
         "solver_findings": len(&solve["findings"]),
         "fights": verdicts,
         "balance_warnings": len(&balance["findings"]),
-        "reach": "not checked (part 74)",
+        "unreached": reach(&|r| len(&r["unreached"])),
+        "traps": reach(&|r| r["traps"].as_u64().unwrap_or(0)),
         "tests": sum("tests", &|s| s["kept"].as_u64().unwrap_or(0)),
         "tests_passed": if tests_ran { json!(sum("tests", &|s| s["passed"].as_u64().unwrap_or(0))) } else { Value::Null },
         "tests_failed": if tests_ran { json!(sum("tests", &|s| s["failed"].as_u64().unwrap_or(0))) } else { Value::Null },
@@ -378,7 +465,12 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
     let _ = writeln!(s, "- Can it be finished: {finished} ({} findings)", sm["solver_findings"]);
     let fights: Vec<String> = sm["fights"].as_object().into_iter().flatten().map(|(k, n)| format!("{n} {k}")).collect();
     let _ = writeln!(s, "- Fights: {}; balance warnings: {}", if fights.is_empty() { "none".to_string() } else { fights.join(", ") }, sm["balance_warnings"]);
-    let _ = writeln!(s, "- Where the hero can go: {}", md(&sm["reach"]));
+    let reach = match (sm["unreached"].as_u64(), sm["traps"].as_u64()) {
+        (Some(0), Some(0)) => "he gets to every piece he has to, and nothing traps him".to_string(),
+        (Some(u), Some(t)) => format!("{u} piece{} out of reach, {t} place{} that trap{} him", if u == 1 { "" } else { "s" }, if t == 1 { "" } else { "s" }, if t == 1 { "s" } else { "" }),
+        _ => "not worked out (see below)".to_string(),
+    };
+    let _ = writeln!(s, "- Where the hero can go: {reach}");
     let _ = writeln!(s, "- Tests kept: {}{}\n", sm["tests"], if sm["tests_passed"].is_null() { " (not run: --level-test, or --tests here)".to_string() } else { format!(", {} passed, {} failed", sm["tests_passed"], sm["tests_failed"]) });
     for v in &r.sections {
         match v["section"].as_str().unwrap_or("") {
@@ -453,13 +545,51 @@ pub(crate) fn markdown(r: &Report, out: &Path) -> String {
                 let _ = writeln!(s, "### Text that fits\n\n{}\n", if n == 0 { "Every line fits where it is shown.".to_string() } else { format!("{n} warning{} (among the problems above, from `text`).", if n == 1 { "" } else { "s" }) });
             }
             "reach" => {
-                let _ = writeln!(s, "### Where the hero can go\n\nNot checked: {}.\n", md(&v["why"]));
+                let _ = writeln!(s, "### Where the hero can go\n");
+                if v["checked"] != true {
+                    let _ = writeln!(s, "Not worked out: {}.\n", md(&v["why"]));
+                    continue;
+                }
+                let from: Vec<String> = v["from"].as_array().into_iter().flatten().map(|f| format!("{} at {}", md(&f["name"]), md(&f["at"]))).collect();
+                let ways: Vec<String> = v["ways"].as_object().into_iter().flatten().map(|(k, n)| format!("{n} {k}")).collect();
+                let _ = writeln!(
+                    s,
+                    "He gets to {} places 2 apart (about {} square units) from {}, by {}. He gets to {} of the {} pieces he has to get to; {} place{} trap{} him.\n",
+                    v["places"],
+                    v["area"],
+                    if from.is_empty() { "nowhere".to_string() } else { from.join(" and ") },
+                    if ways.is_empty() { "nothing".to_string() } else { ways.join(", ") },
+                    len(&v["reached"]),
+                    v["pieces"],
+                    v["traps"],
+                    if v["traps"] == 1 { "" } else { "s" },
+                    if v["traps"] == 1 { "s" } else { "" }
+                );
+                // (Each message names its piece or place.)
+                for p in v["problems"].as_array().into_iter().flatten() {
+                    let _ = writeln!(s, "- **{}**: {} **Fix:** {}", if p["problem"] == "trap" { "trap" } else { "out of reach" }, md(&p["message"]), md(&p["fix"]));
+                }
+                for n in v["notes"].as_array().into_iter().flatten() {
+                    let _ = writeln!(s, "- note: {}", md(n));
+                }
+                if len(&v["problems"]) + len(&v["notes"]) > 0 {
+                    s.push('\n');
+                }
+                match v["picture"]["file"].as_str() {
+                    Some(f) if v["picture"].get("error").is_none() => {
+                        let _ = writeln!(s, "![Where the hero can go in world {}]({})\n\nFrom straight above, north up: green where he gets to, red ground he can stand on but doesn't get to, orange where he can't get back out, red rings on the pieces out of reach.\n", v["world"], relative(f, out));
+                    }
+                    _ if !v["picture"].is_null() => {
+                        let _ = writeln!(s, "The picture wasn't taken: {} ({}).\n", md(&v["picture"]["error"]), md(&v["picture"]["fix"]));
+                    }
+                    _ => {}
+                }
             }
             "picture" => {
                 let _ = writeln!(s, "### Picture\n");
                 match v["file"].as_str() {
                     Some(f) if v.get("error").is_none() => {
-                        let rel = Path::new(f).strip_prefix(out).map_or_else(|_| Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), |p| p.display().to_string());
+                        let rel = relative(f, out);
                         let g = &v["grid"];
                         let _ = writeln!(s, "![World {} from above]({rel})\n\nFrom straight above, north up; grid lines every {} units; pixel (px, py) is at x = (px - {}) x {}, z = (py - {}) x {}.\n", v["world"], g["step"], g["origin_px"][0], g["units_per_pixel"], g["origin_px"][1], g["units_per_pixel"]);
                     }
@@ -546,20 +676,26 @@ fn len(v: &Value) -> usize {
     v.as_array().map_or(0, Vec::len)
 }
 
+/// A picture's file as the Markdown in `out` links it: from `out`, or its name.
+fn relative(f: &str, out: &Path) -> String {
+    Path::new(f).strip_prefix(out).map_or_else(|_| Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), |p| p.display().to_string())
+}
+
 fn yes(v: &Value) -> &'static str {
     if v == true { "yes" } else { "no" }
 }
 
 /// The script command `report`: the open world's report as the editor has it now, its sections a JSON line each (no
-/// picture, no player bot, the world's tests listed but not run).
-pub(crate) fn script_report(pack: u32, edits: &Edits) -> Vec<Value> {
+/// pictures, no player bot, the world's tests listed but not run), with `reach`, the map of where the hero can go in it
+/// as it is being played (`play::reach::of_play`).
+pub(crate) fn script_report(pack: u32, edits: &Edits, reach: Reach) -> Vec<Value> {
     let text = edits.write();
     let cat = Catalog::get(false);
     let cat = cat.as_ref().map_err(String::as_str);
-    let atlas = SolveAtlas::of(cat.ok());
+    let atlas = SolveAtlas::of(cat.ok()).with_reach(pack, &reach.unreached);
     let solved = neopets_sim::level_solve::solve_text(pack, &text, &atlas, neopets_sim::level_solve::MOST);
     let balanced = crate::level_balance::judge_world(pack, edits, &atlas, false);
-    let mut sections = world_sections(pack, &text, &atlas, cat, &mut lt::land_meshes, &solved, &balanced, &flag_notes(), None, false);
+    let mut sections = world_sections(pack, &text, &atlas, cat, &mut lt::land_meshes, &solved, &balanced, &flag_notes(), &Ok(reach), Shots::default(), false);
     sections.push(solve_section(&solved));
     sections.push(balance_section(&balanced));
     let head = json!({"report": [pack], "of": "world", "name": edits.level.as_ref().map(|l| l.name.clone()), "summary": summary(&sections)});
@@ -615,7 +751,7 @@ pub(crate) fn command(rest: &[String]) -> i32 {
     };
     let out = out.unwrap_or_else(reports_folder);
     let cat = Catalog::get(false);
-    let made = make(&of, opts, &out, cat.as_ref().map_err(String::as_str), &mut lt::land_meshes);
+    let made = make(&of, opts, &out, cat.as_ref().map_err(String::as_str), &mut lt::land_meshes, &mut reach);
     let mut r = match made {
         Ok(r) => r,
         Err(e) => {
@@ -637,7 +773,7 @@ pub(crate) fn command(rest: &[String]) -> i32 {
         let sm = &r.head["summary"];
         let _ = writeln!(
             std::io::stdout(),
-            "Report of {} {}: {} pieces, {} quests; {} errors, {} warnings ({} text); {}; {} balance warnings; {} tests kept\n{}\n{}{}",
+            "Report of {} {}: {} pieces, {} quests; {} errors, {} warnings ({} text); {}; {} balance warnings; {}; {} tests kept\n{}\n{}{}",
             r.head["of"].as_str().unwrap_or(""),
             md(&r.head["report"]),
             sm["pieces"],
@@ -651,6 +787,10 @@ pub(crate) fn command(rest: &[String]) -> i32 {
                 None => "no quests to finish",
             },
             sm["balance_warnings"],
+            match (sm["unreached"].as_u64(), sm["traps"].as_u64()) {
+                (Some(u), Some(t)) => format!("{u} pieces out of reach, {t} traps"),
+                _ => "where the hero can go not worked out".to_string(),
+            },
             sm["tests"],
             md(&r.head["markdown"]),
             md(&r.head["json"]),
@@ -694,6 +834,34 @@ mod tests {
         assert_eq!((v["value"].as_str(), v["set"].as_bool(), v["shown"].as_bool()), (Some("rung"), Some(true), Some(true)));
     }
 
+    /// A map as part 74's answers give it: piece 3 got to, piece 2 too high, a pit.
+    fn reach() -> Reach {
+        Reach {
+            answers: vec![
+                json!({"reach": 91000, "from": [{"name": "start", "at": [0, 0, 0], "on_map": true}], "places": 100, "area": 400, "ways": {"walk": 99}, "pieces": 2, "reached": [3], "unreached": [2], "traps": 1}),
+                json!({"problem": "unreached", "id": 2, "kind": "item", "message": "too high", "fix": "lower it"}),
+                json!({"problem": "trap", "at": [1, 0, 1], "message": "a pit", "fix": "add steps"}),
+            ],
+            unreached: [(2, ("too high".to_string(), "lower it".to_string()))].into(),
+        }
+    }
+
+    #[test]
+    fn says_where_the_hero_can_go() {
+        let r = reach();
+        assert_eq!((r.reached(), r.traps().len()), (vec![3], 1));
+        let v = reach_section(91000, &Ok(r), None);
+        assert_eq!((v["section"].as_str(), v["world"].as_u64(), v["checked"].as_bool(), v.get("reach")), (Some("reach"), Some(91000), Some(true), None));
+        assert_eq!((v["unreached"].clone(), v["problems"].as_array().map(Vec::len)), (json!([2]), Some(2)));
+        let e = reach_section(91000, &Err("it couldn't be loaded".into()), None);
+        assert_eq!(e, json!({"section": "reach", "world": 91000, "checked": false, "why": "it couldn't be loaded"}));
+        let sm = summary(std::slice::from_ref(&e));
+        assert!(sm["unreached"].is_null() && sm["traps"].is_null());
+        let r = Report { head: json!({"report": [91000], "of": "world", "name": "", "summary": sm}), sections: vec![e], pictures: vec![] };
+        let text = markdown(&r, Path::new("out"));
+        assert!(text.contains("Not worked out: it couldn't be loaded.") && text.contains("- Where the hero can go: not worked out"), "{text}");
+    }
+
     #[test]
     fn sums_up_and_writes_markdown() {
         let e = world();
@@ -704,7 +872,7 @@ mod tests {
             quests_section(91000, &e, &a),
             json!({"section": "check", "world": 91000, "errors": 0, "warnings": 1, "summary": "", "notes": [], "problems": [{"file": "x", "line": 9, "level": "warning", "message": "too long", "fix": "split it", "from": "text"}]}),
             json!({"section": "text", "world": 91000, "warnings": [{"line": 9}]}),
-            reach_section(91000, &e),
+            reach_section(91000, &Ok(reach()), None),
             json!({"section": "tests", "world": 91000, "file": "x", "kept": 2, "tests": [{"line": 2, "test": "solve => finished", "name": null, "kind": "solve", "expect": "finished"}], "unreadable": [], "ran": false}),
         ];
         sections.push(solve_section(&a));
@@ -713,9 +881,10 @@ mod tests {
         assert_eq!((sm["pieces"].as_u64(), sm["quests"].as_u64(), sm["warnings"].as_u64(), sm["text_warnings"].as_u64(), sm["finished"].as_bool(), sm["tests"].as_u64()), (Some(5), Some(1), Some(1), Some(1), Some(true), Some(2)));
         assert_eq!(sm["fights"], json!({"fair": 1}));
         assert!(sm["tests_passed"].is_null());
+        assert_eq!((sm["unreached"].as_u64(), sm["traps"].as_u64()), (Some(1), Some(1)));
         let r = Report { head: json!({"report": [91000], "of": "world", "name": "Report test", "summary": sm}), sections, pictures: vec![] };
         let text = markdown(&r, Path::new("out"));
-        for want in ["# Level report: world 91000 \"Report test\"", "## Summary", "### Pieces by kind", "| event | 3 |", "**\"Bells\"** (id 2, side)", "1. Ring the bell", "### Problems", "**Fix:** split it", "### Where the hero can go", "## Can it be finished", "It can be finished", "## Fair fights and prices", "| 3 bandits | 91000 | fair |", "states looked at). The way through:", "- line 2: `solve => finished`"] {
+        for want in ["# Level report: world 91000 \"Report test\"", "## Summary", "### Pieces by kind", "| event | 3 |", "**\"Bells\"** (id 2, side)", "1. Ring the bell", "### Problems", "**Fix:** split it", "### Where the hero can go", "He gets to 100 places 2 apart (about 400 square units) from start at 0, 0, 0, by 99 walk. He gets to 1 of the 2 pieces he has to get to; 1 place traps him.", "- **out of reach**: too high **Fix:** lower it", "- **trap**: a pit **Fix:** add steps", "- Where the hero can go: 1 piece out of reach, 1 place that traps him", "## Can it be finished", "It can be finished", "## Fair fights and prices", "| 3 bandits | 91000 | fair |", "states looked at). The way through:", "- line 2: `solve => finished`"] {
             assert!(text.contains(want), "no {want:?} in:\n{text}");
         }
     }

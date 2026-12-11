@@ -14,8 +14,11 @@
 //!   (the script commands, `play` first to play it), then the level's tests looked at in the game as it is then (the
 //!   script command `holds`).
 //! - `check => no errors | no warnings`: `--level-check`.
+//! - `reach => everything | ID... | not ID... | no traps`: where the hero can go (part 74, `--level-reach`): every
+//!   piece he has to get to is got to, these pieces are (or aren't), or nothing traps him.
 
 use crate::level_editor::path;
+use crate::level_report::Reach;
 use crate::level_tools::{self as lt, Catalog};
 use neopets_sim::level_edit::{self as le, Edits, Piece, Test};
 use serde_json::{Value, json};
@@ -61,6 +64,8 @@ pub(crate) enum Kind {
     Script { steps: Vec<String>, tests: Vec<Test> },
     /// `--level-check`.
     Check(Checks),
+    /// Where the hero can go (part 74).
+    Reach(Reaches),
 }
 
 impl Kind {
@@ -70,6 +75,7 @@ impl Kind {
             Kind::Solve { .. } => "solve",
             Kind::Script { .. } => "script",
             Kind::Check(_) => "check",
+            Kind::Reach(_) => "reach",
         }
     }
 }
@@ -103,6 +109,17 @@ pub(crate) enum Checks {
     NoWarnings,
 }
 
+/// What the map of where the hero can go should say.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Reaches {
+    /// He gets to every piece he has to get to.
+    Everything,
+    /// He gets to each of these pieces (or, not `is`, to none of them).
+    Pieces { ids: Vec<u32>, is: bool },
+    /// No place traps him.
+    NoTraps,
+}
+
 /// A line of the file that can't be read: its line, its words, what is wrong and how to write it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Unread {
@@ -127,7 +144,7 @@ fn wrong(e: impl Into<String>, fix: impl Into<String>) -> Wrong {
 }
 
 /// The forms of a test, for the fixes.
-const FORMS: &str = "playtest GOAL... [give ID...] [ticks N] [solve] => reached [within SECONDS] | not reached | stuck [WHY]; solve [most N] => finished | not finished | quest NAME done | finding KIND | no findings; script STEP; STEP => TEST [and TEST]; check => no errors | no warnings";
+const FORMS: &str = "playtest GOAL... [give ID...] [ticks N] [solve] => reached [within SECONDS] | not reached | stuck [WHY]; solve [most N] => finished | not finished | quest NAME done | finding KIND | no findings; script STEP; STEP => TEST [and TEST]; check => no errors | no warnings; reach => everything | ID... | not ID... | no traps";
 
 /// A tests file's text read (`neo-rs tests 1` first).
 pub(crate) fn parse(text: &str) -> Tests {
@@ -194,7 +211,9 @@ fn read_test(line: usize, t: &str) -> Result<WorldTest, Wrong> {
             _ => return Err(wrong(format!("a check test expects `no errors` or `no warnings`, not `{expect}`"), "check => no errors")),
         }),
         Some("check") => return Err(wrong("`check` takes nothing more before `=>`", "check => no errors")),
-        Some(w) => return Err(wrong(format!("`{w}` isn't a kind of test (playtest, solve, script or check)"), FORMS)),
+        Some("reach") if words.len() == 1 => Kind::Reach(read_reach(&ewords)?),
+        Some("reach") => return Err(wrong("`reach` takes nothing more before `=>`", "reach => everything")),
+        Some(w) => return Err(wrong(format!("`{w}` isn't a kind of test (playtest, solve, script, check or reach)"), FORMS)),
         None => return Err(wrong("nothing before `=>` says what to run", FORMS)),
     };
     Ok(WorldTest { line, name, text: rest.to_string(), expect: expect.to_string(), kind })
@@ -365,6 +384,25 @@ fn read_solve(w: &[(String, bool)], expect: &[(String, bool)]) -> Result<Kind, W
     Ok(Kind::Solve { most, expect: s })
 }
 
+fn read_reach(expect: &[(String, bool)]) -> Result<Reaches, Wrong> {
+    let fix = "reach => everything (or 12 14, not 30, no traps)";
+    let said = lower(expect);
+    let ids = |w: &str| -> Result<Vec<u32>, Wrong> {
+        let ids: Vec<u32> = w.split_whitespace().map(|n| n.parse::<u32>().map_err(|_| wrong(format!("`{n}` isn't a piece's id"), fix))).collect::<Result<_, _>>()?;
+        if ids.is_empty() {
+            return Err(wrong("`not` wants pieces' ids", fix));
+        }
+        Ok(ids)
+    };
+    Ok(match said.as_str() {
+        "everything" => Reaches::Everything,
+        "no traps" => Reaches::NoTraps,
+        w if w.starts_with(|c: char| c.is_ascii_digit()) => Reaches::Pieces { ids: ids(w)?, is: true },
+        w if w == "not" || w.starts_with("not ") => Reaches::Pieces { ids: ids(&w[3..])?, is: false },
+        _ => return Err(wrong(format!("a reach test expects everything, pieces' ids, not and pieces' ids, or no traps, not `{said}`"), fix)),
+    })
+}
+
 fn finding_kind(k: &str) -> Result<&'static str, Wrong> {
     FINDINGS.iter().find(|f| **f == k).copied().ok_or_else(|| wrong(format!("`{k}` isn't a kind of the solver's findings"), format!("one of: {}", FINDINGS.join(", "))))
 }
@@ -411,13 +449,28 @@ pub(crate) fn needs_catalog(t: &Tests) -> bool {
     t.tests.iter().any(|t| matches!(t.kind, Kind::Check(_) | Kind::Solve { .. }))
 }
 
+/// Whether running these tests on world `pack` asks where the hero can go (part 74): a reach test, or a check or the
+/// solver on a level they ask it for (`play::reach::asked`).
+pub(crate) fn needs_reach(t: &Tests, pack: u32) -> bool {
+    t.tests.iter().any(|t| matches!(t.kind, Kind::Reach(_)))
+        || (t.tests.iter().any(|t| matches!(t.kind, Kind::Check(_) | Kind::Solve { .. })) && crate::play::reach::asked(&Edits::parse(&std::fs::read_to_string(path(pack)).unwrap_or_default()).0))
+}
+
+/// The map of where the hero can go, made the first time a test asks it.
+fn mapped<'a>(m: &'a mut Option<Result<Reach, String>>, reaches: &mut dyn FnMut(u32) -> Result<Reach, String>, pack: u32) -> &'a Result<Reach, String> {
+    m.get_or_insert_with(|| reaches(pack))
+}
+
 /// Each test run and answered, one JSON object a line in the file's order (`{line, test, name, kind, expect, pass,
 /// got, seconds, ...}`, a line that can't be read `{line, test, pass: false, error, fix}`), then `{world, file, tests,
-/// passed, failed, unreadable, seconds}`.
-pub(crate) fn run_tests(pack: u32, tests: &Tests, cat: Result<&Catalog, &str>, lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>) -> Vec<Value> {
+/// passed, failed, unreadable, seconds}`. Where the hero can go (part 74) comes from `reaches` the first time a test
+/// asks it: a reach test, and the check and the solver on a level that asks it (as `--level-check` and `--level-solve`).
+pub(crate) fn run_tests(pack: u32, tests: &Tests, cat: Result<&Catalog, &str>, lands: &mut dyn FnMut(u32) -> Result<Vec<neopets_sim::nav::NavMesh>, String>, reaches: &mut dyn FnMut(u32) -> Result<Reach, String>) -> Vec<Value> {
     let start = std::time::Instant::now();
     let text = std::fs::read_to_string(path(pack)).unwrap_or_default();
-    let atlas = lt::SolveAtlas::of(cat.ok());
+    let asked = crate::play::reach::asked(&Edits::parse(&text).0);
+    let mut map: Option<Result<Reach, String>> = None;
+    let mut atlas: Option<lt::SolveAtlas> = None;
     let mut solved: BTreeMap<usize, neopets_sim::level_solve::Answers> = BTreeMap::new();
     let mut checked: Option<lt::Checked> = None;
     let mut answers: Vec<(usize, Value)> = tests.unread.iter().map(|u| (u.line, json!({"line": u.line, "test": u.text, "pass": false, "error": u.error, "fix": u.fix}))).collect();
@@ -426,14 +479,26 @@ pub(crate) fn run_tests(pack: u32, tests: &Tests, cat: Result<&Catalog, &str>, l
         let (pass, got, more) = match &t.kind {
             Kind::Playtest { goals, give, ticks, solve, expect } => playtest(pack, goals, give, *ticks, *solve, expect),
             Kind::Solve { most, expect } => {
-                let a = solved.entry(*most).or_insert_with(|| neopets_sim::level_solve::solve_text(pack, &text, &atlas, *most));
+                if atlas.is_none() {
+                    let a = lt::SolveAtlas::of(cat.ok());
+                    atlas = Some(match asked.then(|| mapped(&mut map, reaches, pack)) {
+                        Some(Ok(r)) => a.with_reach(pack, &r.unreached),
+                        _ => a,
+                    });
+                }
+                let atlas = atlas.as_ref().expect("made above");
+                let a = solved.entry(*most).or_insert_with(|| neopets_sim::level_solve::solve_text(pack, &text, atlas, *most));
                 solve(a, expect)
             }
             Kind::Script { steps, tests } => script(pack, steps, tests),
             Kind::Check(c) => {
-                let ch = checked.get_or_insert_with(|| lt::check_level(&text, pack, &path(pack).with_extension("land"), cat, lands));
-                check(ch, *c)
+                if checked.is_none() {
+                    let reach = asked.then(|| mapped(&mut map, reaches, pack).as_ref().map(|r| &r.unreached).map_err(String::clone));
+                    checked = Some(lt::check_level(&text, pack, &path(pack).with_extension("land"), cat, lands, reach));
+                }
+                check(checked.as_ref().expect("made above"), *c)
             }
+            Kind::Reach(want) => reach(mapped(&mut map, reaches, pack), want),
         };
         let mut v = json!({"line": t.line, "test": t.text, "name": t.name, "kind": t.kind.word(), "expect": t.expect, "pass": pass, "got": got, "seconds": tenth(began.elapsed().as_secs_f64())});
         if let (Some(o), Value::Object(m)) = (v.as_object_mut(), more) {
@@ -521,6 +586,53 @@ fn check(c: &lt::Checked, want: Checks) -> Answer {
     }
 }
 
+/// A reach test: what the map of where the hero can go says against what it should.
+fn reach(map: &Result<Reach, String>, want: &Reaches) -> Answer {
+    let r = match map {
+        Ok(r) => r,
+        Err(e) => return (false, format!("where the hero can go wasn't worked out: {e}"), json!({"error": e})),
+    };
+    let reached = r.reached();
+    let lost: Vec<u32> = r.unreached.keys().copied().collect();
+    let traps = r.traps();
+    let more = json!({"reached": reached, "unreached": lost, "traps": traps.len()});
+    let trapped = match traps.first() {
+        None => "nothing traps him".to_string(),
+        Some(t) => format!("{} place{} trap{} him: {}", traps.len(), if traps.len() == 1 { "" } else { "s" }, if traps.len() == 1 { "s" } else { "" }, t["message"].as_str().unwrap_or("")),
+    };
+    match want {
+        Reaches::Everything => match r.unreached.iter().next() {
+            None => (true, format!("he gets to every piece he has to get to ({}); {trapped}", reached.len()), more),
+            Some((_, (why, _))) => (false, format!("he can't get to {} of the {} pieces he has to get to ({}); out of reach: {why}", lost.len(), lost.len() + reached.len(), lost.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")), more),
+        },
+        Reaches::NoTraps => (traps.is_empty(), trapped, more),
+        Reaches::Pieces { ids, is } => {
+            let mut said = Vec::new();
+            let mut pass = true;
+            for id in ids {
+                let got = if reached.contains(id) {
+                    Some(true)
+                } else {
+                    lost.contains(id).then_some(false)
+                };
+                match got {
+                    Some(g) => {
+                        pass &= g == *is;
+                        said.push(if g { format!("he gets to piece {id}") } else { format!("out of reach: {}", r.unreached[id].0) });
+                    }
+                    None => {
+                        pass = false;
+                        let mut all: Vec<u32> = reached.iter().chain(&lost).copied().collect();
+                        all.sort_unstable();
+                        said.push(format!("piece {id} isn't one he has to get to (the pieces he has to: {})", all.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")));
+                    }
+                }
+            }
+            (pass, said.join("; "), more)
+        }
+    }
+}
+
 /// A script test: the game run hidden, world `pack` opened in the editor, the steps, then `holds` the tests (`script:
 /// holds {...}` a line each).
 fn script(pack: u32, steps: &[String], tests: &[Test]) -> Answer {
@@ -582,7 +694,7 @@ pub(crate) fn command(rest: &[String]) -> i32 {
     };
     // The catalogue only when a test asks it (its first reading takes a minute).
     let cat = if needs_catalog(&tests) { Catalog::get(false) } else { Err("not needed".into()) };
-    let lines = run_tests(pack, &tests, cat.as_ref().map_err(String::as_str), &mut lt::land_meshes);
+    let lines = run_tests(pack, &tests, cat.as_ref().map_err(String::as_str), &mut lt::land_meshes, &mut crate::level_report::reach);
     for v in &lines {
         say(v);
     }
@@ -659,10 +771,10 @@ mod tests {
 
     #[test]
     fn reads_each_kind_of_test() {
-        let text = "neo-rs tests 1\n# the quest\n\n\"the quest\": playtest quest \"The broken sword\" give 98 58 ticks 18000 solve => reached within 300\nplaytest reach 22 => stuck no route\nplaytest reach 1 2 3 chests => not reached\nsolve => finished\nsolve most 5000 => quest \"The broken sword\" not done\nsolve => no finding lock\nsolve => no findings\nscript play; wait 2; fire 28 => value pieces = 1 and flag 300 off\ncheck => no errors\n";
+        let text = "neo-rs tests 1\n# the quest\n\n\"the quest\": playtest quest \"The broken sword\" give 98 58 ticks 18000 solve => reached within 300\nplaytest reach 22 => stuck no route\nplaytest reach 1 2 3 chests => not reached\nsolve => finished\nsolve most 5000 => quest \"The broken sword\" not done\nsolve => no finding lock\nsolve => no findings\nscript play; wait 2; fire 28 => value pieces = 1 and flag 300 off\ncheck => no errors\nreach => everything\nreach => 12 14\nreach => not 30\nreach => no traps\n";
         let t = parse(text);
         assert!(t.unread.is_empty(), "{:?}", t.unread);
-        assert_eq!(t.tests.len(), 9);
+        assert_eq!(t.tests.len(), 13);
         let q = &t.tests[0];
         assert_eq!((q.line, q.name.as_deref(), q.expect.as_str()), (4, Some("the quest"), "reached within 300"));
         assert_eq!(q.kind, Kind::Playtest { goals: vec!["quest".into(), "The broken sword".into()], give: vec![98, 58], ticks: 18000, solve: true, expect: Bot::Reached(Some(300.0)) });
@@ -677,6 +789,10 @@ mod tests {
         assert_eq!(tests.iter().map(le::test_text).collect::<Vec<_>>(), ["value pieces = 1", "flag 300 off"]);
         assert_eq!(t.tests[8].kind, Kind::Check(Checks::NoErrors));
         assert_eq!(t.tests[8].text, "check => no errors");
+        assert_eq!(t.tests[9].kind, Kind::Reach(Reaches::Everything));
+        assert_eq!(t.tests[10].kind, Kind::Reach(Reaches::Pieces { ids: vec![12, 14], is: true }));
+        assert_eq!(t.tests[11].kind, Kind::Reach(Reaches::Pieces { ids: vec![30], is: false }));
+        assert_eq!((t.tests[12].kind.clone(), t.tests[12].kind.word()), (Kind::Reach(Reaches::NoTraps), "reach"));
     }
 
     #[test]
@@ -697,6 +813,10 @@ mod tests {
         wrong("playtest reach 22 => stuck in mud", "isn't a way the bot gets stuck");
         wrong("playtest reach 22 => won", "expects reached");
         wrong("solve fast => finished", "only `most N`");
+        wrong("reach 12 => everything", "nothing more");
+        wrong("reach => somewhere", "expects everything");
+        wrong("reach => not", "wants pieces' ids");
+        wrong("reach => 12 x", "isn't a piece's id");
         wrong("solve => done", "expects finished");
         wrong("solve => quest \"A\" over", "done, not done");
         wrong("solve => finding dragons", "isn't a kind of the solver's findings");
@@ -765,6 +885,34 @@ mod tests {
         assert!(check(&c, Checks::NoErrors).0);
         let (pass, got, _) = check(&c, Checks::NoWarnings);
         assert!(!pass && got.contains("line 3: hm"), "{got}");
+    }
+
+    #[test]
+    fn answers_a_reach_test() {
+        // Piece 3 got to, piece 2 too high, a pit.
+        let r = Ok(Reach {
+            answers: vec![
+                json!({"reach": 91000, "reached": [3], "unreached": [2], "traps": 1}),
+                json!({"problem": "unreached", "id": 2, "message": "too high", "fix": "lower it"}),
+                json!({"problem": "trap", "message": "a pit", "fix": "add steps"}),
+            ],
+            unreached: [(2, ("too high".to_string(), "lower it".to_string()))].into(),
+        });
+        let (pass, got, more) = reach(&r, &Reaches::Everything);
+        assert!(!pass && got.contains("can't get to 1 of the 2") && got.contains("out of reach: too high"), "{got}");
+        assert_eq!(more, json!({"reached": [3], "unreached": [2], "traps": 1}));
+        assert!(reach(&r, &Reaches::Pieces { ids: vec![3], is: true }).0);
+        assert!(reach(&r, &Reaches::Pieces { ids: vec![2], is: false }).0);
+        assert!(!reach(&r, &Reaches::Pieces { ids: vec![2, 3], is: true }).0);
+        let (pass, got, _) = reach(&r, &Reaches::Pieces { ids: vec![9], is: false });
+        assert!(!pass && got.contains("isn't one he has to get to"), "{got}");
+        let (pass, got, _) = reach(&r, &Reaches::NoTraps);
+        assert!(!pass && got.contains("a pit"), "{got}");
+        let none = Ok(Reach { answers: vec![json!({"reached": [3], "unreached": [], "traps": 0})], unreached: BTreeMap::new() });
+        let (pass, got, _) = reach(&none, &Reaches::Everything);
+        assert!(pass && got == "he gets to every piece he has to get to (1); nothing traps him", "{got}");
+        assert!(reach(&none, &Reaches::NoTraps).0);
+        assert!(!reach(&Err("no disc".into()), &Reaches::NoTraps).0);
     }
 
     #[test]
