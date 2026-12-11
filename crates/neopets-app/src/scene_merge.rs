@@ -666,7 +666,18 @@ pub fn spawn(
             // (pass1.rs), its texture shared per model texture.
             Some(t) => {
                 let image = env_textures.entry(t).or_insert_with(|| images.add(model_texture(&m.textures[t]))).clone();
-                commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(pass1::env_base_for(image, p.alpha))), Transform::IDENTITY, part))
+                // Bug report 415: a part no pixel of which passes the alpha test only blends (1411's evening-sky card,
+                // solid purple with the 0.5 mask of `env_base`). NEOPETS_TRACE_LAYER names each (diagnostic).
+                let material = if crate::fails_alpha_test(m, p) {
+                    if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
+                        println!("ENVLAYER {pack} part {i} tex {:?} verts {}", p.texture, p.positions.len());
+                    }
+                    let colour = p.raw_colors.iter().copied().max_by_key(|c| c[3]).unwrap_or([128; 4]);
+                    pass1::env_layer(image, crate::foliage_view::gamma_blend_factor_over(m, i, colour, pass1::ENV_LAYER_FLOOR))
+                } else {
+                    pass1::env_base_for(image, p.alpha)
+                };
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(material)), Transform::IDENTITY, part))
             }
             // A scrolling part's own blend: an additive ALPHA (Cs x As + Cd, 0x48) adds over what
             // lies behind it, in display space (`pass1::gamma_add`); any other blends by alpha.

@@ -29041,8 +29041,27 @@ impl Play {
         use neopets_sim::stairs::{Pad, Puzzle, SPIN};
         let pack = self.world.pack;
         let p = self.player.loco.position();
-        if self.stairs.as_ref().is_none_or(|s| s.0 != pack) {
-            self.stairs = Some((pack, Puzzle::new(self.stair_types.clone()), false, p[1]));
+        // SPEC-0028 Resets: the build starts at state 0, rezeroes the spin angles, re-activates every placed object
+        // and keeps the accumulator, a program-wide total, so a later visit starts with the old offset (it lives on in
+        // the objects' offset). The five placed objects are the starry void around the staircase (bug reports 408 and
+        // 409: the original shows them behind the stairs; left in state 3 they were never drawn and dome 1's blue sky
+        // and sea showed instead). A fresh copy of the world (a restart) has its objects back in state 3: they are
+        // activated again.
+        let built = self.stairs.as_ref().is_none_or(|s| s.0 != pack);
+        if built {
+            let mut puzzle = Puzzle::new(self.stair_types.clone());
+            puzzle.accumulator = self.obj_offset.get(&(pack, 0)).copied().unwrap_or(0.0);
+            self.stairs = Some((pack, puzzle, false, p[1]));
+        }
+        if built || self.world.object_anims.iter().any(|a| !a.scripted) {
+            let w = &mut self.world;
+            for (k, (o, m)) in w.object_anims.iter_mut().zip(&w.motions).enumerate() {
+                if built || !o.scripted {
+                    o.init_on(m, false);
+                    self.obj_yaw.insert((pack, k), 0.0);
+                }
+            }
+            println!("      stair puzzle of {pack}: {} placed objects on, accumulator {:.2}", w.object_anims.len(), self.stairs.as_ref().map_or(0.0, |s| s.1.accumulator));
         }
         // SPEC-0028 Pad trigger: on the back side within 10, in the height band, along the width.
         let coords = |t: &TeleportPlane, q: [f32; 3]| {

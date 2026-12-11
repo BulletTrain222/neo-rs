@@ -4032,6 +4032,30 @@ fn vertex_fades(part: &neopets_data::model::MeshPart) -> bool {
         && part.colors.iter().any(|c| c[3] >= 0.5)
 }
 
+/// A model part none of whose pixels can pass the alpha test (SPEC-0003 TEST: GEQUAL 120 of 128, a failing pixel still
+/// drawn and blended, writing no depth): an ordinary blend whose texture's largest alpha times its largest vertex alpha
+/// is below 120 of 128. In the original such a part is only ever a see-through layer; the 0.5 mask cut most of it away
+/// and drew the rest solid (bug reports 408 and 409: the clouds and wisps of 1299's starry void; placed objects only).
+/// Not an additive, destination-alpha, scrolling, flipbook or environment-map part, which have their own materials.
+fn only_blended(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
+    p.scroll.is_none() && p.flipbook.is_none() && !p.env_map && fails_alpha_test(m, p)
+}
+
+/// A textured part with the ordinary blend none of whose pixels passes the alpha test (SPEC-0003 TEST: GEQUAL 120 of
+/// 128): its texture's largest alpha times its largest vertex alpha is below 120 of 128, so the original only blends it
+/// and writes no depth. Placed objects (`only_blended`) and environment-mapped scene parts (`pass1::env_layer`; bug
+/// report 415: 1411's evening-sky card outside the tower windows, vertex alpha 96, drawn solid purple over the sky)
+/// are drawn so. NEOPETS_NO_LAYER_BLEND turns the rule off (diagnostic).
+pub(crate) fn fails_alpha_test(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
+    let Some(t) = p.texture.and_then(|t| m.textures.get(t)) else { return false };
+    if pass1::blend_of(p.alpha).0 < 2 || pass1::dest_alpha(p.alpha) || std::env::var_os("NEOPETS_NO_LAYER_BLEND").is_some() {
+        return false;
+    }
+    let texture = t.image.rgba.chunks_exact(4).map(|q| q[3]).max().unwrap_or(255) as f32 / 255.0;
+    let vertex = p.colors.iter().map(|c| c[3].min(1.0)).fold(0.0f32, f32::max);
+    texture * vertex < 120.0 / 128.0
+}
+
 /// The cut core of a soft material: Mask at the alpha test's reference, 120 of 128.
 fn cut_twin(materials: &mut Assets<StandardMaterial>, mask: &Handle<StandardMaterial>) -> Handle<StandardMaterial> {
     let mut m = materials.get(mask).cloned().unwrap_or_default();
@@ -4644,7 +4668,42 @@ fn sync_worlds(
                         });
                     }
                     for (i, m) in list {
+                        // NEOPETS_TRACE_OBJPART=PACK: each placed object part's material facts (diagnostic).
+                        if std::env::var("NEOPETS_TRACE_OBJPART").ok().and_then(|v| v.trim().parse::<u32>().ok()) == Some(pack) {
+                            for (k, p) in m.parts.iter().enumerate() {
+                                let ta = p.texture.and_then(|t| m.textures.get(t)).map(|t| {
+                                    let px: Vec<&[u8]> = t.image.rgba.chunks_exact(4).collect();
+                                    let n = px.len().max(1) as u32;
+                                    let mean = |c: usize| px.iter().map(|q| q[c] as u32).sum::<u32>() / n;
+                                    (px.iter().map(|q| q[3]).min(), px.iter().map(|q| q[3]).max(), [mean(0), mean(1), mean(2), mean(3)], t.image.width, t.image.height)
+                                });
+                                let ca: Vec<[u8; 4]> = p.raw_colors.iter().take(4).copied().collect();
+                                println!("OBJPART {pack}:{i}:{k} verts {} tex {:?} alpha reg {:?} program {:?} scroll {:?} pass {} pass1 {:?} env {} lit {} texture alpha min/max, mean rgba, size {ta:?} vertex colours {ca:?} only blended {}", p.positions.len(), p.texture, p.alpha.map(|a| format!("{a:#x}")), p.program, p.scroll, p.pass, p.pass1.as_ref().map(|q| (q.texture, q.alpha.map(|a| format!("{a:#x}")), q.uv_mode)), p.env_map, p.lit, only_blended(&m, p));
+                            }
+                        }
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
+                        // Bug reports 408 and 409: a part no pixel of which passes the alpha test is a blended layer,
+                        // with every triangle (`only_blended`): 1299's misty purple clouds and grey wisps around the
+                        // stairs were cut away by the 0.5 mask, or left as hard black shapes. The GS blends in gamma
+                        // space, so its opacity takes the far sprites' factor (`gamma_blend_factor`): in linear light
+                        // the purple mist lifted the dark starfield behind it to a bright violet.
+                        let parts: Vec<_> = parts
+                            .into_iter()
+                            .map(|(k, mesh, material, flip)| match m.parts.get(k).filter(|p| only_blended(&m, p)) {
+                                Some(p) => {
+                                    if let Some(mut mm) = meshes.get_mut(&mesh) {
+                                        mm.insert_indices(bevy::mesh::Indices::U32(p.indices.clone()));
+                                    }
+                                    let mut own = materials.get(&material).cloned().unwrap_or_default();
+                                    own.alpha_mode = AlphaMode::Blend;
+                                    let colour = p.raw_colors.iter().copied().max_by_key(|c| c[3]).unwrap_or([128; 4]);
+                                    let a = own.base_color.alpha() * foliage_view::gamma_blend_factor(&m, k, colour);
+                                    own.base_color.set_alpha(a);
+                                    (k, mesh, materials.add(own), flip)
+                                }
+                                None => (k, mesh, material, flip),
+                            })
+                            .collect();
                         let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
                         let dst = dest_alpha_materials(&m, &mut images, &mut pass1_materials);
@@ -10928,6 +10987,30 @@ fn page_cue(current: usize, shown: bool, from_pause: bool) -> Option<i32> {
         Some(149)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod layer_blend_tests {
+    use super::*;
+    use neopets_data::model::{ModelData, ModelTexture};
+
+    /// Bug reports 408 and 409: a part whose texture alpha times vertex alpha never reaches the alpha test's 120 of 128 is
+    /// only a blended layer; one that reaches it somewhere, an additive one and an untextured one are not.
+    #[test]
+    fn a_part_that_never_passes_the_alpha_test_is_a_blended_layer() {
+        let texture = |alphas: &[u8]| ModelTexture { image: neopets_data::texture::Image { width: alphas.len() as u32, height: 1, rgba: alphas.iter().flat_map(|&a| [200, 150, 250, a]).collect() }, repeat_u: true, repeat_v: true };
+        let model = ModelData { textures: vec![texture(&[54, 202]), texture(&[255, 255])], ..ModelData::default() };
+        let part = |t: Option<usize>, vertex: f32, alpha: Option<u64>| neopets_data::model::MeshPart { texture: t, colors: vec![[1.0, 1.0, 1.0, vertex]; 3], indices: vec![0, 1, 2], alpha, ..crate::placeholder::part() };
+        // Texture alpha at most 202 / 255 and vertex alpha 0.5: at most 0.4 (1299's purple clouds).
+        assert!(only_blended(&model, &part(Some(0), 0.5, Some(0x44))));
+        // A solid texture at half vertex alpha: 0.5 at most, still below 120 / 128.
+        assert!(only_blended(&model, &part(Some(1), 0.5, Some(0x44))));
+        // A solid texture at full vertex alpha passes the test: not a layer.
+        assert!(!only_blended(&model, &part(Some(1), 1.0, Some(0x44))));
+        // An additive part (Cs x As + Cd) keeps its own material, and an untextured part has no texture alpha.
+        assert!(!only_blended(&model, &part(Some(0), 0.5, Some(0x48))));
+        assert!(!only_blended(&model, &part(None, 0.5, Some(0x44))));
     }
 }
 

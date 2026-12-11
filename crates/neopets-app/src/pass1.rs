@@ -116,6 +116,22 @@ pub fn env_base(texture: Handle<Image>) -> Pass1Material {
     Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 3.0, 1.0, 0.0), offset: Vec4::ZERO }, texture, blend: false, mask: true, dst_alpha: false }
 }
 
+/// The material of an environment-mapped pass 0 with the ordinary blend none of whose pixels passes the alpha test
+/// (`crate::fails_alpha_test`; SPEC-0003 TEST): view-generated UVs, blended by its alpha, no depth written. Bug report
+/// 415: 1411's evening-sky card outside the tower windows (vertex alpha 96 of 128) drew as a solid purple sheet with
+/// the 0.5 mask of `env_base`; the original lays it over sky dome 3, whose clouds show faintly through it.
+/// `opacity` scales its alpha (mode z, 1 for every other blended pass): the GS blends display bytes, so this build
+/// matches its result over a floor (`crate::foliage_view::gamma_blend_factor_over` with `ENV_LAYER_FLOOR`).
+pub fn env_layer(texture: Handle<Image>, opacity: f32) -> Pass1Material {
+    Pass1Material { params: Pass1Params { mode: Vec4::new(1.0, 2.0, opacity, 0.0), offset: Vec4::ZERO }, texture, blend: true, mask: false, dst_alpha: false }
+}
+
+/// The floor an environment-mapped layer's opacity is matched over (`env_layer`; a display value). This build's
+/// choice: such a layer is a card of the level laid over the sky dome (1411's evening-sky card, bug report 415), and
+/// in linear light its dark purple at the GS's weight let the bright yellow sky through as a pale tan, where the
+/// GS's blend of display bytes keeps a mauve. Matched over the far sprites' dark floor it stayed tan.
+pub const ENV_LAYER_FLOOR: f32 = 0.8;
+
 /// The material of an environment-mapped pass 0 by its ALPHA register: an additive one (0x48,
 /// 0x58, 0x68 with FIX; SPEC-0003 ALPHA) adds over what is below, as a pass 1 does, instead of
 /// the opaque `env_base`. 1023's moat part 1335 (ALPHA 0x58, dark vertex colours) drew as a
@@ -331,7 +347,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         return vec4<f32>(c, 1.0);
     }
-    return vec4<f32>(c, a);
+    return vec4<f32>(c, a * pass1.mode.z);
 }
 "#;
 
@@ -350,6 +366,15 @@ mod tests {
         assert_eq!(blend_of(None), (2, 1.0));
         assert!(dest_alpha(Some(0x58)));
         assert!(!dest_alpha(Some(0x48)) && !dest_alpha(Some(0x68)) && !dest_alpha(Some(0x44)) && !dest_alpha(None));
+    }
+
+    #[test]
+    fn an_environment_mapped_layer_blends_and_writes_no_depth() {
+        // Report 415: a part no pixel of which passes the alpha test is blended by its alpha with view-generated UVs
+        // (mode x 1, the ordinary blend's mode y 2), where `env_base` is solid with the 0.5 mask.
+        let l = env_layer(Handle::default(), 1.2);
+        assert!(matches!(l.alpha_mode(), AlphaMode::Blend) && l.params.mode.x == 1.0 && l.params.mode.y == 2.0 && l.params.mode.z == 1.2 && !l.dst_alpha);
+        assert!(matches!(env_base(Handle::default()).alpha_mode(), AlphaMode::Mask(_)));
     }
 
     #[test]

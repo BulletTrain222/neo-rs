@@ -6134,6 +6134,73 @@ SCENARIOS.append(("bug report 407: scroll bars on the editor's Hierarchy, the Pr
                   "this build's own level editor (Unity's scroll bars; not the game's)", 0, 1023, ['--level-script', 'r407'],
                   {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r407'), 'NEOPETS_WINDOW': '1000x600'}, bars_scroll))
 
+
+# Bug reports 408 and 409 (the user, in Fyora's Library, world 1299: "The background is missing."): the five placed
+# objects of pack 1299 are the starry void around the endless staircase (a dark starfield shell, a misty purple cloud
+# shell and three grey wisp shells). They stayed in state 3, so nothing drew them and sky dome 1's blue sky and sea
+# showed behind the stairs. The puzzle's build turns them on (SPEC-0028 Pack 1299 looping-door puzzle, Resets), and
+# their cloud and wisp layers, which no pixel of passes the alpha test, draw blended (SPEC-0003 TEST), at the far sprites'
+# gamma-space opacity (`gamma_blend_factor`). Pictured from
+# the report's eye at the door; the top right of the picture, sky before, is to be the void: no dome blue there, and
+# the void's purple mist (blue and red above green on the whole).
+def void_behind_stairs(out):
+    if 'stair puzzle of 1299: 5 placed objects on' not in out:
+        return f'the puzzle did not turn the placed objects on: {out[-1500:]}'
+    path = os.path.join('private', 'shots', 'r408_void.png')
+    if not os.path.exists(path):
+        return f'no picture {path}'
+    w, h, bpp, rows = png_rows(path)
+    px = [rows[y][x * bpp:x * bpp + 3] for y in range(int(h * 0.12), int(h * 0.45), 4) for x in range(int(w * 0.62), w, 4)]
+    blue = sum(1 for r, g, b in px if b > r + 40 and b > g + 15 and b > 120)
+    mean = [sum(p[k] for p in px) / len(px) for k in range(3)]
+    if blue > 0.02 * len(px):
+        return f'{blue} of {len(px)} pixels of the sky corner are the dome\'s blue (mean {mean})'
+    if not (mean[2] > mean[1] and mean[0] > mean[1] - 4 and 25 < sum(mean) / 3 < 200):
+        return f'the sky corner\'s mean colour {mean} is not the void\'s purple mist'
+    return None
+
+
+SCENARIOS.append(("bug reports 408 and 409: in Fyora's Library (1299) the starry void is behind the endless staircase, its five placed objects turned on "
+                  "by the puzzle's build with their misty layers blended, not sky dome 1's blue sky and sea",
+                  "SPEC-0028 Pack 1299 looping-door puzzle (Resets: the build re-activates every placed object; the spin and the offset); SPEC-0003 TEST "
+                  "(a pixel failing the alpha test is still blended); SPEC-0046 Sky domes (dome 1 for 1299, drawn first, covered by everything)",
+                  0, 1299, ['--window', '--pack', '1299', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r408_void.png')],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_FREECAM': '-113.66,64.68,-79.33,0.3586,-0.0118,90'}, void_behind_stairs))
+
+
+# Bug report 415 (the user, in the Altador tower, world 1411: "The window shows only purple"): outside the tower's
+# windows stands a card of the level (scene part 288, environment-mapped, the ordinary blend, vertex colour
+# (38, 0, 51) at alpha 96 of 128). No pixel of it passes the alpha test, so the original lays it over sky dome 3's
+# yellow cloudy sky as a see-through mauve wash (SPEC-0003 TEST; its opacity matched to the GS's blend of display
+# bytes over a bright floor, `pass1::ENV_LAYER_FLOOR`); drawn solid with the 0.5 mask, it hid the sky behind
+# a flat purple (77, 0, 76). Pictured from the report's eye at the window: inside the window the purple is gone (green
+# well above 0), the sky is warm (red above green) and the dome's clouds show through (not one flat colour).
+def window_sky(out):
+    if 'ENVLAYER 1411 part 288 ' not in out:
+        return 'the sky card (1411 part 288) was not drawn as a blended layer'
+    path = os.path.join('private', 'shots', 'r415_window.png')
+    if not os.path.exists(path):
+        return f'no picture {path}'
+    w, h, bpp, rows = png_rows(path)
+    px = [rows[y][x * bpp:x * bpp + 3] for y in range(int(h * 0.05), int(h * 0.45), 3) for x in range(int(w * 0.47), int(w * 0.58), 3)]
+    mean = [sum(p[k] for p in px) / len(px) for k in range(3)]
+    flat = sum(1 for r, g, b in px if g < 8)
+    spread = max(sum(p) for p in px) - min(sum(p) for p in px)
+    if flat > 0.05 * len(px):
+        return f'{flat} of {len(px)} pixels in the window are the flat purple (no green; mean {mean})'
+    if not (mean[1] > 30 and mean[0] > mean[1] + 10):
+        return f"the window's mean colour {mean} is not the evening sky"
+    if spread < 30:
+        return f'the window is one flat colour (spread {spread}, mean {mean})'
+    return None
+
+
+SCENARIOS.append(("bug report 415: in the Altador tower (1411) the evening sky shows through the window, the card outside it blended over sky dome 3, "
+                  "not a flat purple",
+                  "SPEC-0003 TEST (a pixel failing the alpha test is still blended and writes no depth); SPEC-0046 Sky domes (dome 3 for 1411, drawn first)",
+                  0, 1411, ['--window', '--pack', '1411', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r415_window.png')],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_LAYER': '1', 'NEOPETS_FREECAM': '-68.954,153.004,142.686,0.4385,0.3931,90'}, window_sky))
+
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
 # characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line
