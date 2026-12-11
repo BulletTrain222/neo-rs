@@ -571,6 +571,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
 76. **Text that fits (AI, story).** Every line is measured with the game's font against the game's text box. Long
     lines are split or flagged. Speakers must exist, choices must lead somewhere, and no line is left empty.
     Checked by: unit tests with long and short lines.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 76: `--level-text-fit`, `--fonts`, MCP `text_fit` and
+    `fonts`, warnings in `--level-check`).
 77. **Fair fights and prices (AI, gameplay).** Enemies' strength against what the hero is likely to have by then
     (from the campaign's order and the items on the way). The money there is to find against the prices to pay.
     Time trials against the bot's own time.
