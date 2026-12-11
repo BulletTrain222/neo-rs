@@ -552,6 +552,8 @@ scenario, Check.cmd, docs, a commit, no push. And:
     - no choice locks a quest for good.
     It answers with a way through, or with the first step that can't be reached and why.
     Checked by: unit tests on small quest sets, one of them impossible to finish.
+    Status: built 2026-12-10 (docs/LEVEL-EDITOR.md part 73: `--level-solve`, its findings in `--level-check`, the
+    MCP `solve` tool; places count as reachable until part 74).
 74. **Where the hero can go (AI, world).** A map of what the hero can reach by walking, jumping, climbing and doors.
     It names pieces the hero has to reach but can't, and places that trap him. A picture tints what can be reached.
     Checked by: a world with an island across deep water, then the same world with a platform to the island.
