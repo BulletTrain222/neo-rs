@@ -3645,9 +3645,10 @@ def balance_clock(out):
     if not one or one['verdict'] != 'too strong' or not isinstance(one.get('bot'), (int, float)) or not 4 < one['bot'] < 30:
         return f'trial 1 is not judged too short against the bot: {one}'
     warn = [f for f in findings if f['finding'] == 'trial' and f['id'] == 1]
-    need = math.ceil(one['bot'] * 1.25)
-    if not warn or f'`limit` to {need} or more' not in warn[0]['fix']:
-        return f'no trial warning on trial 1 with a limit of {need}: {findings}'
+    m = re.search(r'`limit` to (\d+) or more', warn[0]['fix']) if warn else None
+    # At least 1.25 times the bot's time, rounded up (its time as JSON is not exactly the check's own).
+    if not m or not one['bot'] * 1.25 - 0.01 <= int(m.group(1)) <= math.ceil(one['bot'] * 1.25 + 0.01):
+        return f"no trial warning on trial 1 with a limit of 1.25 times the bot's {one['bot']} s: {findings}"
     if not three or three['verdict'] != 'not judged' or three.get('bot') is not None or 'own gate' not in three['why']:
         return f'trial 3 is not left unjudged with why: {three}'
     return None
