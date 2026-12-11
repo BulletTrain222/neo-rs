@@ -2120,6 +2120,79 @@ What the level's words don't have yet (built round, for parts 93 and 94 to look 
   aim for, and ways under about 7 wide aren't in its walking mesh (the maze is walked with cells of 7 in the
   scenario).
 
+### Houses you can enter
+
+Part 104 (this build's own tool, with the game's way in and out of its interiors): a house in one of the user's
+worlds whose door the hero walks in by, into a world of its own that is its inside.
+
+**An interior** is one of the user's worlds with the `interior` line. Build it as any world (part 56's kits and
+props, part 52's lights); what the line changes is the way in and out:
+
+- **In**: a door piece of a world that isn't an interior, going to one that is (`door ID go INTERIOR POINT`), takes
+  the hero in as the game's enter-interior job does (SPEC-0026): he is held, the screen fades to black over 18
+  frames (0.3 s), the interior is made current with him on the point while the screen is black, and 4 ticks later
+  (the game's wait for 5 idle passes) it fades in over 18 frames.
+- **Out**: a door of the interior going to a world that isn't one brings him back out at the door he went in by: 5
+  in front of it on the side he stood, facing away from it, as the game's leave-interior job puts him on the door's
+  landing (a 1-frame fade-out, placed on the second tick, the same wait and fade-in). Where the door out says it
+  goes is used only when he came in some other way (a `go` action, the developer menu) or the door he came by no
+  longer leads in. So several houses, even in different worlds, may share one interior: each comes back out at its
+  own door.
+- **The camera**: inside, the follow camera takes the game's interior profile (SPEC-0027 profile 1: 9 behind at
+  0.25, where the outdoors is 10 at 0.2), and the room's solid walls keep it in. Keep a room at least 7 high and 10
+  across so the camera has room under its ceiling and behind the hero.
+- **Saves**: the door he came in by is kept with the saved game (`camein WORLD DOOR front|back` in the progress
+  file). A game saved inside one of the user's interiors loads outside that door, as the game's load resumes the
+  outside of a save made in an interior (SPEC-0025: the interior isn't read back); one entered some other way loads
+  where it was saved.
+- **Unlike the game**: the outside world isn't kept while he is inside; it starts again when he comes out (its
+  characters at their places, its events from their start), as any of the user's worlds does when he enters it.
+
+**Making one in a step**: `--level-interior OUTSIDE DOOR [like PACK] [size W D H] [kit PACK] [into WORLD] [name
+"NAME"] [--dry] [--json]` (the MCP server's `world_interior`, a script's `interior OUTSIDE DOOR ...` or `interior
+DOOR ...` for a door of the world being edited). DOOR is a door piece of OUTSIDE already standing in the house's
+doorway (`door ID go OUTSIDE 0 at X Y Z turn YAW 0 0 size 3 4 1` will do: where it goes is replaced). It makes a
+new world of the user's, all or none:
+
+- its size: `size` (width along the door, depth, height) when given, else `like`'s (a game interior measured from
+  its scenery), else the house's (the floor or the model the door stands in front of, measured with the
+  catalogue's sizes), else 16 by 12 by 8; held to 10 to 80 across and 7 to 16 high;
+- its walls of a building kit's walls in rows up to its ceiling, its floor and a ceiling of the kit's floor: `kit`'s
+  kit, else `like`'s when it has one, else the catalogue's first (`--level-catalog kits`); of the kit's walls, the
+  widest panel a storey tall (3 to 12 high), else its first panel, else its first wall;
+- its light: `interior`, a dim warm `ambient` and warm lamps under the ceiling; with `like`, the game interior's
+  `light` and `haze` too (the game's interiors that have a haze give it a warm tint);
+- its ways: the door out (`exit`) in a gap of its front wall with an invisible wall behind it, a point named
+  "Entry" 5 inside facing in (its start), the outside door sent to Entry, and a point 5 out from the door on the
+  side away from the house ("Back from NAME") for the door out.
+
+`into WORLD` sends the door to an interior made already (its point named Entry) instead of making one. It answers
+one JSON object: `{"ok": true, "outside", "door", "interior", "made", "entry", "way_out", "back", "back_at",
+"size", "size_from", "house", "kit", "like", "light", "haze", "lamps", "pieces", "dry", "written", "files",
+"version", "errors", "warnings", "notes"}` (`size_from` is `size`, `like`, `house` or `default`; `house` is the piece
+measured, `{"id", "width", "depth", "height"}`, or null), or `{"error", "fix"}` with nothing written. A version of
+the outside is kept first. In a script, `interior trip` prints whether a trip runs, whether the hero is in an
+interior and the door he came in by.
+
+```
+--level-interior 91000 8 like 1140 --json
+{"ok":true,"outside":91000,"door":8,"interior":91001,"made":true,"entry":1,"way_out":2,"back":9,...}
+--level-interior 91000 12 into 91001
+```
+
+**Worlds joined edge to edge**: the game's overworld is many worlds side by side, and the hero walks from one into
+the next without a load screen (SPEC-0006 World swap). The smallest step of that for the user's worlds is `join
+WORLD EDGE`: walking past a flat world's edge (600 from its middle) with a world joined there makes that world
+current with the hero where he was (moved 1200 into its frame), still walking, and his camera as it was, with no
+fade. Give each world the join back on its opposite edge. What isn't built yet: the world beyond isn't drawn
+before he crosses (its edge is open sky until then), the world left isn't kept (it starts again when he comes back,
+as with a door), and only the user's flat worlds join (not one on a disc world's land, not an interior).
+
+Checked by the scenario "houses you can enter": an outside world with two kit houses, an interior made for each by
+`--level-interior` (one from the house's size, one `like` a game interior), the hero walked in and out of each door
+by a script and landing in front of the door he took, a save inside and its load outside that door, and a walk
+across a joined edge and back.
+
 ## The world
 
 - **Units and axes**: y is up. The hero is 3.5 tall. A user's world's floor is at y 0 and reaches 600 each way from
@@ -2170,6 +2243,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   out. Its chests do come with it (as the game's, opened once in the saved game). On a land, `ground`, `sky 1|2|3`, `light` and `haze` are the land's own (the lines are kept but do nothing);
   `music`, `sky PACK`, `sun` and `ambient` still choose the music, the sky and the light. Hills and ground paint are made only on a flat floor (`--level-check` warns);
   cuts cut the land's floors and walls; places aren't held to the floor's 600 each way.
+- `interior` (part 104): the world is an inside (a house's, an inn's). A door of another world into it takes the
+  hero in as the game's doors take him into its interiors, its doors out bring him back out at the door he came in
+  by, and the camera there is the game's interior camera (Houses you can enter, above).
+- `join WORLD north|south|east|west` (part 104): the user's world beyond one of this flat world's edges (600 from
+  its middle; north is -z, east +x). Walking past that edge takes the hero into it with no fade, his walk and camera
+  carried on. Give that world the join back on its opposite edge (`--level-check` warns when it hasn't one). Not on a
+  world with `base` or an `interior` (errors).
 
 ### A disc world's own things
 
@@ -2313,7 +2393,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   user's worlds the screen fades to black, stays dark a moment and the new world fades in. `touch` makes it an area
   exit: the trip starts as the hero walks into it, with no prompt and no Square (as the game's doors that have no
   prompt). One he arrives standing in doesn't send him back until he has stepped out of it, so a point inside the
-  way back is safe; still, put the arrival point a few steps in front of the way back.
+  way back is safe; still, put the arrival point a few steps in front of the way back. Into one of the user's
+  interiors (`interior`), and out of one, it goes as the game's interior doors go (part 104: Houses you can enter).
 - `door ID land N [exit] [touch] at ... turn ... size W H 1` (part 59; a world with `base PACK` only): the land's own
   door N (`--level-catalog door PACK` lists them with their places, prompts and where they go): the hero takes it as
   the game takes him through that door of the land, by the game's own rule and the story's flags. Its prompt is the

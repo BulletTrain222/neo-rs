@@ -802,6 +802,27 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: world_layout,
     },
+    // Part 104: houses you can enter (level_interior.rs, neopets_sim::level_house, `--level-interior`).
+    Tool {
+        name: "world_interior",
+        description: "Make an interior for a house's door in one of the user's worlds, linked both ways, all or none: a new world of the user's with the interior line (entered through the door as the game enters its interiors: an 18-frame fade to black, the hero held, the interior camera inside, an 18-frame fade-in; leaving by its door out brings him back out in front of the door he went in by, facing away), its walls of a building kit's walls in rows up to its ceiling, its floor and a ceiling of the kit's floor, a dim warm ambient and warm lamps under the ceiling, the door out (exit) in a gap of its front wall with an invisible wall behind, and a point named Entry 5 inside facing in (its start). The outside door is sent to Entry, and a point 5 out from the door on the side away from the house (\"Back from NAME\") is added for the door out. The size is size [width along the door, depth, height] when given, else like's (a game interior measured from its scenery), else the house's (the floor or model behind the door, measured with the catalogue's sizes), else 16 x 12 x 8; held to 6..80 across and 7..16 high. The kit is kit's (a disc world with a kit, --level-catalog kits), else like's, else the catalogue's first. like also takes the game interior's light and haze. into sends the door to an interior made already (its point named Entry) instead: several doors, even of different worlds, may share one interior, and each comes back out at its own door. Read the guide's section Houses you can enter. Returns one JSON object: {ok, outside, door, interior, made, entry, way_out, back, back_at, size, size_from (size, like, house or default), house {id, width, depth, height} or null, kit, like, light, haze, lamps, pieces, dry, written, files, version (the outside's version kept), errors, warnings, notes}; with into: {ok, outside, door, interior, made: false, entry, ...}. dry: true says what it would make without writing.",
+        schema: || {
+            object(
+                &[
+                    ("world", world_prop("the outside world, one of the user's (91000 to 91999), with the house's door")),
+                    ("door", json!({"type": "integer", "description": "the id of the door piece the house is entered by (door ID go ... at X Y Z turn YAW 0 0 size 3 4 1; where it goes now is replaced)"})),
+                    ("like", json!({"type": "integer", "description": "a game interior (a disc world, --level-catalog world) whose size, light, haze and kit it takes"})),
+                    ("size", json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[width along the door, depth, height]"})),
+                    ("kit", json!({"type": "integer", "description": "the disc world whose building kit it is built of (--level-catalog kits)"})),
+                    ("into", world_prop("an interior made already to send the door into, instead of making one")),
+                    ("name", json!({"type": "string", "description": "the interior's name"})),
+                    ("dry", json!({"type": "boolean", "description": "say what it would make without writing anything"})),
+                ],
+                &["world", "door"],
+            )
+        },
+        run: world_interior,
+    },
     // Part 85: changes to look at first (proposal.rs, `--level-op WORLD FILE --propose`, `--level-proposal`).
     Tool {
         name: "world_propose",
@@ -966,6 +987,16 @@ fn world_layout(server: &mut Server, args: &Value) -> Done {
     let answers = crate::play::layout::layout(pack, &input, dry, kept);
     let ok = answers.last().and_then(|s| s.get("ok")).and_then(Value::as_bool) == Some(true);
     if ok { Ok(vec![lines(answers)]) } else { Err(Fail::Tool(json!({"content": [lines(answers)]}))) }
+}
+
+/// Part 104: an interior made for a house's door, linked both ways (`level_interior::interior`).
+fn world_interior(server: &mut Server, args: &Value) -> Done {
+    let ask = crate::level_interior::from_json(args).map_err(|e| Fail::Params(format!("{} ({})", e["error"].as_str().unwrap_or(""), e["fix"].as_str().unwrap_or(""))))?;
+    server.queried = None;
+    server.reached = None;
+    let a = crate::level_interior::interior(&ask);
+    let ok = a.get("ok").and_then(Value::as_bool) == Some(true);
+    if ok { Ok(vec![lines(vec![a])]) } else { Err(Fail::Tool(json!({"content": [lines(vec![a])]}))) }
 }
 
 /// Part 85: world_change's operations kept as a proposal (`proposal::propose`), nothing written into the level.
@@ -1830,7 +1861,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_propose", "proposal_read", "proposal_clear"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_interior", "world_propose", "proposal_read", "proposal_clear"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.
