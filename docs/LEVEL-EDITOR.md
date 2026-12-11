@@ -1313,6 +1313,8 @@ names a piece. `music KEY` (a user's world) is a disc world's music record's key
 
 73. **Can it be finished** (roadmap part 73, built 2026-12-10; this build's own). A solver (neopets-sim level_solve.rs) plays a world's or a campaign's events, talks and quests through every order the hero could do them in, within a bound, and answers with a way through or the first step that can't be reached and why, with a fix. `--level-solve WORLD|FILE|campaign [--json] [--most N]`; its findings also come out of `--level-check` as warnings; script command `solve`; MCP tool `solve`. Places all count as reachable until part 74.
     Verified: unit tests on synthetic quest sets; scenario "can it be finished" (the part 58 rebuild finished; a broken copy reported at the right event with the right fix); the "mcp server" scenario's solve rows.
+76. **Text that fits** (roadmap part 76, built 2026-12-10; this build's own; text_fit.rs). Words measured with the disc's fonts where the game shows them (dialogue box 7 lines, prompts, choices, signs, messages, the journal, titles, counters, names): lines past the box, characters the fonts lack, missing speakers, empty lines and choices that lead nowhere, each with a fix. `--level-text-fit`, `--fonts`; script commands `textbox`, `textfit`; MCP tools `text_fit`, `fonts`; warnings in `--level-check`.
+    Verified: unit tests; scenario "text that fits"; pictures of the box wrapping where the check says.
 
 ## Toward the whole game
 

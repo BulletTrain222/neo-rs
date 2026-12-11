@@ -100,6 +100,7 @@ pub fn run() -> Option<i32> {
         "--level-solve" => solve(rest),
         "--level-query" => query(rest),
         "--level-live" => crate::level_editor::live_link::command(rest),
+        "--level-text-fit" => crate::text_fit::cli(rest),
         "--level-balance" => crate::level_balance::command(rest),
         _ => return None,
     })
@@ -176,7 +177,7 @@ fn check(rest: &[String]) -> i32 {
         }
         for p in &checked.problems {
             out!("{}:{}: {}: {}", shown(&file), p.line, if p.error { "error" } else { "warning" }, p.message);
-            // A fix kept apart from its message (the solver's, part 73) on the next line.
+            // A fix kept apart from its message (the text's, part 76, and the solver's, part 73) on the next line.
             if let Some(fix) = checked.fixes.get(&(p.line, p.message.clone())) {
                 out!("    fix: {fix}");
             }
@@ -190,8 +191,8 @@ fn check(rest: &[String]) -> i32 {
 /// What `--level-check` finds in a level's text: its problems by line, what couldn't be checked, and what it has.
 pub(crate) struct Checked {
     pub(crate) problems: Vec<le::Problem>,
-    /// The fixes that come apart from their problems' messages (the solver's, part 73), by the problem's line and
-    /// message.
+    /// The fixes that come apart from their problems' messages (the text's, part 76, and the solver's, part 73), by
+    /// the problem's line and message.
     pub(crate) fixes: BTreeMap<(usize, String), String>,
     pub(crate) notes: Vec<String>,
     pub(crate) summary: String,
@@ -233,6 +234,20 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
         Ok(cat) => cat.problems(&edits, &le::piece_lines(text), pack, &mut problems),
         Err(e) => notes.push(format!("the disc's own things weren't checked: {e}")),
     }
+    // Part 76: the text against where the game shows it, in the disc's fonts (read once and kept), each warning with
+    // its fix apart (as the solver's below).
+    let mut fixes = BTreeMap::new();
+    let measures = match crate::text_fit::disc() {
+        Ok(d) => Some(d.measures()),
+        Err(e) => {
+            notes.push(format!("the text wasn't measured: the game's fonts weren't read: {e}"));
+            None
+        }
+    };
+    for (p, fix) in crate::text_fit::check(&edits, text, pack, cat.ok().map(|c| &c.lines[..]), measures.as_ref()) {
+        fixes.insert((p.line, p.message.clone()), fix);
+        problems.push(p);
+    }
     // A user's flat world's walks with no way on its walking meshes, made as the game makes them (part 42), with its
     // sculpted ground from the land file beside it.
     if user && edits.level.as_ref().is_none_or(|l| l.base.is_none()) {
@@ -259,7 +274,6 @@ pub(crate) fn check_level(text: &str, pack: u32, land_file: &Path, cat: Result<&
     }
     // Part 73: what keeps its quests from being finished, each on its piece's line with its fix (the ways to nowhere
     // and the quests nothing starts are said above already).
-    let mut fixes = BTreeMap::new();
     if edits.pieces.values().any(|p| matches!(p, Piece::Quest(_) | Piece::Event(_) | Piece::Talk(_))) {
         let answers = neopets_sim::level_solve::solve_world(pack, &edits, &SolveAtlas::of(cat.ok()), neopets_sim::level_solve::MOST_CHECK);
         let lines = le::piece_lines(text);
@@ -300,7 +314,7 @@ pub(crate) fn problem_json(file: &str, text: &str, p: &le::Problem) -> Value {
 
 /// What to write instead: the hint a message ends with in brackets when it says what to do, else for an error the
 /// form (or forms) its line's first word takes (`level_edit::LINE_FORMS`); None when there is nothing to add.
-fn problem_fix(text: &str, p: &le::Problem) -> Option<String> {
+pub(crate) fn problem_fix(text: &str, p: &le::Problem) -> Option<String> {
     const DO: &[&str] = &["add", "make", "use", "put", "give", "keep", "write", "set", "take", "move", "paint", "roll", "type", "start", "starts", "remove", "change", "name", "turns", "action", "hurt", "names"];
     let m = p.message.trim_end();
     if let Some(open) = m.strip_suffix(')').and_then(|m| m.rfind('(')) {
