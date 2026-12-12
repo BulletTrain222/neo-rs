@@ -382,6 +382,8 @@ pub struct Style {
     pub houses: Houses,
     pub groups: Groups,
     pub fences: Fences,
+    /// Round 3: its buildings a dressing can copy whole (made of its scene's pieces under a roof), biggest first.
+    pub copies: Vec<HouseCopy>,
 }
 
 impl Style {
@@ -522,7 +524,7 @@ pub fn measure(kinds: &[Kind], samples: &[Sample], area: f32, bounds: [f32; 4], 
         }
     }
     let dressing: Vec<V2> = (0..samples.len()).filter(|&i| kinds.get(samples[i].kind).is_some_and(|k| k.class.dresses())).map(at).collect();
-    Style { area, bounds, paths, classes, kinds: out_kinds, dressing: spacing_of(nearest(&dressing)), houses: Houses::default(), groups: Groups::default(), fences: Fences::default() }
+    Style { area, bounds, paths, classes, kinds: out_kinds, dressing: spacing_of(nearest(&dressing)), houses: Houses::default(), groups: Groups::default(), fences: Fences::default(), copies: Vec::new() }
 }
 
 // --- Dressing ---------------------------------------------------------------------------------------------------------
@@ -1316,6 +1318,131 @@ pub fn houses_of(bs: &[Building]) -> Houses {
     Houses { count: bs.len(), size: [long, short], apart: middle(nearest(&mids)) }
 }
 
+/// A building of a disc world that a dressing copies whole onto a plot (part 126, round 3; this build's own rule): the
+/// pieces of its scene within `reach` of its middle (a `SceneryNear` copy: its walls, roof, the ground patch it stands
+/// on, its ropes and pegs). `rect` is its footprint on the ground (its roof's, or the ground its walls close in) and
+/// `high` how high its own pieces reach (0 until measured); the copy is solid by that box only, not by its ropes and
+/// ground patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HouseCopy {
+    pub rect: Rect,
+    pub reach: f32,
+    pub high: f32,
+}
+
+/// How far round a copied building's roof its copy reaches (its ropes, pegs and doorstep stand past the roof).
+pub const COPY_PAST: f32 = 2.0;
+/// The smallest a copied building is shrunk to fit a plot; a plot it fits only smaller than this gets none.
+pub const COPY_LEAST: f32 = 0.7;
+/// The most a copy reaches (`level_edit::SCENERY_NEAR`'s largest radius, less a margin).
+pub const COPY_MOST: f32 = 40.0;
+
+impl HouseCopy {
+    /// The copy of a building whose roof is `rect`: None when it would reach farther than `COPY_MOST`.
+    pub fn of(rect: Rect) -> Option<HouseCopy> {
+        let reach = rect.half[0].max(rect.half[1]) + COPY_PAST;
+        (reach <= COPY_MOST && rect.half[0].min(rect.half[1]) * 2.0 >= BUILDING_SIDE.0).then_some(HouseCopy { rect, reach, high: 0.0 })
+    }
+
+    /// Its footprint's half-sides along the world's x and z when it is turned by `turn` degrees more than it stands.
+    pub fn half_turned(&self, turn: f32) -> V2 {
+        let r = Rect { yaw: self.rect.yaw + turn, ..self.rect };
+        let c = corners_of(&r);
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in c {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        [0.5 * (hi[0] - lo[0]), 0.5 * (hi[1] - lo[1])]
+    }
+
+    /// How it stands on `plot`, `margin` in from its sides: turned square with the plot (whichever of its two ways fits
+    /// it bigger), and shrunk no more than it must (not below `COPY_LEAST`). The turn and the size, or None.
+    pub fn fit(&self, plot: &House, margin: f32) -> Option<(f32, f32)> {
+        let room = [plot.half[0] - margin, plot.half[1] - margin];
+        if room[0] <= 0.0 || room[1] <= 0.0 {
+            return None;
+        }
+        [-self.rect.yaw, 90.0 - self.rect.yaw]
+            .iter()
+            .map(|&extra| {
+                // Turned by the plot's turn and `extra`, its footprint in the plot's own axes is the one it would have
+                // turned by `extra` in the world's: `extra` squares its roof with the plot, one way or the other.
+                let turn = plot.yaw + extra;
+                let h = self.half_turned(extra);
+                let size = (room[0] / h[0]).min(room[1] / h[1]).min(1.0);
+                (turn, size)
+            })
+            .filter(|(_, size)| *size >= COPY_LEAST)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(turn, size)| (((turn + 180.0).rem_euclid(360.0)) - 180.0, size))
+    }
+}
+
+/// The copy for a plot: of those that fit it, the one used least so far (`used` counts each one's uses), then the one
+/// that fills the most of the plot as it is shrunk to fit (a big house a little smaller rather than a shed whole), then
+/// the one that keeps the most of its size. Its index, turn and size.
+pub fn copy_for(copies: &[HouseCopy], plot: &House, margin: f32, used: &[usize]) -> Option<(usize, f32, f32)> {
+    copies
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| c.fit(plot, margin).map(|(turn, size)| (i, turn, size)))
+        .min_by(|a, b| {
+            let ua = used.get(a.0).copied().unwrap_or(0);
+            let ub = used.get(b.0).copied().unwrap_or(0);
+            let fills = |(i, _, size): &(usize, f32, f32)| copies[*i].rect.half[0] * copies[*i].rect.half[1] * size * size;
+            ua.cmp(&ub).then(fills(b).total_cmp(&fills(a))).then(b.2.total_cmp(&a.2))
+        })
+}
+
+/// The spots of a belt of trees round a place (part 126, round 3; this build's own rule, as the game's villages stand
+/// in a wood): `rows` rows round the box `b` (x0, z0, x1, z1), the first `out` beyond its edge and each next one
+/// `apart` farther, the spots `apart` along each row, every other row offset half a step, each moved by up to
+/// `jitter` of `apart` (the same each time for the same `seed`). `keep` says whether a spot may stand.
+pub fn belt(b: [f32; 4], out: f32, apart: f32, rows: usize, jitter: f32, seed: u64, keep: &mut dyn FnMut(f32, f32) -> bool) -> Vec<V2> {
+    let mut spots = Vec::new();
+    if apart <= 0.0 || b[2] <= b[0] || b[3] <= b[1] {
+        return spots;
+    }
+    let mut n: u64 = 0;
+    let mut rand = || {
+        n += 1;
+        let mut h = seed ^ n.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        h ^= h >> 33;
+        (h % 10_000) as f32 / 10_000.0 * 2.0 - 1.0
+    };
+    for row in 0..rows {
+        let d = out + row as f32 * apart;
+        let r = [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+        let corners = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+        let length = 2.0 * ((r[2] - r[0]) + (r[3] - r[1]));
+        let steps = (length / apart).floor().max(1.0) as usize;
+        let step = length / steps as f32;
+        let shift = if row % 2 == 1 { 0.5 * step } else { 0.0 };
+        for k in 0..steps {
+            let mut t = shift + k as f32 * step;
+            let mut at = corners[0];
+            for e in 0..4 {
+                let (a, c) = (corners[e], corners[(e + 1) % 4]);
+                let len = (c[0] - a[0]).abs() + (c[1] - a[1]).abs();
+                if t <= len {
+                    let f = if len > 0.0 { t / len } else { 0.0 };
+                    at = [a[0] + (c[0] - a[0]) * f, a[1] + (c[1] - a[1]) * f];
+                    break;
+                }
+                t -= len;
+            }
+            let p = [at[0] + rand() * jitter * apart, at[1] + rand() * jitter * apart];
+            if keep(p[0], p[1]) {
+                spots.push(p);
+            }
+        }
+    }
+    spots
+}
+
 // --- The looks check --------------------------------------------------------------------------------------------------
 
 /// Open ground on a grid: cells `cell` across from `origin` (x, z of the first cell's corner), `w` by `h`, each open
@@ -1983,5 +2110,71 @@ mod tests {
         // The barrels all stand by walls: none left to the orders. The lamps and the trees are as before.
         assert!(o.iter().all(|x| s.kinds[x.kind].kind.class != Class::Prop), "{o:?}");
         assert_eq!(o.iter().filter(|x| s.kinds[x.kind].kind.class == Class::Light).map(|x| x.count).sum::<usize>(), 16);
+    }
+
+    #[test]
+    fn a_copied_building_fits_a_plot_turned_and_shrunk_no_more_than_it_must() {
+        // A roof 16 by 10 (half 8 by 5), square to the world.
+        let c = HouseCopy::of(Rect { at: [100.0, 50.0], half: [8.0, 5.0], yaw: 0.0 }).unwrap();
+        assert_eq!(c.reach, 8.0 + COPY_PAST);
+        // A plot 22 by 14, facing south: it fits whole, square with the plot.
+        let plot = House { id: 1, name: "Plot 1".into(), at: [0.0, 0.0], half: [11.0, 7.0], yaw: 0.0 };
+        assert_eq!(c.fit(&plot, 1.5), Some((0.0, 1.0)));
+        // A plot 14 by 22: turned a quarter it fits whole.
+        let tall = House { half: [7.0, 11.0], ..plot.clone() };
+        let (turn, size) = c.fit(&tall, 1.5).unwrap();
+        assert!((turn.abs() - 90.0).abs() < 1e-3 && (size - 1.0).abs() < 1e-6, "{turn} {size}");
+        // A plot 12 by 12: shrunk to fit (its long side 16 in 9 of room: 0.5625 is below the least, so none).
+        let small = House { half: [6.0, 6.0], ..plot.clone() };
+        assert_eq!(c.fit(&small, 1.5), None);
+        let fair = House { half: [7.5, 7.5], ..plot.clone() };
+        let (_, size) = c.fit(&fair, 1.5).unwrap();
+        assert!((size - 6.0 / 8.0).abs() < 1e-4, "{size}");
+        // A building too big to copy, or too thin to be one, isn't kept.
+        assert!(HouseCopy::of(Rect { at: [0.0, 0.0], half: [45.0, 10.0], yaw: 0.0 }).is_none());
+        assert!(HouseCopy::of(Rect { at: [0.0, 0.0], half: [6.0, 1.0], yaw: 0.0 }).is_none());
+        // A roof turned 45 degrees takes more room square with the world.
+        let turned = HouseCopy::of(Rect { at: [0.0, 0.0], half: [5.0, 5.0], yaw: 45.0 }).unwrap();
+        let h = turned.half_turned(0.0);
+        assert!((h[0] - 5.0 * 2f32.sqrt()).abs() < 1e-3, "{h:?}");
+        let h = turned.half_turned(-45.0);
+        assert!((h[0] - 5.0).abs() < 1e-3, "{h:?}");
+    }
+
+    #[test]
+    fn the_copy_for_a_plot_is_the_one_used_least_then_the_one_filling_it_most() {
+        let big = HouseCopy::of(Rect { at: [0.0, 0.0], half: [8.0, 6.0], yaw: 0.0 }).unwrap();
+        let small = HouseCopy::of(Rect { at: [30.0, 0.0], half: [5.0, 4.0], yaw: 0.0 }).unwrap();
+        let plot = House { id: 1, name: "Plot 1".into(), at: [0.0, 0.0], half: [10.0, 8.0], yaw: 0.0 };
+        let copies = [small, big];
+        assert_eq!(copy_for(&copies, &plot, 1.5, &[0, 0]).map(|c| c.0), Some(1));
+        assert_eq!(copy_for(&copies, &plot, 1.5, &[0, 1]).map(|c| c.0), Some(0));
+        // A bigger house shrunk to 0.8125 (6.5 of room for its half 8) fills more of the plot than `big` whole; one
+        // that would have to go below the least (0.54) isn't taken.
+        let large = HouseCopy::of(Rect { at: [60.0, 0.0], half: [10.0, 8.0], yaw: 0.0 }).unwrap();
+        let huge = HouseCopy::of(Rect { at: [90.0, 0.0], half: [14.0, 12.0], yaw: 0.0 }).unwrap();
+        let copies = [small, big, large, huge];
+        let (i, _, size) = copy_for(&copies, &plot, 1.5, &[0, 0, 0, 0]).unwrap();
+        assert_eq!(i, 2);
+        assert!((size - 0.8125).abs() < 1e-4, "{size}");
+        let tiny = House { half: [2.0, 2.0], ..plot };
+        assert_eq!(copy_for(&copies, &tiny, 1.5, &[0, 0]), None);
+    }
+
+    #[test]
+    fn a_belt_of_trees_rings_the_place_in_rows_and_leaves_what_keep_refuses() {
+        let b = [0.0, 0.0, 40.0, 20.0];
+        let all = belt(b, 5.0, 5.0, 2, 0.0, 1, &mut |_, _| true);
+        // Row 1 round a box 50 by 30 (160 round): 32 spots; row 2 round 60 by 40 (200 round): 40.
+        assert_eq!(all.len(), 32 + 40);
+        assert!(all.iter().all(|p| p[0] < -4.9 || p[0] > 44.9 || p[1] < -4.9 || p[1] > 24.9), "a spot inside the place");
+        // The same each time; jittered spots move no more than asked.
+        let a = belt(b, 5.0, 5.0, 2, 0.3, 7, &mut |_, _| true);
+        assert_eq!(a, belt(b, 5.0, 5.0, 2, 0.3, 7, &mut |_, _| true));
+        assert!(a.iter().zip(&all).all(|(p, q)| (p[0] - q[0]).abs() <= 1.5 + 1e-4 && (p[1] - q[1]).abs() <= 1.5 + 1e-4));
+        // A gap where keep says no (a path out at the south edge).
+        let gap = belt(b, 5.0, 5.0, 2, 0.0, 1, &mut |x, z| !(z > 20.0 && (15.0..25.0).contains(&x)));
+        assert!(gap.len() < all.len() && !gap.iter().any(|p| p[1] > 20.0 && (15.0..25.0).contains(&p[0])));
+        assert!(belt([0.0, 0.0, 0.0, 0.0], 5.0, 5.0, 2, 0.0, 1, &mut |_, _| true).is_empty());
     }
 }

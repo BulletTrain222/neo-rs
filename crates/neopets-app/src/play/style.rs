@@ -56,7 +56,7 @@ fn failure((error, fix): Why) -> J {
 }
 
 /// The first line of a kept style, then the pack and the hash of its bytes.
-const STYLE_HEADER: &str = "neo-rs style 3";
+const STYLE_HEADER: &str = "neo-rs style 4";
 /// The open ground's cells when a world is measured, dressed or looked at.
 const CELL: f32 = 2.0;
 /// A box measured or looked at is cut to this many cells a side at most (the cells grow).
@@ -314,6 +314,15 @@ fn measure(pack: u32) -> Result<Measured, Why> {
     // trees' leaves over the ground.
     let mut roofs: Vec<[f32; 4]> = Vec::new();
     let mut canopies: Vec<[f32; 4]> = Vec::new();
+    // Round 3: which roofs are placed objects' (a building with one isn't copied as scenery), and the boxes of every
+    // leafy piece on or over the ground (a hedge's ground isn't a building).
+    let mut object_roofs: Vec<[f32; 4]> = Vec::new();
+    let mut leaves: Vec<[f32; 4]> = Vec::new();
+    // Round 3: every drawn piece of its scene: where it stands (its pivot), its top and bottom, and how wide it is (a
+    // building is copied only when its own pieces stand as high as a house).
+    let mut standing: Vec<([f32; 2], f32, f32, f32)> = Vec::new();
+    // And where its pieces that look like rock or are grey stand (a pile of them isn't a building to copy).
+    let mut stony: Vec<[f32; 2]> = Vec::new();
     let mut kit_of: HashMap<usize, Option<neopets_sim::kit::KitKind>> = HashMap::new();
     let (mut moving, mut big) = (0, 0);
     for (i, o) in w.objects.iter().enumerate() {
@@ -343,6 +352,7 @@ fn measure(pack: u32) -> Result<Measured, Why> {
         };
         if kit == Some(KitKind::Roof) || (foot > THING_MOST && foot <= ls::BUILDING_SIDE.1 && size[1] >= HOUSE_HIGH) {
             roofs.push(ground_box());
+            object_roofs.push(ground_box());
             big += 1;
             continue;
         }
@@ -387,10 +397,21 @@ fn measure(pack: u32) -> Result<Measured, Why> {
             }
             let size = q.hi - q.lo;
             let foot = size.x.max(size.z);
+            let pv = q.pivot();
+            standing.push(([pv.x, pv.z], q.hi.y, q.lo.y, foot));
             // A leafy piece as wide as a house standing clear of the ground is a tree's leaves: what its trunk's walls
             // close in isn't a building.
             let picture = crate::level_add::picture_look(m, part);
             let leafy = picture.colour[1] > LEAFY * picture.colour[0] && picture.colour[1] > LEAFY * picture.colour[2];
+            let (most, least) = (picture.colour.iter().copied().fold(0.0f32, f32::max), picture.colour.iter().copied().fold(f32::MAX, f32::min));
+            if most > 0.0 && most - least <= GREY * most {
+                stony.push([pv.x, pv.z]);
+            }
+            // A hedge: leafy, standing up from the ground (as tall as a fifth of its width, a hero's knee at least),
+            // not as wide as a house's plot (the leafy ground itself is flat and wide).
+            if leafy && (1.0..=HEDGE_MOST).contains(&foot) && size.y >= 1.0 && size.y >= 0.2 * foot {
+                leaves.push([q.lo.x, q.lo.z, q.hi.x, q.hi.z]);
+            }
             if leafy && foot >= ls::BUILDING_SIDE.0 {
                 let mid = [0.5 * (q.lo.x + q.hi.x), 0.5 * (q.lo.z + q.hi.z)];
                 if query::floor_under(w, [mid[0], q.lo.y + 0.5, mid[1]]).is_some_and(|g| q.lo.y > g.y + CANOPY_CLEAR) {
@@ -403,6 +424,9 @@ fn measure(pack: u32) -> Result<Measured, Why> {
             let pivot = q.pivot();
             let tris = q.tris.iter().filter_map(|&t| part.indices.get(t as usize * 3..t as usize * 3 + 3)).map(|c| [c[0] as usize, c[1] as usize, c[2] as usize]);
             let look = classify_look(&surface(&part.positions, tris), &picture);
+            if look == Some(KitKind::Rock) && !stony.last().is_some_and(|l| *l == [pivot.x, pivot.z]) {
+                stony.push([pivot.x, pivot.z]);
+            }
             if look == Some(KitKind::Roof) && foot >= 1.0 && !leafy {
                 let b = [q.lo.x, q.lo.z, q.hi.x, q.hi.z];
                 match (part.cull, copies.get(&(part.tree, part.leaf_offset))) {
@@ -519,19 +543,44 @@ fn measure(pack: u32) -> Result<Measured, Why> {
     // under a tree's leaves) with their doors (its teleport planes, SPEC-0006), what stands round them in groups, and its
     // fences in runs.
     let mut buildings = ls::buildings(&roofs, 0.5);
+    // Round 3: ground its walls close in isn't a building under a hedge's leaves, nor where rocks stand round it (a
+    // rock pile), as well as under a tree's.
+    let rocks: Vec<[f32; 2]> = f.samples.iter().filter(|q| f.kinds[q.kind].class == Class::Rock).map(|q| [q.at[0], q.at[2]]).collect();
     for b in walled(w, bounds) {
         let under = |c: &[f32; 4]| (c[0]..=c[2]).contains(&b.rect.at[0]) && (c[1]..=c[3]).contains(&b.rect.at[1]);
-        if !canopies.iter().any(under) && !buildings.iter().any(|r| r.rect.overlaps(&b.rect, -0.5)) {
+        let rocky = rocks.iter().filter(|r| ls::signed_distance(&b.rect, **r) <= 0.5).count() >= 2;
+        if !canopies.iter().any(under) && !leaves.iter().any(under) && !rocky && !buildings.iter().any(|r| r.rect.overlaps(&b.rect, -0.5)) {
             buildings.push(b);
         }
     }
     buildings.sort_by(|a, b| a.rect.at[0].total_cmp(&b.rect.at[0]).then(a.rect.at[1].total_cmp(&b.rect.at[1])));
+    // Round 3: the buildings of its scene's own pieces (under its roofs, or the ground its walls close in; none with a
+    // placed object's roof) are the ones a dressing copies whole, biggest first.
+    let in_rect = |b: &ls::Building, c: &[f32; 4]| ls::signed_distance(&b.rect, [0.5 * (c[0] + c[2]), 0.5 * (c[1] + c[3])]) <= 0.5;
+    // A copy is of pieces no wider than its reach's circle: those standing in the building must be at least
+    // `COPY_PIECES` and reach `COPY_HIGH` above the lowest of them (not a beam, a post, or nothing); fewer than half of
+    // them look like rock, and it isn't among the rocks of its foliage.
+    let tall = |c: &ls::HouseCopy| {
+        let mine: Vec<&([f32; 2], f32, f32, f32)> = standing.iter().filter(|(p, _, _, foot)| *foot <= 2.0 * c.reach && ls::signed_distance(&c.rect, *p) <= 0.0).collect();
+        let low = mine.iter().map(|m| m.2).fold(f32::MAX, f32::min);
+        let high = mine.iter().map(|m| m.1).fold(f32::MIN, f32::max);
+        let stones = stony.iter().filter(|p| ls::signed_distance(&c.rect, **p) <= 0.0).count();
+        (mine.len() >= COPY_PIECES && high - low >= COPY_HIGH && 2 * stones < mine.len()).then_some(high - low)
+    };
+    let mut copies: Vec<ls::HouseCopy> = buildings
+        .iter()
+        .filter(|b| !object_roofs.iter().any(|c| in_rect(b, c)) && rocks.iter().filter(|r| ls::signed_distance(&b.rect, **r) <= 0.5).count() < 2)
+        .filter_map(|b| ls::HouseCopy::of(b.rect))
+        .filter_map(|c| tall(&c).map(|high| ls::HouseCopy { high, ..c }))
+        .collect();
+    copies.sort_by(|a, b| (b.rect.half[0] * b.rect.half[1]).total_cmp(&(a.rect.half[0] * a.rect.half[1])));
     let doors: Vec<[f32; 2]> = w.planes.iter().map(|t| [t.p[0], t.p[2]]).collect();
     ls::give_doors(&mut buildings, &doors, 3.0);
     let kept: Vec<Option<usize>> = f.kinds.iter().map(|k| style.kinds.iter().position(|s| s.kind == *k)).collect();
     let round: Vec<([f32; 2], Option<usize>)> = f.samples.iter().filter(|q| matches!(f.kinds[q.kind].class, Class::Plant | Class::Prop | Class::Rock)).map(|q| ([q.at[0], q.at[2]], kept[q.kind])).collect();
     style.groups = ls::groups_round(&buildings, &round);
     style.houses = ls::houses_of(&buildings);
+    style.copies = copies;
     let fence: Vec<(&ls::Sample, f32)> = f.samples.iter().filter(|q| f.kinds[q.kind].class == Class::Fence).map(|q| (q, f.kinds[q.kind].size)).collect();
     let pieces: Vec<([f32; 2], f32)> = fence.iter().map(|(q, l)| ([q.at[0], q.at[2]], *l)).collect();
     let runs = ls::fence_runs(&pieces);
@@ -664,7 +713,11 @@ fn style_lines(pack: u32, m: &Measured) -> Vec<J> {
         }));
     }
     let h = &s.houses;
-    out.push(json!({"buildings": {"count": h.count, "size": [r2(h.size[0]), r2(h.size[1])], "apart": r2(h.apart), "doors": m.buildings.iter().map(|b| b.doors.len()).sum::<usize>()}}));
+    out.push(json!({"buildings": {"count": h.count, "size": [r2(h.size[0]), r2(h.size[1])], "apart": r2(h.apart), "doors": m.buildings.iter().map(|b| b.doors.len()).sum::<usize>(), "copies": s.copies.len()}}));
+    // Round 3: the buildings a dressing copies whole (their roofs' footprints and how far round them a copy reaches).
+    for c in &s.copies {
+        out.push(json!({"copy": {"at": [r2(c.rect.at[0]), r2(c.rect.at[1])], "half": [r2(c.rect.half[0]), r2(c.rect.half[1])], "yaw": r2(c.rect.yaw), "reach": r2(c.reach), "high": r2(c.high)}}));
+    }
     let g = &s.groups;
     out.push(json!({"groups": {
         "buildings": g.buildings, "outline": r2(g.outline), "door": r2(g.door), "corner": r2(g.corner), "wall": r2(g.wall), "size": r2(g.size),
@@ -701,6 +754,7 @@ fn style_from(lines: &[J]) -> Option<ls::Style> {
         houses: ls::Houses::default(),
         groups: ls::Groups::default(),
         fences: ls::Fences::default(),
+        copies: Vec::new(),
     };
     for l in lines {
         if let Some(c) = l.get("class").and_then(J::as_str).and_then(Class::from_word) {
@@ -752,6 +806,15 @@ fn style_from(lines: &[J]) -> Option<ls::Style> {
                 gap: f32_of(g, "gap"),
                 kinds,
             };
+        }
+        if let Some(c) = l.get("copy") {
+            let two = |k: &str| -> Option<[f32; 2]> {
+                let a = c.get(k)?.as_array()?;
+                Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32])
+            };
+            if let (Some(at), Some(half)) = (two("at"), two("half")) {
+                s.copies.push(ls::HouseCopy { rect: Rect { at, half, yaw: f32_of(c, "yaw") }, reach: f32_of(c, "reach"), high: f32_of(c, "high") });
+            }
         }
         if let Some(fc) = l.get("fences") {
             s.fences = ls::Fences { runs: fc["runs"].as_u64().unwrap_or(0) as usize, pieces: f32_of(fc, "pieces"), step: f32_of(fc, "step"), alone: f32_of(fc, "alone"), house: f32_of(fc, "house"), path: f32_of(fc, "path") };
@@ -817,6 +880,17 @@ const WALL_HIGH: f32 = 2.2;
 /// A picture is leafy when its green is this much more than its red and its blue; leaves stand at least this clear of
 /// the ground under them.
 const LEAFY: f32 = 1.1;
+/// A leafy piece wider than this isn't a hedge (round 3).
+const HEDGE_MOST: f32 = 30.0;
+/// How high a copied building's solid box is when its style file doesn't say (round 3).
+const COPY_SOLID_HIGH: f32 = 6.0;
+/// And at the most (what stands up from a building's middle, a chimney or a pole, doesn't make its walls taller).
+const COPY_SOLID_MOST: f32 = 12.0;
+/// A piece is grey (stone, a rock) when its colours differ by no more than this share of its brightest (round 3).
+const GREY: f32 = 0.12;
+/// A building copied whole has at least this many pieces of its own, reaching this high (round 3).
+const COPY_PIECES: usize = 3;
+const COPY_HIGH: f32 = 4.5;
 const CANOPY_CLEAR: f32 = 2.0;
 
 /// A disc world's buildings by their walls: the ground its walls close in (`level_style::walled_in` on a grid of
@@ -1023,7 +1097,7 @@ fn area_of(v: &J) -> Result<Option<[f32; 4]>, Why> {
 // --- Dressing ---------------------------------------------------------------------------------------------------------
 
 /// The keys `world_dress` and `--level-dress` take.
-const DRESS_KEYS: [&str; 11] = ["world", "like", "area", "seed", "dry", "propose", "about", "density", "most", "again", "houses"];
+const DRESS_KEYS: [&str; 13] = ["world", "like", "area", "seed", "dry", "propose", "about", "density", "most", "again", "houses", "belt", "settings"];
 
 /// A house put on an empty plot keeps this far in from the plot's edges at least (room for the things round it).
 const HOUSE_MARGIN: f32 = 1.5;
@@ -1187,6 +1261,12 @@ fn dress_houses(d: &mut Dressing, e: &Edits, w: &World, style: &ls::Style, like:
     if empty.is_empty() || style.houses.count == 0 {
         return;
     }
+    // Round 3: the style world's own buildings copied whole onto the plots (its tents and cottages as they stand
+    // there); a kit house only where it has none to copy.
+    if !style.copies.is_empty() {
+        copy_houses(d, e, w, style, like, &empty);
+        return;
+    }
     // The kit of the world's own rooms (their wall, floor and roof pieces), else the style's world's, else the first.
     let part_of = |role: &str| {
         e.names.iter().filter(|(_, n)| n.starts_with("Room ") && n.ends_with(role)).find_map(|(id, _)| match e.pieces.get(id) {
@@ -1236,6 +1316,151 @@ fn dress_houses(d: &mut Dressing, e: &Edits, w: &World, style: &ls::Style, like:
         }));
         d.homes.push(Home { b, name, id: 0 });
     }
+}
+
+/// Round 3: the style world's buildings copied whole onto the empty plots: on each, the copy that fits it used least so
+/// far, turned square with it and shrunk no more than it must (`ls::copy_for`, `HOUSE_MARGIN` in from its edges), as a
+/// copy of the style world's scene round the building's middle (`scenery PACK near X Z R`: its walls, roof, the ground
+/// it stands on, its ropes and pegs), solid by its box. Its footprint is kept clear and dressed round as a house. A plot
+/// none fits stays empty (said in its answer).
+fn copy_houses(d: &mut Dressing, e: &Edits, w: &World, style: &ls::Style, like: u32, empty: &[&ls::House]) {
+    let mut used = vec![0usize; style.copies.len()];
+    let mut n = e.names.values().filter_map(|n| n.strip_prefix("House ")?.parse::<usize>().ok()).max().unwrap_or(0) + 1;
+    for p in empty {
+        let k = d.answers.len();
+        let Some((i, turn, size)) = ls::copy_for(&style.copies, p, HOUSE_MARGIN, &used) else {
+            d.answers.push(json!({"order": k, "houses": 0, "on": format!("{} (piece {})", p.name, p.id), "note": format!("none of world {like}'s {} buildings fits this plot even at {}% of its size: make the plot bigger", style.copies.len(), (ls::COPY_LEAST * 100.0).round())}));
+            continue;
+        };
+        used[i] += 1;
+        let c = style.copies[i];
+        let y = query::floor_under(w, [p.at[0], query::TOP, p.at[1]]).map_or(0.0, |f| f.y);
+        let name = format!("House {n}");
+        n += 1;
+        let line = format!(
+            "add _ scenery {like} near {} {} {} at {} {} {} turn {} 0 0 size {s} {s} {s}\nname _ {}",
+            ll::num(c.rect.at[0]),
+            ll::num(c.rect.at[1]),
+            ll::num(c.reach),
+            ll::num(p.at[0]),
+            ll::num(y),
+            ll::num(p.at[1]),
+            ll::num(turn),
+            neopets_sim::level_ops::quote(&name),
+            s = ll::num(size)
+        );
+        let id = d.op(k, json!({"op": "add", "line": line}));
+        let house = Rect { at: p.at, half: [c.rect.half[0] * size, c.rect.half[1] * size], yaw: c.rect.yaw + turn };
+        // Solid by the building's own box (its footprint, as high as its pieces reach), not by its ropes and ground.
+        let high = (if c.high > 0.0 { c.high } else { COPY_SOLID_HIGH }).min(COPY_SOLID_MOST) * size;
+        let solid = format!(
+            "solid _ box at {} {} {} turn {} 0 0 size {} {} {} invisible\nname _ {}",
+            ll::num(house.at[0]),
+            ll::num(y),
+            ll::num(house.at[1]),
+            ll::num(house.yaw),
+            ll::num(2.0 * house.half[0]),
+            ll::num(high),
+            ll::num(2.0 * house.half[1]),
+            neopets_sim::level_ops::quote(&format!("{name} walls"))
+        );
+        let walls = d.op(k, json!({"op": "add", "line": solid}));
+        d.keep_out.push(Rect { half: [house.half[0] + 0.3, house.half[1] + 0.3], ..house });
+        d.answers.push(json!({
+            "order": k, "house": name, "on": format!("{} (piece {})", p.name, p.id), "copy": format!("world {like}'s building at {} {}", ll::num(c.rect.at[0]), ll::num(c.rect.at[1])),
+            "reach": r2(c.reach), "size": r2(size), "turn": r2(turn), "footprint": [r2(2.0 * house.half[0]), r2(2.0 * house.half[1])], "high": r2(high), "ops": [id, walls],
+        }));
+        d.homes.push(Home { b: ls::Building { rect: house, doors: Vec::new() }, name, id: 0 });
+    }
+}
+
+/// A belt of trees starts this far past the place's box, in this many rows, its trees this far apart at the least and
+/// the most (the style's own trees' middle spacing, kept to these), each moved by up to this share of it.
+const BELT_OUT: f32 = 6.0;
+const BELT_ROWS: usize = 3;
+const BELT_APART: (f32, f32) = (4.0, 9.0);
+const BELT_JITTER: f32 = 0.35;
+
+/// Round 3: a belt of the style world's commonest tree (foliage) round the place, as the game's villages stand in a
+/// wood (this build's own rule): `BELT_ROWS` rows from `BELT_OUT` past the box `bounds`, the trees as far apart as the
+/// style's own; off the paths (a gap where each one leaves), clear of the doors, the hero's start, the houses and plots,
+/// what is down already and water, on ground not too steep. Whether any were planted.
+fn dress_belt(d: &mut Dressing, e: &Edits, w: &World, style: &ls::Style, bounds: [f32; 4], paths: &[(u32, Vec<[f32; 2]>, f32)]) -> bool {
+    let Some(tree) = style.kinds.iter().filter(|k| k.kind.class == Class::Tree && matches!(k.kind.what, What::Plants { .. })).max_by_key(|k| k.count) else {
+        return false;
+    };
+    let What::Plants { pack, key } = tree.kind.what else { return false };
+    let apart = tree.apart.map_or(BELT_APART.1, |a| a.middle).clamp(BELT_APART.0, BELT_APART.1);
+    let doors: Vec<[f32; 2]> = e.pieces.values().filter_map(|p| if let Piece::Door(dr) = p { Some([dr.place.at[0], dr.place.at[2]]) } else { None }).collect();
+    let start = e.start.map(|s| [s.at[0], s.at[2]]);
+    let keep_out = d.keep_out.clone();
+    let placed = d.placed.clone();
+    let mut keep = |x: f32, z: f32| {
+        if paths.iter().any(|(_, c, half)| polyline_near(c, x, z).is_some_and(|(far, _)| far <= half + 2.5)) {
+            return false;
+        }
+        if doors.iter().any(|q| (q[0] - x).hypot(q[1] - z) < 6.0) || start.is_some_and(|q| (q[0] - x).hypot(q[1] - z) < 8.0) {
+            return false;
+        }
+        if keep_out.iter().any(|r| r.distance(x, z) <= 1.0) || placed.iter().any(|(q, b)| (q[0] - x).hypot(q[1] - z) < 0.5 * b + 1.5) {
+            return false;
+        }
+        query::floor_under(w, [x, query::TOP, z]).is_some_and(|f| f.water.is_none() && f.slope <= 30.0)
+    };
+    let spots = ls::belt(bounds, BELT_OUT, apart, BELT_ROWS, BELT_JITTER, d.seed, &mut keep);
+    if spots.is_empty() {
+        return false;
+    }
+    let (s0, top) = neopets_sim::foliage::kind(key).map_or((1.0, 1.0), |f| (f.s0.min(neopets_sim::foliage::scale_max(&f)), neopets_sim::foliage::scale_max(&f)));
+    let got: Vec<Put> = spots
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let h = fnv(&(d.seed ^ (i as u64).wrapping_mul(0x51_7cc1_b727_220a)).to_le_bytes());
+            let y = query::floor_under(w, [p[0], query::TOP, p[1]]).map_or(0.0, |f| f.y);
+            Put { at: [p[0], y, p[1]], yaw: (h % 360) as f32 - 180.0, scale: s0 + (top - s0) * ((h >> 16) % 1000) as f32 / 1000.0 }
+        })
+        .collect();
+    let k = d.answers.len();
+    let op = d.op(k, plants_op(pack, key, &got));
+    d.answers.push(json!({
+        "order": k, "thing": thing_json(&tree.kind.what), "name": tree.kind.name, "class": tree.kind.class.word(), "where": format!("a belt of {BELT_ROWS} rows round the place, from {BELT_OUT} past it"),
+        "asked": got.len(), "placed": got.len(), "apart": r2(apart), "turned": "random", "ops": [op],
+    }));
+    d.placed.extend(got.iter().map(|p| ([p.at[0], p.at[2]], body(tree))));
+    true
+}
+
+/// Round 3: the style world's sky, haze, character lights and music for the world being dressed, each where the world
+/// still has the default (sky dome 1, no haze, no character lights, the game's music) and the catalogue has it for the
+/// style world (its music: the first of the catalogue's music lines named for the style world). What was set.
+fn dress_settings(d: &mut Dressing, e: &Edits, cat: &[String], like: u32, name: Option<&str>) -> Vec<String> {
+    let level = e.level.clone().unwrap_or_default();
+    let has = |kind: &str| cat.iter().any(|l| l.strip_prefix(kind).and_then(|r| r.strip_prefix(' ')).and_then(|r| r.split_whitespace().next()) == Some(like.to_string().as_str()));
+    let mut set = Vec::new();
+    if level.sky <= 1 && has("sky") {
+        set.push(("sky", like.to_string()));
+    }
+    if level.haze.is_none() && has("haze") {
+        set.push(("haze", like.to_string()));
+    }
+    if level.light.is_none() && has("light") {
+        set.push(("light", like.to_string()));
+    }
+    if level.music.is_none() {
+        let named = name.map(|n| format!("({n})"));
+        if let Some(key) = named.and_then(|n| cat.iter().find_map(|l| l.strip_prefix("music ").filter(|r| r.ends_with(&n)).and_then(|r| r.split_whitespace().next()?.parse::<i32>().ok()))) {
+            set.push(("music", key.to_string()));
+        }
+    }
+    if set.is_empty() {
+        return Vec::new();
+    }
+    let k = d.answers.len();
+    let ops: Vec<usize> = set.iter().map(|(f, v)| d.op(k, json!({"op": "set", "field": f, "value": v}))).collect();
+    let said: Vec<String> = set.iter().map(|(f, v)| format!("{f} {v}")).collect();
+    d.answers.push(json!({"order": k, "settings": said, "from": like, "ops": ops}));
+    said
 }
 
 /// The style's fences laid in runs, end to end and turned along them: round the plots' edges (a gate at each one's
@@ -1470,11 +1695,13 @@ pub(crate) fn dress(input: &J) -> Vec<J> {
     let dry = input.get("dry").and_then(J::as_bool).unwrap_or(false);
     let propose = input.get("propose").and_then(J::as_bool).unwrap_or(false);
     let put_houses = input.get("houses").and_then(J::as_bool).unwrap_or(true);
+    let put_belt = input.get("belt").and_then(J::as_bool).unwrap_or(true);
+    let put_settings = input.get("settings").and_then(J::as_bool).unwrap_or(true);
     let density = input.get("density").and_then(J::as_f64).map_or(1.0, |d| d as f32).clamp(0.05, 4.0);
     let most = input.get("most").and_then(J::as_u64).map_or(ls::DRESS_MOST, |n| (n as usize).clamp(1, ls::DRESS_MOST));
-    let style = match style_of(like, input.get("again").and_then(J::as_bool).unwrap_or(false)) {
+    let (style, like_name) = match style_of(like, input.get("again").and_then(J::as_bool).unwrap_or(false)) {
         Ok((lines, _, _)) => match style_from(&lines) {
-            Some(s) => s,
+            Some(s) => (s, lines.iter().find_map(|l| l.get("style").and(l.get("world")).and_then(J::as_str).map(str::to_string))),
             None => return fail(why(format!("world {like}'s style couldn't be read back"), "measure it again: --level-style PACK again"), Some(world)),
         },
         Err(w) => return fail(w, Some(world)),
@@ -1519,12 +1746,19 @@ pub(crate) fn dress(input: &J) -> Vec<J> {
     };
     let view = View::of(&scene.play);
     let mut lay = WorldLay::new(&view, e);
-    // Houses on the empty plots, fences in runs, groups round the buildings.
+    // Round 3: the style world's sky, haze, lights and music where the world has the defaults.
+    if put_settings {
+        dress_settings(&mut d, e, &cat, like, like_name.as_deref());
+    }
+    // Houses on the empty plots, fences in runs, groups round the buildings, and (round 3) a belt of trees round it all.
     if put_houses {
         dress_houses(&mut d, e, w, &style, like, world, &plots, &cat);
     }
     let fenced = dress_fences(&mut d, e, &mut lay, &style, &plots, &paths, basis, density);
     let grouped = dress_groups(&mut d, e, &mut lay, &style, density);
+    if put_belt && area.is_none() {
+        dress_belt(&mut d, e, w, &style, bounds, &paths);
+    }
     let target = ls::Target { area: basis, paths: paths.iter().map(|(id, c, _)| (*id, polyline_length(c))).collect(), houses: homes.clone(), water, grouped, fenced };
     let orders = ls::orders(&style, &target, density, most);
     if orders.is_empty() && d.ops.is_empty() {
@@ -2170,7 +2404,7 @@ pub(crate) fn style_cli(rest: &[String]) -> i32 {
 /// The words of `--level-dress` and a script's `dress`: `WORLD like PACK [area X0 Z0 X1 Z1] [seed N] [density D] [most
 /// N] [dry] [propose] [again]` as a dressing's JSON (flags may have their dashes).
 fn dress_words(words: &[&str], editing: Option<u32>) -> Result<J, Why> {
-    let usage = "WORLD like PACK [area X0 Z0 X1 Z1] [seed N] [density D] [most N] [no-houses] [dry] [propose] [again] (docs/LEVEL-AI.md, Dressed like the game)";
+    let usage = "WORLD like PACK [area X0 Z0 X1 Z1] [seed N] [density D] [most N] [no-houses] [no-belt] [no-settings] [dry] [propose] [again] (docs/LEVEL-AI.md, Dressed like the game)";
     let mut o = json!({});
     let mut i = 0;
     let num = |i: usize| words.get(i).and_then(|w| w.parse::<f64>().ok()).ok_or_else(|| why(format!("\"{}\" needs a number after it", words[i - 1]), usage));
@@ -2203,6 +2437,14 @@ fn dress_words(words: &[&str], editing: Option<u32>) -> Result<J, Why> {
             }
             "no" if words.get(i + 1) == Some(&"houses") => {
                 o["houses"] = json!(false);
+                i += 2;
+            }
+            "no-belt" | "no-settings" => {
+                o[&w[3..]] = json!(false);
+                i += 1;
+            }
+            "no" if matches!(words.get(i + 1), Some(&"belt") | Some(&"settings")) => {
+                o[words[i + 1]] = json!(false);
                 i += 2;
             }
             "json" => i += 1,
@@ -2354,6 +2596,7 @@ mod tests {
         m.style.houses = ls::Houses { count: 3, size: [10.0, 6.0], apart: 20.0 };
         m.style.groups = ls::Groups { buildings: 3, outline: 32.0, door: 1.0, corner: 0.5, wall: 2.0, size: 3.0, single: 0.25, same: 0.5, gap: 0.4, kinds: vec![(0, 4)] };
         m.style.fences = ls::Fences { runs: 2, pieces: 5.0, step: 1.0, alone: 0.1, house: 0.5, path: 0.5 };
+        m.style.copies = vec![ls::HouseCopy { rect: Rect { at: [100.5, 348.25], half: [8.0, 6.5], yaw: 30.0 }, reach: 10.0, high: 7.5 }];
         let lines = style_lines(900, &m);
         let back = style_from(&lines).unwrap();
         assert_eq!(back.kinds.len(), m.style.kinds.len());
@@ -2367,6 +2610,8 @@ mod tests {
         }
         // Its buildings, the groups round them and its fences come back.
         assert_eq!((back.houses, &back.groups, back.fences), (m.style.houses, &m.style.groups, m.style.fences));
+        // Round 3: the buildings to copy come back.
+        assert_eq!(back.copies, m.style.copies);
         assert_eq!(back.classes.len(), m.style.classes.len());
         assert_eq!(back.paths, (1, 80.0));
     }
@@ -2380,6 +2625,7 @@ mod tests {
         assert!(dress_words(&["91000", "colour"], None).is_err());
         assert_eq!(dress_words(&["91000", "like", "1023", "--no-houses"], None).unwrap()["houses"], json!(false));
         assert_eq!(dress_words(&["like", "1023", "no", "houses"], Some(91003)).unwrap(), json!({"world": 91003, "like": 1023, "houses": false}));
+        assert_eq!(dress_words(&["91000", "like", "1023", "--no-belt", "no", "settings"], None).unwrap(), json!({"world": 91000, "like": 1023, "belt": false, "settings": false}));
         let (w, l, a, p) = looks_words(&["91001", "like", "1023", "--picture", "x.png"], None).unwrap();
         assert_eq!((w, l, a, p.as_deref()), (91001, Some(1023), None, Some("x.png")));
         assert!(looks_words(&[], None).is_err());

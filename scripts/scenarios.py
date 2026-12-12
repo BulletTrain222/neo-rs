@@ -9872,9 +9872,9 @@ DRESS_LIKE = 1023
 DRESS_STEPS = [
     {'step': 'ground', 'describe': 'hill northeast low', 'cell': 4},
     {'step': 'sketch', 'at': [-6, 0], 'cell': 4, 'street': {'look': 'cobbles', 'width': 4},
-     'grid': ['........|........'] * 4 + ['--------+--------'] + ['........|........'] * 4,
+     'grid': ['............|............'] * 5 + ['------------+------------'] + ['............|............'] * 5,
      'rooms': [{'rect': [2, 6, 18, 18]}], 'kit': LAYOUT_KIT, 'roof': True,
-     'plots': {'size': [10, 10], 'gap': 2, 'every': 13}},
+     'plots': {'size': [20, 16], 'gap': 2, 'every': 23}},
     {'step': 'path', 'from': 'Plot 2', 'to': 'Plot 4', 'via': [[-26, 24]], 'look': 'dirt', 'width': 2},
     {'step': 'path', 'from': 'Room 1', 'to': [40, 30], 'look': 'gravel', 'width': 2.5},
 ]
@@ -9886,7 +9886,7 @@ def dressed_like_the_game(env):
     import json
     folder = env['NEOPETS_LEVELS_DIR']
     level = os.path.join(folder, '91000.txt')
-    made = [os.path.join(folder, f) for f in ('dress-layout.json', 'dress-looks-before.png', 'dress-looks-after.png', 'dress-grid.png', 'dress-view.png', 'dress-meridell.png', 'dress-style.png')]
+    made = [os.path.join(folder, f) for f in ('dress-layout.json', 'dress-looks-before.png', 'dress-looks-after.png', 'dress-grid.png', 'dress-view.png', 'dress-meridell.png', 'dress-style.png', 'dress-street.png')]
     styles = os.path.join(folder, 'styles')
 
     def run(*args, wait=900):
@@ -9961,7 +9961,7 @@ def dressed_like_the_game(env):
         code, dry, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--dry', '--json')
         d = dry[-1] if dry else {}
         if code != 0 or d.get('ok') is not True or d.get('dry') is not True or d.get('written') is not False or d.get('dressed', 0) < 1 or read(level) != laid:
-            return f'the dry dressing: exit {code}: {text[-2000:]}'
+            return f'the dry dressing: exit {code}: {[l for l in dry if not str(l.get("error", "")).startswith("not tried")][-6:]}'
         code, bare, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--dry', '--no-houses', '--json')
         if code != 0 or not bare or bare[-1].get('houses') != 0 or any('house' in l for l in bare) or read(level) != laid:
             return f'the dry dressing without houses: exit {code}: {text[-2000:]}'
@@ -9973,15 +9973,34 @@ def dressed_like_the_game(env):
             return f'the dressing: exit {code}: {text[-2500:]}'
         if not orders or sum(len(o.get('ids', [])) for o in orders) < 1 or any(o['placed'] > o['asked'] for o in orders):
             return f'the dressing\'s orders: {orders}'
-        # A house on each empty plot (a kit's room named as a layout names its rooms, its door to the front, how to go in);
+        # Round 3: a building of Meridell Village's own copied whole onto each empty plot (its scene round the building's
+        # middle: `scenery 1023 near X Z R`), turned square with the plot and shrunk no more than it must, named "House N";
         # the groups round the buildings; the fences in runs, turned along them.
         houses = [l for l in dressed if 'house' in l]
         plots = sum(1 for l in laid.splitlines() if l.startswith('name ') and l.rstrip().endswith('ground"'))
-        if s.get('houses') != len(houses) or not houses or len(houses) > plots or any(not h['house'].startswith('Room ') or not h.get('ids') or 'interior' not in h or len(h.get('door_at') or []) != 3 for h in houses):
+        if s.get('houses') != len(houses) or not houses or len(houses) > plots:
             return f'the houses on the plots ({plots} plots): {houses}'
+        for h in houses:
+            if not h['house'].startswith('House ') or not h.get('ops') or not h.get('copy', '').startswith(f'world {DRESS_LIKE}\'s building at ') or not 0.7 <= h.get('size', 0) <= 1 or len(h.get('footprint') or []) != 2:
+                return f'a house copied onto a plot: {h}'
+        if len({h['copy'] for h in houses}) < min(2, len(houses)):
+            return f'every plot has the same building: {houses}'
         written = read(level)
-        if not all(f'"{h["house"]}"' in written for h in houses):
-            return 'the houses weren\'t written'
+        if not all(f'"{h["house"]}"' in written for h in houses) or written.count(f'scenery {DRESS_LIKE} near ') < len(houses):
+            return 'the houses weren\'t written as copies of the style world\'s scene'
+        # Round 3: a belt of the style's commonest tree round the place, and the world's sky, haze and music from it.
+        belt = [l for l in dressed if str(l.get('where', '')).startswith('a belt of ')]
+        if len(belt) != 1 or belt[0].get('class') != 'tree' or belt[0].get('placed', 0) < 20:
+            return f'no belt of trees round the place: {belt}'
+        settings = next((l['settings'] for l in dressed if 'settings' in l), [])
+        if f'sky {DRESS_LIKE}' not in settings or f'haze {DRESS_LIKE}' not in settings or not any(v.startswith('music ') for v in settings):
+            return f'the world\'s settings from the style world: {settings}'
+        lines = written.splitlines()
+        if f'sky {DRESS_LIKE}' not in lines or f'haze {DRESS_LIKE}' not in lines or not any(l.startswith('music ') for l in lines):
+            return f'the settings weren\'t written: {[l for l in lines if l.split(" ")[0] in ("sky", "haze", "music", "light")]}'
+        code, nobelt, text = run('--level-dress', '91000', 'like', str(DRESS_LIKE), '--seed', '5', '--dry', '--no-belt', '--no-settings', '--json')
+        if code != 0 or not nobelt or any(str(l.get('where', '')).startswith('a belt of ') or 'settings' in l for l in nobelt):
+            return f'the dry dressing without a belt or settings: exit {code}: {text[-1500:]}'
         groups = [l for l in dressed if 'groups' in l and 'where' in l]
         if grouped.get('kinds') and not groups:
             return f'no groups round the buildings: {dressed}'
@@ -10000,7 +10019,7 @@ def dressed_like_the_game(env):
         a = after[-1] if after else {}
         ca, cb = a.get('counts', {}), b.get('counts', {})
         if code != 0 or a.get('ok') is not True or a.get('findings', 99) >= b.get('findings', 0) or a.get('bare_area', 1e9) >= b.get('bare_area', 0) or b['box'] != a.get('box'):
-            return f'the looks after aren\'t better: before {b} after {a}: {text[-1500:]}'
+            return f'the looks after aren\'t better: before {b} after {a}: {[(f.get("finding"), f.get("about"), f.get("ids")) for f in after[:-1]]}'
         if ca.get('floating') or ca.get('sunken') or ca.get('inside'):
             return f'the dressed village has things floating, sunken or inside each other: {[f for f in after if f.get("finding") in ("floating", "sunken", "inside")]}'
         problem = picture(made[2])
@@ -10017,6 +10036,11 @@ def dressed_like_the_game(env):
         problem = picture(made[4])
         if code != 0 or problem:
             return f'the picture of the dressed village: exit {code}: {problem} {text[-800:]}'
+        # Round 3: the dressed village as the player sees it, from a hero's height on its street.
+        code, _, text = run('--level-shot', '91000', '-40', '4', '6', '0', '3', '6', made[7])
+        problem = picture(made[7])
+        if code != 0 or problem:
+            return f'the dressed village from the street: exit {code}: {problem} {text[-800:]}'
         # Meridell Village where its dressing is thickest, from the south, above, as the dressed village is shot.
         tx, ty, tz = head.get('thickest') or [0, 0, 0]
         code, _, text = run('--level-shot', str(DRESS_LIKE), *[str(round(v, 1)) for v in (tx, ty + 36, tz + 48, tx, ty, tz)], made[5])
@@ -10050,9 +10074,11 @@ SCENARIOS.append(("dressed like the game (roadmap part 126): a village laid out 
                   "and plots, two paths) found bare by the looks check; Meridell Village's style measured from the disc and read back from the file kept "
                   "beside the levels, with its buildings (the ground its walls close in), the groups round them and its fences in runs, and pictured from "
                   "above with them marked; a dry dressing writing nothing, and one without houses leaving the plots empty; the village dressed like Meridell "
-                  "Village (the same places as the dry run): a house of a kit on each empty plot, the groups round the buildings and the fences in runs; the "
-                  "looks after with fewer findings and fewer bare patches, nothing floating, sunken or inside each other; the findings marked on the grid before and "
-                  "after, the dressed village from above and in 3D and Meridell Village itself pictured",
+                  "Village (the same places as the dry run): its sky, haze and music, one of its own buildings copied onto each empty plot (no two alike, "
+                  "shrunk no more than they must, solid by their footprint), the groups round the buildings, the fences in runs and a belt of its trees round "
+                  "the place, and a dry run without the belt or settings; the looks after with fewer findings and fewer bare patches, nothing floating, sunken or "
+                  "inside each other; the findings marked on the grid before and after, the dressed village from above, in 3D and from the street, and Meridell "
+                  "Village itself pictured",
                   "this build's own tool for AIs (docs/EDITOR-ROADMAP.md part 126, docs/LEVEL-AI.md Dressed like the game; not in the original game): the style "
                   "is measured at run time from the disc's foliage (SPEC-0060), placed objects, scene and lights",
                   0, 91000, ['--py', 'dress'], {'NEOPETS_LEVELS_DIR': os.path.abspath(DRESS)}, None))

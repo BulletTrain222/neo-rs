@@ -2626,8 +2626,9 @@ are are this build's own judgement.
   thing a dot in its class's colour (trees dark green, plants light green, lights pale yellow, rocks grey, props
   pink); the MCP returns it as an image.
 - `neopets-app --level-dress WORLD like PACK [area X0 Z0 X1 Z1] [--seed N] [--density D] [--most N] [--no-houses]
-  [--dry] [--propose] [--again] [--json]` (or `--level-dress FILE.json|-` with the same keys as JSON; the MCP's
-  `world_dress`: `world`, `like`, `area`, `seed`, `density`, `most`, `houses`, `dry`, `propose`, `about`, `again`; in
+  [--no-belt] [--no-settings] [--dry] [--propose] [--again] [--json]` (or `--level-dress FILE.json|-` with the same
+  keys as JSON; the MCP's `world_dress`: `world`, `like`, `area`, `seed`, `density`, `most`, `houses`, `belt`,
+  `settings`, `dry`, `propose`, `about`, `again`; in
   a script: `dress like PACK ...`, the world being edited unless a number is given, each answer printed as `dress
   {...}`): one of your worlds dressed in PACK's style.
 - `neopets-app --level-looks WORLD [like PACK] [area X0 Z0 X1 Z1] [--picture OUT.png] [--json]` (the MCP's
@@ -2676,6 +2677,14 @@ with two or more):
   its edge by walls higher than a fence, filling at least half of the rectangle round it; each at least 3 and at most
   40 across), the middle of their longer sides and of their shorter ones, how far each one's middle is from the
   nearest other's (the middle), and how many doors they have (its teleport planes within 3 of a building's outline).
+  `copies`: how many of them a dressing can copy whole (below).
+- Each building to copy: `{"copy": {"at": [X, Z], "half": [HX, HZ], "yaw": Y, "reach": R, "high": H}}`, biggest
+  first: a building of its own scene (none under a placed object's roof; not under a hedge's or a tree's leaves; not
+  a pile of rocks: fewer than half its pieces look like rock or are grey, and not two of its foliage's rocks in it)
+  with at least 3 pieces of its own standing in it that reach at least 4.5 above the lowest of them, at least 3
+  across each way. `at`, `half` and `yaw` are its footprint (its roof's, or the ground its walls close in), `reach`
+  its longer half and 2 more (the circle a copy takes of its scene: its walls, roof, the ground patch it stands on,
+  its ropes and pegs), `high` how high its pieces reach.
 - What stands round them: `{"groups": {"buildings", "outline", "door", "corner", "wall", "size", "single", "same",
   "gap", "kinds": [[KIND, N], ...]}}`: its plants, props and rocks within 4 outside a building's outline or 1.5 in
   under its eaves, each the nearest building's, in groups (each within 2.5 of another); how many buildings have them
@@ -2691,14 +2700,29 @@ with two or more):
   beside the levels, not measured now); with `--picture`, also `picture`, `picture_file` and the picture's `grid` (or
   `picture_error`).
 
-**Buildings, fences and groups.** A dressing starts with the buildings. Your world's buildings are its rooms (a
-layout's "Room N" walls, their doors the points named for them, and part 104's houses) and any piece the size of a
-house (a solid, a disc model or a scenery piece at least 3 across each way and as high as a storey, by the catalogue's
-sizes), their doors the door pieces near them. Each plot with no building on it gets a house (unless `--no-houses`,
-`"houses": false`): a room of a building kit (part 56; the wall, floor and roof of your rooms when the world has some,
-else the style's world's own kit when the catalogue has one, else the first it has) the size of the style's buildings
-(its `buildings` line's `size`), at least 1.5 in from the plot's edges, its door to the plot's front, named "Room N"
-as a layout names its rooms (to go in, part 104: the answer's `interior` says how). Then the style's fences in runs
+**The world's settings.** First (unless `--no-settings`, `"settings": false`) your world takes the style world's sky,
+haze, character lights and music, each only where your world still has the default (sky dome 1, no haze, no lights,
+the game's music) and the catalogue has it for the style world (`sky PACK`, `haze PACK`, `light PACK` lines; its music
+the first `music KEY (NAME)` line named for it). Meridell Village gives `sky 1023`, `haze 1023` and its music; it has
+no character lights.
+
+**Buildings, fences and groups.** Then the buildings. Your world's buildings are its rooms (a layout's "Room N"
+walls, their doors the points named for them, and part 104's houses) and any piece the size of a house (a solid, a
+disc model or a scenery piece at least 3 across each way and as high as a storey, by the catalogue's sizes), their
+doors the door pieces near them. Each plot with no building on it gets a house (unless `--no-houses`,
+`"houses": false`): one of the style world's own buildings (its `copy` lines) copied whole, as
+`add ID scenery PACK near X Z R at ... turn YAW 0 0 size S S S` named "House N": the copy used least so far, then the
+one that fills most of the plot, turned square with the plot (its long side along the plot's, or across it when that
+keeps more of it) and shrunk no more than it must to stand at least 1.5 in from the plot's edges, never below 0.7 of
+its size (a plot none fits stays empty, its answer saying so: make the plot bigger; Meridell Village's houses want
+plots about 20 by 16). Beside it, an invisible solid box the size of its footprint, as high as its pieces (at most
+12, times its size), named "House N walls": the hero walks into the building and not into its ropes and ground patch.
+A copy has no door that leads in (to go in, part 104: put a door piece at its doorway and `--level-interior`). When the
+style has no buildings to copy, each plot gets a room of a building kit instead (part 56; the wall, floor and roof of
+your rooms when the world has some, else the style's world's own kit when the catalogue has one, else the first it
+has) the size of the style's buildings (its `buildings` line's `size`), at least 1.5 in from the plot's edges, its
+door to the plot's front, named "Room N" as a layout names its rooms (the answer's `interior` says how to go in).
+Then the style's fences in runs
 (its commonest fence kind, as many as its fences' density gives, shared between the plots and the paths as its runs
 are): pieces end to end, turned along the run (by the way the piece is long) and as far apart as the style's step;
 round a plot's edge 0.4 in from it, with a gate at the front (before its house's door when it has one), and beside the
@@ -2726,16 +2750,24 @@ have, so that it spreads over all of it), kept from what the other kinds put dow
 style's; turned as most of the style's are (along the path, facing out from the house, square, or at random; a fence
 whose turn wasn't measured, a scenery piece's, squared to the world), a model and a light as high over the ground as
 the style's. Then each bare patch left (open ground farther than 10 from everything, as the looks check finds it,
-below) gets a plant of the style's commonest kind at its middle, until none is left (at most 40; the answers' last
-order, "in the bare patches left"). The same seed, style and world give the same places. All of it goes in as one
+below) gets a plant of the style's commonest kind at its middle, until none is left (at most 40; "in the bare
+patches left"). Last, when no `area` is given (unless `--no-belt`, `"belt": false`), a belt of the style's commonest
+tree round the place, as the game's villages stand in a wood: 3 rows round the box of what was dressed, the first 6
+beyond its edge, the trees as far apart as the style's trees' middle spacing (kept to 4 to 9), every other row
+offset half a step and each tree moved a little, none on or within 2.5 of a path, within 6 of a door or 8 of the
+start, on a building, in water or on a slope over 30 degrees. The same seed, style and world give the same places.
+All of it goes in as one
 batch of operations, all or none (`--dry` tries it; `--propose` keeps it as a proposal for you to accept in the
 editor, "Changes to look at first" above).
 
 ```json
+{"order": K, "settings": ["sky PACK", "haze PACK", "music KEY"], "from": PACK, "ops": [OP, ...], "ids": []}
+{"order": K, "house": "House N", "on": "Plot N (piece ID)", "copy": "world PACK's building at X Z", "reach": R, "size": S, "turn": YAW, "footprint": [W, D], "high": H, "ops": [OP, OP], "ids": [ID, ID]}
 {"order": K, "house": "Room N", "on": "Plot N (piece ID)", "box": [X0, Z0, X1, Z1], "size": [W, D], "door": "front", "door_at": [X, Y, Z], "kit": "...", "interior": "to go in: ...", "ops": [OP, ...], "ids": [ID, ...]}
 {"order": K, "thing": {"kind": "model", ...}, "name": "...", "class": "fence", "where": "round the edges of N plots (...)", "asked": N, "placed": N, "apart": STEP, "turned": "along", "kind": KIND, "ops": [OP, ...], "ids": [ID, ...]}
 {"order": K, "where": "round Room N: 1 by its doors, 2 at its corners", "groups": N, "asked": N, "placed": N, "things": ["..."], "ops": [OP, ...], "ids": [ID, ...]}
 {"order": K, "thing": {"kind": "lamp", ...}, "name": "...", "class": "light", "where": "beside path ID", "asked": N, "placed": N, "apart": D, "turned": "random", "ops": [OP, ...], "ids": [ID, ...]}
+{"order": K, "thing": {"kind": "plants", ...}, "name": "...", "class": "tree", "where": "a belt of 3 rows round the place, from 6 past it", "asked": N, "placed": N, "apart": D, "turned": "random", "ops": [OP], "ids": [ID]}
 {"summary": true, "ok": true, "world": WORLD, "ops": N, "written": true, "file": "...", "errors": 0, "warnings": 0, "like": PACK, "dressed": N, "houses": N, "orders": N, "area": [X0, Z0, X1, Z1], "open": A, "basis": A}
 ```
 
@@ -2777,7 +2809,10 @@ one, a row of houses under one roof or closed in by the same walls is one, and a
 piece is taken as a thing standing about when its bottom is on the ground, is no wider than 3 and isn't a kit's wall,
 floor, roof or stairs; a fence or a rock up to 12; a placed object that stands still up to 12), where a disc world's
 streets are (its area path list stands in for them: a world without one has no things "by a path"), what the game's
-own scripts add at run time, and how good a place looks to a person: look at the pictures.
+own scripts add at run time, and how good a place looks to a person: look at the pictures. A copied building is
+the pieces of the scene within its reach: a neighbour's corner, a fence or a lamp that stood that close comes with it,
+and a building whose pieces stand wider than its reach comes cut short (a market stall's awning). Your world keeps its
+own ground (the style world's ground texture isn't copied: paint it, part 40) and its own camera.
 
 ### Scroll bars and kept undo steps (bug reports 406 and 407)
 
