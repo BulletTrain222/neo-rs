@@ -11455,6 +11455,31 @@ impl Play {
         }
     }
 
+    /// The script's lists of the current world's characters (IsAI_Dead, the entities' navmeshes, the aggressive ones),
+    /// from the characters and this load's kill memory. Refreshed before the world's Update as well as after the
+    /// characters' step: on the tick a world arrives they still held the old world's, so 1398's stage 2 check
+    /// read 1363's defeated Minions 13 to 15 as its own AI 13 to 15 and finished the stage unplayed (user reports
+    /// 418 to 420).
+    fn script_lists(&mut self) {
+        // IsAI_Dead (SPEC-0030 row 45): a bound character's dead test, else the kill memory of
+        // this load for its entity id.
+        let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { u16::try_from(c.ordinal).ok() } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
+        for (p, e, b) in dead {
+            if let Some(e) = e {
+                self.killed.insert((p, e));
+            }
+            if let Some(b) = b {
+                self.kill_live.insert((p, b));
+            }
+        }
+        let pack = self.world.pack;
+        self.state.ai_dead = self.killed.iter().filter(|(p, _)| *p == pack).map(|&(_, e)| e).collect();
+        self.state.entity_mesh = self.characters.iter().filter(|c| c.pack == pack && !c.inactive).filter_map(|c| Some((c.entity?, c.walker.as_ref()?.mesh.map_or(-1, |m| m as i32)))).collect();
+        // A bound living character does not suppress the kill bit (SPEC-0030 row 45, corrected
+        // 2026-11-08).
+        self.state.aggressive = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).filter_map(|c| c.entity).collect();
+    }
+
     /// A world load copies its row of the kill table into its live block, once while it stays
     /// resident. The entities whose records are marked read as dead for IsAI_Dead.
     fn kills_load(&mut self, pack: u32) {
@@ -14009,7 +14034,10 @@ impl Play {
             // stretch of its tail read the two skin slots, and in the late game, with flag 216 on
             // in the Treasure Vault, they were violet against its bone body; the user: "the legs
             // aren't supposed to be purple it should be the same color as the bone body".)
-            let skin_override = self.skin_override_for(pack, slot) && !row.is_some_and(|r| r.class == Some(12));
+            // The Mortogs, class 39, keep theirs as well: their bodies read the two skin slots, so in
+            // 1363 with flag 216 on they were lavender and plum frogs (user report 416, "These frogs
+            // aren't green").
+            let skin_override = self.skin_override_for(pack, slot) && !row.is_some_and(|r| matches!(r.class, Some(12 | 39)));
             if std::env::var_os("NEOPETS_TRACE_SKIN").is_some() {
                 println!("SKIN {:?} of pack {pack} slot {slot}: selector {:?}, override {skin_override}", pl.name, world.and_then(|w| w.music).map(|m| m.1));
             }
@@ -16983,6 +17011,8 @@ impl Play {
             }
             self.state.cloak_worn = self.wears_cloak(self.hero_index);
             self.state.hero.hp_fraction = self.player.hero_hp as f32 / self.player.hero_max.max(1) as f32;
+            // The lists the Update reads are this world's (user reports 418 to 420).
+            self.script_lists();
             let actions = if swapping { Vec::new() } else { level::on_update(self.script_pack(self.world.pack), &mut self.state, self.dialogue_open) };
             // NEOPETS_TRACE_WORDS: the current module's words, object 0's time and the hero
             // every 30 ticks.
@@ -17242,23 +17272,8 @@ impl Play {
                 }
             }
         }
-        // IsAI_Dead (SPEC-0030 row 45): a bound character's dead test, else the kill memory of
-        // this load for its entity id.
-        let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { u16::try_from(c.ordinal).ok() } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
-        for (p, e, b) in dead {
-            if let Some(e) = e {
-                self.killed.insert((p, e));
-            }
-            if let Some(b) = b {
-                self.kill_live.insert((p, b));
-            }
-        }
+        self.script_lists();
         let pack = self.world.pack;
-        self.state.ai_dead = self.killed.iter().filter(|(p, _)| *p == pack).map(|&(_, e)| e).collect();
-        self.state.entity_mesh = self.characters.iter().filter(|c| c.pack == pack && !c.inactive).filter_map(|c| Some((c.entity?, c.walker.as_ref()?.mesh.map_or(-1, |m| m as i32)))).collect();
-        // A bound living character does not suppress the kill bit (SPEC-0030 row 45, corrected
-        // 2026-11-08).
-        self.state.aggressive = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).filter_map(|c| c.entity).collect();
         self.slot_arrived.retain(|(p, _)| *p == pack || self.other.as_ref().is_some_and(|o| o.pack == *p));
         // The switch-group stages whose 0.4 s has passed become breakable.
         // The wait runs on when the other resident world becomes current in the meantime (pack

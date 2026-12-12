@@ -3343,6 +3343,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                     v.extend(thread6_1398(j));
                 }
             }
+            // Both branches then stop effect 16, the light trigger 37 starts on the hero's arrival (SPEC-0043 1398
+            // Init); it had stayed on from the load bind, a beam of light in the hall (user report 417).
+            v.push(Action::StopEffect { slot: 16 });
             // SPEC-0031 R-0111: the nine object sounds after the state-106 join.
             v.extend(obj_sounds(&[(1, 7, 0.0), (2, 7, 0.0), (5, 7, 0.0), (6, 7, 0.0), (7, 7, 0.0), (9, 7, 0.0), (3, 8, 0.0), (4, 8, 0.0), (8, 8, 0.0)]));
             // SetToNormalCamera (SPEC-0043 1398 Init thread).

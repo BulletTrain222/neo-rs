@@ -8388,6 +8388,24 @@ fn play_trace(
                 }
             }
         }
+        // NEOPETS_TRACE_TEXDUMP=tick: on that tick each current-world character model's decoded textures as PNGs in
+        // private/shots/texdump (diagnostic: a character drawn in the wrong colours, user report 416).
+        if std::env::var("NEOPETS_TRACE_TEXDUMP").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+            let dir = std::path::Path::new("private/shots/texdump");
+            let _ = std::fs::create_dir_all(dir);
+            let mut seen = std::collections::HashSet::new();
+            for c in play.characters.iter().filter(|c| c.pack == play.world.pack) {
+                if !seen.insert(c.id) {
+                    continue;
+                }
+                for (i, t) in c.model.textures.iter().enumerate() {
+                    if let Ok(png) = neopets_data::png::encode_rgba(t.image.width, t.image.height, &t.image.rgba) {
+                        let _ = std::fs::write(dir.join(format!("c{}-e{:?}-t{i}.png", c.id, c.entity)), png);
+                    }
+                }
+                println!("TEXDUMP {:?} (id {}, entity {:?}): {} textures", c.name, c.id, c.entity, c.model.textures.len());
+            }
+        }
         // NEOPETS_TRACE_OWNED="tick:x,z,r,top": the object-owned ground patches near (x, z) (diagnostic).
         if let Some((k, n)) = std::env::var("NEOPETS_TRACE_OWNED").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect::<Vec<_>>())) {
             if k == play.ticks && n.len() == 4 {

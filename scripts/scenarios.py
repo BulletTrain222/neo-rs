@@ -6436,6 +6436,45 @@ SCENARIOS.append(("bug report 415: in the Altador tower (1411) the evening sky s
                   0, 1411, ['--window', '--pack', '1411', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r415_window.png')],
                   {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_TRACE_LAYER': '1', 'NEOPETS_FREECAM': '-68.954,153.004,142.686,0.4385,0.3931,90'}, window_sky))
 
+# Bug reports 416 to 421 (the user, in the Mortog shrine 1363 and Fyora's shrine garden 1398). One run: 1363 with the
+# Mortog puzzle done (692) and the Darkest Faerie's spell on its world (216 with 332, the music selector 10 test),
+# every enemy defeated on tick 20 (its Minions include entities 13, 14 and 15), the hero at the shrine door and
+# Square, so the exterior is replaced by 1398.
+SHRINE_RUN = (400, 1363, ['--flag', '692', '--flag', '216', '--flag', '332'],
+              {'NEOPETS_TRACE_KILL': '20', 'NEOPETS_TRACE_PLACE': '40:0.318,447.83', 'NEOPETS_TRACE_SQUARE': '60',
+               'NEOPETS_TRACE_SLOTS': '1', 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_SKIN': '1',
+               'NEOPETS_TRACE_PLACED': '1398:16-16'})
+
+# 418 to 421: on the tick 1398 arrived, the script's dead list still held 1363's (its defeated Minions 13 to 15), so
+# 1398's stage 2 helper counted its own AI 13 to 15 dead, finished stage 2 unplayed (flag 721) and loaded the
+# Miamice over stage 1's Drackonacks; finishing stage 1 later loaded stage 2's Minions over the Miamice. The lists
+# are now refreshed before the world's Update.
+SCENARIOS.append(("bug reports 418 to 421: crossing from the Mortog shrine (1363) into Fyora's shrine garden (1398) keeps stage 1: "
+                  "the Drackonacks load and stage 2 is not finished by 1363's defeated Minions",
+                  "SPEC-0043 1398 (Init's thread 6 for the first unfinished stage; the stage 2 helper's count of dead AI 13 to 15); "
+                  "SPEC-0030 row 45 (IsAI_Dead reads the current world's characters and kill memory)",
+                  *SHRINE_RUN,
+                  both(both(has(r'replacing the exterior with slot 174 \(pack 1398\)'), has(r'region 1399 for slot 0 of 1398')),
+                       lacks(r'flags on \[[^\]]*\b721\b'))))
+
+# 417: 1398's Init stops effect 16 (the light trigger 37 starts on the hero's arrival) on both flag-106 branches; it
+# had stayed on from the load bind, a beam of light in the hall.
+SCENARIOS.append(("bug report 417: no beam of light in Fyora's shrine garden hall (1398): its Init stops effect 16",
+                  "SPEC-0043 1398 Init (both branches then StopEffect(16)); trigger 37 (StartEffect(16))",
+                  *SHRINE_RUN,
+                  both(has(r'PLACED tick 300 world 1398: 0 active'), lacks(r'PLACED tick [23]00 world 1398: [1-9]'))))
+
+# 416: in a world under the Darkest Faerie's spell every character of a block takes the override skin colours, lavender
+# and plum (SPEC-0040 Behavior 26 item 5). The Mortogs' bodies read those two slots, so they were purple frogs; this
+# build keeps their own colours (class 39, like the Undead Draik's class 12), while the Minions still take the spell's.
+SCENARIOS.append(("bug report 416: the Mortogs of the Mortog shrine (1363) keep their own green under the Darkest Faerie's spell; "
+                  "the Minions there still take its skin colours",
+                  "SPEC-0040 Behavior 26 item 5 (the override set); this build: class 39 (Mortog) exempt after the user's report",
+                  *SHRINE_RUN,
+                  both(both(count(r'SKIN "" of pack 1363 slot 255: selector Some\(10\), override true', 0),
+                            has(r'SKIN "" of pack 1363 slot 255: selector Some\(10\), override false')),
+                       has(r'SKIN "Minion \w+" of pack 1363 slot 0: selector Some\(10\), override true'))))
+
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
 # characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line

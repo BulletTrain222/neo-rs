@@ -674,6 +674,32 @@
     - **1411:** the card may be meant to be less opaque. A draw colour scale, a distance fade or the haze may lighten it (asked in R-0377).
     - **Layers elsewhere:** placed-object layers in 1247, 1249, 1358 and 1382 change too and weren't pictured. The wedges of a wheel in 758 are now translucent.
     - **406:** a crash, as opposed to a clean exit, isn't tested.
+- **Bug reports 416 to 421 (2026-12-12): the Mortog shrine (1363) and Fyora's shrine garden (1398).**
+  - **418 to 420, "Theres no enemy here" and "find out why enemies aren't spawning correctly", and 421, "the miamouse are missing from this area".**
+    - **The bug:** the script's character lists (IsAI_Dead's dead list, the entities' meshes, the aggressive ones) were refreshed only after the characters' step. On the tick 1398 replaced 1363 they still held 1363's.
+      - 1398's stage 2 helper read 1363's defeated Minions 13, 14 and 15 as its own AI 13 to 15. It finished stage 2 unplayed (flag 721) within a second of arriving, and loaded the Miamice (region 1400) over stage 1's Drackonacks (region 1399).
+      - In 421, finishing stage 1 then loaded stage 2's Minions (region 1402) over the Miamice, as SPEC-0043 says stage 1's end does.
+    - **The fix:** the lists are refreshed before the world's Update as well (play.rs `script_lists`). Crossing from 1363 now loads the Drackonacks, and flag 721 stays clear.
+    - **The user's save keeps flag 721,** so stage 2 stays skipped there. Leaving the garden and coming back loads the Miamice (stage 3, the first unfinished stage).
+  - **417, "Theres this random beam of light".**
+    - **The bug:** SPEC-0043's 1398 Init stops effect 16 on both flag-106 branches; ours never did. The light that trigger 37 starts on the hero's arrival stayed on from the load bind, in the middle of the hall.
+    - **The fix:** Init stops it (neopets-sim level.rs).
+  - **416, "These frogs aren't green".**
+    - **The bug:** under the Darkest Faerie's spell (flag 216 and the world's selector test), every character of a block takes the override skin colours, lavender and plum (SPEC-0040 Behavior 26 item 5). The Mortogs' textures are grey (spots and an eye), and their bodies take their colour from those two skin slots, so they were purple.
+    - **The fix (this build's, after the user's report):** the Mortogs (class 39) keep their own colours, as the Undead Draik (class 12) already does. The Minions in 1363 still take the spell's colours.
+  - **Looked at, left as they are:**
+    - **The red star in the screen's centre** in 416 to 419 is the aim view: nudging the right stick up or down while standing turns it on, and it stays on until the hero moves (SPEC-0033 aim mode).
+    - **A Mortog flipping between idle and flee every tick** in the event logs: SPEC-0029 Behavior 3 sends a cornered Mortog (its flee point off the mesh) to idle, and the next tick it sees the hero again. It plays the idle clip both ways, so nothing shows.
+  - **New diagnostic:** NEOPETS_TRACE_TEXDUMP=tick writes the current world's character textures as PNGs to private/shots/texdump.
+  - **Checked:**
+    - scenarios "bug reports 418 to 421", "bug report 417" and "bug report 416" (one run: 1363 with flags 692, 216 and 332, every enemy defeated, then the shrine door);
+    - traces of the user's own flags (report 418's, crossing from 1363; report 421's, a fresh load showing the four Miamice);
+    - pictures beside the user's: the hall from report 417's spot with no beam; a green Mortog in 1363.
+    - Check.cmd (110 data, 1067 sim and 325 app tests, the source and clean-room audits).
+  - **Not verified:**
+    - whether the original's Mortogs turn purple under the spell (the spec says every character does; the user says they're green);
+    - stage 2 played through by hand after the fix;
+    - other animals under the spell (the Whinnies, the Miamice, petpets) aren't checked for skin slots.
 - **Bug reports 410 to 414 (2026-12-11): Queen Fyora's chamber (pack 1428).**
   - **410, "They shouldn't be fighting until after the cutscene."**
     - **The bug:** pack 1428 had no activation filter, so the Darkest Faerie streamed in at once and the duel began before movie 55.
