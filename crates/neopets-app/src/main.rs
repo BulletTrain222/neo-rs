@@ -10593,7 +10593,7 @@ fn play_frame(
         state.play.whinny_riding = m.whinny_riding_on();
         state.play.whinny_races = m.whinny_races_on();
         state.play.stacked_bars = m.stacked_bars_on();
-        state.play.play_as = m.play_as_on() as u8;
+        state.play.play_as = [m.play_as_on() as u8, m.play_as_roberta_on() as u8];
         state.play.play_as_size = m.play_as_item_size();
     }
     // Whinny races (play/race.rs): the way in to the racetrack comes and goes with the switch.

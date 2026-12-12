@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 99;
+pub const ROWS: usize = 100;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -251,9 +251,11 @@ pub const RACES_ROW: usize = 95;
 pub const BARS_ROW: usize = 96;
 /// The Play as row (play/play_as.rs): who Tor is drawn as.
 pub const AS_ROW: usize = 97;
+/// Roberta's Play as row (play/play_as.rs): who she is drawn as.
+pub const AS_R_ROW: usize = 99;
 /// Play as's sword and shield size row (play/play_as.rs): Fit, or 50% to 150%.
 pub const AS_SIZE_ROW: usize = 98;
-pub const BUILT_IN_ROWS: [usize; 14] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_SIZE_ROW];
+pub const BUILT_IN_ROWS: [usize; 15] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_R_ROW, AS_SIZE_ROW];
 pub const MOD_ROWS: [usize; 12] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
 pub const RELOAD_ROW: usize = 84;
 pub const FOLDER_ROW: usize = 85;
@@ -898,8 +900,9 @@ impl DisplaySettings {
             // Stacked health bars (hud_view.rs; its value from mod_manager.rs).
             ("Stacked health bars".into(), String::new()),
             // Play as (play/play_as.rs; its value from mod_manager.rs).
-            ("Play as".into(), String::new()),
-            ("Sword and shield size".into(), String::new()),
+            ("Tor".into(), String::new()),
+            ("Sword, shield and wand size".into(), String::new()),
+            ("Roberta".into(), String::new()),
         ]
     }
 
@@ -1637,8 +1640,9 @@ const HELP: [&str; ROWS + 1] = [
     "On: Square beside a Whinny in the fields gets on its back, and the stick rides it, faster than running. Square again gets off. No attacking or jumping while riding, and doors, talking, shops and save points wait until you are off; a hit or a cutscene gets you off. One player only: co-op gets you off. A built-in mod. Not in the original game.",
     "On: a door beside the spin wheel in Meridell leads to a racetrack in the countryside. Talk to the bookie there to bet 50 NP on one of six Whinnies to win, place or show, then watch them race one lap. Not while playing online. A built-in mod. Not in the original game.",
     "On: when you hit another enemy while an enemy's health bar is up, the first bar moves up and the new one shows under it, up to three bars, each with its own health. Off: only the Faerie Sisters' fight stacks them.",
-    "Who Tor looks like: himself, Lucy, Papa Hubert, King Skarl, the Black Knight, the Darkest Faerie or one of the Faerie Sisters (Vanity, Spite, Malice). Only the look changes: Tor still moves and fights. Lucy, Papa Hubert and King Skarl take his moves, with his sword and shield in their hands. The others play their own moves for what he does; the Black Knight swings his own sword. Tor's armour and the Tattered Cloak don't show, and Roberta keeps her own look. Read from your game disc.",
-    "How big the sword, shield and other held things are in Lucy's or Papa Hubert's hands. Fit sizes them to the one you play as (smaller for Lucy); or pick 50% to 150% of their usual size. Tor's own are never changed.",
+    "Who Tor looks like: himself, Lucy, Papa Hubert, King Skarl, the Black Knight, the Darkest Faerie or one of the Faerie Sisters (Vanity, Spite, Malice). Only the look changes: Tor still moves and fights. Lucy, Papa Hubert and King Skarl take his moves, with his sword and shield in their hands. The others play their own moves for what he does; the Black Knight swings his own sword. Tor's armour and the Tattered Cloak don't show. Read from your game disc.",
+    "How big the sword, shield, wand and other held things are in a stand-in's hands. Fit sizes them to the one you play as (smaller for Lucy); or pick 50% to 150% of their usual size. The heroes' own are never changed.",
+    "Who Roberta looks like: herself, or one of the same choices as Tor. Only the look changes: Roberta still moves, casts and shields. Lucy, Papa Hubert and King Skarl move as Tor would for each of her moves; the others play their own moves for what she does. Her wand is in their hand when it's out, and her magic shield and the wand's glows sit at it; the Black Knight swings his own sword instead. Her outfits don't show. Read from your game disc.",
     "Back to Options.",
 ];
 
@@ -2145,6 +2149,10 @@ pub fn show_window(
             (name, true) if mods.play_as != 0 => format!("{name} (Tor this run)"),
             (name, _) => name.into(),
         };
+        shown[AS_R_ROW].1 = match (mm::play_as_choice(1, mods.play_as_roberta).0, mods.safe) {
+            (name, true) if mods.play_as_roberta != 0 => format!("{name} (Roberta this run)"),
+            (name, _) => name.into(),
+        };
         shown[AS_SIZE_ROW].1 = mm::ITEM_SIZES.get(mods.play_as_size).map_or("Fit", |c| c.0).into();
         for (k, &row) in MOD_ROWS.iter().enumerate() {
             shown[row] = match mods.row(k) {
@@ -2476,7 +2484,7 @@ mod tests {
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
         // The Mods page: the built-in rows, then a row per mod found (one while none is).
-        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_SIZE_ROW, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_R_ROW, AS_SIZE_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
         assert_eq!(HELP.len(), ROWS + 1);

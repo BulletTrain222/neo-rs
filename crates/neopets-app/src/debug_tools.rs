@@ -351,7 +351,7 @@ fn about_text(p: &crate::play::Play, settings: &crate::display::DisplaySettings,
         on(mods.whinny_riding),
         on(mods.whinny_races),
         on(mods.stacked_bars),
-        format!("{} (items {})", crate::mod_manager::PLAY_AS.get(mods.play_as).map_or("Tor", |c| c.0), crate::mod_manager::ITEM_SIZES.get(mods.play_as_size).map_or("Fit", |c| c.0)),
+        format!("{}, Roberta as {} (items {})", crate::mod_manager::PLAY_AS.get(mods.play_as).map_or("Tor", |c| c.0), crate::mod_manager::play_as_choice(1, mods.play_as_roberta).0, crate::mod_manager::ITEM_SIZES.get(mods.play_as_size).map_or("Fit", |c| c.0)),
         installed,
         settings.text()
     )

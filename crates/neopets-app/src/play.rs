@@ -3160,15 +3160,16 @@ pub struct Play {
     /// Stacked health bars (mod_manager.rs sets it each frame): every monster's bar stacks, not only the Faerie
     /// Sisters' (user report 399).
     pub stacked_bars: bool,
-    /// Play as (mod_manager.rs sets it each frame; play/play_as.rs): 0 Tor himself, else the stand-in Tor is drawn as.
-    pub play_as: u8,
+    /// Play as (mod_manager.rs sets it each frame; play/play_as.rs), Tor's then Roberta's: 0 the hero itself, else
+    /// the stand-in the hero is drawn as.
+    pub play_as: [u8; 2],
     /// Play as's sword and shield size (mod_manager.rs sets it each frame): 0 sized to fit the stand-in, else that
     /// share of their own size.
     pub play_as_size: f32,
-    /// The loaded stand-in, the choice whose region was asked for, and whether the hero's model was last built from
-    /// the stand-in (a change builds it again).
-    pub stand_in: Option<play_as::StandIn>,
-    stand_in_asked: Option<u8>,
+    /// Each hero's loaded stand-in and the choice whose region was asked for, and whether player 1's model was last
+    /// built from a stand-in (a change builds it again).
+    pub stand_ins: [Option<play_as::StandIn>; 2],
+    stand_in_asked: [Option<u8>; 2],
     pub stand_in_shown: bool,
     /// The stacked monster bars above the current one (user report 399; hud_view.rs draws them).
     pub bar_stack: neopets_sim::hud::BarStack,
@@ -4541,10 +4542,10 @@ impl Play {
             whinny_riding: std::env::var_os("NEOPETS_WHINNY_RIDING").is_some(),
             whinny_races: std::env::var_os("NEOPETS_WHINNY_RACES").is_some(),
             stacked_bars: std::env::var_os("NEOPETS_STACKED_BARS").is_some(),
-            play_as: 0,
+            play_as: [0; 2],
             play_as_size: 0.0,
-            stand_in: None,
-            stand_in_asked: None,
+            stand_ins: [None, None],
+            stand_in_asked: [None; 2],
             stand_in_shown: false,
             bar_stack: Default::default(),
             race: Default::default(),
@@ -11194,14 +11195,16 @@ impl Play {
     /// the camera eye.
     fn weapon_tip(&self) -> Option<[f32; 3]> {
         let (base, z0) = self.weapon_line()?;
-        let p = add(base, scale(z0, self.weapon_reach()));
+        let p = add(base, scale(z0, self.weapon_reach() * self.drawn_item_size()));
         Some(add(p, scale(unit(sub_v(self.camera().0, p)), 0.2)))
     }
 
     /// The drawn weapon's base point and long axis: its frame's third axis, in the hand or stowed.
     fn weapon_line(&self) -> Option<([f32; 3], [f32; 3])> {
-        let held = self.hero_items().into_iter().find(|(res, _, _)| matches!(res, 544..=559)).map(|(_, a, _)| a);
-        let a = held.or_else(|| self.hero_attach(0))?;
+        // As drawn: with the Play as mod, in the stand-in's hand (its own weapon when it fights with one), so the
+        // glows and Roberta's magic shield are where the weapon is seen (play/play_as.rs).
+        let held = self.hero_items_drawn().into_iter().find(|(res, _, _)| matches!(res, 544..=559)).map(|(_, a, _)| a);
+        let a = held.or_else(|| self.stand_in_own_weapon()).or_else(|| self.hero_attach(0))?;
         Some((a.t, unit(a.cols[2])))
     }
 
@@ -11814,6 +11817,14 @@ impl Play {
     fn hero_trail_step(&mut self) {
         use neopets_sim::trail;
         if self.hero_index != 0 || self.player.hero.frame_bits() & 1 == 0 {
+            return;
+        }
+        // The Play as mod: from the sword as drawn, in the stand-in's hand.
+        if self.stand_in_drawn().is_some() {
+            if let Some((base, dir)) = self.weapon_line() {
+                let (p1, p2) = trail::held_points(base, dir, 0.6 * self.weapon_reach() * self.drawn_item_size());
+                self.player.hero_trail = self.trails.hold(self.player.hero_trail, trail::HELD, p1, p2);
+            }
             return;
         }
         let place = placement(self.player.loco.position(), self.player.loco.facing);
@@ -13629,8 +13640,8 @@ impl Play {
             self.dev_spawn_loaded(region, loaded);
             return;
         }
-        if slot == play_as::STAND_IN_SLOT {
-            self.stand_in_loaded(region, loaded);
+        if let Some(h) = play_as::STAND_IN_SLOTS.iter().position(|&s| s == slot) {
+            self.stand_in_loaded(h, region, loaded);
             return;
         }
         if slot == EDIT_SLOT {
@@ -24007,8 +24018,9 @@ impl Play {
         // sword has no line or tip light (SPEC-0034 3.17; R-0227 answered, G-117: only while the weapon is drawn).
         let drawn = self.player.weapon_drawn;
         let (base, z0) = self.weapon_line().unwrap_or((pos, z0));
-        let n = toward(add(base, scale(z0, 0.48)));
-        let t = toward(add(base, scale(z0, self.weapon_reach())));
+        let size = self.drawn_item_size();
+        let n = toward(add(base, scale(z0, 0.48 * size)));
+        let t = toward(add(base, scale(z0, self.weapon_reach() * size)));
         let fw = unit([self.player.loco.facing[0], 0.0, self.player.loco.facing[2]]);
         let frame = [[fw[2], 0.0, -fw[0]], [0.0, 1.0, 0.0], fw];
         let fx = &mut self.attack_fx;
@@ -24145,7 +24157,7 @@ impl Play {
         let s = unit(cross(f, [0.0, 1.0, 0.0]));
         let her_frame: neopets_sim::effect::Frame = [s, f, scale(unit(cross(s, f)), -1.0)];
         let pos = self.player.loco.position();
-        let her_at = self.weapon_line().map_or(pos, |(base, z0)| add(add(base, scale(z0, 0.5 * self.weapon_reach())), scale(f, 0.5)));
+        let her_at = self.weapon_line().map_or(pos, |(base, z0)| add(add(base, scale(z0, 0.5 * self.weapon_reach() * self.drawn_item_size())), scale(f, 0.5)));
         if self.attack_fx.shield.map(|(id, _)| id) != want {
             if let Some((_, hd)) = self.attack_fx.shield.take() {
                 self.effects.stop(&table, hd);
@@ -24169,7 +24181,7 @@ impl Play {
         let mote = self.equipment.motes[h][1].and_then(|m| usize::try_from(i32::from(m) - 160).ok()).and_then(|k| tb.shield_mote.get(k).copied()).filter(|&id| id >= 0);
         let placed = if h == 0 {
             let up = shield.is_some() && self.player.shield_raised;
-            up.then(|| self.hero_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
+            up.then(|| self.drawn_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
         } else {
             her_live.then_some((her_frame, her_at))
         };

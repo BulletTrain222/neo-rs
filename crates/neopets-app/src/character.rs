@@ -532,6 +532,34 @@ impl HeroAnim {
         }
     }
 
+    /// `follow_main` for a source whose main skeleton has the same joints under another header (Roberta's, 498, for a
+    /// character on Tor's, 492: SPEC-0005 Hero animation data; the Play as mod's, play/play_as.rs). Each joint takes
+    /// `src`'s turn on this character's own rest offset (both rest poses are translations only, with no rest turns),
+    /// and the root's move is scaled by the two roots' rest offsets, so the body keeps its own build.
+    pub fn follow_main_rest(&mut self, src: &HeroAnim) {
+        if !self.same_main_skeleton(src) {
+            return;
+        }
+        if self.action != 0 {
+            self.play(0);
+        }
+        self.look = src.look;
+        self.neck = src.neck.clone();
+        self.seat = src.seat;
+        let _ = self.tick();
+        let len = |v: &[f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let root = match (self.bones.rest_local.first(), src.bones.rest_local.first()) {
+            (Some(a), Some(b)) if len(b) > 1e-4 => len(a) / len(b),
+            _ => 1.0,
+        };
+        let rest = self.bones.rest_local.clone();
+        let from = &src.families[0];
+        let dst = &mut self.families[0];
+        for (j, (d, s)) in dst.joints.iter_mut().zip(&from.joints).enumerate() {
+            *d = s.map(|(q, t)| (q, if j == 0 { t.map(|v| v * root) } else { rest.get(j).copied().unwrap_or(t) }));
+        }
+    }
+
     /// Set the chain mode's chains. A link whose joint does not hang from its link joint in the
     /// sub-part skeleton is left out; returns how many were left out.
     pub fn set_chains(&mut self, chains: Vec<neopets_sim::chain::Chain>) -> usize {
