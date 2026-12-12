@@ -4,6 +4,29 @@ A level is a plain text file, one thing per line. You write the file; the tools 
 and play it. Nothing here needs the mouse. This guide is complete: every kind of line and every command is below.
 `neopets-app --level-help` prints it.
 
+## Start here
+
+Work in small pieces, going round five steps: **make** a little, **look** at it, **check** it, **play** it, then
+**fix** what you found and go round again. The table gives the tools for each step, as commands
+(`neopets-app --level-...`) and as the MCP server's tools (The MCP server, below). `neopets-app --level-tools` prints
+every MCP tool with what it does and its arguments; docs/LEVEL-AI-TOOLS.md is the same text. The two worked examples
+at the end of this guide go the whole way from nothing: a quest across three worlds, and a village dressed like
+Meridell Village.
+
+| Step | Commands | MCP tools |
+| --- | --- | --- |
+| Learn what there is | `--level-catalog`, `--level-sheet`, `--level-schema`, `--level-name`, `--level-notes`, `--level-game-quests`, `--level-style`, `--level-script-info`, `--level-text-fit`, `--level-templates` | `catalog`, `contact_sheet`, `schema`, `names_find`, `names_unnamed`, `name_set`, `name_clear`, `notes_read`, `game_quests`, `world_style`, `script_info`, `text_fit`, `fonts`, `template_list` |
+| Make | `--level-new`, `--level-copy`, `--level-import`, `--level-layout`, `--level-interior`, `--level-dress`, `--level-make`, `--level-quest`, `--level-talk`, `--level-op`, `--level-place`, `--level-proposal`, or write the file | `world_new`, `world_copy`, `import`, `world_layout`, `world_interior`, `world_dress`, `template_make`, `quest_write`, `talk_write`, `world_change`, `world_write`, `world_place`, `world_propose`, `proposal_read`, `proposal_clear`, `notes_write` |
+| Look | `--level-shot`, `--level-looks`, `--level-query`, `--level-reach`, or read the file | `picture`, `picture_grid`, `picture_piece`, `world_looks`, `world_query`, `world_reach`, `world_read`, `quest_read`, `talk_read` |
+| Check | `--level-check`, `--level-solve`, `--level-balance`, `--level-graph`, `--level-report`, `--level-test`, `--campaign-check` | `check`, `solve`, `balance`, `quest_map`, `report`, `world_test` |
+| Play | `--level-script`, `--level-playtest`, `--level-live` | `run_script`, `playtest`, `live_state`, `live_picture`, `live_select`, `live_play`, `live_stop`, `live_read` |
+| Keep | `--level-export` | `export` |
+
+Fixing is the same tools again: each problem `--level-check` finds comes with a `fix` line saying what to write
+instead, and a picture shows what to move. Read a kind of line's section below before you first write one. Before you
+say a level is done, go through Before you say a level is done, below. For Claude Code, docs/level-skill/SKILL.md is
+a skill that teaches this loop (copy its folder into `.claude/skills/` to use it).
+
 ## The way to work
 
 1. **Make a world**: `neopets-app --level-new "Windy Meadow"` prints its number and file, for example
@@ -4539,3 +4562,327 @@ shot private/shots/after.png
 - Values you test are set somewhere; quests you test or end are started somewhere.
 - A quest across worlds: `--level-graph campaign` (The quest map) lists no problems, and its picture shows each step
   in the world you meant, reached from the step before.
+
+## Worked example: a quest across worlds
+
+The whole way from nothing to a quest that plays through. A mayor in a village wants a negg from the farm and a
+black feather from the wood: three worlds of the user's, joined by doors. The files and commands below are run as
+they stand by a check of this build (scripts/scenarios.py, "the guide's worked examples", with
+scripts/guide_examples.py), so they work as written. Each file goes in the levels folder, private/levels. In an empty
+levels folder the worlds come out as 91000, 91001 and 91002; if yours come out with other numbers, use those.
+
+**Make the three worlds.**
+
+```powershell
+neopets-app --level-new "Village"
+neopets-app --level-new "Farm"
+neopets-app --level-new "Wood"
+```
+
+```text
+91000 private/levels/91000.txt
+91001 private/levels/91001.txt
+91002 private/levels/91002.txt
+```
+
+**Write their files.** Each replaces what `--level-new` wrote. The village has the mayor (a guardsman's model:
+`--level-catalog character 1026` lists world 1026's characters), a point the other worlds' doors arrive at, and a
+door each way: a `touch` door goes as soon as the hero walks into it. The farm has the negg (item 153, a Speckled
+Negg: `--level-catalog item` lists the items) and the wood the feather (item 78, a Black Feather). Choose items the
+hero doesn't start with: a new game gives him his kit (`campaign` in a script prints it), and item 40, the Sword
+Blade, is in it. The `name` lines give pieces the names the quest finds them by.
+
+```text 91000.txt
+neo-rs level 1
+name "Village"
+ground grass
+sky 1
+start at 0 0 -4
+point 1 at 0 0 -4
+add 2 character 1026 3 at 4 0 8 turn 180 0 0
+name 2 "Mayor"
+door 3 go 91001 1 touch at 20 0 0 size 2 4 6
+door 4 go 91002 1 touch at -20 0 0 size 2 4 6
+```
+
+```text 91001.txt
+neo-rs level 1
+name "Farm"
+ground grass
+sky 1
+start at -14 0 0
+point 1 at -14 0 0
+add 2 item 153 at 6 0 6
+name 2 "Negg"
+door 3 go 91000 1 touch at -20 0 0 size 2 4 6
+```
+
+```text 91002.txt
+neo-rs level 1
+name "Wood"
+ground grass
+sky 1
+start at 14 0 0
+point 1 at 14 0 0
+add 2 item 78 at 0 0 14
+name 2 "Feather"
+door 3 go 91000 1 touch at 20 0 0 size 2 4 6
+```
+
+**Join them in a campaign** (A campaign, above), so the tools see them as one game that starts in the village:
+
+```text campaign.txt
+neo-rs campaign 1
+name "The mayor's errands"
+world 91000
+world 91001
+world 91002
+start 91000
+```
+
+**Check them.**
+
+```powershell
+neopets-app --campaign-check
+neopets-app --level-check 91000
+neopets-app --level-check 91001
+neopets-app --level-check 91002
+```
+
+```text
+private/levels/campaign.txt:1: warning: no world's event rolls the credits (the campaign's end: an event's credits action)
+0 errors, 0 warnings. World 91000 "Village": 1 character, 2 doors, 1 point
+0 errors, 0 warnings. World 91001 "Farm": 1 door, 1 item, 1 point
+0 errors, 0 warnings. World 91002 "Wood": 1 door, 1 item, 1 point
+```
+
+The campaign check warns that no world rolls the credits: this campaign has no end yet, which is fine while you
+build it.
+
+**Write the quest** as an outline (Quests as outlines, above): who gives it, then each step, the world it is done in
+and what moves it on.
+
+```json mayor.json
+{"quest": "The mayor's negg", "about": "The mayor wants a negg from the farm and a black feather from the wood.",
+ "reward": "money 100",
+ "giver": {"world": 91000, "who": "Mayor", "say": ["Fetch me a negg and a feather?"]},
+ "steps": [
+   {"world": 91001, "text": "Fetch a negg at the farm", "marker": "Negg", "needs": {"if": ["item 153 >= 1"]}},
+   {"world": 91002, "text": "Find a black feather in the wood", "marker": "Feather", "needs": {"if": ["item 78 >= 1"]}},
+   {"world": 91000, "text": "Bring them to the mayor", "marker": "Mayor",
+    "needs": {"talk": "Mayor", "bring": [[153, 1], [78, 1]]}, "say": ["Thank you!"]}]}
+```
+
+```powershell
+neopets-app --level-quest campaign write private/levels/mayor.json
+```
+
+It answers with JSON: `"ok":true`, and for each world what it wrote. Each world's part is ordinary lines in its file.
+The village now has the quest, its steps, and the mayor's two talks:
+
+```text now 91000.txt
+neo-rs level 1
+name "Village"
+ground grass
+sky 1
+start at 0 0 -4
+point 1 at 0 0 -4
+add 2 character 1026 3 at 4 0 8 turn 180 0 0
+name 2 "Mayor"
+door 3 go 91001 1 touch at 20 0 0 size 2 4 6
+door 4 go 91002 1 touch at -20 0 0 size 2 4 6
+quest 5 "The mayor's negg" about "The mayor wants a negg from the farm and a black feather from the wood." reward money 100 at 4 2 8
+step 5 1 "Fetch a negg at the farm" in 91001 marker 2
+step 5 2 "Find a black feather in the wood" in 91002 marker 2
+step 5 3 "Bring them to the mayor" marker 2
+talk 6 2 at 4 2.5 8 if quest "The mayor's negg" new
+node 6 1 "Mayor" "Fetch me a negg and a feather?" do step "The mayor's negg" 1
+talk 7 2 at 4 2.5 8 if item 153 >= 1 and item 78 >= 1 and step "The mayor's negg" = 3
+node 7 1 "Mayor" "Thank you!" do take 153 1; take 78 1; step "The mayor's negg" next
+```
+
+Why `if` and not `pickup`: with `"needs": {"pickup": "Negg"}` the solver warns that the quest can be locked for
+good. A hero who picks the negg up before he talks to the mayor has used the pickup up (a pickup happens once), so
+nothing moves the quest on later. `"if": ["item 153 >= 1"]` moves it on whenever he holds a negg, picked up before
+or after.
+
+**Check it again, and solve it.**
+
+```powershell
+neopets-app --level-check 91001
+neopets-app --level-solve campaign
+```
+
+```text
+private/levels/91001.txt:10: warning: event 4 moves quest "The mayor's negg" on a step, but no quest line of this level gives it steps
+private/levels/91001.txt:10: warning: quest "The mayor's negg" never starts: event 4 (when) would start it
+0 errors, 2 warnings. World 91001 "Farm": 1 door, 1 event, 1 item, 1 point (1 event actions)
+worlds 91000, 91001, 91002: can be finished
+the way through:
+  1. come into world 91000
+  2. talk to Mayor (id 2): quest "The mayor's negg" step 1
+  3. go through door 3 to point 1 of world 91001: now in world 91001
+  4. pick up Negg (id 2): quest "The mayor's negg" step 2, item 153 held 1
+  5. go through door 3 to point 1 of world 91000: now in world 91000
+  6. go through door 4 to point 1 of world 91002: now in world 91002
+  7. pick up Feather (id 2): quest "The mayor's negg" step 3, item 78 held 1
+  8. go through door 3 to point 1 of world 91000: now in world 91000
+  9. talk to Mayor (id 2): quest "The mayor's negg" done, item 78 held 0, item 153 held 0
+quest "The mayor's negg" (quest 5 in world 91000): can be finished
+```
+
+A world checked alone doesn't know the other two. The farm's check warns that its event moves on a quest whose quest
+line no level has, and that the quest never starts: both are in the village. The village's check, likewise, warns
+that nothing gives the negg its talk asks for. The campaign's solve sees the three worlds together, and it is the
+check that counts here: it can be finished, in this order, and nothing can lock it.
+
+**Play it** with a script (Scripts, above). `campaign new` starts the campaign's new game in the village; `hero to`
+puts the hero somewhere (and through a door he is put into); `pad SQUARE` talks and picks up; `holds` prints whether
+a test holds now.
+
+```text play.txt
+campaign new
+wait 8
+hero to 4 0 5.5
+wait 1
+pad SQUARE
+wait 2
+pad SQUARE
+wait 2
+holds step "The mayor's negg" = 1
+hero to 20 0 0
+wait 10
+hero to 6 0 6
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+holds step "The mayor's negg" = 2 and item 153 >= 1
+hero to -20 0 0
+wait 10
+hero to -20 0 0
+wait 10
+hero to 0 0 14
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+pad SQUARE
+wait 3
+holds step "The mayor's negg" = 3 and item 78 >= 1
+hero to 20 0 0
+wait 10
+hero to 4 0 5.5
+wait 1
+pad SQUARE
+wait 2
+pad SQUARE
+wait 2
+holds quest "The mayor's negg" done
+quit
+```
+
+```powershell
+neopets-app --level-script private/levels/play.txt
+```
+
+```text
+script: holds {"holds":true,"now":"quest \"The mayor's negg\" is on step 1","test":"step \"The mayor's negg\" = 1"}
+script: holds {"holds":true,"now":"quest \"The mayor's negg\" is on step 2","test":"step \"The mayor's negg\" = 2"}
+script: holds {"holds":true,"now":"the hero holds 1 of item 153","test":"item 153 >= 1"}
+script: holds {"holds":true,"now":"quest \"The mayor's negg\" is on step 3","test":"step \"The mayor's negg\" = 3"}
+script: holds {"holds":true,"now":"the hero holds 1 of item 78","test":"item 78 >= 1"}
+script: holds {"holds":true,"now":"quest \"The mayor's negg\" is done","test":"quest \"The mayor's negg\" done"}
+```
+
+Every test holds: the quest is given, moved on in the farm and in the wood, and done at the mayor's. That is the
+loop's last step; what's left is to look (`--level-graph campaign` draws the quest map, `--level-shot` each world)
+and to make the worlds look like places, as the next example does.
+
+## Worked example: a dressed village
+
+A village laid out in a few big steps and dressed like the game's Meridell Village (world 1023): its buildings copied
+onto the plots, a wood of its trees round it, its sky, haze and music. Run after the example above, the world is 91003.
+
+**Make the world and lay it out** (Laying out a place, above): a gentle hill, two streets crossing with six plots for
+houses beside them, and a dirt path out from the end of the long street.
+
+```powershell
+neopets-app --level-new "Little Meridell"
+```
+
+```json village.json
+{"steps": [
+  {"step": "ground", "describe": "hill northeast low", "cell": 4},
+  {"step": "sketch", "at": [0, 0], "cell": 4, "street": {"look": "cobbles", "width": 4},
+   "grid": ["............|............", "............|............", "............|............", "............|............",
+            "------------+------------",
+            "............|............", "............|............", "............|............", "............|............"],
+   "plots": {"size": [20, 16], "gap": 2, "every": 23}},
+  {"step": "path", "from": [50, 0], "to": [62, 34], "look": "dirt", "width": 2}],
+ "reach": false}
+```
+
+```powershell
+neopets-app --level-layout 91003 private/levels/village.json
+neopets-app --level-looks 91003 like 1023
+```
+
+```text
+bare: 2860 square units with nothing on them farther than 10 from anything at [25.0,0.0,31.0]
+bare: 216 square units with nothing on them farther than 10 from anything at [7.0,0.0,-15.0]
+```
+
+The looks find it bare, as it is: streets and plots with nothing on them.
+
+**Dress it like Meridell Village** (Dressed like the game, above). The dressing takes the village's sky, haze and
+music, copies one of its buildings onto each plot (with an invisible solid box round it), puts fences and bushes by
+the streets and paths, and a belt of its commonest tree round the place. `--seed` makes the same choices each time.
+
+```powershell
+neopets-app --level-dress 91003 like 1023 --seed 5
+neopets-app --level-looks 91003 like 1023
+neopets-app --level-check 91003
+```
+
+```text
+"copy":"world 1023's building at 127.16 355.8","footprint":[17.0,11.62],"high":11.6,"house":"House 1"
+"counts":{"bare":0,"dark":0,"floating":0,"inside":0,"sunken":0,"too_even":0},"findings":0
+0 errors, 0 warnings. World 91003 "Little Meridell": 6 paints, 3 paths, 19 plants, 6 points, 43 scenerys, 6 walls
+```
+
+Each copied house is a line like the first (the building it copies, its footprint and height on the plot). The
+looks find nothing left: no bare ground, nothing floating, sunk or inside something else. When they do find a
+bare patch, each finding gives the command that dresses just that box.
+
+**Look at it and walk it.** A picture from straight above with a grid, then the hero on the street, looking along it:
+
+```text walk.txt
+world open 91003
+play
+test panel off
+hero to -26 0 -2
+wait 4
+shot private/shots/village-street.png
+quit
+```
+
+```powershell
+neopets-app --level-shot 91003 grid private/shots/village-grid.png
+neopets-app --level-script private/levels/walk.txt
+```
+
+Open both pictures and look: houses on the plots facing the streets, the trees round the edge, nothing floating or
+sunk. From here, go round the loop again: a door into a house (`--level-interior`), people in the streets, a quest.

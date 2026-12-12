@@ -713,6 +713,8 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      Status: built 2026-12-12 (docs/LEVEL-EDITOR.md part 86).
 72.  (Scope changed.) **The guide, second edition.** Its worked examples become a quest across worlds and a dressed
      village.
+     Status: built 2026-12-12 (docs/LEVEL-EDITOR.md part 72: Start here, `--level-tools`, the two worked examples and
+     the skill file).
 110. (From phase 6.) **Rebuild a region.** The test of all of it: an AI, given only the tools and the guide,
      rebuilds part of the Meridell region with quests spanning its worlds, checked against the game. What is missing
      becomes the next parts.

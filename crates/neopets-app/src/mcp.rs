@@ -247,6 +247,56 @@ fn world_prop(about: &str) -> Value {
     json!({"type": "integer", "minimum": 0, "description": about})
 }
 
+/// Part 72: the tool reference, made from the tool list: each tool's name, what it does and its arguments (from its
+/// schema: those it needs first, then the others, each by name). docs/LEVEL-AI-TOOLS.md is this text, written by
+/// `neopets-app --level-tools`; a test keeps the two the same.
+pub(crate) fn tool_reference() -> String {
+    let mut s = String::from("# The MCP tools\n\n");
+    s.push_str(&format!(
+        "Made from the tool list by `neopets-app --level-tools` (part 72; `--level-tools --json` gives the same as JSON lines): the {} tools of\n`neopets-app --mcp`, in the order `tools/list` gives them, each with what it does and its arguments. docs/LEVEL-AI.md\nsays how to use them (Start here, and The MCP server). Don't change this file by hand: write it again with\n`neopets-app --level-tools > docs/LEVEL-AI-TOOLS.md`.\n\n",
+        TOOLS.len()
+    ));
+    for t in TOOLS {
+        s.push_str(&format!("- [`{}`](#{})\n", t.name, t.name));
+    }
+    for t in TOOLS {
+        let schema = (t.schema)();
+        s.push_str(&format!("\n## {}\n\n{}\n", t.name, t.description));
+        let needed: Vec<&str> = schema["required"].as_array().map(|r| r.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let Some(props) = schema["properties"].as_object().filter(|p| !p.is_empty()) else {
+            s.push_str("\nNo arguments.\n");
+            continue;
+        };
+        s.push_str("\nArguments:\n\n");
+        let mut names: Vec<&String> = props.keys().collect();
+        names.sort_by_key(|k| (!needed.contains(&k.as_str()), needed.iter().position(|n| n == k)));
+        for k in names {
+            let v = &props[k];
+            let need = if needed.contains(&k.as_str()) { ", needed" } else { "" };
+            let about = v["description"].as_str().map_or(String::new(), |d| format!(": {d}"));
+            s.push_str(&format!("- `{k}` ({}{need}){about}\n", type_words(v)));
+        }
+    }
+    s
+}
+
+/// An argument's type in words: `integer`, `a list of numbers`, `string: one of ...`.
+fn type_words(v: &Value) -> String {
+    let ty = match &v["type"] {
+        Value::String(t) if t == "array" => match v["items"]["type"].as_str() {
+            Some(i) => format!("a list of {i}s"),
+            None => "a list".to_string(),
+        },
+        Value::String(t) => t.clone(),
+        Value::Array(a) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" or "),
+        _ => "any".to_string(),
+    };
+    match v["enum"].as_array() {
+        Some(e) => format!("{ty}: one of {}", e.iter().map(|x| format!("`{}`", x.as_str().map_or_else(|| x.to_string(), str::to_string))).collect::<Vec<_>>().join(", ")),
+        None => ty,
+    }
+}
+
 /// The tools, in the order `tools/list` gives them. Another tool is one more entry here.
 pub(crate) const TOOLS: &[Tool] = &[
     Tool {
@@ -2211,6 +2261,29 @@ mod tests {
         assert_eq!(handle(&mut s, r#"{"jsonrpc":"2.0","id":3,"result":{}}"#), None);
     }
 
+    /// Part 72: docs/LEVEL-AI-TOOLS.md is the reference the tool list makes (it can't go stale), with every tool and
+    /// its arguments; the skill file for Claude Code teaches the loop with the commands it names.
+    #[test]
+    fn the_tool_reference_is_made_from_the_tool_list() {
+        let doc = include_str!("../../../docs/LEVEL-AI-TOOLS.md").replace("\r\n", "\n");
+        let made = tool_reference();
+        assert!(doc.trim_end() == made.trim_end(), "docs/LEVEL-AI-TOOLS.md isn't what the tool list makes: write it again with `neopets-app --level-tools > docs/LEVEL-AI-TOOLS.md`");
+        for t in TOOLS {
+            assert!(made.contains(&format!("\n## {}\n\n{}\n", t.name, t.description)), "{}", t.name);
+            for k in (t.schema)()["properties"].as_object().unwrap().keys() {
+                assert!(made.contains(&format!("- `{k}` (")), "{} {k}", t.name);
+            }
+        }
+        assert!(made.contains("- `world` (integer, needed): one of the user's worlds"), "a needed argument");
+        assert!(made.contains("(a list of numbers)"), "a list's type");
+        let skill = include_str!("../../../docs/level-skill/SKILL.md").replace("\r\n", "\n");
+        assert!(skill.starts_with("---\nname: neo-rs-levels\ndescription: "), "the skill's front matter");
+        for w in ["--level-new", "--level-shot", "--level-check", "--level-solve", "--level-script", "--level-op", "--level-help", "--mcp", "LEVEL-AI-TOOLS.md"] {
+            assert!(skill.contains(w), "the skill file has no {w}");
+            assert!(lt::GUIDE.contains(w), "the guide has no {w}");
+        }
+    }
+
     #[test]
     fn lists_its_tools_and_resources() {
         let mut s = Server::default();
@@ -2220,8 +2293,8 @@ mod tests {
         for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_interior", "world_propose", "proposal_read", "proposal_clear", "world_copy", "script_info", "world_style", "world_dress", "world_looks", "game_quests", "quest_map"] {
             assert!(names.contains(&n), "{n}");
         }
-        // Part 70: the guide has each live tool.
-        for n in names.iter().filter(|n| n.starts_with("live_")) {
+        // Part 70: the guide has each live tool; part 72: each tool.
+        for n in &names {
             assert!(lt::GUIDE.contains(&format!("`{n}`")), "the guide has no `{n}`");
         }
         for t in tools {

@@ -1,6 +1,8 @@
 //! The level tools on the command line, for people and AIs who write a level's file by hand (docs/LEVEL-AI.md):
 //!
 //! - `--level-help`: the guide to the files and these tools.
+//! - `--level-tools [--json]` (part 72): the MCP tools, each with what it does and its arguments, made from the tool
+//!   list (docs/LEVEL-AI-TOOLS.md is its Markdown); `--json`: one line a tool, as `tools/list` gives it.
 //! - `--level-new "NAME"`: a new world of the user's; prints its number and file.
 //! - `--level-check WORLD|FILE`: every problem in a level's file, by line, with what to write instead.
 //! - `--level-catalog [KIND] [WORDS...]`: what the disc has to put in a level, with the numbers the file uses (read
@@ -116,6 +118,16 @@ pub fn run() -> Option<i32> {
     Some(match args.first()?.as_str() {
         "--level-help" => {
             out!("{}", GUIDE.trim_end());
+            0
+        }
+        "--level-tools" => {
+            if rest.iter().any(|a| a == "--json") {
+                for t in crate::mcp::TOOLS {
+                    out!("{}", json!({"name": t.name, "description": t.description, "inputSchema": (t.schema)()}));
+                }
+            } else {
+                out!("{}", crate::mcp::tool_reference().trim_end());
+            }
             0
         }
         "--level-new" => new(rest),

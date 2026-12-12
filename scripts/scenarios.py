@@ -7557,6 +7557,39 @@ SCENARIOS.append(("a quest map across a campaign (roadmap part 86): part 124's t
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 86; not in the original game)", 0, 91000, ['--py', 'questmap'], {'NEOPETS_LEVELS_DIR': QMAP}, None))
 
 
+def guide_examples_run(env):
+    """Part 72: the guide's worked examples (docs/LEVEL-AI.md, the sections headed "Worked example: ...") run as they
+    stand by scripts/guide_examples.py in a fresh folder: every command ends well, every file it should have written
+    reads as the guide shows, every output the guide shows is printed, and the pictures it takes are there."""
+    import guide_examples
+    root = os.path.abspath(os.path.join(LEVELS, 'guide-examples'))
+    catalog = os.path.join(env['NEOPETS_LEVELS_DIR'], 'catalog.txt')
+    try:
+        names, problems = guide_examples.run_examples(exe, root, catalog if os.path.exists(catalog) else None)
+        if names != ['a quest across worlds', 'a dressed village']:
+            return f'the worked examples found: {names}'
+        if problems:
+            return '\n'.join(problems[:4])
+        shots = [os.path.join(root, 'shots', n) for n in ('village-grid.png', 'village-street.png')]
+        keep = os.environ.get('NEOPETS_SCEN_KEEP_PICTURES')
+        missing = [s for s in shots if not os.path.exists(s)]
+        if missing:
+            return f'the pictures weren\'t taken: {missing}'
+        if keep:
+            for s in shots:
+                shutil.copy(s, os.path.join('private', 'shots', 'guide-' + os.path.basename(s)))
+        return None
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+PY_DRIVERS['guide'] = guide_examples_run
+SCENARIOS.append(("the guide's worked examples (roadmap part 72): docs/LEVEL-AI.md's two worked examples run as the guide writes them, from an empty levels "
+                  "folder: a quest across three worlds (made, written, joined in a campaign, checked, its quest written as an outline, solved and played "
+                  "through to done) and a village laid out and dressed like Meridell Village (looked at before and after, checked, pictured and walked)",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 72; not in the original game)", 0, 91000, ['--py', 'guide'], {'NEOPETS_LEVELS_DIR': QMAP}, None))
+
+
 # Part 84, the story notes: a campaign of two worlds (the bell's world sets flag 300 and tests 301; the mill's tests
 # 300 and sets 302) and a world in no campaign. The campaign's notes read before there are any, written an entry at a
 # time and as a list of changes (one refused, nothing written), read back as the file and as JSON; a world in the
