@@ -88,6 +88,7 @@ mod level_interior;
 mod story_notes;
 mod talk_outline;
 mod proposal;
+mod game_quests;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -1285,6 +1286,7 @@ fn main() {
     app.add_systems(Update, sync_blocks.after(sync_objects));
     app.add_systems(Update, sync_fuses.after(sync_objects));
     app.add_systems(Update, sync_object_fades.after(sync_objects));
+    app.add_systems(Update, sync_layer_fades.after(sync_objects));
     app.add_systems(Update, send_rumble);
     app.add_systems(Update, sync_uv_flip);
     app.add_systems(Startup, (setup_movies, movie_view::spawn_screen));
@@ -1300,6 +1302,8 @@ fn main() {
     // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
+    // Bug report 406: the open editor's undo steps kept in the levels folder as the game quits.
+    app.add_systems(Last, level_editor::keep_history_on_exit);
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
     app.add_systems(PreUpdate, level_editor::hush_keys.after(bevy::input::InputSystems).before(level_editor::editor_script));
     app.add_systems(PreUpdate, level_editor::editor_script.after(bevy::input::InputSystems));
@@ -1330,6 +1334,10 @@ fn main() {
             .after(dev_menu::free_camera)
             .after(level_editor::editor_keys),
     );
+    // Bug report 407: the lists' scroll bars take the mouse before the panels do, and are drawn once the lists have said
+    // where they are (the Inspector's scrolled body too).
+    app.add_systems(Update, level_editor::ui::scroll_bar::bar_input.after(level_editor::ui::ui_pointer).before(level_editor::ui::ui_input));
+    app.add_systems(Update, (level_editor::ui::scroll_bar::inspector_scroll, level_editor::ui::scroll_bar::bar_show).chain().after(level_add::add_show).before(level_add::add_pictures));
     // The panels' borders dragged (report 379): the parts placed by their sizes, and the resize arrows.
     app.add_systems(Update, (level_editor::ui::dock_panels, level_editor::ui::border_cursor).after(level_editor::ui::ui_input));
     app.add_systems(Update, (level_editor::sync_solids, level_editor::sync_climbs, level_editor::sync_puzzles, level_editor::sync_paths, added_view::sync_added_models, added_view::sync_chests, added_view::sync_digs, added_view::sync_user_breakables, added_view::sync_line_sources, sign_view::sync_user_signs, quest_view::sync_land, quest_view::sync_terrain, quest_view::sync_water).after(step_sim));
@@ -2001,7 +2009,7 @@ fn step_sim(
                 let ctx = menus::Ctx {
                     game_over: play.play.death.page.is_some() || play.play.death.flag_e,
                     dpad: if l.left { menus::LEFT } else { 0 } | if l.right { menus::RIGHT } else { 0 },
-                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy(),
+                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy() && !play.play.gallery_on(),
                     book_gate: play.play.books.gate(),
                     book_index: play.play.books.index(),
                     box_busy: play.play.dialogue_open && play.play.textbox.open,
@@ -4027,6 +4035,30 @@ fn vertex_fades(part: &neopets_data::model::MeshPart) -> bool {
         && part.colors.iter().any(|c| c[3] >= 0.5)
 }
 
+/// A model part none of whose pixels can pass the alpha test (SPEC-0003 TEST: GEQUAL 120 of 128, a failing pixel still
+/// drawn and blended, writing no depth): an ordinary blend whose texture's largest alpha times its largest vertex alpha
+/// is below 120 of 128. In the original such a part is only ever a see-through layer; the 0.5 mask cut most of it away
+/// and drew the rest solid (bug reports 408 and 409: the clouds and wisps of 1299's starry void; placed objects only).
+/// Not an additive, destination-alpha, scrolling, flipbook or environment-map part, which have their own materials.
+fn only_blended(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
+    p.scroll.is_none() && p.flipbook.is_none() && !p.env_map && fails_alpha_test(m, p)
+}
+
+/// A textured part with the ordinary blend none of whose pixels passes the alpha test (SPEC-0003 TEST: GEQUAL 120 of
+/// 128): its texture's largest alpha times its largest vertex alpha is below 120 of 128, so the original only blends it
+/// and writes no depth. Placed objects (`only_blended`) and environment-mapped scene parts (`pass1::layer`; bug
+/// report 415: 1411's evening-sky card outside the tower windows, vertex alpha 96, drawn solid purple over the sky)
+/// are drawn so. NEOPETS_NO_LAYER_BLEND turns the rule off (diagnostic).
+pub(crate) fn fails_alpha_test(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
+    let Some(t) = p.texture.and_then(|t| m.textures.get(t)) else { return false };
+    if pass1::blend_of(p.alpha).0 < 2 || pass1::dest_alpha(p.alpha) || std::env::var_os("NEOPETS_NO_LAYER_BLEND").is_some() {
+        return false;
+    }
+    let texture = t.image.rgba.chunks_exact(4).map(|q| q[3]).max().unwrap_or(255) as f32 / 255.0;
+    let vertex = p.colors.iter().map(|c| c[3].min(1.0)).fold(0.0f32, f32::max);
+    texture * vertex < 120.0 / 128.0
+}
+
 /// The cut core of a soft material: Mask at the alpha test's reference, 120 of 128.
 fn cut_twin(materials: &mut Assets<StandardMaterial>, mask: &Handle<StandardMaterial>) -> Handle<StandardMaterial> {
     let mut m = materials.get(mask).cloned().unwrap_or_default();
@@ -4355,6 +4387,33 @@ fn sync_object_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut ObjFa
     }
 }
 
+/// A placed object's layer part (`pass1::layer`; bug reports 408 and 409), for the object's draw opacity as `ObjFade`
+/// has it: the opacity is its own layer material's mode z, which scales the alpha before the blend.
+#[derive(Component)]
+struct LayerFade {
+    pack: u32,
+    obj: usize,
+    opacity: f32,
+}
+
+/// Each frame: a layer part takes its object's opacity (`sync_object_fades`). NEOPETS_NO_OBJ_FADE: none (diagnostic).
+fn sync_layer_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut LayerFade, &MeshMaterial3d<pass1::Pass1Material>)>, mut materials: ResMut<Assets<pass1::Pass1Material>>) {
+    let Some(state) = state else { return };
+    if std::env::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
+        return;
+    }
+    for (mut f, mat) in &mut parts {
+        let want = state.play.object_opacity(f.pack, f.obj).min(1.0);
+        if (want - f.opacity).abs() < 1e-4 {
+            continue;
+        }
+        f.opacity = want;
+        if let Some(mut m) = materials.get_mut(&mat.0) {
+            m.params.mode.z = want;
+        }
+    }
+}
+
 fn sync_objects(state: Option<Res<PlayState>>, mut roots: Query<(&ObjectRoot, &mut Transform, &mut Visibility)>) {
     let _span = crate::perf::span("sync_objects");
     let Some(state) = state else { return };
@@ -4639,7 +4698,48 @@ fn sync_worlds(
                         });
                     }
                     for (i, m) in list {
+                        // NEOPETS_TRACE_OBJPART=PACK: each placed object part's material facts (diagnostic).
+                        if std::env::var("NEOPETS_TRACE_OBJPART").ok().and_then(|v| v.trim().parse::<u32>().ok()) == Some(pack) {
+                            for (k, p) in m.parts.iter().enumerate() {
+                                let ta = p.texture.and_then(|t| m.textures.get(t)).map(|t| {
+                                    let px: Vec<&[u8]> = t.image.rgba.chunks_exact(4).collect();
+                                    let n = px.len().max(1) as u32;
+                                    let mean = |c: usize| px.iter().map(|q| q[c] as u32).sum::<u32>() / n;
+                                    (px.iter().map(|q| q[3]).min(), px.iter().map(|q| q[3]).max(), [mean(0), mean(1), mean(2), mean(3)], t.image.width, t.image.height)
+                                });
+                                let ca: Vec<[u8; 4]> = p.raw_colors.iter().take(4).copied().collect();
+                                println!("OBJPART {pack}:{i}:{k} verts {} tex {:?} alpha reg {:?} program {:?} scroll {:?} pass {} pass1 {:?} env {} lit {} texture alpha min/max, mean rgba, size {ta:?} vertex colours {ca:?} only blended {}", p.positions.len(), p.texture, p.alpha.map(|a| format!("{a:#x}")), p.program, p.scroll, p.pass, p.pass1.as_ref().map(|q| (q.texture, q.alpha.map(|a| format!("{a:#x}")), q.uv_mode)), p.env_map, p.lit, only_blended(&m, p));
+                            }
+                        }
                         let parts = flip_parts(&m, part_assets(&m, &mut meshes, &mut materials, &mut images), &mut materials);
+                        // Bug reports 408 and 409: a part no pixel of which passes the alpha test is a blended layer,
+                        // with every triangle (`only_blended`): 1299's misty purple clouds and grey wisps around the
+                        // stairs were cut away by the 0.5 mask, or left as hard black shapes. It is drawn by the pass-1
+                        // layer (`pass1::layer`), which blends as the GS does, in display bytes, matched over the far
+                        // sprites' dark floor: in linear light the purple mist lifted the dark starfield behind it to a
+                        // bright violet. A fuse's copies keep a blended standard material, its opacity scaled by
+                        // `gamma_blend_factor`.
+                        let mut layers = std::collections::HashMap::new();
+                        let parts: Vec<_> = parts
+                            .into_iter()
+                            .map(|(k, mesh, material, flip)| match m.parts.get(k).filter(|p| only_blended(&m, p)) {
+                                Some(p) => {
+                                    if let Some(mut mm) = meshes.get_mut(&mesh) {
+                                        mm.insert_indices(bevy::mesh::Indices::U32(p.indices.clone()));
+                                    }
+                                    let mut own = materials.get(&material).cloned().unwrap_or_default();
+                                    own.alpha_mode = AlphaMode::Blend;
+                                    let colour = p.raw_colors.iter().copied().max_by_key(|c| c[3]).unwrap_or([128; 4]);
+                                    let a = own.base_color.alpha() * foliage_view::gamma_blend_factor(&m, k, colour);
+                                    own.base_color.set_alpha(a);
+                                    if let Some(t) = own.base_color_texture.clone() {
+                                        layers.insert(k, pass1_materials.add(pass1::layer(t, false, foliage_view::sprite_floor())));
+                                    }
+                                    (k, mesh, materials.add(own), flip)
+                                }
+                                None => (k, mesh, material, flip),
+                            })
+                            .collect();
                         let ranks = draw_order::ranks(&m);
                         let second = pass1_assets(&m, &mut meshes, &mut pass1_materials, &mut images);
                         let dst = dest_alpha_materials(&m, &mut images, &mut pass1_materials);
@@ -4687,6 +4787,12 @@ fn sync_worlds(
                                     if let Some(s) = scroll {
                                         e.insert(pass1::Pass1Scroll(*s));
                                     }
+                                    continue;
+                                }
+                                // Bug reports 408 and 409: a layer, drawn by the pass-1 layer (above), with the object's
+                                // draw opacity (`LayerFade`).
+                                if let Some(l) = layers.get(&k) {
+                                    c.spawn((Mesh3d(mesh), MeshMaterial3d(l.clone()), Transform::IDENTITY, draw_order::PartOrder(ranks.get(k).copied().unwrap_or(0)), LayerFade { pack, obj: i, opacity: 1.0 }));
                                     continue;
                                 }
                                 let fade = ObjFade { pack, obj: i, own: material.clone(), twin: None, opacity: 1.0 };
@@ -6109,7 +6215,7 @@ fn sync_hero_items(
     // Player 1's held items by their display resource, then each other player's (local co-op,
     // coop.rs) under its own key (the resource with the player's number in the top byte), so
     // that the same sword in two hands is two models.
-    let mut items: Vec<(u32, u32, neopets_data::anim::Affine, play::HeroItemScale)> = state.play.hero_items().into_iter().map(|(r, f, s)| (r, r, f, s)).collect();
+    let mut items: Vec<(u32, u32, neopets_data::anim::Affine, play::HeroItemScale)> = state.play.hero_items_drawn().into_iter().map(|(r, f, s)| (r, r, f, s)).collect();
     for (k, o) in state.play.others.iter().enumerate() {
         items.extend(o.items_drawn.iter().map(|&(r, f, s)| (r | ((k as u32 + 1) << 24), r, f, s)));
     }
@@ -6312,9 +6418,10 @@ fn sync_haze(state: Option<Res<PlayState>>, mut layers: Query<(&HazeLayer, &mut 
     }
 }
 
-/// One pooled model particle's drawn root: (resource-9 model, pool slot) and its materials.
+/// One pooled model particle's drawn root: (resource-9 model, pool slot) and its materials: the
+/// standard ones and the display-space adds (`pass1::effect_add`).
 #[derive(Component)]
-struct EffectModelRoot(u16, usize, Vec<Handle<StandardMaterial>>);
+struct EffectModelRoot(u16, usize, Vec<Handle<StandardMaterial>>, Vec<Handle<pass1::Pass1Material>>);
 
 /// SPEC-0034 4.7: each live model particle draws its node's child model with the particle's draw
 /// frame, unlit, with colour channel 1 as its colour. A root is made per model the first time
@@ -6327,6 +6434,7 @@ fn sync_effect_models(
     mut roots: Query<(&EffectModelRoot, &mut Transform, &mut Visibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut pass1_materials: ResMut<Assets<pass1::Pass1Material>>,
     mut images: ResMut<Assets<Image>>,
     mut built: Local<std::collections::HashMap<u16, Option<neopets_data::model::ModelData>>>,
     mut made: Local<std::collections::HashSet<(u16, usize)>>,
@@ -6381,16 +6489,29 @@ fn sync_effect_models(
                     (t.image.width, t.image.height, a, rgb)
                 });
                 println!(
-                    "  part {i}: x {:.2?} y {:.2?} z {:.2?} vertices {} rgb {:.2?} {:.2?} {:.2?} a {:.2?} program {:?} alpha {:#x?} blend {:?} texture {:?}",
-                    span(0), span(1), span(2), p.positions.len(), colour(0), colour(1), colour(2), colour(3), p.program, p.alpha, crate::pass1::blend_of(p.alpha), tex
+                    "  part {i}: x {:.2?} y {:.2?} z {:.2?} vertices {} rgb {:.2?} {:.2?} {:.2?} a {:.2?} program {:?} alpha {:?} blend {:?} texture {:?} display-space add {}",
+                    span(0), span(1), span(2), p.positions.len(), colour(0), colour(1), colour(2), colour(3), p.program, p.alpha.map(|a| format!("{a:#x}")), crate::pass1::blend_of(p.alpha), tex, p.flipbook.is_none() && crate::pass1::effect_part_adds(p.texture.is_some(), p.alpha)
                 );
             }
         }
         let Some(m) = data.as_ref() else { continue };
         let parts = part_assets(m, &mut meshes, &mut materials, &mut images);
         let mut handles = Vec::new();
+        let mut adds = Vec::new();
         let mut children = Vec::new();
+        let mut added = Vec::new();
         for (i, mesh, material) in parts {
+            // SPEC-0034 4.7: a textured part with the add by source alpha (0x48) adds in display
+            // space by the particle's clamped colour scale (`pass1::effect_add`; user reports 413
+            // and 414). A flipbook part keeps the standard material, which runs its frames.
+            let image = materials.get(&material).and_then(|mat| mat.base_color_texture.clone());
+            if let Some(image) = image.filter(|_| m.parts[i].flipbook.is_none() && pass1::effect_part_adds(m.parts[i].texture.is_some(), m.parts[i].alpha)) {
+                let scroll = m.parts[i].scroll;
+                let h = pass1_materials.add(pass1::effect_add(image, scroll));
+                adds.push(h.clone());
+                added.push((mesh, h, scroll));
+                continue;
+            }
             let mut own = materials.get(&material).cloned().unwrap_or_default();
             own.unlit = true;
             own.cull_mode = None;
@@ -6411,7 +6532,13 @@ fn sync_effect_models(
             let anim = (m.parts[i].scroll.filter(|_| m.parts[i].texture.is_some()), m.parts[i].flipbook);
             children.push((mesh, h, anim));
         }
-        commands.spawn((EffectModelRoot(model, slot, handles), Transform::IDENTITY, Visibility::Hidden)).with_children(|c| {
+        commands.spawn((EffectModelRoot(model, slot, handles, adds), Transform::IDENTITY, Visibility::Hidden)).with_children(|c| {
+            for (mesh, h, scroll) in added {
+                let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(h), Transform::IDENTITY, bevy::light::NotShadowCaster));
+                if let Some(s) = scroll {
+                    e.insert(pass1::Pass1Scroll(s));
+                }
+            }
             for (mesh, h, (scroll, flip)) in children {
                 let mut e = c.spawn((Mesh3d(mesh), MeshMaterial3d(h), Transform::IDENTITY, bevy::light::NotShadowCaster));
                 if let Some(s) = scroll {
@@ -6432,20 +6559,21 @@ fn sync_effect_models(
         };
         set_if(&mut t, Transform::from_matrix(m));
         set_if(&mut vis, Visibility::Visible);
-        // SPEC-0034 4.7 (SPEC-0046 draw colour scale): with r, g and b all within 0.49 to 0.51 no
-        // colour command is sent and the scale is (1, 1, 1, a'), a' = 0.008 + 0.992 x round(256 x
-        // clamp(a, 0.008, 1)) / 256; otherwise (2r, 2g, 2b, a), so 0.5 is neutral. The scale is
-        // in the GS's gamma space, so the RGB goes to linear like the vertex colours. (Before the
-        // child-chunk models were drawn, the wrong save point models glared and this build used
-        // c^2.2; reports 66, 69 and 94.)
-        let neutral = c[..3].iter().all(|v| (0.49..=0.51).contains(v));
-        let colour = if neutral {
-            let a = 0.008 + 0.992 * (256.0 * c[3].clamp(0.008, 1.0)).round() / 256.0;
-            Color::linear_rgba(1.0, 1.0, 1.0, a)
-        } else {
-            let g = |v: f32| (2.0 * v.clamp(0.0, 2.0)).powf(2.2);
-            Color::linear_rgba(g(c[0]), g(c[1]), g(c[2]), c[3])
-        };
+        // SPEC-0034 4.7 (SPEC-0046 draw colour scale; `pass1::colour_scale`). The scale is in the
+        // GS's gamma space, so for a standard material the RGB goes to linear like the vertex
+        // colours; a display-space add takes it as it is. (Before the child-chunk models were
+        // drawn, the wrong save point models glared and this build used c^2.2; reports 66, 69
+        // and 94.)
+        let scale = pass1::colour_scale(c);
+        let tint = Vec4::from_array(scale);
+        for h in &root.3 {
+            if pass1_materials.get(h).is_some_and(|mat| mat.params.tint != tint) {
+                if let Some(mut mat) = pass1_materials.get_mut(h) {
+                    mat.params.tint = tint;
+                }
+            }
+        }
+        let colour = Color::linear_rgba(scale[0].powf(2.2), scale[1].powf(2.2), scale[2].powf(2.2), scale[3]);
         for h in &root.2 {
             if materials.get(h).is_some_and(|mat| mat.base_color != colour) {
                 if let Some(mut mat) = materials.get_mut(h) {
@@ -6499,8 +6627,11 @@ fn sync_attachments(
     let _span = crate::perf::span("sync_attachments");
     let Some(state) = state else { return };
     let p = &state.play;
-    let frames: std::collections::HashMap<(u64, u8), neopets_data::anim::Affine> = p.character_attachments().into_iter().map(|(id, slot, f)| ((id, slot), f)).collect();
-    let live: std::collections::HashSet<u64> = p.characters.iter().map(|c| c.id).collect();
+    // Play as (play/play_as.rs): a stand-in's own held models (the Black Knight's sword) are drawn here too, under
+    // its own id.
+    let frames: std::collections::HashMap<(u64, u8), neopets_data::anim::Affine> = p.character_attachments().into_iter().chain(p.stand_in_attachments()).map(|(id, slot, f)| ((id, slot), f)).collect();
+    let stand_in = p.stand_in_attachment_models();
+    let live: std::collections::HashSet<u64> = p.characters.iter().map(|c| c.id).chain(stand_in.map(|s| s.0)).collect();
     lit.retain(|id, _| live.contains(id));
     // SPEC-0046 Light slots and the lit draw: a world-table character's main attachment (slot 0)
     // is lit from the character's own light state; the other slots pass no context and keep the
@@ -6525,17 +6656,18 @@ fn sync_attachments(
             None => *vis = Visibility::Hidden,
         }
     }
-    for c in &p.characters {
-        for (slot, m) in &c.model.attachments {
-            if !spawned.insert((c.id, *slot)) {
+    let owners = p.characters.iter().map(|c| (c.id, c.model.attachments.as_slice(), true)).chain(stand_in.map(|(id, a)| (id, a, false)));
+    for (id, attachments, relit) in owners {
+        for (slot, m) in attachments {
+            if !spawned.insert((id, *slot)) {
                 continue;
             }
             let parts = part_assets(m, &mut meshes, &mut materials, &mut images);
             let second = pass1_assets(m, &mut meshes, &mut pass1_materials, &mut images);
-            if *slot == 0 {
-                lit.insert(c.id, parts.iter().filter(|(k, ..)| m.parts[*k].lit).map(|(k, mesh, _)| (mesh.clone(), *k)).collect());
+            if *slot == 0 && relit {
+                lit.insert(id, parts.iter().filter(|(k, ..)| m.parts[*k].lit).map(|(k, mesh, _)| (mesh.clone(), *k)).collect());
             }
-            commands.spawn((AttachmentRoot(c.id, *slot), Transform::IDENTITY, Visibility::Hidden)).with_children(|ch| {
+            commands.spawn((AttachmentRoot(id, *slot), Transform::IDENTITY, Visibility::Hidden)).with_children(|ch| {
                 for (_, mesh, material) in parts {
                     ch.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
                 }
@@ -7035,7 +7167,7 @@ pub(crate) fn pass1_assets(
         // two-pass leaf writes 12 to 19 of 128 there, which the last pool pass then adds by).
         let dst_alpha = pass1::dest_alpha(p1.alpha);
         let material = materials.add(pass1::Pass1Material {
-            params: pass1::Pass1Params { mode: Vec4::new(if p1.uv_mode == 1 { 1.0 } else { 0.0 }, kind as f32, fix, if dst_alpha { 1.0 } else { 0.0 }), offset: pass1::scroll_speeds((p1.uv_mode == 2).then_some(p1.scroll)) },
+            params: pass1::Pass1Params { mode: Vec4::new(if p1.uv_mode == 1 { 1.0 } else { 0.0 }, kind as f32, fix, if dst_alpha { 1.0 } else { 0.0 }), offset: pass1::scroll_speeds((p1.uv_mode == 2).then_some(p1.scroll)), tint: Vec4::ONE },
             texture: image,
             blend: kind == 2,
             mask: false,
@@ -8254,6 +8386,24 @@ fn play_trace(
                 if seen.insert(c.name.clone()) {
                     println!("MODEL {:?}: attachment slots {:?}", c.name, c.model.attachments.iter().map(|(k, _)| *k).collect::<Vec<_>>());
                 }
+            }
+        }
+        // NEOPETS_TRACE_TEXDUMP=tick: on that tick each current-world character model's decoded textures as PNGs in
+        // private/shots/texdump (diagnostic: a character drawn in the wrong colours, user report 416).
+        if std::env::var("NEOPETS_TRACE_TEXDUMP").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+            let dir = std::path::Path::new("private/shots/texdump");
+            let _ = std::fs::create_dir_all(dir);
+            let mut seen = std::collections::HashSet::new();
+            for c in play.characters.iter().filter(|c| c.pack == play.world.pack) {
+                if !seen.insert(c.id) {
+                    continue;
+                }
+                for (i, t) in c.model.textures.iter().enumerate() {
+                    if let Ok(png) = neopets_data::png::encode_rgba(t.image.width, t.image.height, &t.image.rgba) {
+                        let _ = std::fs::write(dir.join(format!("c{}-e{:?}-t{i}.png", c.id, c.entity)), png);
+                    }
+                }
+                println!("TEXDUMP {:?} (id {}, entity {:?}): {} textures", c.name, c.id, c.entity, c.model.textures.len());
             }
         }
         // NEOPETS_TRACE_OWNED="tick:x,z,r,top": the object-owned ground patches near (x, z) (diagnostic).
@@ -10461,9 +10611,29 @@ fn play_frame(
         state.play.whinny_riding = m.whinny_riding_on();
         state.play.whinny_races = m.whinny_races_on();
         state.play.stacked_bars = m.stacked_bars_on();
+        state.play.play_as = [m.play_as_on() as u8, m.play_as_roberta_on() as u8];
+        state.play.play_as_size = m.play_as_item_size();
     }
     // Whinny races (play/race.rs): the way in to the racetrack comes and goes with the switch.
     state.play.race_sync();
+    // Play as (play/play_as.rs): the chosen stand-in is loaded, or dropped.
+    state.play.play_as_sync();
+    // NEOPETS_DEV_SPAWN="tick:region,ordinal" (diagnostic): the developer menu's Spawn a character of that record once
+    // the play reaches that tick (the Play as mod's pictures beside the character as its own world draws it).
+    {
+        static SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let wanted = std::env::var("NEOPETS_DEV_SPAWN").ok().and_then(|v| {
+            let (tick, rest) = v.split_once(':')?;
+            let (r, o) = rest.split_once(',')?;
+            Some((tick.trim().parse::<u64>().ok()?, r.trim().parse::<u32>().ok()?, o.trim().parse::<usize>().ok()?))
+        });
+        if let Some((tick, r, o)) = wanted.filter(|w| state.play.ticks >= w.0) {
+            if !SPAWNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                info!("NEOPETS_DEV_SPAWN: record {o} of region {r} on tick {} (asked for {tick})", state.play.ticks);
+                state.play.dev_spawn(r, o);
+            }
+        }
+    }
     // The main menu with nothing behind it (the user's request of 2026-12-07): the hero is not
     // built before a game is under the pages; a quit game's goes.
     if menu.as_deref().is_some_and(|m| !m.flow.game_on) {
@@ -10489,9 +10659,15 @@ fn play_frame(
         state.play.p1_colour = colour;
         state.play.spawned = false;
     }
+    // Play as (play/play_as.rs): the stand-in coming or going (or a hero switch) builds the model again.
+    let stand_in = state.play.stand_in_drawn().is_some();
+    if stand_in != state.play.stand_in_shown {
+        state.play.stand_in_shown = stand_in;
+        state.play.spawned = false;
+    }
     if !state.play.spawned {
         state.play.spawned = true;
-        info!("hero model built: hero {} ({} parts), colour {colour}", state.play.hero_index, state.play.player.model.parts.len());
+        info!("hero model built: hero {} ({} parts), colour {colour}{}", state.play.hero_index, state.play.drawn_hero_model().parts.len(), if stand_in { ", as the Play as stand-in" } else { "" });
         // A hero switch re-spawns the hero with the incoming model.
         for e in &hero_roots {
             commands.entity(e).despawn();
@@ -10501,7 +10677,7 @@ fn play_frame(
         // is drawn solid (Roberta's head dome among them, whose base alpha is 0). The additive
         // highlight is drawn by the highlight material (`highlight_materials`).
         {
-            for part in state.play.player.model.parts.iter_mut().filter(|p| p.program == Some(6) || (!p.colors.is_empty() && p.colors.iter().all(|c| c[3] < 0.5))) {
+            for part in state.play.drawn_hero_model_mut().parts.iter_mut().filter(|p| p.program == Some(6) || (!p.colors.is_empty() && p.colors.iter().all(|c| c[3] < 0.5))) {
                 for c in &mut part.colors {
                     c[3] = 1.0;
                 }
@@ -10531,15 +10707,15 @@ fn play_frame(
                 info!("hero part {i}: texture {:?}, {} vertices, from {:?} to {:?}, mean colour {avg:?}, {blue} blue vertices", p.texture, p.positions.len(), lo.map(|v| (v * 10.0).round() / 10.0), hi.map(|v| (v * 10.0).round() / 10.0));
             }
         }
-        state.coloured = (colour != 0).then(|| hero_colour::recoloured(&state.play.player.model, colour));
+        state.coloured = (colour != 0).then(|| hero_colour::recoloured(state.play.drawn_hero_model(), colour));
         let coloured = state.coloured.clone();
-        let drawn = coloured.as_ref().unwrap_or(&state.play.player.model);
+        let drawn = coloured.as_ref().unwrap_or(state.play.drawn_hero_model());
         let parts = part_assets(drawn, &mut meshes, &mut materials, &mut images);
         // SPEC-0003 How a pass is drawn: two-pass parts' second layer, skinned with pass 0.
         let second = pass1_assets(drawn, &mut meshes, &mut pass1_materials, &mut images);
         let mut skinned = Vec::new();
         // GPU skinning (gpu_skin.rs), as for the world's characters.
-        let bones = state.play.player.hero.skin_matrices().len();
+        let bones = state.play.drawn_hero_skin().len();
         let gpu = gpu_skin::enabled() && gpu_skin::fits(bones);
         if gpu {
             for (i, mesh) in second.iter().map(|(i, m, _, _)| (*i, m)).chain(parts.iter().map(|(i, m, _)| (*i, m))) {
@@ -10566,7 +10742,7 @@ fn play_frame(
                 }
                 let skin_of = |joints: &Vec<Entity>| skin.clone().map(|h| (bevy::mesh::skinning::SkinnedMesh { inverse_bindposes: h, joints: joints.clone() }, bevy::camera::visibility::NoFrustumCulling));
                 for (i, mesh, material, scroll) in second {
-                    let skinned_part = !state.play.player.model.parts[i].weights.is_empty();
+                    let skinned_part = !state.play.drawn_hero_model().parts[i].weights.is_empty();
                     if skinned_part && !gpu {
                         skinned.push((mesh.clone(), i));
                     }
@@ -10579,7 +10755,7 @@ fn play_frame(
                     }
                 }
                 for (i, mesh, material) in parts {
-                    let skinned_part = !state.play.player.model.parts[i].weights.is_empty();
+                    let skinned_part = !state.play.drawn_hero_model().parts[i].weights.is_empty();
                     if skinned_part && !gpu {
                         skinned.push((mesh.clone(), i));
                     }
@@ -10614,11 +10790,11 @@ fn play_frame(
     // changes), not on every drawn frame.
     let stamp = (state.play.ticks + state.play.posed, state.play.player.hero_flash > 0, state.play.hero_index, state.skinned.len());
     let fresh = std::mem::replace(&mut *hero_stamp, Some(stamp)) != Some(stamp);
-    let matrices = if fresh { state.play.player.hero.skin_matrices() } else { Vec::new() };
+    let matrices = if fresh { state.play.drawn_hero_skin() } else { Vec::new() };
     let tint = state.play.draw_tint(None, p);
     let lights = state.play.lights(None, p);
     if fresh && !hero_joints.is_empty() {
-        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0, at: p };
+        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }, ghost: 1.0, at: p };
         let root = Transform::from_translation(Vec3::from(p)).with_rotation(rotation).compute_affine();
         for (e, m) in hero_joints.iter().zip(gpu_skin::joint_matrices(&root, &matrices, &look)) {
             if let Ok(mut g) = joint_query.get_mut(*e) {
@@ -10628,9 +10804,10 @@ fn play_frame(
     }
     let camera = state.play.view().0;
     for (handle, i) in state.skinned.iter().filter(|_| fresh) {
-        let part = &state.coloured.as_ref().unwrap_or(&state.play.player.model).parts[*i];
+        let part = &state.coloured.as_ref().unwrap_or(state.play.drawn_hero_model()).parts[*i];
         let (pos, nrm) = character::skin_part(&matrices, &part.positions, &part.normals, &part.weights, &part.bones);
-        let flash = (state.play.player.hero_flash > 0).then_some(&play::FLASH_COLOUR);
+        // (The Play as stand-in keeps its record's colour slots, as in its own world.)
+        let flash = Some(if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }).filter(|s| state.play.player.hero_flash > 0 || state.play.stand_in_drawn().is_some() && **s != [[1.0; 3]; 15]);
         let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, flash);
         if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, p, camera, &lights), colours.as_mut()) {
             col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);
@@ -10923,6 +11100,30 @@ fn page_cue(current: usize, shown: bool, from_pause: bool) -> Option<i32> {
         Some(149)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod layer_blend_tests {
+    use super::*;
+    use neopets_data::model::{ModelData, ModelTexture};
+
+    /// Bug reports 408 and 409: a part whose texture alpha times vertex alpha never reaches the alpha test's 120 of 128 is
+    /// only a blended layer; one that reaches it somewhere, an additive one and an untextured one are not.
+    #[test]
+    fn a_part_that_never_passes_the_alpha_test_is_a_blended_layer() {
+        let texture = |alphas: &[u8]| ModelTexture { image: neopets_data::texture::Image { width: alphas.len() as u32, height: 1, rgba: alphas.iter().flat_map(|&a| [200, 150, 250, a]).collect() }, repeat_u: true, repeat_v: true };
+        let model = ModelData { textures: vec![texture(&[54, 202]), texture(&[255, 255])], ..ModelData::default() };
+        let part = |t: Option<usize>, vertex: f32, alpha: Option<u64>| neopets_data::model::MeshPart { texture: t, colors: vec![[1.0, 1.0, 1.0, vertex]; 3], indices: vec![0, 1, 2], alpha, ..crate::placeholder::part() };
+        // Texture alpha at most 202 / 255 and vertex alpha 0.5: at most 0.4 (1299's purple clouds).
+        assert!(only_blended(&model, &part(Some(0), 0.5, Some(0x44))));
+        // A solid texture at half vertex alpha: 0.5 at most, still below 120 / 128.
+        assert!(only_blended(&model, &part(Some(1), 0.5, Some(0x44))));
+        // A solid texture at full vertex alpha passes the test: not a layer.
+        assert!(!only_blended(&model, &part(Some(1), 1.0, Some(0x44))));
+        // An additive part (Cs x As + Cd) keeps its own material, and an untextured part has no texture alpha.
+        assert!(!only_blended(&model, &part(Some(0), 0.5, Some(0x48))));
+        assert!(!only_blended(&model, &part(None, 0.5, Some(0x44))));
     }
 }
 

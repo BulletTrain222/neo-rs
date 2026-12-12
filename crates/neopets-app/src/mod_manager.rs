@@ -25,6 +25,42 @@ pub const SUPPORTED: [&str; 0] = [];
 pub const CORNERS: [&str; 4] = ["Bottom left", "Bottom right", "Top left", "Top right"];
 pub const SIZES: [(&str, f32); 3] = [("Small", 0.75), ("Medium", 1.0), ("Large", 1.35)];
 pub const STYLES: [&str; 2] = ["Xbox", "PlayStation"];
+/// Play as's choices (play/play_as.rs): Tor himself, then the stand-ins, as private/mods.txt names them.
+pub const PLAY_AS: [(&str, &str); 9] = [
+    ("Tor", "tor"),
+    ("Lucy", "lucy"),
+    ("Papa Hubert", "hubert"),
+    ("King Skarl", "skarl"),
+    ("Black Knight", "knight"),
+    ("Darkest Faerie", "darkest"),
+    ("Vanity", "vanity"),
+    ("Spite", "spite"),
+    ("Malice", "malice"),
+];
+/// Roberta's Play as row shows her own name for choice 0; the others are `PLAY_AS`'s.
+pub const ROBERTA_HERSELF: (&str, &str) = ("Roberta", "roberta");
+
+/// Play as's choice `k` for hero `hero` (0 Tor, 1 Roberta): the Mods page's name and private/mods.txt's word.
+pub fn play_as_choice(hero: usize, k: usize) -> (&'static str, &'static str) {
+    if hero == 1 && k == 0 { ROBERTA_HERSELF } else { PLAY_AS.get(k).copied().unwrap_or(PLAY_AS[0]) }
+}
+
+/// Play as's sword and shield size (play/play_as.rs): the Mods page's name, private/mods.txt's word, and the size
+/// (0: Fit, sized to the stand-in by its skeleton against Tor's; else that share of the items' own size).
+pub const ITEM_SIZES: [(&str, &str, f32); 12] = [
+    ("Fit", "fit", 0.0),
+    ("50%", "50", 0.5),
+    ("60%", "60", 0.6),
+    ("70%", "70", 0.7),
+    ("80%", "80", 0.8),
+    ("90%", "90", 0.9),
+    ("100%", "100", 1.0),
+    ("110%", "110", 1.1),
+    ("120%", "120", 1.2),
+    ("130%", "130", 1.3),
+    ("140%", "140", 1.4),
+    ("150%", "150", 1.5),
+];
 
 /// What a mod's mod.txt says.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -125,6 +161,12 @@ pub struct Mods {
     /// Stacked health bars (the user's request in report 399): every monster's health bar stacks, up to three, as the
     /// Faerie Sisters' always do (play.rs `bar_stack`).
     pub stacked_bars: bool,
+    /// Play as (play/play_as.rs): who Tor is drawn as, an index into `PLAY_AS` (0: Tor himself).
+    pub play_as: usize,
+    /// Play as for Roberta: who she is drawn as, an index into `PLAY_AS` (0: Roberta herself).
+    pub play_as_roberta: usize,
+    /// Play as's sword and shield size, an index into `ITEM_SIZES` (0: Fit).
+    pub play_as_size: usize,
     /// The Best times row was pressed once: a second press clears them (not saved).
     pub clear_armed: bool,
     /// A request to clear the best times, taken by the timer.
@@ -136,7 +178,7 @@ pub struct Mods {
 
 impl Default for Mods {
     fn default() -> Self {
-        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, whinny_riding: false, whinny_races: false, stacked_bars: false, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, whinny_riding: false, whinny_races: false, stacked_bars: false, play_as: 0, play_as_roberta: 0, play_as_size: 0, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
     }
 }
 
@@ -165,6 +207,9 @@ impl Mods {
                 "whinny riding" => s.whinny_riding = v == "on",
                 "whinny races" => s.whinny_races = v == "on",
                 "stacked health bars" => s.stacked_bars = v == "on",
+                "play as" => s.play_as = PLAY_AS.iter().position(|c| c.1 == v).unwrap_or(0),
+                "play as roberta" => s.play_as_roberta = PLAY_AS.iter().position(|c| c.1 == v).unwrap_or(0),
+                "play as item size" => s.play_as_size = ITEM_SIZES.iter().position(|c| c.1 == v).unwrap_or(0),
                 k @ ("mod on" | "mod off") if !v.is_empty() && !s.installed.iter().any(|m| m.folder == v) => {
                     s.installed.push(Installed { folder: v.to_string(), on: k == "mod on", manifest: None, problems: Vec::new() });
                 }
@@ -188,6 +233,9 @@ impl Mods {
         t += &format!("whinny riding = {}\n", if self.whinny_riding { "on" } else { "off" });
         t += &format!("whinny races = {}\n", if self.whinny_races { "on" } else { "off" });
         t += &format!("stacked health bars = {}\n", if self.stacked_bars { "on" } else { "off" });
+        t += &format!("play as = {}\n", PLAY_AS.get(self.play_as).map_or("tor", |c| c.1));
+        t += &format!("play as roberta = {}\n", play_as_choice(1, self.play_as_roberta).1);
+        t += &format!("play as item size = {}\n", ITEM_SIZES.get(self.play_as_size).map_or("fit", |c| c.1));
         for m in &self.installed {
             t += &format!("mod {} = {}\n", if m.on { "on" } else { "off" }, m.folder);
         }
@@ -209,6 +257,18 @@ impl Mods {
         s.whinny_races |= std::env::var_os("NEOPETS_WHINNY_RACES").is_some();
         // NEOPETS_STACKED_BARS=1 (diagnostic): Stacked health bars on for this run, the same way.
         s.stacked_bars |= std::env::var_os("NEOPETS_STACKED_BARS").is_some();
+        // NEOPETS_PLAY_AS=lucy or hubert (diagnostic): Play as for this run, the same way.
+        if let Some(k) = std::env::var("NEOPETS_PLAY_AS").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
+            s.play_as = k;
+        }
+        // NEOPETS_PLAY_AS_ROBERTA=lucy, knight and so on (diagnostic): Play as for Roberta for this run, the same way.
+        if let Some(k) = std::env::var("NEOPETS_PLAY_AS_ROBERTA").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
+            s.play_as_roberta = k;
+        }
+        // NEOPETS_PLAY_AS_SIZE=fit or 50 to 150 (diagnostic): Play as's sword and shield size for this run.
+        if let Some(k) = std::env::var("NEOPETS_PLAY_AS_SIZE").ok().and_then(|v| ITEM_SIZES.iter().position(|c| c.1 == v.trim())) {
+            s.play_as_size = k;
+        }
         s.scan(Path::new(MODS_DIR));
         s
     }
@@ -255,7 +315,7 @@ impl Mods {
     /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
     /// buttons, 4 the speedrun timer, 5 its cutscenes, 6 its best times: a first press arms the
     /// clear, a second clears; 7 the extra save slots; 8 readable signs; 9 Whinny riding; 10 Whinny
-    /// races; 11 stacked health bars) by
+    /// races; 11 stacked health bars; 12 Play as for Tor; 13 for Roberta; 14 its held item size) by
     /// `delta`, wrapping.
     pub fn change_built_in(&mut self, which: usize, delta: i32) {
         let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
@@ -279,6 +339,9 @@ impl Mods {
             9 => self.whinny_riding = !self.whinny_riding,
             10 => self.whinny_races = !self.whinny_races,
             11 => self.stacked_bars = !self.stacked_bars,
+            12 => self.play_as = step(self.play_as, PLAY_AS.len()),
+            13 => self.play_as_roberta = step(self.play_as_roberta, PLAY_AS.len()),
+            14 => self.play_as_size = step(self.play_as_size, ITEM_SIZES.len()),
             _ => {}
         }
     }
@@ -307,6 +370,21 @@ impl Mods {
     /// Stacked health bars for every monster this run (not in a `--no-mods` run; the Faerie Sisters' stack anyway).
     pub fn stacked_bars_on(&self) -> bool {
         self.stacked_bars && !self.safe
+    }
+
+    /// Who Tor is drawn as this run, an index into `PLAY_AS` (Tor himself in a `--no-mods` run).
+    pub fn play_as_on(&self) -> usize {
+        if self.safe { 0 } else { self.play_as }
+    }
+
+    /// Who Roberta is drawn as this run, an index into `PLAY_AS` (Roberta herself in a `--no-mods` run).
+    pub fn play_as_roberta_on(&self) -> usize {
+        if self.safe { 0 } else { self.play_as_roberta }
+    }
+
+    /// The stand-in's sword and shield size: 0 to fit them to it, else that share of their own size.
+    pub fn play_as_item_size(&self) -> f32 {
+        ITEM_SIZES.get(self.play_as_size).map_or(0.0, |c| c.2)
     }
 
     pub fn speedrun_on(&self) -> bool {
@@ -511,6 +589,32 @@ mod tests {
         assert!(!s.stacked_bars, "Stacked health bars start off");
         s.change_built_in(11, 1);
         assert!(Mods::parse(&s.text()).stacked_bars && s.stacked_bars_on(), "Stacked health bars round trip");
+        assert_eq!(s.play_as, 0, "Play as starts as Tor");
+        s.change_built_in(12, 1);
+        assert_eq!((Mods::parse(&s.text()).play_as, s.play_as_on()), (1, 1), "Play as Lucy round trip");
+        s.change_built_in(12, 1);
+        assert_eq!(Mods::parse(&s.text()).play_as, 2, "Play as Papa Hubert round trip");
+        s.change_built_in(12, -3);
+        assert_eq!(Mods::parse(&s.text()).play_as, 8, "Play as wraps the other way, to Malice");
+        s.change_built_in(12, 1);
+        assert_eq!(s.play_as, 0, "and back to Tor");
+        assert_eq!(Mods::parse("play as = knight").play_as, 4, "the Black Knight by his word");
+        assert_eq!(Mods::parse("play as = nobody").play_as, 0, "an unknown name is Tor");
+        assert_eq!((s.play_as_size, s.play_as_item_size()), (0, 0.0), "the sword and shield size starts at Fit");
+        assert_eq!(s.play_as_roberta, 0, "Roberta plays as herself at first");
+        assert!(s.text().contains("play as roberta = roberta\n"), "written as herself");
+        s.change_built_in(13, 5);
+        assert_eq!((Mods::parse(&s.text()).play_as_roberta, s.play_as_roberta_on()), (5, 5), "Roberta as the Darkest Faerie round trip");
+        assert_eq!(Mods::parse("play as roberta = lucy").play_as_roberta, 1, "Roberta as Lucy by her word");
+        assert_eq!(Mods::parse("play as roberta = roberta").play_as_roberta, 0, "and as herself");
+        assert_eq!(play_as_choice(1, 0).0, "Roberta");
+        assert_eq!(play_as_choice(0, 0).0, "Tor");
+        s.change_built_in(14, 1);
+        assert_eq!((Mods::parse(&s.text()).play_as_size, s.play_as_item_size()), (1, 0.5), "50% round trip");
+        s.change_built_in(14, -2);
+        assert_eq!((Mods::parse(&s.text()).play_as_size, s.play_as_item_size()), (11, 1.5), "Fit wraps back to 150%");
+        assert_eq!(Mods::parse("play as item size = 80").play_as_item_size(), 0.8, "a size by its word");
+        assert_eq!(Mods::parse("play as item size = huge").play_as_size, 0, "an unknown size is Fit");
         s.safe = true;
         s.input_display = true;
         assert!(!s.input_display_on(), "--no-mods turns the built-in mods off too");

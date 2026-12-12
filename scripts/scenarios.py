@@ -450,6 +450,72 @@ def keeps_705_through_990s_door(out):
     return None if cur == '986' and other == '705' else f'last: current {cur}, other {other}'
 
 
+def fyora_waits_for_the_scene(out):
+    # Report 410: with flag 322 the 1428 filter never streams record 1, the Darkest Faerie, in
+    # (SPEC-0041 1428 Init), so Queen Fyora's controller waits and no orb flies until the
+    # boss-room return activates her after movie 55; then the duel starts.
+    m = re.search(r'movie 55 played \(trace\) on tick (\d+)', out)
+    if not m:
+        return 'movie 55 never played'
+    first = re.search(r'entities of region 1428 in slot 255: (\[[^\n]*\])', out)
+    if not first or 'Darkest Faerie' in first.group(1):
+        return f'the first 1428 stream: {first.group(1) if first else "none"}'
+    before = out[:m.start()]
+    if re.search(r'orb flight effect \d+|Queen Fyora state 0 -> 3|Darkest Faerie code', before):
+        return 'the duel ran before movie 55'
+    return None if re.search(r'orb flight effect \d+ \(duel slot \d\)', out[m.end():]) else 'no orb after the return'
+
+
+def duel_runs_free(out):
+    # Report 411: the boss-room return's two MoveEntity calls pass CTL 1 (SPEC-0041 1428; SPEC-0030
+    # row 112), so neither is held after it: both controllers run (Queen Fyora's states and the
+    # Darkest Faerie's codes change) and orbs fly.
+    m = re.search(r'movie 55 played \(trace\) on tick (\d+)', out)
+    if not m:
+        return 'movie 55 never played'
+    after = out[m.end():]
+    chars = [l for l in re.findall(r'CHARACTERS [^\n]*', after) if 'Darkest Faerie [' in l]
+    if not chars:
+        return 'no CHARACTERS line with the Darkest Faerie after the return'
+    held = [l for l in chars if 'held]' in l]
+    if held:
+        return f'{len(held)} of {len(chars)} lines show a held character'
+    fyora = len(re.findall(r'Queen Fyora state \d+ -> \d+', after))
+    faerie = len(re.findall(r'Darkest Faerie code \d+ -> \d+', after))
+    orbs = len(re.findall(r'orb flight effect \d+ \(duel slot \d\)', after))
+    return None if fyora >= 3 and faerie >= 3 and orbs >= 3 else f'after the return: {fyora} Fyora states, {faerie} Faerie codes, {orbs} orbs'
+
+
+def switch_columns_add_faintly(out):
+    # Reports 413 and 414: the switch columns' effect models (1701 to 1703: the glow column, model 1,
+    # the bolt, model 2, and the sparkles, model 4, all ALPHA 0x48) take the display-space add with
+    # the clamped colour scale (pass1::effect_add), and the glow runs at scale alpha 0.17.
+    for model in (1, 2, 4):
+        if not re.search(r'effect model %d slot \d+: Some\(1\) parts\n  part 0: [^\n]*alpha Some\("0x48"\) [^\n]*display-space add true' % model, out):
+            return f'effect model {model} is not drawn with the display-space add'
+    fx = re.findall(r'fx models on tick \d+: [^\n]*', out)
+    if not fx:
+        return 'no fx models line'
+    glows = re.findall(r'1:\d+ \[[\d.]+, [\d.]+, [\d.]+, 0\.17\] at \[-49\.0, 16\.5, -3(?:20\.3|25\.4|30\.5)\]', fx[-1])
+    return None if len(glows) >= 3 else f'{len(glows)} switch glows at scale alpha 0.17 in the last fx models line'
+
+
+def fyora_rig_whole(out):
+    # Report 412: Queen Fyora's record names sub-part skeleton 0 with table -1; the family is still
+    # bound (SPEC-0005 Lookup miss: no table gives clip 0), so main, sub-part and face fill her
+    # 56-bone mesh skeleton and her face joints are skin bones 42 to 55. Every rig of the chamber
+    # (Fyora, the Darkest Faerie, the Minion Warriors) adds up to its bone table.
+    rigs = re.findall(r'rig ([^:\n]*): scale set -?\d+, bones (\d+), families \(role, skeleton, joints\) (\[[^\n]*?\]), tree roles', out)
+    if not any(name == '' for name, _, _ in rigs) or not any(name == 'Darkest Faerie' for name, _, _ in rigs):
+        return f'rigs seen: {sorted({n for n, _, _ in rigs})}'
+    for name, bones, fams in rigs:
+        joints = [int(j) for j in re.findall(r'\(\d+, -?\d+, (\d+)\)', fams)]
+        if sum(joints) != int(bones):
+            return f'{name or "Queen Fyora"}: families {fams} for {bones} bones'
+    fyora = next(f for n, _, f in rigs if n == '')
+    return None if fyora.startswith('[(0, 0, 33), (1, 0, ') else f'Queen Fyora: families {fyora}'
+
+
 def spin_glow_ends(out):
     # Reports 275 and 310: Roberta's spin glow 242 is a continuous emitter; it is stopped when the
     # spin ends (SPEC-0034 3.17, like the leap glow of SPEC-0036 Timed glow), so no 242 spawner is
@@ -1902,9 +1968,9 @@ def land_doors_taken(out):
     return None
 
 # Part 63: an event on a three-wave spawner set to each wave, then to one wave (at first the last) by the Inspector's
-# trigger choices.
-TEST_LEVELS['waves'] = {91000: 'name "Waves"\nspawner 4 character 772 3 waves 3 at 0 0 6 size 10 4 10\nevent 5 enter do heal'}
-EDITOR_SCRIPTS['waves'] = '''world open 91000
+# trigger choices. Its folder is its own: part 28's arena has 'waves' (sharing it, this level took the arena's place).
+TEST_LEVELS['wave_events'] = {91000: 'name "Waves"\nspawner 4 character 772 3 waves 3 at 0 0 6 size 10 4 10\nevent 5 enter do heal'}
+EDITOR_SCRIPTS['wave_events'] = '''world open 91000
 wait 2
 pick 5
 event trigger 11
@@ -1925,7 +1991,7 @@ def waves_said(out):
     rows = re.findall(r'script: row \d+ \S+ 5 "([^"]*)"', out)
     if 'Event 5 (each wave cleared)' not in rows or 'Event 5 (one wave cleared)' not in rows:
         return f"the event's rows were {rows}, not each wave then one wave"
-    text = open(os.path.join(LEVELS, 'waves', '91000.txt'), encoding='utf-8').read()
+    text = open(os.path.join(LEVELS, 'wave_events', '91000.txt'), encoding='utf-8').read()
     if not re.search(r'^event 5 cleared 4 3\b', text, re.M):
         return 'the saved event is ' + repr([l for l in text.splitlines() if l.startswith('event 5')]) + ", not `cleared 4 3`"
     return None
@@ -2056,7 +2122,27 @@ def open_ground_fought(out):
 # Part 60: Fyora's Palace Gardens (1300) brought in as a new world of the user's in an empty folder (its stalls' stock
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
-TEST_FRESH = ['shop_import']
+TEST_FRESH = ['shop_import', 'crokabek']
+# The Whinny races mod's Crokabek Shoot (play/gallery.rs): the mod's own racetrack (an empty levels folder), Square on
+# the white line with Tor alone (refused by a new game's swap mode), with the mode free but no wand (refused), then with
+# Roberta's wand: Tor hands over, the test aim (NEOPETS_GALLERY_AIM) shoots, and Triangle stops in round 2.
+TEST_LEVELS['crokabek'] = {}
+EDITOR_SCRIPTS['crokabek'] = '''wait 2
+world warp 92000
+wait 6
+hero to 53.69 0.3 141.39
+wait 2
+pad SQUARE
+wait 1
+swap free
+pad SQUARE
+wait 1
+give 111
+pad SQUARE
+wait 40
+pad TRIANGLE
+wait 2
+'''
 # Part 76 (text that fits): a world of the user's with two `say`s of Tor's, each fired by the script (their boxes are
 # out of the way): one short line that fits the dialogue box, and one too long for it (more lines than the box shows
 # with its Next row on the screen).
@@ -2972,6 +3058,30 @@ def timeline_moves(out):
               r'key 6 on Thing\(2\) at 2 for [\d.]+: wave', r'key 8 on Text at 2\.5 for 2 \(holds\)']:
         if not re.search(p, out):
             return f'no "{p}" in the editor log'
+    return None
+
+
+def crokabek_shoot(out):
+    # The Crokabek Shoot: both birds' disc records found; refused with Tor alone and then without the wand; with the
+    # wand Tor hands over, the test aim hits at least the six of round 1's ten it needs and round 2 begins; Triangle
+    # ends the game with Tor back and the score's NP (a twentieth) paid.
+    for name, region, record in (('Crokabek', 772, 5), ('Swamp Crokabek', 736, 9)):
+        if f'crokabek shoot: {name} from region {region}, record {record}' not in out:
+            return f'no {name} record'
+    if not re.search(r'GALLERY tick \d+: refused: Roberta must be with you to play \(swap mode 0\)', out):
+        return 'not refused with Tor alone'
+    if not re.search(r'GALLERY tick \d+: refused: Roberta needs her wand to play \(swap mode 2\)', out):
+        return 'not refused without the wand'
+    hits = re.findall(r'GALLERY tick \d+: bird \d hit at \[[^\]]*\] for (100|150)', out)
+    if len(hits) < 6:
+        return f'{len(hits)} hits'
+    if not re.search(r'GALLERY tick \d+: round 2 ', out):
+        return 'round 1 was not passed'
+    end = re.search(r'GALLERY tick \d+: game over in round (\d+), (\d+) points, (\d+) NP paid \(now \d+ NP\), hero (\d) back', out)
+    if not end:
+        return 'no game over'
+    if int(end[3]) != int(end[2]) // 20 or end[4] != '0':
+        return f'the game over: {end[0]}'
     return None
 
 
@@ -4515,7 +4625,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused; part 126's world_style (Meridell Village measured, then read back, then its picture with its buildings marked), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused; part 125's game_quests (the summary, side quests only, a side that isn't true or false refused) and template_make with worlds (the errand over part 124's village and farm, finished; a template of pieces over worlds and world with worlds refused); part 126's world_style (Meridell Village measured, then read back, then its picture with its buildings marked), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -4706,7 +4816,10 @@ SCENARIOS = [
     ('986: Roberta' + "'" + 's spin glow ends with the spin (reports 275 and 310)', 'SPEC-0034 3.17 (the spin glow 242 at T on every pass of sub-states 6 and 7); SPEC-0036 Timed glow (the same driver stops its leap glow when the sub-state ends)', 600, 986, [], {'NEOPETS_TRACE_GIVE': '10:111:1', 'NEOPETS_TRACE_USE': '20:111', 'NEOPETS_TRACE_ROBERTA': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_SPAWNERS': '1', 'NEOPETS_TRACE_STICK': '200:0.7,-0.7;204:0.7,0.7;208:-0.7,0.7;212:-0.7,-0.7;216:0.7,-0.7;222:0,0', 'NEOPETS_TRACE_ATTACK': '219,232,248,264,280'}, spin_glow_ends),
     ('986: back from the Black Knight' + "'" + 's arena, 705 (the keep gate' + "'" + 's transition) is still resident (report 314)', 'SPEC-0006 Exterior replacement (the script calls release E only; T stays); SPEC-0012 Exit (705 streamed into T in the arena)', 1500, 989, [], {'NEOPETS_TRACE_BOSS': '4', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_back_in_986),
     ('1122: a landed thorn shot leaves a drawn thorn hazard (effect 467)', 'SPEC-0011 Thorn hits (G-021)', 600, 1122, [], {'NEOPETS_TRACE_BOSS': '10', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BOSSHP': '200:100'}, has(r'thorn hazard \d: effect 467 at .*definition found')),
-    ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193)', 200, 1428, [], {'NEOPETS_TRACE_GOD': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
+    ('1428: the duel orbs fly as effect 1119', 'SPEC-0029 Behavior 19 Orb visuals (G-193); SPEC-0041 1428 Init (flag 322; the duel starts at the boss-room return)', 200, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, has(r'orb flight effect 1119 \(duel slot \d\), definition found')),
+    ("bug report 410: in Queen Fyora's chamber nothing fights before movie 55; the Darkest Faerie comes in with the boss-room return", 'SPEC-0041 1428 Init (with flag 322 the activation filter admits every ordinal but 1; with it clear none) and the boss-room return (ActivateEntity 1 after movie 55)', 300, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, fyora_waits_for_the_scene),
+    ("bug report 412: Queen Fyora's sub-part family (skeleton 0, no table) is bound, so her face and dress joints skin the right bones", 'SPEC-0005 Lookup miss (no table: clip 0 of that family) and Families (skin bone order main, sub-part, face; the rig check: the three counts fill the mesh skeleton)', 120, 1428, ['--flag', '322'], {'NEOPETS_TRACE_RIG': '1', 'NEOPETS_TRACE_MOVIES': '1', 'NEOPETS_TRACE_GOD': '1'}, fyora_rig_whole),
+    ("bug report 411: after the boss-room return Queen Fyora and the Darkest Faerie are free and duel", 'SPEC-0041 1428 steps 7 and 8 (both MoveEntity calls pass CTL 1); SPEC-0030 row 112 (CTL 1: base state 1, free)', 700, 1428, ['--flag', '322'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_MOVIES': '1'}, duel_runs_free),
     ('990: its door 0 back to 986 after the Black Knight; 986' + "'" + 's cells stream 705 back in (reports 326 and 327)', 'SPEC-0006 Exterior replacement, Doors and Pending step (R-0315: the cell value is one byte, so 986' + "'" + 's cells name world 17, pack 705)', 250, 990, ['--flag', '298', '--trace-to', 'door'], {'NEOPETS_TRACE_OTHER': '705', 'NEOPETS_TRACE_DOOR': '0', 'NEOPETS_TRACE_GOD': '1'}, keeps_705_through_990s_door),
     ('1171: a hit on the ladder drops the hero to the floor (reports 322 to 324)', 'SPEC-0036 Taking a hit and A knock in a hold state (the hero update clears the no-gravity word every tick)', 160, 1171, ['--start', '-374.98,3.12,-9.79'], {'NEOPETS_TRACE_CLIMB': '1', 'NEOPETS_TRACE_HURT': '120:5'}, both(has(r'  120 pos \( -374\.\d+\s+-4\.\d+.* state 41'), has(r'  140 pos \( -374\.\d+\s+-9\.\d+.* state 17'))),
     ('880: the key-20 bushes by the bridge are cut by the sword (report 321)', 'SPEC-0060 Placement step 1 (the snapped centre gates the bush logic); Behavior 6 Weapon', 200, 880, ['--start', '1343.25,-654.51,84.57', '--look', '1344.5,-650'], {'NEOPETS_TRACE_GIVE': '5:101:1', 'NEOPETS_TRACE_USE': '8:101', 'NEOPETS_TRACE_PRESSES': '40,80,120'}, has(r'bush cut at 134\d\.\d,-64\d\.\d')),
@@ -4741,12 +4854,21 @@ SCENARIOS = [
     ("reed field: a box the level editor saved stops the hero walking into it", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'box'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, stops_short_of(11.0)),
     ("reed field: the hero walks up a ramp the level editor saved", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 300, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'ramp'), 'NEOPETS_TRACE_PUSH': '0,40', 'NEOPETS_TRACE_GOD': '1'}, climbs_to(2.0)),
     ("909: the level editor's saved scenery edits are drawn when the world loads (a piece taken out, one moved)", "this build's own level editor (docs/LEVEL-EDITOR.md; not in the original game)", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_editor.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'scenery')}, has(r'scene of 909 drawn with 2 scenery edits \(1 hidden\): 488 parts, 487 on disc')),
+    # Play as (this build's own mod, the user's request of 2026-12-11): Tor drawn as Lucy or Papa Hubert.
+    ("909: Play as Lucy loads her record from region 914, sizes her sword and shield to her, and draws her as the hero (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0006 kind-3 records, SPEC-0005 families", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_lucy.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PLAY_AS': 'lucy', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS Lucy: record Lucy of region 914, scale set 11, 52 bones, 11 parts, size 0\.5\d\d of Tor'), has(r'hero model built: hero 0 .*, as the Play as stand-in'))),
+    ("909: Play as Papa Hubert loads his record from region 926 and draws him as the hero (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0006 kind-3 records, SPEC-0005 families", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_hubert.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PLAY_AS': 'hubert', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS Papa Hubert: record Hubert of region 926, scale set 12, 50 bones'), has(r'hero model built: hero 0 .*, as the Play as stand-in'))),
+    ("909: Play as King Skarl loads his record from region 1105, on Tor's skeleton (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0006 kind-3 records, SPEC-0005 families", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_skarl.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PLAY_AS': 'skarl', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS King Skarl: record King Skarl of region 1105, scale set 5, 54 bones'), has(r'hero model built: hero 0 .*, as the Play as stand-in'))),
+    ("909: Play as the Black Knight loads him from region 989 on his own skeleton, with his sword (attachment slot 0) and his own moves (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0012 States, Locomotion clips and Rendered sword", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_knight.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PLAY_AS': 'knight', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS Black Knight: record Black Knight of region 989, scale set 0, 44 bones, 18 parts, .*attachment slots \[0\]'), both(has(r'PLAY AS Black Knight actions: 0:1\.33 .* 15:1\.87 .* 27:0\.53 '), has(r'hero model built: hero 0 .*, as the Play as stand-in')))),
+    ("909: Play as Vanity loads the Faerie Sister from region 1123 on her own skeleton (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0011 States", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_vanity.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PLAY_AS': 'vanity', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS Vanity: record Vanity of region 1123, scale set 0, 57 bones'), has(r'hero model built: hero 0 .*, as the Play as stand-in'))),
+    ("909: Play as for Roberta: Lucy takes Roberta's own pose on her bones, sized to her, and is drawn as hero 1 (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0005 Hero animation data (Roberta's main skeleton, header 498, has Tor's joints)", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_rob_lucy.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_DEV': 'roberta', 'NEOPETS_PLAY_AS_ROBERTA': 'lucy', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS Lucy for Roberta: record Lucy of region 914, scale set 11, 52 bones, 11 parts, size 0\.6\d\d of Roberta'), both(has(r'PLAY AS Lucy for Roberta: takes her own pose on its bones'), has(r'hero model built: hero 1 .*, as the Play as stand-in')))),
+    ("909: Play as for Roberta: the Darkest Faerie plays her own standing pose for Roberta's idle (Play as mod)", "this build's own mod (play/play_as.rs; not in the original game); SPEC-0054 Attacks", 0, 909, ['--window', '--pack', '909', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_play_as_rob_darkest.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_DEV': 'roberta', 'NEOPETS_PLAY_AS_ROBERTA': 'darkest', 'NEOPETS_TRACE_PLAY_AS': '1'}, both(has(r'PLAY AS Darkest Faerie for Roberta: record Darkest Faerie of region 1432, scale set 0, 53 bones'), both(has(r'PLAY AS hero 1 action 0 \(Idle\) plays 6'), has(r'hero model built: hero 1 .*, as the Play as stand-in')))),
     ("909: a New Game from the title opens Lucy's talk box after the intro movies, and Tor walks once it ends (report 355)", 'SPEC-0026 (the movie step runs at the end of the pass that queued it); SPEC-0045 909 Update (the flag-107 talk)', 0, 909, ['--window', '--title', '--screenshot-at', '30', '--screenshot', os.path.join('private', 'shots', 'scen_355.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_PRESS': 'Enter@10,Enter@13', 'NEOPETS_TRACE_SCENE': '60', 'NEOPETS_DEV_SCRIPT': '1', 'NEOPETS_TRACE_SQUARE': '200,320,440,560,680', 'NEOPETS_TRACE_STICK': '800:87.5,0'}, both(has(r'SCENE tick 120 world 909 .*bars 1\.00->1\.00 cut false dialogue true '), has(r'SCENE tick 960 world 909 .*hero state [34] .*held false .*dialogue false '))),
     ("1096: the Undead Draik's fire and ice breaths each show a charge glow through the windup and then a flame (report 378)", "SPEC-0029 6.5 Beam drawing and Vector B (the charge effect from the windup's second tick); this build's stand-in effects until R-0356 is answered", 2300, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'fire breath@600,ice breath@1300', **STILL}, both(both(has(r'Undead Draik fire charge glow lit on tick'), has(r'Undead Draik fire breath flame lit')), both(has(r'Undead Draik ice charge glow lit on tick'), has(r'Undead Draik ice breath flame lit')))),
     ("1096: the Undead Draik's wind hazard carries its dust whirlwind from its spawn until its life runs out (report 386)", "SPEC-0029 6.6 Hazard appearance (effects 115 and 116); the stage switch is this build's diagnostic", 1800, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_TRACE_DRAIK_STAGE': '3', 'NEOPETS_DEV_BOSS_ATTACK': 'wind@600', **STILL}, both(has(r'Undead Draik wind hazard 1 drawn at'), has(r'Undead Draik wind hazard 1 gone on tick'))),
     ("1184: a Red Juppie's use effect follows the hero as he walks off, then ends (report 389)", "SPEC-0021 Use-request gate 1a (the use effect at the hero's position); that it then goes with him is this build's reading of the user's report and pictures", 600, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STICK': '62:1,0;200:0,0'}, use_effect_follows),
     ("1184: a Red Juppie used from the quick panel plays its red ribbon round the hero (report 388)", "SPEC-0021 Use-request gate 1a (the use effect); key 2018 from the user's pictures of the original until R-0357", 120, 1184, ['--give', '150'], {'NEOPETS_TRACE_HP': '50', 'NEOPETS_TRACE_USE': '60:150', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2018 of item 150 at')),
     ("1184: a Purple Juppie used from the quick panel plays one blue ribbon round the hero, not three colours (report 401)", "SPEC-0021 Use-request gate 1a (the use effect); key 2019 from the user's pictures of the original (reports 388 and 401) until R-0357", 120, 1184, ['--give', '149'], {'NEOPETS_TRACE_MP': '20', 'NEOPETS_TRACE_USE': '60:149', 'NEOPETS_TRACE_USEFX': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, has(r'USE EFFECT 2019 of item 149 at')),
+    ("bug reports 413 and 414: Fyora's Tower's switch columns add their glow, bolt and sparkles in display space, faint as in the original, not as bright solid columns", 'SPEC-0034 4.7 (the colour scale (2r, 2g, 2b, a), As = texel x vertex x scale alpha, the blend of each leaf: here Cs x As + Cd) and SPEC-0003 Effect model particles; the GS adds on display-space bytes and clamps the modulated colour (public GS documentation); the dark reference standing in for the destination is this build\'s', 0, 1428, ['--window', '--pack', '1428', '--flag', '322', '--flag', '328', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_414.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_FX': '1', 'NEOPETS_TRACE_FXMODELS': '1', 'NEOPETS_FREECAM': '-28.58,11.21,-326.62,-1.497,0.033'}, switch_columns_add_faintly),
     ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
@@ -4776,8 +4898,11 @@ SCENARIOS = [
     ("hazards of the user's: spikes every half second, a poison cloud once, a vent's bursts, lava's death and the respawn at the checkpoint, a kill that stands the hero on a point a second later, a died event that spares him, and a swinging log (roadmap part 34)", "SPEC-0057 Behavior 1A (the trigger callbacks' runs), 5A and 5B (vents and timed hazards), SPEC-0055 sections 5 and 8A (the death callback, deadly ground and its respawn), SPEC-0036 (statuses); the hazard piece, cycle and swing are this build's own level editor (docs/EDITOR-ROADMAP.md part 34)", 1500, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'hazard'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'}, hazards_hurt),
     ("script logic of the user's: two meanwhile lanes beside the main actions, a repeat, ifs on hp hero, hero, time, near, movie and chance with an else, leave areas walked out of but not left by a drop, a guard entering an area, a hit area struck once an attack, and the game's numbers in a text (roadmap part 35)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 35); `hero` tests SPEC-0053's active hero, `movie` SPEC-0026's played words (HasMoviePlayed), `hit` the hero's melee window (SPEC-0036 Hit detection), shots and Mote powers", 900, 909, ['--give', '100'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'logic'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_ATTACK': '300,420,540,660'}, script_logic),
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
-    ("racetrack: a white finish line crosses the track, every rock is a whole boulder, and the way out is the house's door (reports 369, 370, 371 and 385)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), both(has(r'level edits of 92000: .*scenery piece of 1023 11\b'), lacks(r'level edits of 92000: .*scenery piece of (?!1023 11\b)'))))),
-    ("racetrack: the user's own copy of it, saved by the editor once its pieces changed, is the racetrack the game loads, not the mod's (report 396)", "this build's own Whinny races mod (play/race.rs) and level editor (level_editor.rs racetrack_edits)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'racetrack'), **STILL}, both(has(r'level edits of 92000: character 1\s*\n'), lacks(r'level edits of 92000: .*scenery'))),
+    # The racetrack a player with no copy of their own gets is the shipped one (play/racetrack.txt, the user's edit of
+    # 2026-12-12, with its model of 1096); "path snow 2" is the finish line and the Crokabek Shoot's line.
+    ("racetrack: the shipped racetrack (the user's edit) loads with a white finish line across the track, every rock a whole boulder, and the way out the house's door (reports 369, 370, 371 and 385)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'crokabek'), **STILL}, both(both(has(r'level edits of 92000: .*model of 1096 1\b'), has(r'level edits of 92000: .*path snow 2\b')), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), both(has(r'level edits of 92000: .*scenery piece of 1023 11\b'), lacks(r'level edits of 92000: .*scenery piece of (?!1023 11\b)'))))),
+    ("racetrack: the user's own copy of it, saved by the editor once its pieces changed, is the racetrack the game loads, not the mod's (report 396)", "this build's own Whinny races mod (play/race.rs) and level editor (level_editor.rs racetrack_edits)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'racetrack'), **STILL}, both(has(r'level edits of 92000: character 1, other 1, path dirt 1, path snow 1\s*\n'), lacks(r'level edits of 92000: .*scenery'))),
+    ("racetrack: the Crokabek Shoot refuses Tor alone and Roberta without her wand, then Tor hands over, her shots at the sight hit enough of round 1's ten Crokabeks and Swamp Crokabeks to go on, and Triangle stops with Tor back and the score's NP paid (the user's request)", "this build's own minigame in the Whinny races mod (play/gallery.rs, neopets-sim gallery.rs; not in the original game); the birds are the disc's Crokabek and Swamp Crokabek records with SPEC-0065's flying (103) and knock-down (76) animations; the swap mode SPEC-0053; the wand gate SPEC-0033 Behavior 1A", 0, 92000, ['--level-script', 'crokabek'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'crokabek'), 'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_GALLERY_AIM': '0.4', 'NEOPETS_TRACE_GALLERY': '1'}, crokabek_shoot),
     ("1122: after a throw puts the camera up in the ceiling, it comes back down to the hero instead of staying on the floor above (report 397)", "SPEC-0027 Ground clearance, with this build's rule for a floor above the hero (camera.rs clear_ground)", 90, 1122, ['--start', '3.3,-195.4,-40'], {'NEOPETS_EYE_AT': '30:0.42,-25.38,-196.24', 'NEOPETS_TRACE_EYE': '30'}, both(has(r'EYE 30 pack 1122 hero [^\n]* eye -?[\d.]+,-2[0-9]\.'), has(r'EYE 60 pack 1122 hero [^\n]* eye -?[\d.]+,-4[0-6]\.'))),
     ("1122: each wave's Minions come at the hero, seen, as their region arrives, not only when he walks to their places (report 398)", "SPEC-0043 1122 trigger 5 and Update (each wave's LoadRegion, SetAI_Agro and DisableInvisibility); this build's hold for an entity not bound yet (play.rs pending_agro)", 1500, 1122, ['--flag', '31', '--start', ' -8,-140,-40', '--trace-to', ' -8,-127'], {'NEOPETS_TRACE_AGRO': '1', 'NEOPETS_TRACE_KILL': '1200', 'NEOPETS_TRACE_CHARS': '1450'}, both(has(r'held SetAI_Agro true DisableInvisibility true for entity 11 of 1122 run on tick \d+'), has(r'char Minion Brute 1122 entity Some\(14\) [^\n]* visible true'))),
     ("1122: the Faerie Sisters' health bars stack, each her own, three at most (report 399)", "this build's own stacked bars (hud.rs BarStack) over SPEC-0023 section 10's monster bar", 120, 1122, ['--flag', '31'], {'NEOPETS_ARM_BARS': '60'}, has(r'monster bars on tick 64: (Vanity|Spite|Malice) with \["(Vanity|Spite|Malice)", "(Vanity|Spite|Malice)"\] stacked above it')),
@@ -4802,7 +4927,7 @@ SCENARIOS = [
     ("puzzles of the user's: a block pushed onto a plate, a switch struck, a statue turned and the gate they open walked through (roadmap part 53)", "SPEC-0048 Movable blocks (the grab, the push of L = 0.5 S, the footprint step with the block's room as its patch) and its moving-rectangle volume contacts (kind 4: the hero's and a block's), SPEC-0041 1353 (the statue's turn, its hold and its test vector: 270 is on after two presses); the pieces, the switches' gate and its mover are this build's own level editor (docs/EDITOR-ROADMAP.md part 53)", 1500, 909, ['--give', '98'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'puzzles'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_BLOCK': '1', 'NEOPETS_TRACE_PUZZLES': '1', 'NEOPETS_TRACE_PLACE': '10:0,19;140:0,7.8;700:6,2.6;800:-6,2.3;1150:0,19', 'NEOPETS_TRACE_FACE': '10:0,30;140:0,10;700:6,4;800:-6,4;1150:0,30', 'NEOPETS_TRACE_STICK': '12:1,0;120:0,0;170:1,0;600:0,0;1160:1,0;1300:0,0', 'NEOPETS_TRACE_SQUARE': '160,640,820,900', 'NEOPETS_TRACE_ATTACK': '720'}, puzzles_solved),
     ("building kits of the user's: the hero walks into a house of one disc world's kit pieces through its door gap and is stopped by its back and side walls inside, and by a wall from outside (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kit pieces are a disc world's scenery grouped by their shapes, each made solid by a box round it: not in the original game)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits'), 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PLACE': f"30:0,-14;630:{-kit_house()[1]['side_out'] - 8:.2f},0", 'NEOPETS_TRACE_TOWARD': '31:0,40;330:40,0'}, kit_house_walked),
     ("building kits in the editor: the Project's kits read, a kit wall snapping end to end, corner to corner after a quarter turn, back after a small drag and not with kit snapping off, and one placed from the Walls folder solid and square (roadmap part 56)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 56; the kits, their snap points and the snapping are this build's own)", 0, 91001, ['--level-script', 'kits'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'kits')}, kits_snapped),
-    ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'waves'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves')}, waves_said),
+    ("wave events said plainly (roadmap part 63): the trigger button offers each wave and one wave (at first the spawner's last), and the event is written so", "this build's own level editor (docs/EDITOR-ROADMAP.md part 63; a spawner's waves are SPEC-0029's)", 0, 91000, ['--level-script', 'wave_events'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'wave_events')}, waves_said),
     ("townsfolk who stay (roadmap part 62): Sir Aldwin brought with his own ways stands at his place with own stay, keeps within 5 with own stay 5, and an event that walks him off sends him home; Oscar standing on Bogshot's land keeps his own talk", "the game's townsfolk (SPEC-0056: the standing code 0, the greeting and the wander) and their talk (SPEC-0022) on the game's land (SPEC-0018); own stay and the home action are this build's own level editor (docs/EDITOR-ROADMAP.md part 62)", 0, 91001, ['--level-script', 'stay'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'stay'), 'NEOPETS_TRACE_EVENTS': '1'}, stay_kept),
     ("the File menu: a version kept of a world as it was found, Save keeping another, the changed mark, Revert to saved and an older version brought back, Save as a new world, and Open going to a game world with the editor open there; the Worlds folders listing them (roadmap part 64)", "this build's own level editor (docs/LEVEL-EDITOR.md part 64, as Unity's File menu; not the game's)", 0, 91000, ['--level-script', 'files'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'files'), 'NEOPETS_NO_MOVIES': '1'}, files_saved_and_opened),
     ("names for things (roadmap part 71): the disc's things named and tagged from the command line, found by name and tag in the catalogue (and as JSON), the models not named yet with their contact sheet pages, and in the editor the Project's tiles showing the names, its search finding them, one renamed from its search box and a name set while it is open shown", "this build's own level editor and tools (docs/EDITOR-ROADMAP.md part 71; the names are the user's own, kept in names.txt; nothing of it is the game's)", 0, 909, ['--level-script', 'names'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'names'), 'NEOPETS_NO_MOVIES': '1'}, names_checked),
@@ -5022,9 +5147,11 @@ def mcp_server(env):
     wouldn't go in refused), part 104's world_interior (an interior made for a kit house's door, dry and then
     written, a shed's door sent into it, two refused, and its check), part 124's quest_write and quest_read with
     worlds (a quest across three worlds joined by doors; one with a mistake in one world's part refused, every file
-    as it was; campaign with none refused), and part 102's world_copy and script_info (an editable copy of Meridell
-    Village and its script listed; a copy of a world of the user's and the script of a flat world refused), each
-    answer checked; it ends when its input ends. The files it made are taken away."""
+    as it was; campaign with none refused), part 102's world_copy and script_info (an editable copy of Meridell
+    Village and its script listed; a copy of a world of the user's and the script of a flat world refused), and part
+    125's game_quests (the summary alone, side quests only, a side that isn't true or false refused) and template_make
+    with worlds (the errand quest template made over two of part 124's worlds and finished; a template of pieces over
+    worlds, and world and worlds both, refused), each answer checked; it ends when its input ends. The files it made are taken away."""
     import base64
     import json
     import queue
@@ -5070,7 +5197,7 @@ def mcp_server(env):
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
                   'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear', 'world_interior',
-                  'world_style', 'world_dress', 'world_looks'):
+                  'world_style', 'world_dress', 'world_looks', 'game_quests'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5422,11 +5549,11 @@ def mcp_server(env):
             a = ask(n, 'tools/call', {'name': name, 'arguments': {}})
             if 'error' not in a and not a.get('result', {}).get('isError'):
                 return f'{name} with no world: {a}'
-        # Part 80: the templates listed (the sixteen that come with the game), the fetch quest made into the world with
+        # Part 80: the templates listed (the twenty-one that come with the game), the fetch quest made into the world with
         # two to find (the solver finishing it), then refused: a value of the wrong type (its blank named, the file as
         # it was) and a template there isn't.
         bad, lines, _ = tool(110, 'template_list', {})
-        if bad or sorted(l.get('template') for l in lines) != TEMPLATE_NAMES or not all(l.get('blanks') for l in lines):
+        if bad or sorted(l.get('template') for l in lines) != SHIPPED_TEMPLATES or not all(l.get('blanks') for l in lines):
             return f'template_list: {lines}'
         bad, lines, _ = tool(111, 'template_make', {'world': world, 'template': 'fetch', 'at': [0, 0, -30], 'turn': 180, 'values': {'count': 2, 'reward': 20, 'quest': 'MCP errand'}}, 600)
         head = lines[0] if lines else {}
@@ -5653,6 +5780,36 @@ def mcp_server(env):
         last = lines[-1] if lines else {}
         if bad or last.get('ok') is not True or len(images) != 1 or not last.get('grid') or not any('buildings' in l for l in lines):
             return f'world_style with its picture: {bad} {lines[-3:]} {len(images)} images'
+        # Part 125: the game's own quests from the disc: the summary alone, side quests only, and a side that isn't true
+        # or false refused.
+        bad, lines, _ = tool(200, 'game_quests', {'summary': True}, 600)
+        if bad or len(lines) != 1 or not lines[0].get('quests') or lines[0].get('quests') != lines[0].get('story', 0) + lines[0].get('side', 0) or 'all' not in lines[0].get('survey', {}) or not lines[0].get('unknown'):
+            return f'game_quests summary: {bad} {lines}'
+        every = lines[0]
+        bad, lines, _ = tool(201, 'game_quests', {'side': True})
+        if bad or len(lines) != every['side'] + 1 or any(l.get('side') is not True for l in lines[:-1]) or lines[-1].get('story') != 0 or any(not l.get('steps') for l in lines[:-1]):
+            return f'game_quests side: {bad} {lines[:2]} {lines[-1:]}'
+        a = ask(202, 'tools/call', {'name': 'game_quests', 'arguments': {'side': 'yes'}})
+        if 'error' not in a and not a.get('result', {}).get('isError'):
+            return f'game_quests with side "yes": {a}'
+        # Part 125, a quest template across worlds: the errand made over part 124's village and farm (template_make
+        # with worlds) and finished by the solver, the wood as it was; a template of pieces over worlds refused with
+        # every file as it was; world and worlds both given refused.
+        untemplated = {w: level_of(w) for w in across}
+        bad, lines, _ = tool(203, 'template_make', {'worlds': [v, fm], 'template': 'errand', 'values': {'home': v, 'away': fm, 'quest': 'MCP basket', 'pay': 25}}, 600)
+        head = lines[0] if lines else {}
+        if bad or head.get('template') != 'errand' or head.get('ok') is not True or head.get('worlds') != [v, fm] or head.get('outline') != 'MCP basket' or head.get('home') != v \
+                or head.get('finished') is not True or head.get('errors') != 0 or head.get('blanks', {}).get('pay') != '25' or not any(l.get('outline') == 'MCP basket' and l.get('files') for l in lines[1:]):
+            return f'template_make with worlds: {bad} {lines[:3]}'
+        templated = {w: level_of(w) for w in across}
+        if templated[wd] != untemplated[wd] or templated[v] == untemplated[v] or '"MCP basket"' not in templated[v] or '"Tamsin the Weaver"' not in templated[fm]:
+            return f'the files after template_make with worlds: {templated}'
+        bad, lines, _ = tool(204, 'template_make', {'worlds': [v, fm], 'template': 'fetch'})
+        if not bad or 'puts pieces into one world' not in lines[0].get('error', '') or lines[-1].get('ok') is not False or lines[-1].get('written') is not False or any(level_of(w) != templated[w] for w in across):
+            return f'template_make of a template of pieces with worlds: {bad} {lines}'
+        a = ask(205, 'tools/call', {'name': 'template_make', 'arguments': {'world': v, 'worlds': [v, fm], 'template': 'errand'}})
+        if 'error' not in a and not a.get('result', {}).get('isError'):
+            return f'template_make with world and worlds: {a}'
         # Part 104: houses you can enter. A kit house with a door piece in front of it written into a new world; its
         # interior made dry (nothing written), then made (the interior's file, the door sent to its Entry, a point back
         # out); a shed's door sent into it (into); a door there isn't and an into a world that isn't an interior
@@ -6033,6 +6190,339 @@ def live_link(env):
 
 
 PY_DRIVERS = {'mcp': mcp_server, 'json': level_tools_json, 'live': live_link}
+
+# Bug report 406 (the user: "If I close my editor it forgets the undo and redos, so I have to manually delete or undo
+# stuff"): in a world of its own, three points added (one batch each) and one undone, the editor closed to play and
+# opened again: the two undo steps and the redo step are still there. The game quits and starts again: they come back
+# from the levels folder (history/91000), and the redo step is done. The world's file is then changed outside the
+# editor (a line added, as a text editor or an AI's tools would): the next opening has that change as one more undo
+# step, whose undo takes the file back to how the editor left it. The steps' files are taken away after.
+R406 = os.path.join(LEVELS, 'r406')
+TEST_LEVELS['r406'] = {91000: 'name "Kept steps"\nstart at 0 0 0\nsolid 1 box at 0 0 10 size 2 2 2\n'}
+EDITOR_SCRIPTS['r406a'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+op [{"op": "add", "line": "point _ at 5 0 5"}]
+wait 1
+op [{"op": "add", "line": "point _ at 6 0 5"}]
+wait 1
+op [{"op": "add", "line": "point _ at 7 0 5"}]
+wait 1
+undo
+wait 1
+history
+play
+wait 3
+editor
+wait 3
+history
+'''
+EDITOR_SCRIPTS['r406b'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+redo
+wait 1
+history
+'''
+EDITOR_SCRIPTS['r406c'] = '''world open 91000
+wait 6
+editor
+wait 3
+history
+undo
+wait 1
+history
+'''
+
+
+def undo_steps_kept(env):
+    """Report 406: the editor's undo and redo steps kept when it closes (`EDITOR_SCRIPTS['r406a']`), across quitting
+    the game (`r406b`, from the levels folder's history/91000), and a change made to the file while the editor was shut
+    as one more undo step (`r406c`)."""
+    env = dict(env, NEOPETS_EDITOR_HISTORY='1')
+    folder = env['NEOPETS_LEVELS_DIR']
+    level = os.path.join(folder, '91000.txt')
+    steps = os.path.join(folder, 'history', '91000')
+    made = []
+
+    def run(name):
+        path = os.path.join(folder, name + '-script.txt')
+        made.append(path)
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(EDITOR_SCRIPTS[name])
+        r = subprocess.run([exe, '--level-script', path], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=400)
+        out = r.stdout + r.stderr
+        if 'panicked' in out:
+            raise RuntimeError('the game panicked: ' + out[out.index('panicked'):][:300])
+        return out
+
+    def history(out):
+        return [(int(u), int(r), p.split()) for u, r, p in re.findall(r'^script: history undo (\d+) redo (\d+) \| pieces ([\d ]*)$', out, re.M)]
+
+    def kept(out):
+        return re.findall(r'^script: kept steps of 91000: undo (\d+) redo (\d+)( \(the file changed while the editor was shut: one of them\))?$', out, re.M)
+
+    def clear():
+        # The kept steps, and the versions the editor kept as it opened (part 67).
+        for kind in ('history', 'versions'):
+            d = os.path.join(folder, kind, '91000')
+            if os.path.isdir(d):
+                for f in os.listdir(d):
+                    os.remove(os.path.join(d, f))
+                os.rmdir(d)
+            if os.path.isdir(os.path.join(folder, kind)) and not os.listdir(os.path.join(folder, kind)):
+                os.rmdir(os.path.join(folder, kind))
+
+    try:
+        clear()
+        out = run('r406a')
+        h = history(out)
+        if len(h) != 3 or h[0][:2] != (0, 0) or h[1][:2] != (2, 1) or len(h[1][2]) != 3 or h[2] != h[1]:
+            return f'the steps before and after the editor closed and opened again: {h} {out[-1500:]}'
+        if kept(out) != [('2', '1', '')]:
+            return f'the opening\'s kept steps: {kept(out)}'
+        listing = os.path.join(steps, 'steps.txt')
+        if not os.path.exists(listing):
+            return f'no {listing} after the game quit'
+        with open(listing, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        if lines[:1] != ['neo-rs editor history 1'] or len(lines) != 4 or len(lines[2].split()) != 3 or len(lines[3].split()) != 2:
+            return f'{listing}: {lines}'
+        out = run('r406b')
+        h = history(out)
+        if len(h) != 2 or h[0][:2] != (2, 1) or h[1][:2] != (3, 0) or len(h[1][2]) != 4:
+            return f'the steps after the game started again, and the redo: {h} {out[-1500:]}'
+        if kept(out) != [('2', '1', '')]:
+            return f'the second run\'s kept steps: {kept(out)}'
+        with open(level, encoding='utf-8') as f:
+            before = f.read()
+        with open(level, 'a', encoding='utf-8', newline='\n') as f:
+            f.write('point 50 at 9 0 9\n')
+        out = run('r406c')
+        h = history(out)
+        if len(h) != 2 or h[0][:2] != (4, 0) or '50' not in h[0][2] or h[1][:2] != (3, 1) or '50' in h[1][2] or len(h[1][2]) != 4:
+            return f'the steps with the file changed while the editor was shut, and its undo: {h} {out[-1500:]}'
+        if kept(out) != [('4', '0', ' (the file changed while the editor was shut: one of them)')]:
+            return f'the third run\'s kept steps: {kept(out)}'
+        with open(level, encoding='utf-8') as f:
+            after = f.read()
+        if 'point 50' in after or after.count('point ') != before.count('point '):
+            return f'the file after undoing the outside change: {after}'
+        return None
+    finally:
+        for f in made:
+            if os.path.exists(f):
+                os.remove(f)
+        clear()
+
+
+PY_DRIVERS['r406'] = undo_steps_kept
+SCENARIOS.append(("bug report 406: the editor keeps its undo and redo steps when it closes and when the game quits (two undo steps and a redo step "
+                  "back after closing to play and opening again, and after the game started again; the redo done), and a change made to the world's file "
+                  "while the editor was shut is one more undo step, whose undo takes the file back",
+                  "this build's own level editor (part 25's Undo and Redo, part 67's reload of a file changed outside; not the game's)",
+                  0, 91000, ['--py', 'r406'], {'NEOPETS_LEVELS_DIR': R406, 'NEOPETS_NO_MOVIES': '1'}, None))
+
+# Bug report 407 (the user: "I want a scroll bar for the hierarchy and the assets tabs and for the models too and
+# inspector"): in Meridell Village (1023) with 120 points and a character of the user's (a long Hierarchy and a long
+# Inspector), the Project panel on All worlds' models, in a window of 1000 by 600: each list's bar shown, the
+# Hierarchy's thumb dragged from the bottom (where picking the character took it) half way up, a click on the track
+# above it paging back, the tiles', the Inspector's and the folders' tracks clicked below their thumbs; the panels
+# pictured before and after.
+TEST_LEVELS['r407'] = {1023: ''.join(f'point {i} at {-60 + i * 0.5} 30 600\n' for i in range(1, 121))
+                       + 'add 121 character 914 0 at -40 30 605 turn 180 0 0\nname 121 "Lucy"\n'}
+EDITOR_SCRIPTS['r407'] = '''world warp 1023
+wait 8
+editor
+wait 30
+add folder 8
+wait 3
+pick 121
+wait 2
+bar print
+shot private/shots/r407_bars.png
+bar hierarchy at 0.95
+down
+bar hierarchy at 0.5
+wait 0.5
+up
+wait 1
+bar print
+bar hierarchy at 0.01
+down
+up
+wait 1
+bar print
+bar tiles at 0.99
+down
+up
+wait 1
+bar inspector at 0.99
+down
+up
+wait 1
+bar print
+shot private/shots/r407_scrolled.png
+bar folders at 0.99
+down
+up
+wait 1
+bar print
+'''
+
+
+def bars_scroll(out):
+    """Report 407: the bars said where each list is (`bar print`, five times): the Hierarchy at its end after the pick,
+    its thumb dragged half way up, a page back up from a click above it; the tiles, the Inspector and then the folders'
+    tree paged on by clicks below their thumbs; the pictures written."""
+    said = re.findall(r'^script: bar (\w+): (-?\d+) to (\d+) of (\d+) in view; the bar (shown|hidden)', out, re.M)
+    if len(said) != 20:
+        return f'{len(said)} bar lines, not 20: {out[-2500:]}'
+    rounds = [{b: (int(f), int(l), int(t), s == 'shown') for b, f, l, t, s in said[k:k + 4]} for k in range(0, 20, 4)]
+    first, dragged, paged, clicked, folders = rounds
+    h = first['Hierarchy']
+    shown = h[1] - h[0]
+    last = h[2] - shown
+    if not h[3] or h[2] < 120 or h[0] < 0.8 * last:
+        return f'the Hierarchy\'s bar at first (at its end, the character picked): {h}'
+    d = dragged['Hierarchy']
+    if not (0.35 * last <= d[0] <= 0.65 * last):
+        return f'the Hierarchy\'s thumb dragged half way: {d} (the last first row {last})'
+    p = paged['Hierarchy']
+    if p[0] != max(d[0] - (shown - 1), 0):
+        return f'a click above the Hierarchy\'s thumb: {p} after {d}'
+    t0, t1 = first['Tiles'], clicked['Tiles']
+    if not t0[3] or t0[0] != 0 or t1[0] != min(t0[1] - 1, t0[2] - t0[1]):
+        return f'the tiles\' bar, then a click below its thumb: {t0} {t1}'
+    i0, i1 = first['Inspector'], clicked['Inspector']
+    if not i0[3] or i0[0] != 0 or abs(i1[0] - min(i0[1] - 1, i0[2] - i0[1])) > 1:
+        return f'the Inspector\'s bar, then a click below its thumb: {i0} {i1}'
+    f0, f1 = first['Folders'], folders['Folders']
+    if not f0[3] or f0[0] != 0 or f1[0] != min(f0[1] - 1, f0[2] - f0[1]):
+        return f'the folders\' bar, then a click below its thumb: {f0} {f1}'
+    for f in ('r407_bars.png', 'r407_scrolled.png'):
+        path = os.path.join('private', 'shots', f)
+        if not os.path.exists(path):
+            return f'no picture {path}'
+    return None
+
+
+SCENARIOS.append(("bug report 407: scroll bars on the editor's Hierarchy, the Project panel's folders and tiles (the models) and the Inspector: each shown "
+                  "where its list is longer than its view, the Hierarchy's thumb dragged half way and a page back from a click on its track, the tiles, "
+                  "the Inspector and the folders paged by clicks below their thumbs",
+                  "this build's own level editor (Unity's scroll bars; not the game's)", 0, 1023, ['--level-script', 'r407'],
+                  {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r407'), 'NEOPETS_WINDOW': '1000x600'}, bars_scroll))
+
+
+# Bug reports 408 and 409 (the user, in Fyora's Library, world 1299: "The background is missing."): the five placed
+# objects of pack 1299 are the starry void around the endless staircase (a dark starfield shell, a misty purple cloud
+# shell and three grey wisp shells). They stayed in state 3, so nothing drew them and sky dome 1's blue sky and sea
+# showed behind the stairs. The puzzle's build turns them on (SPEC-0028 Pack 1299 looping-door puzzle, Resets), and
+# their cloud and wisp layers, which no pixel of passes the alpha test, draw blended (SPEC-0003 TEST) as the GS blends
+# display bytes (`pass1::layer`, over the far sprites' dark floor). Pictured in the Original grade (NEOPETS_GFX) from
+# the report's eye at the door; the top right of the picture, sky before, is to be the void: no dome blue there, and
+# the void's purple mist (blue and red above green on the whole).
+def void_behind_stairs(out):
+    if 'stair puzzle of 1299: 5 placed objects on' not in out:
+        return f'the puzzle did not turn the placed objects on: {out[-1500:]}'
+    path = os.path.join('private', 'shots', 'r408_void.png')
+    if not os.path.exists(path):
+        return f'no picture {path}'
+    w, h, bpp, rows = png_rows(path)
+    px = [rows[y][x * bpp:x * bpp + 3] for y in range(int(h * 0.12), int(h * 0.45), 4) for x in range(int(w * 0.62), w, 4)]
+    blue = sum(1 for r, g, b in px if b > r + 40 and b > g + 15 and b > 120)
+    mean = [sum(p[k] for p in px) / len(px) for k in range(3)]
+    if blue > 0.02 * len(px):
+        return f'{blue} of {len(px)} pixels of the sky corner are the dome\'s blue (mean {mean})'
+    if not (mean[2] > mean[1] and mean[0] > mean[1] - 4 and 25 < sum(mean) / 3 < 200):
+        return f'the sky corner\'s mean colour {mean} is not the void\'s purple mist'
+    return None
+
+
+SCENARIOS.append(("bug reports 408 and 409: in Fyora's Library (1299) the starry void is behind the endless staircase, its five placed objects turned on "
+                  "by the puzzle's build with their misty layers blended, not sky dome 1's blue sky and sea",
+                  "SPEC-0028 Pack 1299 looping-door puzzle (Resets: the build re-activates every placed object; the spin and the offset); SPEC-0003 TEST "
+                  "(a pixel failing the alpha test is still blended); SPEC-0046 Sky domes (dome 1 for 1299, drawn first, covered by everything)",
+                  0, 1299, ['--window', '--pack', '1299', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r408_void.png')],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_FREECAM': '-113.66,64.68,-79.33,0.3586,-0.0118,90'}, void_behind_stairs))
+
+
+# Bug report 415 (the user, in the Altador tower, world 1411: "The window shows only purple"): outside the tower's
+# windows stands a card of the level (scene part 288, environment-mapped, the ordinary blend, vertex colour
+# (38, 0, 51) at alpha 96 of 128). No pixel of it passes the alpha test, so the original lays it over sky dome 3's
+# yellow cloudy sky as a see-through purple wash (SPEC-0003 TEST; blended as the GS blends display bytes, `pass1::layer`,
+# over a sky's brightness, `pass1::ENV_LAYER_FLOOR`); drawn solid with the 0.5 mask, it hid the sky behind a flat
+# purple (77, 0, 76). Pictured in the Original grade (NEOPETS_GFX) from the report's eye at the window: inside the
+# window the purple is gone (green well above 0), the sky is warm (red above green) and the dome's clouds show through
+# (not one flat colour).
+def window_sky(out):
+    if 'ENVLAYER 1411 part 288 ' not in out:
+        return 'the sky card (1411 part 288) was not drawn as a blended layer'
+    path = os.path.join('private', 'shots', 'r415_window.png')
+    if not os.path.exists(path):
+        return f'no picture {path}'
+    w, h, bpp, rows = png_rows(path)
+    px = [rows[y][x * bpp:x * bpp + 3] for y in range(int(h * 0.05), int(h * 0.45), 3) for x in range(int(w * 0.47), int(w * 0.58), 3)]
+    mean = [sum(p[k] for p in px) / len(px) for k in range(3)]
+    flat = sum(1 for r, g, b in px if g < 8)
+    spread = max(sum(p) for p in px) - min(sum(p) for p in px)
+    if flat > 0.05 * len(px):
+        return f'{flat} of {len(px)} pixels in the window are the flat purple (no green; mean {mean})'
+    if not (mean[1] > 30 and mean[0] > mean[1] + 10):
+        return f"the window's mean colour {mean} is not the evening sky"
+    if spread < 30:
+        return f'the window is one flat colour (spread {spread}, mean {mean})'
+    return None
+
+
+SCENARIOS.append(("bug report 415: in the Altador tower (1411) the evening sky shows through the window, the card outside it blended over sky dome 3, "
+                  "not a flat purple",
+                  "SPEC-0003 TEST (a pixel failing the alpha test is still blended and writes no depth); SPEC-0046 Sky domes (dome 3 for 1411, drawn first)",
+                  0, 1411, ['--window', '--pack', '1411', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'r415_window.png')],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_TRACE_LAYER': '1', 'NEOPETS_FREECAM': '-68.954,153.004,142.686,0.4385,0.3931,90'}, window_sky))
+
+# Bug reports 416 to 421 (the user, in the Mortog shrine 1363 and Fyora's shrine garden 1398). One run: 1363 with the
+# Mortog puzzle done (692) and the Darkest Faerie's spell on its world (216 with 332, the music selector 10 test),
+# every enemy defeated on tick 20 (its Minions include entities 13, 14 and 15), the hero at the shrine door and
+# Square, so the exterior is replaced by 1398.
+SHRINE_RUN = (400, 1363, ['--flag', '692', '--flag', '216', '--flag', '332'],
+              {'NEOPETS_TRACE_KILL': '20', 'NEOPETS_TRACE_PLACE': '40:0.318,447.83', 'NEOPETS_TRACE_SQUARE': '60',
+               'NEOPETS_TRACE_SLOTS': '1', 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_SKIN': '1',
+               'NEOPETS_TRACE_PLACED': '1398:16-16'})
+
+# 418 to 421: on the tick 1398 arrived, the script's dead list still held 1363's (its defeated Minions 13 to 15), so
+# 1398's stage 2 helper counted its own AI 13 to 15 dead, finished stage 2 unplayed (flag 721) and loaded the
+# Miamice over stage 1's Drackonacks; finishing stage 1 later loaded stage 2's Minions over the Miamice. The lists
+# are now refreshed before the world's Update.
+SCENARIOS.append(("bug reports 418 to 421: crossing from the Mortog shrine (1363) into Fyora's shrine garden (1398) keeps stage 1: "
+                  "the Drackonacks load and stage 2 is not finished by 1363's defeated Minions",
+                  "SPEC-0043 1398 (Init's thread 6 for the first unfinished stage; the stage 2 helper's count of dead AI 13 to 15); "
+                  "SPEC-0030 row 45 (IsAI_Dead reads the current world's characters and kill memory)",
+                  *SHRINE_RUN,
+                  both(both(has(r'replacing the exterior with slot 174 \(pack 1398\)'), has(r'region 1399 for slot 0 of 1398')),
+                       lacks(r'flags on \[[^\]]*\b721\b'))))
+
+# 417: 1398's Init stops effect 16 (the light trigger 37 starts on the hero's arrival) on both flag-106 branches; it
+# had stayed on from the load bind, a beam of light in the hall.
+SCENARIOS.append(("bug report 417: no beam of light in Fyora's shrine garden hall (1398): its Init stops effect 16",
+                  "SPEC-0043 1398 Init (both branches then StopEffect(16)); trigger 37 (StartEffect(16))",
+                  *SHRINE_RUN,
+                  both(has(r'PLACED tick 300 world 1398: 0 active'), lacks(r'PLACED tick [23]00 world 1398: [1-9]'))))
+
+# 416: in a world under the Darkest Faerie's spell every character of a block takes the override skin colours, lavender
+# and plum (SPEC-0040 Behavior 26 item 5). The Mortogs' bodies read those two slots, so they were purple frogs; this
+# build keeps their own colours (class 39, like the Undead Draik's class 12), while the Minions still take the spell's.
+SCENARIOS.append(("bug report 416: the Mortogs of the Mortog shrine (1363) keep their own green under the Darkest Faerie's spell; "
+                  "the Minions there still take its skin colours",
+                  "SPEC-0040 Behavior 26 item 5 (the override set); this build: class 39 (Mortog) exempt after the user's report",
+                  *SHRINE_RUN,
+                  both(both(count(r'SKIN "" of pack 1363 slot 255: selector Some\(10\), override true', 0),
+                            has(r'SKIN "" of pack 1363 slot 255: selector Some\(10\), override false')),
+                       has(r'SKIN "Minion \w+" of pack 1363 slot 0: selector Some\(10\), override true'))))
 
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
@@ -8219,6 +8709,9 @@ SCENARIOS.append(("put it by something (roadmap part 79): a ring of 8 lamps roun
 # panel's Templates folder, the treasure hunt put in by the script, and the world solved.
 TEMPLATE_LEVELS = os.path.abspath(os.path.join(LEVELS, 'templates'))
 TEMPLATE_NAMES = ['arena', 'catch', 'defend', 'door', 'escort', 'fetch', 'hunt', 'maze', 'pattern', 'race', 'seek', 'shop', 'square', 'targets', 'trial', 'whack']
+# Part 125's five quest templates across worlds (outline templates), made over a campaign, not into one world.
+QUEST_TEMPLATE_NAMES = ['errand', 'favours', 'gather', 'opening', 'reply']
+SHIPPED_TEMPLATES = sorted(TEMPLATE_NAMES + QUEST_TEMPLATE_NAMES)
 TEMPLATE_QUESTS = {'arena': 'The arena', 'door': 'The locked door', 'escort': 'Safe passage', 'fetch': 'Lost and found', 'hunt': 'Treasure hunt', 'trial': 'Beat the clock'}
 TEST_LEVELS['templates'] = {
     91000: 'name "Hector\'s field"\nground grass\nstart at 0 0 0\nadd 1 character 914 0 at 6 0 4 turn 180 0 0\nname 1 "Hector"',
@@ -8290,10 +8783,11 @@ def templates_made(env):
         return None
 
     try:
-        # The list: the sixteen that come with the game, each with its blanks.
+        # The list: the twenty-one that come with the game (part 125's five quests across worlds among them), each with
+        # its blanks.
         code, out, err = run('--level-templates', '--json')
         lines = jl(out)
-        if code != 0 or [l.get('template') for l in lines] != TEMPLATE_NAMES or any(not l.get('blanks') or not l.get('about') or 'error' in l for l in lines):
+        if code != 0 or [l.get('template') for l in lines] != SHIPPED_TEMPLATES or any(not l.get('blanks') or not l.get('about') or 'error' in l for l in lines):
             return f'--level-templates --json: {code} {out[:600]} {err[-300:]}'
         giver = next((b for b in next(l for l in lines if l['template'] == 'fetch')['blanks'] if b['name'] == 'giver'), {})
         if giver.get('type') != 'character' or giver.get('default') != '914 0' or giver.get('piece') != 1 or giver.get('needed') is not False or not giver.get('about'):
@@ -8358,7 +8852,7 @@ def templates_made(env):
         code, out, _ = run('--level-templates', '--json')
         lines = jl(out)
         names = [l.get('template') for l in lines]
-        if names[:2] != ['broken', 'need'] or names[2:] != TEMPLATE_NAMES or 'error' not in lines[0] or lines[0].get('line') != 4 or 'error' in lines[1]:
+        if names[:2] != ['broken', 'need'] or names[2:] != SHIPPED_TEMPLATES or 'error' not in lines[0] or lines[0].get('line') != 4 or 'error' in lines[1]:
             return f'the list with the user\'s templates: {lines[:3]}'
         need = next((b for b in lines[1]['blanks'] if b['name'] == 'words'), {})
         if need.get('needed') is not True or 'default' in need:
@@ -8391,20 +8885,20 @@ def templates_made(env):
 
 
 PY_DRIVERS['templates'] = templates_made
-SCENARIOS.append(("templates (roadmap part 80): the sixteen that come with the game listed with their blanks, each made with its defaults in a fresh world, checked "
+SCENARIOS.append(("templates (roadmap part 80): the twenty-one that come with the game listed with their blanks, the sixteen of pieces each made with its defaults in a fresh world, checked "
                   "and its quest finished by the solver; the fetch quest made with a piece of the world (Hector) standing in for its giver and played through "
                   "by the player bot, as the treasure hunt is; the locked door turned a quarter; values of the wrong type, a blank it hasn't, a piece and a "
                   "thing that aren't, and a needed blank left out refused with their blank and fix and the file left as it was; a user's templates listed "
                   "first (one with a mistake, with its line)",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91000, ['--py', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS}, None))
-SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the sixteen, the script's template place puts the "
+SCENARIOS.append(("templates (roadmap part 80) in the editor: the Project panel's Templates folder lists the twenty-one, the script's template place puts the "
                   "treasure hunt in with its defaults and the world can be finished; a template it hasn't, the script's template list, and a refused template make",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 80; not in the original game)", 0, 91001, ['--level-script', 'templates'], {'NEOPETS_LEVELS_DIR': TEMPLATE_LEVELS},
                   lambda out: (has(r'add window: hunt \| template: A treasure hunt')(out) or has(r'add window: fetch \| template: ')(out)
                                or has(r'script: template hunt put \[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11\] into world 91001')(out)
                                or has(r'script: world 91001: can be finished')(out) or has(r'script: quest "Treasure hunt" \(quest 2 in world 91001\): can be finished')(out)
                                or has(r"script: template nothing: there's no template of that name")(out)
-                               or count(r'script: template \{"about"', 16)(out)
+                               or count(r'script: template \{"about"', 21)(out)
                                or has(r'script: template \{"blank":"count","error":[^\n]*"fix"')(out) or has(r'script: template \{"ok":false,"template":"fetch","world":91001,"written":false\}')(out))))
 
 
@@ -9932,6 +10426,283 @@ SCENARIOS.append(("the doors of an editable copy (the level editor's roadmap par
                   "the game's doors (SPEC-0006 Doors; Interior entry and leaving) run by this build's own level script in a world of the user's, and "
                   "this build's own interiors (docs/EDITOR-ROADMAP.md parts 102 and 104)",
                   0, 91000, ['--level-script', 'copy_doors'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'copy_doors'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_START_FLAGS': '136'}, copy_doors_taken))
+
+
+# Part 125, how the game's own quests are shaped: the game's quests listed from the disc's quest rows. The scenario
+# checks the shape of the answer, not the game's content: every quest line has its fields, the steps' kinds are the
+# listing's words, the flags are the game's (0 to 742), a chain's steps join, the summary counts what was listed, and
+# the filters, the text form, a refused word and the script's command answer as the guide says.
+GAME_QUESTS = os.path.abspath(os.path.join(LEVELS, 'gamequests'))
+os.makedirs(GAME_QUESTS, exist_ok=True)
+GQ_KINDS = {'talk', 'fetch', 'deliver', 'defeat', 'reach', 'find', 'rescue', 'task', 'cutscene', 'other'}
+GQ_SHAPES = {'one step', 'chain', 'parallel', 'mixed'}
+
+
+def gq_problem(q, names):
+    """What is wrong with one quest line of --level-game-quests --json (None: nothing)."""
+    keys = {'quest', 'side', 'act', 'rows', 'shape', 'flags', 'steps', 'areas', 'area_changes', 'returns', 'worlds', 'characters', 'hand_ons', 'items', 'money', 'gives', 'after', 'during', 'leads_to', 'opened_with'}
+    if set(q) != keys:
+        return f'its fields are {sorted(q)}'
+    if not isinstance(q['side'], bool) or q['shape'] not in GQ_SHAPES or not q['steps'] or q['gives'] is not None:
+        return 'its side, shape, steps or gives'
+    if q['act'] is not None and q['act'] not in (1, 2, 3, 4):
+        return f'act {q["act"]}'
+    if q['rows'] != sorted(q['rows']) or q['rows'] != [s['row'] for s in q['steps']]:
+        return 'its rows'
+    flags = q['flags']['start'] + q['flags']['advance'] + q['flags']['finish']
+    if any(not isinstance(f, int) or not 0 <= f <= 742 for f in flags):
+        return f'flags {q["flags"]}'
+    for s in q['steps']:
+        if s['kind'] not in GQ_KINDS or not isinstance(s['text'], str):
+            return f'step {s}'
+        for k in ('start', 'done'):
+            if s[k] is not None and not 0 <= s[k] <= 742:
+                return f'step flag {s}'
+        if s['listed'] != (s['start'] is not None and s['done'] is not None) or s['marker'] not in ('story', 'side', None):
+            return f'step {s}'
+        if s['map'] is not None and len(s['map']) != 2:
+            return f'step map {s}'
+        if s['worlds'] and not s['area_name']:
+            return f'worlds with no area {s}'
+        if any(w not in q['worlds'] for w in s['worlds']) or any(c not in q['characters'] for c in s['characters']):
+            return 'a step\'s worlds or characters not the quest\'s'
+    if q['shape'] == 'chain' and any(a['done'] != b['start'] for a, b in zip(q['steps'], q['steps'][1:])):
+        return 'a chain whose steps don\'t join'
+    if len(q['steps']) == 1 and q['shape'] != 'one step':
+        return 'one step, another shape'
+    if len(q['areas']) != len(set(q['areas'])) or q['area_changes'] < max(0, len(q['areas']) - 1):
+        return f'areas {q["areas"]} {q["area_changes"]}'
+    for k in ('after', 'during', 'leads_to', 'opened_with'):
+        if any(n not in names or n == q['quest'] for n in q[k]):
+            return f'{k} {q[k]}'
+    if any(set(i) != {'item', 'name'} for i in q['items']):
+        return f'items {q["items"]}'
+    return None
+
+
+def game_quests(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    script = os.path.join(folder, 'gamequests-script.txt')
+
+    def run(*args, wait=900):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', stdin=subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    try:
+        # All of them (the catalogue is read the first time in this folder, slowly).
+        code, out, err = run('--level-game-quests', '--json')
+        a = jl(out)
+        if code != 0 or len(a) < 2 or len(a) != len(out.splitlines()):
+            return f'--level-game-quests --json: {code} {out[:300]} {err[-300:]}'
+        quests, summary = a[:-1], a[-1]
+        names = {q.get('quest') for q in quests}
+        if len(names) != len(quests):
+            return 'two quests of one name'
+        for q in quests:
+            bad = gq_problem(q, names)
+            if bad:
+                return f'quest {q.get("quest")!r}: {bad}'
+        if summary.get('quests') != len(quests) or summary.get('of') != len(quests) or summary.get('steps') != sum(len(q['steps']) for q in quests):
+            return f'the summary\'s counts: {json.dumps(summary)[:400]}'
+        if summary.get('story') != sum(not q['side'] for q in quests) or summary.get('side') != sum(q['side'] for q in quests) or not summary['story'] or not summary['side']:
+            return f'story and side: {summary.get("story")} {summary.get("side")}'
+        sv = summary.get('survey', {})
+        for part, qs in (('all', quests), ('story', [q for q in quests if not q['side']]), ('side', [q for q in quests if q['side']])):
+            s = sv.get(part, {})
+            if s.get('quests') != len(qs) or sum(s.get('steps_per_quest', {}).values()) != len(qs) or sum(s.get('step_kinds', {}).values()) != sum(len(q['steps']) for q in qs) or sum(s.get('shapes', {}).values()) != len(qs):
+                return f'the {part} survey: {s}'
+            if s.get('returning') != sum(q['returns'] for q in qs) or s.get('after_another') != sum(bool(q['after']) for q in qs):
+                return f'the {part} survey\'s joins: {s}'
+        if not summary.get('known') or len(summary.get('unknown', [])) < 2 or summary.get('notes') != [] or not (summary.get('lines') or {}).get('median'):
+            return f'the summary\'s known, unknown, notes and lines: {json.dumps(summary)[:600]}'
+        # The disc's areas and the catalogue's worlds are read: some steps have an area and its worlds, some quests
+        # cross areas, and some join others by their flags.
+        if not any(s['area_name'] and s['worlds'] for q in quests for s in q['steps']) or not any(len(q['areas']) > 1 for q in quests) or not any(q['after'] for q in quests):
+            return 'no step with an area and worlds, no quest over two areas, or none after another'
+        # Side quests only, the summary alone.
+        code, out, err = run('--level-game-quests', 'side', '--summary', '--json')
+        b = jl(out)
+        if code != 0 or len(b) != 1 or b[0].get('quests') != summary['side'] or b[0].get('story') != 0 or b[0]['survey']['side'] != sv['side']:
+            return f'side --summary: {code} {out[:300]}'
+        # A word of a quest's name: only quests named with it.
+        word = next(w for q in quests for w in q['quest'].split() if len(w) > 3)
+        code, out, err = run('--level-game-quests', word, '--json')
+        c = jl(out)
+        if code != 0 or len(c) < 2 or any(word.lower() not in q['quest'].lower() for q in c[:-1]) or c[-1].get('quests') != len(c) - 1:
+            return f'the word {word!r}: {code} {out[:300]}'
+        code, out, err = run('--level-game-quests', 'zzzz no such quest', '--json')
+        d = jl(out)
+        if code != 0 or len(d) != 1 or d[0].get('quests') != 0 or not d[0].get('notes'):
+            return f'no quest so named: {code} {out[:300]}'
+        # The words for people.
+        code, out, err = run('--level-game-quests')
+        if code != 0 or 'Not known:' not in out or out.count('Story quest "') != summary['story'] or out.count('Side quest "') != summary['side'] or 'Kinds of step' not in out:
+            return f'the text form: {code} {out[:300]} {out[-300:]}'
+        # A word it doesn't take.
+        code, out, err = run('--level-game-quests', '--rows', '--json')
+        e = jl(out)
+        if code != 2 or len(e) != 1 or 'error' not in e[0] or '--level-game-quests' not in e[0].get('fix', ''):
+            return f'--rows: {code} {out[:300]}'
+        # The script's command, in the game: the same answer from its own tables.
+        with open(script, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('gamequests side --summary\ngamequests --rows\n')
+        code, out, err = run('--level-script', script, wait=400)
+        said = [json.loads(l[len('script: gamequests '):]) for l in out.splitlines() if l.startswith('script: gamequests {')]
+        if len(said) != 2 or said[0].get('quests') != summary['side'] or said[0]['survey'] != b[0]['survey'] or 'error' not in said[1]:
+            return f'the script\'s gamequests: {said} {out[-400:]} {err[-300:]}'
+        return None
+    finally:
+        if os.path.exists(script):
+            os.remove(script)
+
+
+PY_DRIVERS['gamequests'] = game_quests
+SCENARIOS.append(("the game's quests (roadmap part 125): --level-game-quests lists the game's own quests from the disc's quest rows, each with its steps and their kinds, its flags, "
+                  "areas, worlds, characters and joins, then the survey and what isn't known; checked for the answer's shape (fields, kinds, flags, chains joined, counts), "
+                  "the story and side filters, a word of a name, the summary alone, the text form, a refused word, and the script's gamequests",
+                  "this build's own level tools (docs/EDITOR-ROADMAP.md part 125), from SPEC-0049 Quest rows and SPEC-0058 (the game's quests read at run time)", 0, 0, ['--py', 'gamequests'], {'NEOPETS_LEVELS_DIR': GAME_QUESTS}, None))
+
+
+# Part 125, quest templates across worlds: a test campaign of four worlds made with the tools (two villages and a farm
+# joined by doors, and a high meadow no door leads to), then the five quest templates that come with the game made
+# over it with their defaults (--level-make NAME campaign), each written into the worlds its parts are in and finished
+# by the solver, the opening quest's way leading into the meadow; an errand of the user's own values in the text form,
+# a reply made by the script's template make, and three refused makes (a template of pieces, a blank's value out of its
+# range, a world the outline names outside the worlds given) with every file as it was.
+QUEST_TEMPLATES = os.path.abspath(os.path.join(LEVELS, 'questtemplates'))
+QT_OPS = {
+    91000: [{'op': 'add', 'line': 'point 1 at 0 0 4'}, {'op': 'add', 'line': 'door 2 go 91001 1 touch at 30 0 0 size 2 4 6'}, {'op': 'add', 'line': 'door 3 go 91002 1 touch at -30 0 0 size 2 4 6'}],
+    91001: [{'op': 'add', 'line': 'point 1 at 0 0 4'}, {'op': 'add', 'line': 'door 2 go 91000 1 touch at -30 0 0 size 2 4 6'}],
+    91002: [{'op': 'add', 'line': 'point 1 at 0 0 4'}, {'op': 'add', 'line': 'door 2 go 91000 1 touch at 30 0 0 size 2 4 6'}],
+    91003: [{'op': 'add', 'line': 'point 1 at 0 0 4'}],
+}
+QT_CAMPAIGN = 'neo-rs campaign 1\nname "Two villages and a meadow"\nworld 91000\nworld 91001\nworld 91002\nworld 91003\nstart 91000\n'
+# Each template, its quest's default name, and the worlds it writes into with its defaults.
+QT_MADE = [('errand', 'A basket to deliver', [91000, 91001]), ('gather', 'Starberries for the pie', [91000, 91001, 91002]),
+           ('favours', 'One good turn', [91000, 91001, 91002]), ('opening', 'The shut way', [91000, 91001, 91003]), ('reply', 'Word from the wood', [91000, 91002])]
+QT_SCRIPT = ('template make reply campaign with quest="A second answer" sender_name="Old Bram" receiver_name="Widow Fenn" home=91001 away=91002 gift=57 answer=58 pay=5' + chr(10)
+             + 'template make fetch campaign' + chr(10))
+
+
+def quest_templates(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    worlds = [91000, 91001, 91002, 91003]
+    names = ['campaign.txt', 'catalog.txt', 'save.bin', 'save.bin.quests.txt', 'qt-script.txt']
+    names += [f'{w}{e}' for w in worlds for e in ('.txt', '.land', '.map.png', '.map.txt')]
+
+    def clean():
+        for n in names:
+            if os.path.exists(os.path.join(folder, n)):
+                os.remove(os.path.join(folder, n))
+        for w in worlds:
+            remove_world_files_versions(folder, w)
+
+    def run(*args, given=None, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def texts():
+        out = {}
+        for w in worlds:
+            with open(os.path.join(folder, f'{w}.txt'), encoding='utf-8') as f:
+                out[w] = f.read()
+        return out
+
+    clean()
+    try:
+        # The four worlds, made and joined with the tools, and the campaign.
+        for w, name in zip(worlds, ('East village', 'West village', 'Farm', 'High meadow')):
+            code, out, err = run('--level-new', name)
+            if code != 0 or out.split()[:1] != [str(w)]:
+                return f'--level-new {name}: {code} {out[:200]} {err[-200:]}'
+        for w in worlds:
+            code, out, err = run('--level-op', str(w), '-', given=json.dumps(QT_OPS[w]))
+            if code != 0:
+                return f'--level-op {w}: {code} {[l for l in out.splitlines() if "error" in l][:2]} {err[-200:]}'
+        with open(os.path.join(folder, 'campaign.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(QT_CAMPAIGN)
+        code, out, err = run('--campaign-check')
+        if code != 0 or '0 errors' not in out:
+            return f'--campaign-check: {code} {out[-400:]} {err[-200:]}'
+        # The list marks the five as quests across worlds.
+        code, out, err = run('--level-templates', '--json')
+        listed = {l.get('template'): l for l in jl(out)}
+        if code != 0 or sorted(n for n, l in listed.items() if l.get('outline') is True) != QUEST_TEMPLATE_NAMES or any(not listed[n].get('blanks') or any(b.get('needed') for b in listed[n]['blanks']) for n in QUEST_TEMPLATE_NAMES):
+            return f'--level-templates --json\'s quest templates: {code} {[listed.get(n) for n in QUEST_TEMPLATE_NAMES]} {err[-200:]}'
+        # Each made over the campaign with its defaults: written into its worlds alone, and finished by the solver.
+        for name, quest, into in QT_MADE:
+            before = texts()
+            code, out, err = run('--level-make', name, 'campaign', '--json', wait=900)
+            lines = jl(out)
+            head = lines[0] if lines else {}
+            if code != 0 or head.get('template') != name or head.get('ok') is not True or head.get('worlds') != worlds or head.get('outline') != quest or head.get('home') != 91000 \
+                    or head.get('written') is not True or head.get('errors') != 0 or head.get('finished') is not True or (name == 'errand' and head.get('all_finished') is not True):
+                return f'--level-make {name} campaign: {code} {lines[:3]} {err[-300:]}'
+            outline = lines[1] if len(lines) > 1 else {}
+            if outline.get('ok') is not True or outline.get('home') != 91000 or not outline.get('files'):
+                return f'--level-make {name} campaign, the outline\'s answer: {lines[1:3]}'
+            after = texts()
+            changed = [w for w in worlds if after[w] != before[w]]
+            if changed != into or f'"{quest}"' not in after[91000] or any(not after[w].startswith(before[w].rstrip('\n')) for w in worlds):
+                return f'--level-make {name} campaign changed {changed}, not {into} (or a world\'s own lines): {after}'
+        made = texts()
+        if 'exit 91003 0' not in made[91000] or 'door ' not in made[91003] or 'go 91000 0' not in made[91003]:
+            return f'the opening quest\'s way into the meadow and back: {made[91000][-600:]} {made[91003]}'
+        # Refused: a template of pieces over the campaign, a blank's value out of its range, and a world the outline
+        # names that isn't one of those given (the outline's refusal, with its world); every file as it was.
+        for args, want in ((['fetch', 'campaign'], lambda ls: 'puts pieces into one world' in ls[0].get('error', '')),
+                           (['errand', 'campaign', 'with', 'home=5'], lambda ls: any(l.get('blank') == 'home' and l.get('fix') for l in ls)),
+                           (['errand', '91000,91002', 'with', 'away=91001', 'quest=Nowhere', 'sender_name=Nobody', 'receiver_name=No one'], lambda ls: any(l.get('world') == 91001 and l.get('part') and l.get('fix') for l in ls) and any(l.get('outline') == 'Nowhere' and l.get('ok') is False for l in ls))):
+            code, out, err = run('--level-make', *args, '--json', wait=900)
+            lines = jl(out)
+            if code != 1 or not lines or not want(lines) or lines[-1].get('ok') is not False or lines[-1].get('written') is not False or lines[-1].get('template') != args[0]:
+                return f'--level-make {" ".join(args)} refused: {code} {lines} {err[-300:]}'
+            if texts() != made:
+                return f'the refused --level-make {" ".join(args)} changed a file'
+        # An errand of the user's own, given in the farm and taken to the west village, in the text form.
+        code, out, err = run('--level-make', 'errand', 'campaign', 'with', 'quest=Wool for the loom', 'sender_name=Farmer Ash', 'receiver_name=Old Wenna', 'home=91002', 'away=91001', 'thing=147', 'pay=15', wait=900)
+        if code != 0 or 'template errand made the quest "Wool for the loom" across worlds [91000,91001,91002,91003] (its line in world 91002), and it can be finished' not in out or 'pay=15' not in out:
+            return f'--level-make errand with values, as text: {code} {out[:800]} {err[-300:]}'
+        # The script's template make: a second reply, and a template of pieces over the campaign refused.
+        with open(os.path.join(folder, 'qt-script.txt'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(QT_SCRIPT)
+        code, out, err = run('--level-script', os.path.join(folder, 'qt-script.txt'), wait=900)
+        said = [json.loads(l[len('script: template '):]) for l in out.splitlines() if l.startswith('script: template {')]
+        if not any(x.get('template') == 'reply' and x.get('ok') is True and x.get('outline') == 'A second answer' and x.get('home') == 91001 and x.get('finished') is True for x in said) \
+                or not any(x.get('template') == 'fetch' and x.get('ok') is False for x in said):
+            return f'the script\'s template make: {said} {out[-400:]} {err[-300:]}'
+        # The solver across the campaign: every quest finished (each its own way: one way through all seven together is a
+        # search that stops at its bound first; with seven quests in four worlds each quest's own search needs a bound
+        # above the 100000 states it takes by default); the campaign checks.
+        code, out, err = run('--level-solve', 'campaign', '--json', '--most', '1000000', wait=1500)
+        a = jl(out)
+        done = {x.get('quest'): x.get('done') for x in a if x.get('quest')}
+        quests = [q for _, q, _ in QT_MADE] + ['Wool for the loom', 'A second answer']
+        if not a or any(done.get(q) is not True for q in quests):
+            return f'--level-solve campaign: {code} {done} {out[:600]} {err[-200:]}'
+        code, out, err = run('--campaign-check')
+        if code != 0 or '0 errors' not in out:
+            return f'--campaign-check after the quests: {code} {out[-400:]} {err[-200:]}'
+        return None
+    finally:
+        clean()
+
+
+PY_DRIVERS['questtemplates'] = quest_templates
+SCENARIOS.append(("quest templates across worlds (roadmap part 125): a test campaign of four worlds (two villages and a farm joined by doors, a meadow no door leads to); "
+                  "the five quest templates that come with the game (errand, gather, favours, opening, reply) listed as outlines and each made over it with its defaults, "
+                  "written into its worlds alone and finished by the solver (the opening quest's way into the meadow); an errand with the user's values in the text form, "
+                  "a reply by the script's template make; a template of pieces, a value out of range and a world outside those given refused with every file as it was",
+                  "this build's own level tools (docs/EDITOR-ROADMAP.md part 125; the quests' shapes from part 125's survey of SPEC-0049's quest rows)", 0, 0, ['--py', 'questtemplates'], {'NEOPETS_LEVELS_DIR': QUEST_TEMPLATES}, None))
 
 
 def main():

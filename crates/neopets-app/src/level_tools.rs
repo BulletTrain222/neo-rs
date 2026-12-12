@@ -85,6 +85,8 @@
 //!   play/style.rs): how a disc world is dressed (its things, buildings, groups and fences), measured at run time; a
 //!   world of the user's dressed the same way (houses on its empty plots, fences, groups, then the rest); how a world
 //!   looks.
+//! - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` (part 125, game_quests.rs): the game's own
+//!   quests from the disc's quest rows, with their steps, flags, areas, worlds and joins, and what they have in common.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -163,6 +165,7 @@ pub fn run() -> Option<i32> {
         "--level-style" => crate::play::style::style_cli(rest),
         "--level-dress" => crate::play::style::dress_cli(rest),
         "--level-looks" => crate::play::style::looks_cli(rest),
+        "--level-game-quests" => crate::game_quests::command(rest),
         _ => return None,
     })
 }
