@@ -21,6 +21,11 @@
 //!   compare).
 //! - Built in: `world` (the world's number) and `uid` (the first new piece's id: a number of this make's own, to keep
 //!   values' names apart, `fetch{uid}`).
+//! - `outline` (part 125): the lines after it are a quest outline across worlds (part 124's JSON, docs/LEVEL-AI.md
+//!   "Quests across worlds") with the blanks in it, instead of pieces' lines: an outline template. `fill_outline` fills
+//!   it in as JSON text (a value in a JSON string goes in as its words, elsewhere as JSON: a number, a thing's numbers
+//!   as a number or a list, words as a string; a JSON object's own braces stay as they are, and a comma left before a
+//!   `]` or a `}` by a `repeat` is taken away); the app writes it over the worlds as part 124's outlines are written.
 
 use crate::level_edit::{self as le, Edits, Piece, Problem, Thing, Word};
 use crate::level_ops as ops;
@@ -142,6 +147,8 @@ pub struct Template {
     pub about: String,
     pub blanks: Vec<Blank>,
     pub body: Vec<(usize, String)>,
+    /// Part 125: its body is a quest outline across worlds (after a line `outline`), not pieces' lines.
+    pub outline: bool,
 }
 
 /// Why a template can't be read or filled in, and how to put it right: the blank it is about and the template's
@@ -183,7 +190,7 @@ const DIRECTIVES: [&str; 5] = ["let", "repeat", "if", "else", "end"];
 impl Template {
     /// A template's text read (`name`: its file's name, without `.txt`). The first mistake comes back, with its line.
     pub fn read(name: &str, text: &str) -> Result<Template, Mistake> {
-        let mut t = Template { name: name.to_string(), about: String::new(), blanks: Vec::new(), body: Vec::new() };
+        let mut t = Template { name: name.to_string(), about: String::new(), blanks: Vec::new(), body: Vec::new(), outline: false };
         let mut header = false;
         for (i, raw) in text.lines().enumerate() {
             let n = i + 1;
@@ -214,6 +221,15 @@ impl Template {
                     }
                     t.blanks.push(b);
                 }
+                "outline" if line == "outline" => {
+                    if t.outline {
+                        return Err(mistake("outline is given twice", "give the line outline once, before the outline's JSON").on(n));
+                    }
+                    if t.body.iter().any(|(_, l)| !DIRECTIVES.contains(&l.split_whitespace().next().unwrap_or(""))) {
+                        return Err(mistake("an outline template has pieces' lines before its outline", "put the pieces in the outline's make (each with its world), and only let lines before the line outline").on(n));
+                    }
+                    t.outline = true;
+                }
                 _ => t.body.push((n, line.to_string())),
             }
         }
@@ -222,6 +238,9 @@ impl Template {
         }
         // The blocks are whole (each `repeat` and `if` with its `end`).
         tree(&t.body)?;
+        if t.outline && t.body.iter().all(|(_, l)| DIRECTIVES.contains(&l.split_whitespace().next().unwrap_or(""))) {
+            return Err(mistake("the outline template has no outline after its line outline", "write the quest's outline (part 124's JSON, docs/LEVEL-AI.md Quests across worlds) after the line outline"));
+        }
         Ok(t)
     }
 
@@ -753,6 +772,171 @@ fn substitute(line: &str, env: &Env) -> Result<String, String> {
     Ok(out)
 }
 
+/// Text as it goes inside a JSON string (a quote, a backslash and the control characters escaped).
+fn json_escaped(t: &str) -> String {
+    let mut out = String::new();
+    for ch in t.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A value as JSON, outside a JSON string: a number as a number, a thing's numbers as a number (one) or a list, and
+/// other words as a string.
+fn json_value(v: &Val) -> String {
+    match v {
+        Val::Num(n) => num_text(*n),
+        Val::Words { words, text } => {
+            let nums: Vec<&str> = words.split_whitespace().collect();
+            if !nums.is_empty() && nums.iter().all(|w| w.parse::<f64>().is_ok_and(f64::is_finite)) {
+                if nums.len() == 1 { nums[0].to_string() } else { format!("[{}]", nums.join(", ")) }
+            } else {
+                format!("\"{}\"", json_escaped(text))
+            }
+        }
+    }
+}
+
+/// A line of an outline template with its `{...}` filled in (part 125). In a JSON string: `{SUM}` a value's words,
+/// `{{` and `}}` a brace of the text's own (a value the journal shows, `"{{found}} of 3"`). Elsewhere: a `{` with a
+/// quote, a colon or another `{` before its `}` (or nothing in it) is the JSON's own object, and any other `{SUM}`
+/// is a value as JSON (`json_value`).
+fn substitute_json(line: &str, env: &Env) -> Result<String, String> {
+    let c: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut k = 0;
+    let value = |inside: &str, quoted: bool| -> Result<Val, String> {
+        eval(inside, env).map_err(|e| {
+            let lone = is_name(inside.trim()) && !env.contains_key(inside.trim());
+            if lone && quoted {
+                format!("{{{inside}}}: {e} (a value shown in a text is written {{{{{}}}}})", inside.trim())
+            } else {
+                format!("{{{inside}}}: {e}")
+            }
+        })
+    };
+    while k < c.len() {
+        let ch = c[k];
+        if quoted {
+            match ch {
+                '\\' => {
+                    out.push(ch);
+                    if let Some(&n) = c.get(k + 1) {
+                        out.push(n);
+                    }
+                    k += 2;
+                }
+                '"' => {
+                    quoted = false;
+                    out.push(ch);
+                    k += 1;
+                }
+                '{' if c.get(k + 1) == Some(&'{') => {
+                    out.push('{');
+                    k += 2;
+                }
+                '}' if c.get(k + 1) == Some(&'}') => {
+                    out.push('}');
+                    k += 2;
+                }
+                '}' => return Err("a } with no { before it in a text (write }} for a } of the text's own)".into()),
+                '{' => {
+                    let Some(end) = c[k + 1..].iter().position(|x| *x == '}') else { return Err("a { isn't closed in a text (write {{ for a { of the text's own)".into()) };
+                    let inside: String = c[k + 1..k + 1 + end].iter().collect();
+                    match value(&inside, true)? {
+                        Val::Num(n) => out.push_str(&num_text(n)),
+                        Val::Words { text, .. } => out.push_str(&json_escaped(&text)),
+                    }
+                    k += end + 2;
+                }
+                _ => {
+                    out.push(ch);
+                    k += 1;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                quoted = true;
+                out.push(ch);
+                k += 1;
+            }
+            '{' => {
+                let close = c[k + 1..].iter().position(|x| *x == '}');
+                let inside: Option<String> = close.map(|end| c[k + 1..k + 1 + end].iter().collect());
+                match inside {
+                    Some(i) if !i.trim().is_empty() && !i.contains(['"', ':', '{']) => {
+                        out.push_str(&json_value(&value(&i, false)?));
+                        k += i.chars().count() + 2;
+                    }
+                    _ => {
+                        out.push('{');
+                        k += 1;
+                    }
+                }
+            }
+            _ => {
+                out.push(ch);
+                k += 1;
+            }
+        }
+    }
+    if quoted {
+        return Err("a quote isn't closed (a JSON string is on one line)".into());
+    }
+    Ok(out)
+}
+
+/// JSON text with each comma before a `]` or a `}` taken away (outside its strings): what a `repeat` of a list's
+/// items leaves after its last one.
+fn without_last_commas(text: &str) -> String {
+    let c: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut k = 0;
+    while k < c.len() {
+        let ch = c[k];
+        if quoted {
+            out.push(ch);
+            if ch == '\\' {
+                if let Some(&n) = c.get(k + 1) {
+                    out.push(n);
+                }
+                k += 2;
+                continue;
+            }
+            if ch == '"' {
+                quoted = false;
+            }
+            k += 1;
+            continue;
+        }
+        if ch == ',' {
+            let next = c[k + 1..].iter().find(|x| !x.is_whitespace());
+            if matches!(next, Some(']') | Some('}')) {
+                k += 1;
+                continue;
+            }
+        }
+        if ch == '"' {
+            quoted = true;
+        }
+        out.push(ch);
+        k += 1;
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The lines' blocks.
 
@@ -848,15 +1032,15 @@ fn unbrace(s: &str) -> String {
     }
 }
 
-/// The blocks written out: each line with its template line.
-fn expand(nodes: &[Node], env: &mut Env, out: &mut Vec<(usize, String)>) -> Result<(), Mistake> {
+/// The blocks written out: each line with its template line (`json`: an outline template's, `substitute_json`).
+fn expand(nodes: &[Node], env: &mut Env, out: &mut Vec<(usize, String)>, json: bool) -> Result<(), Mistake> {
     for node in nodes {
         if out.len() > LINES_MOST {
             return Err(mistake(format!("the template fills to more than {LINES_MOST} lines"), "repeat fewer times"));
         }
         match node {
             Node::Line(n, line) => {
-                let l = substitute(line, env).map_err(|e| mistake(e, "write the sum with the blanks' names, numbers, + - * / %, ( ), sin, cos, min, max, round").on(*n))?;
+                let l = if json { substitute_json(line, env) } else { substitute(line, env) }.map_err(|e| mistake(e, "write the sum with the blanks' names, numbers, + - * / %, ( ), sin, cos, min, max, round").on(*n))?;
                 out.push((*n, l));
             }
             Node::Let(n, name, sum) => {
@@ -873,7 +1057,7 @@ fn expand(nodes: &[Node], env: &mut Env, out: &mut Vec<(usize, String)>) -> Resu
                 for k in 1..=times {
                     let mut inner = env.clone();
                     inner.insert(var.clone(), Val::Num(k as f64));
-                    expand(body, &mut inner, out)?;
+                    expand(body, &mut inner, out, json)?;
                 }
             }
             Node::If(n, sum, then, other) => {
@@ -883,7 +1067,7 @@ fn expand(nodes: &[Node], env: &mut Env, out: &mut Vec<(usize, String)>) -> Resu
                     Err(e) => return Err(mistake(format!("if {sum}: {e}"), "if a sum of numbers and the blanks (count > 2)").on(*n)),
                 };
                 let mut inner = env.clone();
-                expand(if holds { then } else { other }, &mut inner, out)?;
+                expand(if holds { then } else { other }, &mut inner, out, json)?;
             }
         }
     }
@@ -906,6 +1090,24 @@ pub struct Fill {
 /// Template `t` filled in with the values `given` (blank name, words) for world `pack` (`world` as it is; `uid` the
 /// first id its pieces will take). Every mistake comes back, not only the first.
 pub fn fill(t: &Template, given: &[(String, String)], world: &Edits, pack: u32, uid: u32, lookup: &dyn Lookup) -> Result<Fill, Vec<Mistake>> {
+    if t.outline {
+        return Err(vec![mistake(
+            format!("template {} is a quest across worlds (an outline template), not pieces for one world", t.name),
+            format!("make it over the worlds: --level-make {} campaign [with] NAME=VALUE ... (or the worlds' numbers with commas instead of campaign)", t.name),
+        )]);
+    }
+    let (mut env, values, stand_ins) = values_of(t, given, world, pack, uid, lookup)?;
+    let nodes = tree(&t.body).map_err(|m| vec![m])?;
+    let mut out = Vec::new();
+    expand(&nodes, &mut env, &mut out, false).map_err(|m| vec![m])?;
+    fill_pieces(world, &out, values, stand_ins)
+}
+
+/// The blanks' values (each given, or its default), as the sums see them: the values, what each blank was filled with,
+/// and the world's pieces standing in for the template's. Every mistake comes back.
+type Values = (Env, Vec<(String, Filled)>, BTreeMap<u32, u32>);
+
+fn values_of(t: &Template, given: &[(String, String)], world: &Edits, pack: u32, uid: u32, lookup: &dyn Lookup) -> Result<Values, Vec<Mistake>> {
     let mut mistakes = Vec::new();
     let names = || t.blanks.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
     let mut seen = BTreeSet::new();
@@ -991,13 +1193,32 @@ pub fn fill(t: &Template, given: &[(String, String)], world: &Edits, pack: u32, 
     if !mistakes.is_empty() {
         return Err(mistakes);
     }
+    Ok((env, values, stand_ins))
+}
+
+/// Outline template `t` (part 125) filled in with the values `given` (as `fill` fills a template; `world` the home
+/// world's level, `pack` its number, `uid` a number of this make's own): the quest outline as JSON text, and what each
+/// blank was filled with. The text is the outline's lines with their values in, the commas a `repeat` left before a
+/// `]` or a `}` taken away; the caller reads it as JSON.
+pub fn fill_outline(t: &Template, given: &[(String, String)], world: &Edits, pack: u32, uid: u32, lookup: &dyn Lookup) -> Result<(String, Vec<(String, Filled)>), Vec<Mistake>> {
+    if !t.outline {
+        return Err(vec![mistake(format!("template {} puts pieces into one world, not a quest across worlds", t.name), format!("make it in a world: --level-make {} WORLD at X Y Z [with] NAME=VALUE ...", t.name))]);
+    }
+    let (mut env, values, _) = values_of(t, given, world, pack, uid, lookup)?;
     let nodes = tree(&t.body).map_err(|m| vec![m])?;
     let mut out = Vec::new();
-    expand(&nodes, &mut env, &mut out).map_err(|m| vec![m])?;
+    expand(&nodes, &mut env, &mut out, true).map_err(|m| vec![m])?;
+    let text = out.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
+    Ok((without_last_commas(&text), values))
+}
+
+/// A template's filled lines read as a level's pieces (`fill`'s end).
+fn fill_pieces(world: &Edits, out: &[(usize, String)], values: Vec<(String, Filled)>, stand_ins: BTreeMap<u32, u32>) -> Result<Fill, Vec<Mistake>> {
+    let mut mistakes = Vec::new();
     // The lines read as a level's: pieces only, each id once.
     let mut pieces = Edits::default();
     let mut lines = BTreeMap::new();
-    for (n, l) in &out {
+    for (n, l) in out {
         let mut w = l.split_whitespace();
         if let (Some(kind), Some(Ok(id))) = (w.next(), w.next().map(str::parse::<u32>)) {
             if le::PIECE_WORDS.contains(&kind) {
@@ -1483,6 +1704,62 @@ end
         assert_eq!(made.made.len(), 14);
         assert!(made.problems.is_empty(), "{:?}", made.problems);
         assert!(made.text.contains("event 2 when if value ring1 >= 6 do text \"All 6 of them! You have {money} NP.\""), "{}", made.text);
+    }
+
+    /// Part 125: an outline template (a quest across worlds) read and filled in as JSON text: values in its strings as
+    /// words, elsewhere as JSON (a number, a thing's numbers as a list, words as a string), the JSON's own braces kept,
+    /// `{{...}}` a value the journal shows, and the comma a repeat leaves before a `]` taken away.
+    #[test]
+    fn an_outline_template_fills_in_as_json() {
+        let text = "neo-rs template 1
+about \"An errand between two places.\"
+blank home whole default 91000 min 91000 max 91999 \"where it is given\"
+blank away whole default 91001 min 91000 max 91999 \"where it goes\"
+blank giver character default 910 3 \"who asks\"
+blank thing item default 153 \"what is taken\"
+blank count whole default 2 min 1 max 4 \"how many\"
+blank quest text default \"The \\\"long\\\" way\" \"the quest's name\"
+let far = count * 10
+outline
+{\"quest\": \"{quest}\", \"reward\": [\"money {far}\"],
+ \"make\": [
+   {\"world\": {home}, \"line\": \"add _ character {giver} at 0 0 {far}\", \"name\": \"{giver.name}\"},
+repeat count
+   {\"world\": {away}, \"line\": \"add _ item {thing} at {n * 3} 0 0\", \"name\": \"{thing.name} {n}\"},
+end
+ ],
+ \"giver\": {\"world\": {home}, \"who\": \"{giver.name}\", \"say\": [\"Take {count} of them to {away}?\"], \"do\": [\"give {thing} 1\"]},
+ \"steps\": [{\"world\": {away}, \"text\": \"Found {{got}} of {count}\", \"needs\": {\"pickup\": \"{thing.name} 1\"}, \"look\": {giver}, \"n\": {count}}]}
+";
+        let t = Template::read("errand", text).unwrap();
+        assert!(t.outline);
+        let (json, values) = fill_outline(&t, &[("count".into(), "3".into())], &Edits::default(), 91000, 7, &Fake).unwrap();
+        assert_eq!(values.len(), 6);
+        let want = "{\"quest\": \"The \\\"long\\\" way\", \"reward\": [\"money 30\"],
+\"make\": [
+{\"world\": 91000, \"line\": \"add _ character 910 3 at 0 0 30\", \"name\": \"Lucy\"},
+{\"world\": 91001, \"line\": \"add _ item 153 at 3 0 0\", \"name\": \"Speckled Negg 1\"},
+{\"world\": 91001, \"line\": \"add _ item 153 at 6 0 0\", \"name\": \"Speckled Negg 2\"},
+{\"world\": 91001, \"line\": \"add _ item 153 at 9 0 0\", \"name\": \"Speckled Negg 3\"}
+],
+\"giver\": {\"world\": 91000, \"who\": \"Lucy\", \"say\": [\"Take 3 of them to 91001?\"], \"do\": [\"give 153 1\"]},
+\"steps\": [{\"world\": 91001, \"text\": \"Found {got} of 3\", \"needs\": {\"pickup\": \"Speckled Negg 1\"}, \"look\": [910, 3], \"n\": 3}]}";
+        assert_eq!(json, want);
+        // A piece template isn't made as an outline, nor an outline template as pieces.
+        assert!(fill(&t, &[], &Edits::default(), 91000, 7, &Fake).unwrap_err()[0].fix.contains("--level-make errand campaign"));
+        assert!(fill_outline(&fetch(), &[], &Edits::default(), 91000, 7, &Fake).unwrap_err()[0].error.contains("puts pieces into one world"));
+        // A blank's mistake comes back as a piece template's do; a sum's, with its line.
+        let e = fill_outline(&t, &[("home".into(), "5".into())], &Edits::default(), 91000, 7, &Fake).unwrap_err();
+        assert_eq!(e[0].blank.as_deref(), Some("home"));
+        let bad = Template::read("bad", "neo-rs template 1\noutline\n{\"quest\": \"{nobody}\"}\n").unwrap();
+        let e = fill_outline(&bad, &[], &Edits::default(), 91000, 7, &Fake).unwrap_err();
+        assert!(e[0].error.contains("no blank or value is named nobody") && e[0].line == Some(3), "{e:?}");
+        // Read: pieces before the outline, the line twice, and no outline after it are refused.
+        assert!(Template::read("x", "neo-rs template 1\nadd 1 item 153 at 0 0 0\noutline\n{}\n").unwrap_err().error.contains("pieces' lines before its outline"));
+        assert!(Template::read("x", "neo-rs template 1\noutline\n{}\noutline\n").unwrap_err().error.contains("twice"));
+        assert!(Template::read("x", "neo-rs template 1\nlet a = 1\noutline\n").unwrap_err().error.contains("no outline after"));
+        // Commas before a ] or a } go, and none inside a string.
+        assert_eq!(without_last_commas("{\"a\": [1, 2, ], \"b\": \"x, ]\",\n}"), "{\"a\": [1, 2 ], \"b\": \"x, ]\"\n}");
     }
 
     #[test]

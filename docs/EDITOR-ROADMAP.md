@@ -694,6 +694,7 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      and templates (part 80) for those shapes across worlds, such as an errand between two villages, gathering from
      three places, a chain of favours, and opening a new area.
      Checked by: each template made over a test campaign and finished by the solver.
+     Status: built 2026-12-11 (docs/LEVEL-EDITOR.md part 125: the survey, and five quest templates across worlds).
 126. **Dressed like the game (AI, world).** The tool measures how a disc world is dressed, at run time from the
      disc. It looks at how much scenery there is and how it is spaced, what stands along paths, by houses and by
      water, and the lights and trees. Then it dresses a user's world in that style (part 83's scatter rules, part
@@ -707,6 +708,7 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      own behaviour, and the user's quests are added on top.
 86.  (Scope changed.) **A quest map across a campaign.** The events graph, showing which world each step is in and
      which flags join them.
+     Status: built 2026-12-12 (docs/LEVEL-EDITOR.md part 86).
 72.  (Scope changed.) **The guide, second edition.** Its worked examples become a quest across worlds and a dressed
      village.
 110. (From phase 6.) **Rebuild a region.** The test of all of it: an AI, given only the tools and the guide,

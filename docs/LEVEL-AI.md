@@ -142,7 +142,8 @@ put their pieces, nothing written; the world kept loaded as for `world_query`); 
 `campaign`, and `bot`, `picture`, `tests`, `out`: the level report below, written as files, its lines and pictures)
 and `world_test` (`world`, `text`, `run`: the tests a world keeps, below, written and run); and templates (part 80,
 below): `template_list` (the templates and their blanks) and `template_make` (`world`, `template`, `at`, `turn`,
-`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer); and the story
+`values`, `allow_disc`: one filled in and put into the world, all or none, then the solver's answer; part 125's quest
+templates across worlds with `campaign` or `worlds` instead of `world` and `at`); and the story
 notes (part 84, below): `notes_read` (`world`, or `campaign`: the notes it is in) and `notes_write` (`world` or
 `campaign`, `changes` or `text`: entries added or changed, all or none); and characters with a voice (part 82,
 below): `talk_read` (`world`, `character`: a character's talks as outlines, with its sheet) and `talk_write`
@@ -151,10 +152,12 @@ below): `talk_read` (`world`, `character`: a character's talks as outlines, with
 plots from a sketch, paths between places and things scattered by rules, all or none); and changes to look at first
 (part 85, below): `world_propose` (`world`, `ops`, `about`, `allow_disc`: `world_change`'s operations kept as a
 proposal the user accepts or rejects in the editor, nothing written; or `world_change` with `"propose": true`),
-`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and an editable copy of a game
-world (part 102, below): `world_copy` (`land`, `world`, `import`, `show`) and `script_info` (`world`); and the quest
-map (part 86, below): `quest_map` (`campaign` or `worlds`, `quest`, `flag`, `picture`, `solve`, `file`). Its resources:
-`neopets://guide` (this guide) and `neopets://schema` (`--level-schema`). Work as above: make, look, check, play, fix.
+`proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and an editable copy of a game world
+(part 102, below): `world_copy` (`land`, `world`, `import`, `show`) and `script_info` (`world`); the game's own
+quests (part 125, below): `game_quests` (`side`, `words`, `summary`: the game's quests from the disc, as
+`--level-game-quests --json`); and the quest map (part 86, below): `quest_map` (`campaign` or `worlds`, `quest`,
+`flag`, `picture`, `solve`, `file`). Its resources: `neopets://guide` (this guide) and `neopets://schema`
+(`--level-schema`). Work as above: make, look, check, play, fix.
 
 ### Names for the disc's things (part 71)
 
@@ -1384,14 +1387,15 @@ its value, works out its sums and repeated lines, and puts the pieces into a wor
 ids (the world's next free ones, as a prefab's paste gives them): a whole working quest, fight, shop or place in one
 call, which you then change as any other lines.
 
-Sixteen come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few
+Twenty-one come with the game, in its folder's `templates` folder: `fetch` (a fetch quest: someone asks for a few
 things lying round them), `escort` (someone walks to a safe place while the hero stays near), `arena` (an arena of
 waves: walls, a gate that shuts behind the hero and opens when the last wave falls, a weapon outside it), `shop` (a
 shop with its keeper: a counter with three things for sale), `square` (a village square: paving, a fountain, lamps,
 townsfolk who talk, a sign), `trial` (a time trial: a gate, a finish, a prize), `hunt` (a treasure hunt: chests round
 a sign, each with a piece of the treasure) and `door` (a locked door and its key: a walled room with a chest inside);
-and part 92's eight minigames (Minigame templates, below): `whack`, `catch`, `targets`, `maze`, `pattern`, `seek`,
-`race` and `defend`. Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is
+part 92's eight minigames (Minigame templates, below): `whack`, `catch`, `targets`, `maze`, `pattern`, `seek`,
+`race` and `defend`; and part 125's five quests across worlds (Quest templates across worlds, below): `errand`,
+`gather`, `favours`, `opening` and `reply`. Yours, and an AI's, go in the levels folder's `templates` folder (one there of the same name is
 used instead of the game's).
 
 - `neopets-app --level-templates [--json]` lists them: with `--json` one line each, `{"template", "file", "about",
@@ -1470,6 +1474,63 @@ event 2 when if value ring{uid} >= {count} do text "All {count} of them! You hav
   than 0 holds).
 - A template holds pieces only: no world lines (`name "..."`, `ground`, `sky`, `start`). A quest's name the world
   already has is refused (give the template's quest blank another name).
+
+#### Quest templates across worlds
+
+A template of pieces goes into one world, so it can't make a quest whose steps are done in other worlds: the talks
+and events that move those steps on are lines of the other worlds' levels. Part 124's outlines can (Quests across
+worlds, below), so part 125's quest templates are outlines with blanks: an outline template. After its `about`,
+`blank` and `let` lines it has the line `outline`, then the quest's outline as JSON (the outline `quest_write` and
+`--level-quest campaign write` take), with `{SUM}` in it as a piece template has them; `repeat` and `if` blocks work
+the same. Filled in, it is written over the worlds as that outline is, all or none across the files, and the solver
+answers across them.
+
+- `--level-make TEMPLATE campaign [with] NAME=VALUE ... [--allow-disc] [--json]` makes one over your campaign's worlds
+  (`campaign.txt`), or `--level-make TEMPLATE W1,W2,... ...` over the worlds given (no `at`: each piece made says
+  its world and place). A blank of type `whole` names each world a part is in (`home`, `away`, `first`), and the
+  outline's parts name them: `"world": {home}`. The quest's line is in the outline's `home`, or the giver's world. A
+  piece template is refused here, and an outline template in `--level-make TEMPLATE WORLD at ...` is made over that
+  one world.
+- In the outline, a value inside a JSON string goes in as its words (JSON-escaped); elsewhere it is written as JSON: a
+  number as a number, a thing's numbers as a number or a list (`"look": {giver}` gives `[914, 0]`), other words as a
+  string. A `{` with a quote, a colon or another `{` before its `}` is the JSON's own object (`{"world": {home}}`),
+  and `{{`, `}}` in a string are braces of the text's own (`"Found {{got}} of {count}"`). A comma a `repeat` leaves
+  before a `]` or a `}` is taken away. Each JSON string stays on one line. The blanks are filled in against the
+  first world's level (a `piece` blank names one of its pieces).
+- The answer, with `--json`: `{"template", "ok": true, "worlds", "outline" (the quest's name), "home", "blanks",
+  "written", "errors", "finished", "all_finished"}`, then `quest_write`'s lines (`{"outline", "ok", "home", "id",
+  "worlds", "files", ...}` and the solver's lines across the worlds). `finished`: the solver finishes this quest (its
+  own line); `all_finished`: one way finishes every quest of the worlds together, a search that grows with each quest
+  and may stop at its bound (100000 states) when there are several, though each can be finished. Refused: the template's mistakes `{"error", "fix", "blank",
+  "line"}`, or the outline's refusals `{"error", "fix", "part", "world"}` and its `{"outline", "ok": false, ...}`,
+  then `{"template", "ok": false, "worlds", "written": false}`, exit code 1, and no file changed.
+- In a script, `template make TEMPLATE campaign [with] NAME=VALUE ...` (or worlds with commas); the MCP server's
+  `template_make` with `campaign: true` or `worlds: [...]` instead of `world` and `at`. `--level-templates --json`
+  marks an outline template `"outline": true`. The editor's Templates folder lists them but doesn't drop them into
+  one world: make them with `--level-make`.
+
+The five that come with the game are shaped as the game's own quests are (How the game's quests are shaped, below;
+each is written with this build's own people and words). Each blank has a default, so each is made with none given
+over a campaign whose worlds are 91000, 91001, 91002 and, for `opening`, 91003; give the worlds of yours:
+
+- `errand` (an errand between two villages): `home` and `away`; a sender gives the hero a thing, and the one it is
+  for (in `away`) takes it and pays. One step, a delivery: the commonest shape of a side quest.
+- `gather` (gathering from three places): `home`, `first`, `second` and `third` (`third` may be `home`); `each` of a
+  thing in each place, a step a place with its count in the journal's words, then all of them brought back. Four
+  steps.
+- `favours` (a chain of favours): `home`, `second`, `third`; one person wants what a second has, who trades it for
+  what a third gives, and back the way it went: each step names someone new. Four steps.
+- `opening` (opening a new area): `home`, `fetch` and `area`; the way into `area` (an event area in `home` that
+  takes the hero to point 0 of `area`, the world's start, once the quest is on its last step, and says it is shut
+  before) opens when the keeper is brought a thing from someone in `fetch`; the last step is going in. A way back is
+  made in `area`. Three steps, the story's shape: what it gives is the way on.
+- `reply` (a delivery that comes back with an answer): `home` and `away`; a thing taken to someone in `away`, who
+  gives an answer to bring back. Two steps, there and back.
+
+Their names (people, the quest, `{quest}: first place 1`) are blanks, and a person of that name already in a world is
+used instead of a new one (an outline's `make` does that), so two makes of one template need other names. A
+`{{...}}` value's name has `{uid}` in it (a number of the make's own). Text of a quest's name inside a level line of
+the outline (the `opening` way's `if step "{quest}"`) is put in as JSON-escaped words, so keep a quote out of it.
 
 ### The story notes
 
@@ -2530,6 +2591,172 @@ node's id, clicked where it is on the page), `graph shown` (`{open, world, editi
 Checked by the scenario "a quest map across a campaign": part 124's three worlds with their quest, a flag one of
 its events tests that nothing sets and a fourth step in a world no door leads to; the map lists both with their
 fixes, and once the fixes' operations are made it lists none; with pictures of the map and of the editor's page.
+
+### Scroll bars and kept undo steps (bug reports 406 and 407)
+
+**Scroll bars**: the editor's Hierarchy, the Project panel's folders and tiles, and the Inspector each have a scroll
+bar at their right edge while their list is longer than its view: drag its thumb, or click the track above or below
+the thumb for a page; the mouse wheel scrolls each of them too. In a script, `bar print` prints where each list is
+and its bar, `bar Hierarchy: F to L of T in view; the bar shown, its thumb A to B of LEN` (rows for the Hierarchy,
+the folders and the tiles, pixels for the Inspector; `hidden (all of it fits)` when there is no bar), and `bar NAME
+at F` (NAME `hierarchy`, `folders`, `tiles` or `inspector`) puts the mouse on that bar's track at F of its length (0
+its top, 1 its bottom), for `down`, another `bar NAME at` (a drag) and `up`.
+
+**Undo steps kept**: the editor keeps a world's undo and redo steps (the newest 100 of each) when it closes on it,
+for the next time it opens on that world, and in the levels folder's `history/WORLD` (`steps.txt` and a file for
+each step) when it closes or the game quits, so they come back after the game starts again; the opening says how
+many. A change made to the world's file while the editor was shut (by a text editor, by these tools, by another copy
+of the game) is one more undo step at the next opening, as a change made while it is open is: its undo goes back to
+the world as the editor left it, and the redo steps go. A world with no steps has no folder; deleting it forgets
+them. A script keeps them for its run only, unless NEOPETS_EDITOR_HISTORY is set; its opening prints `kept steps of
+WORLD: undo N redo M` (with `(the file changed while the editor was shut: one of them)` when it was).
+
+Checked by the scenarios "bug report 406" and "bug report 407".
+
+### How the game's quests are shaped
+
+To write quests that feel like the game's own (part 125), look at how its quests are built, then build yours the same
+way with your own people, places, things and words. Never copy the game's quests, names or lines into a world.
+What follows is this build's own reading of the specs (SPEC-0049's quest rows and flags, SPEC-0058's walk through the
+story, SPEC-0022's talk, the level-script specs) and of the game's quest table as the listing below reads it from the
+disc; the shapes are described in general words, and the listing gives the game's own quests at run time.
+
+**The listing.** `neopets-app --level-game-quests [story|side] [WORDS...] [--summary] [--json]` lists the game's
+quests from the disc: `story` or `side` only those, WORDS only quests whose name has all of them (any case),
+`--summary` only the last line. Without `--json` it is words for people. In a script, `gamequests [story|side]
+[WORDS...] [--summary]` prints each answer as `gamequests {...}`; the MCP server's tool is `game_quests` (`side`: true
+or false, `words`, `summary`). With `--json`, one line a quest:
+
+- `{"quest", "side", "act", "rows", "shape", "flags": {"start", "advance", "finish"}, "steps": [...], "areas",
+  "area_changes", "returns", "worlds", "characters", "hand_ons", "items": [{"item", "name"}], "money", "gives",
+  "after", "during", "leads_to", "opened_with"}`. A quest is the rows of the quest table that share a title, in the
+  table's order. `act`: the act it is done in, by the stage table (null for a side quest it doesn't place). `shape`:
+  `one step`, `chain` (each step's done flag is the next one's start flag), `parallel` (the steps share a flag: any
+  order) or `mixed`. `flags`: the flags that start it, move it on and finish it. `areas`: the map areas its steps'
+  markers are in, each once; `area_changes`: how often it moves to another area from one step to the next;
+  `returns`: it comes back to an area it left. `worlds`: the disc's worlds of those areas. `characters` and `items`:
+  the names of the catalogue's characters, townsfolk and speakers, and of the items, that its words give;
+  `hand_ons`: steps that name only people the step before didn't. `money`: its words speak of Neopoints. `gives` is
+  null: not known (below). `after`: the quests whose finishing flag starts it; `during`: those it starts while they
+  go on; `leads_to`: those its finishing flag starts; `opened_with`: those the same flag starts.
+- Each step: `{"row", "text", "kind", "start", "done", "listed", "marker", "area", "area_name", "map", "worlds",
+  "characters", "items"}`. `text` is the journal's words; `kind` what the step asks, read from them (`talk`, `fetch`,
+  `deliver`, `defeat`, `reach`, `find`, `rescue`, `task`, `cutscene`, or `other`: this build's reading of the words,
+  not a field of the disc's); `start` and `done` its flags (null for -1: then `listed` is false, the journal never
+  shows it); `marker` `story`, `side` or null (no map marker); `area` the scene id and `area_name` its name; `map`
+  the marker's `[x, z]` (the row has no height); `worlds` the disc's worlds of that area.
+- The last line: `{"quests", "story", "side", "steps", "of", "survey": {"all", "story", "side"}, "lines", "known",
+  "unknown", "notes"}`. Each survey counts `steps_per_quest`, `areas_per_quest`, `shapes`, `acts`, `step_kinds`,
+  `markers`, `returning`, `after_another`, `during_another`, `opened_together`, `leading_on`, `with_characters`,
+  `with_hand_ons`, `with_items`, `with_money`, and the words of a title and a step (`title_words`, `step_words`:
+  median and most). `lines`: the words of the game's talk lines (median, most, count). `unknown` says what the disc's
+  data doesn't tell: what a quest gives (the game's level scripts give it, and this build doesn't read them as data),
+  which world's script sets each flag (a step's worlds are those of the area its marker is in), who gives each step
+  beyond the names its words give, and whether each quest can be played (some of the game's rows can't be started
+  from a new game, or have steps done out of order; SPEC-0049 says which, where it knows). `notes`: the catalogue
+  couldn't be read, or nothing was listed.
+
+**A quest is a short chain of steps.** Each step of the game's journal has a start flag and a done flag: the journal
+lists the step while the first is on and the second off, and something in a world (a talk, an item picked up, a
+fight won, a place reached, a scene) finishes it by turning its done flag on, which is usually the next step's start
+flag. More than half of the game's quests are one step; most of the others are chains of two or three; a few long
+chains of five to seven carry the story's big moments, and a side quest's round of errands can be longer. Steps
+that may be done in any order share a flag. Your quest's steps (`step "NAME" next`, an outline's `steps`) are such a
+chain.
+
+**The kinds of step.** By the journal's words, the game's steps are mostly finding (a person, a thing, a way in or
+out), reaching (go to, get into, make your way through) and delivering (take, give, bring something to someone);
+then tasks done in place (learn a move, use something on something, clear a set of things), fetching (get, gather,
+catch so many of something), talking (talk to, speak to, report to), defeating (drive off, defend, beat the
+waves), rescuing (free, rescue, revive) and a few cutscenes (rest, watch). In the worlds (the specs):
+
+- A talk is a character's talk that tests the story's flags (and sometimes an item held, the hero, the Neopoints) and
+  turns the next flag on. In an outline: `"needs": {"talk": WHO}`.
+- A fetch is an item lying in the world, in a chest or a breakable, dropped by enemies, or made by a small trade
+  (something empty filled at one place and carried to another); a gathering counts them. Often the step is done as
+  soon as the hero holds enough, wherever he is (a watcher tests the items held). `"pickup": [...]` with `"count"`,
+  or `"if": ["item ITEM >= N"]`.
+- A delivery is a talk that needs the item held, takes it and turns the flag on. `"talk"` with `"bring"`.
+- A defeat waits until every enemy of a group is down, or a boss falls. `"defeat"`, or `"cleared"` for a spawner.
+- Reaching is walking into a place, or into the next world. `"reach"`, or `"on": "enter"` in the next world.
+- A find is a reach or a talk whose words send the hero looking (and once a chase: a runaway who waits at points
+  until the hero is near, the step done when he is caught).
+- A cutscene, or a rest at a prompt, finishes a step at its end: `"on"` with the trigger's words.
+- Puzzles (blocks on plates, levers, lit pedestals, bells) and minigames (catching runaway animals) finish a step
+  when solved, with the game's flag.
+
+**Where they happen, and moving on.** A step's map marker is in one area: a map page of the game, which is a few
+worlds (a village and its houses, a castle's floors). About one step in five has no marker and is only in the
+journal. Most quests stay in one area; about one in five has steps in a second area, and only a few go through three
+or more (a round of deliveries can go through many). The story crosses the land from quest to quest instead: one
+quest ends by sending the hero on, and the next is given where he arrives; about two story quests in three begin in
+a different area from the one the quest before ended in. A few quests send the hero somewhere and back with what he
+found or learned. The ways between areas are walking off the edge of one into the next, doors (Square at a prompt),
+and a scene or a talk that takes the hero to the next world; and the story's flags open them: a door that stays
+shut until a flag, a mended bridge or a broken wall (the world's ground changes from its next load), people who
+appear or leave, and the next marker on the map. With your worlds: the quest's step is kept by its name in the save,
+so a quest may start in one of your worlds and go on in another (Quests and the journal above); give each step a
+`marker` in the world it is done in, and open the way with the flag or the step (a `door` or a gate whose event
+tests it).
+
+**One character hands on to the next.** A step's done flag is the next step's start flag, so the talk with one
+person turns on the flag the next person's talk waits for: one person sends the hero to another, who asks for
+something a third has. The step's words name the next person and where to find them ("talk to someone in some
+place"). When a quest ends, its last flag often starts the next quest (about a third of the game's quests start as
+another ends), and one flag sometimes opens several at once, to be done in any order (a few places to free, a few
+things to find). People's talk changes at each flag (a talk tests the flags from the latest first), so the people of
+a place remark on what the hero has done: give the people near a quest a line for after each step.
+
+**What they give.** The game's journal shows no rewards; its level scripts give them, and the listing can't read
+them (its `gives` is null; R-0374 asks the specs). By the specs: the thing the next step needs (a key, a tool, a
+letter, a pass), weapons and armour (in a chest, from a person), potions and other items, Neopoints (coins, at
+times a price per thing handed in), and above all the way on: a flag that opens a door or a road, changes a place's
+ground, brings new people, or starts the next act. Many story steps give nothing but the way on. Yours: `reward` on a
+`quest` or `step` line (money, items, a flag), and the way on opened by the flag or the step.
+
+**Side quests.** The journal's side quests, with the secondary marker: about a third of the game's quests and of its
+steps. They are optional: nothing in the story waits for them. They seldom follow from another quest's flags: they
+open when the hero talks to someone, and some only after a moment of the story (the giver's talk tests a story flag).
+They are shorter (half are one step) and are more often deliveries and collections (nearly half of their steps take
+something to someone; others gather so many of a thing, with a count), paid in items or Neopoints. They take the hero
+to places the story passes by, and back to places it left. Some have a choice that closes another way (help one of
+two people, and the other is refused), hand-ins whose pay depends on how many are brought, or a round of errands from
+one giver (a set of deliveries, one at a time). One asks the hero to come with a petpet of a kind. The thing asked
+for is often found in another place than the giver's (lying in a far ground, dropped by the enemies there, broken out
+of something), so a one-step side quest still crosses worlds: asked in a village, found out in the wilds, brought
+back. Story quests carry the way on; side quests fill the places in.
+
+**How they sound.** A title is two or three words (at most five): a noun phrase, often a person's or a thing's name.
+A step's words are one or two short sentences, about nine words: the verb first ("find", "take ... to", "talk to"),
+naming who and where, sometimes with a reason, a warning or a cheer before it. Talk is one line a press: a line is
+about ten words, a character has two or three lines in turn for each stage of the story and new ones when the story
+moves on, the hero rarely answers, and questions are yes or no. People are named with what they do (a smith, a
+keeper, a hunter) or a title, and they speak of the place, the trouble and what they need. Keep yours as short; Text
+that fits (above) checks that they fit the box.
+
+**Writing one in that spirit.** For each quest:
+
+1. Give each step one place and one person (or thing), name both in the step's words, and put its `marker` there.
+2. Chain the steps, so that each step's end starts the next (an outline's steps do), and let one person send the
+   hero to the next.
+3. Across worlds, end a quest by sending the hero on, and have the next quest given where he arrives; open the way
+   with its flag or step, and change what the people of each place say after it.
+4. Give what the next step needs, a little money or an item, or the way on; a story quest opens the way, a side quest
+   fills a place in.
+5. Keep titles to two or three words, steps to a sentence and lines to one short line a press.
+6. Write the story flags and values it uses into the story notes (The story notes above), and check it can be
+   finished (`--level-solve`).
+
+`--level-game-quests --summary` gives the counts these words come from, and `--level-game-quests side` (or a word of a
+name) lists quests to look at; read them for their shape, and write your own.
+
+**Templates of those shapes.** Five quest templates across worlds (Quest templates across worlds, above) are written in
+these shapes, with this build's own people and words: `errand` (one delivery to another village, the commonest side
+quest), `gather` (so many of a thing from each of three places, the count in the step's words, then back), `favours`
+(one person hands on to the next and back, each step naming someone new), `opening` (the story's shape: a keeper's
+errand that opens the way into a new world, the last step going in) and `reply` (somewhere and back with an answer).
+Make one over your campaign with `--level-make NAME campaign`, then change its words and people to fit the story
+notes.
 
 ## The world
 
@@ -3832,6 +4059,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   plays from entry point ID (on the ground under it, facing its way). `play at X Y Z [YAW]` plays from that spot
   (on the ground under it), facing YAW degrees (0 faces +z, 90 faces +x).
 - `link on|off` turns the live link (above) on or off for the run; `link` prints how it stands.
+- `swap tor|roberta|free|locked` sets the story's swap mode, as the `swap` action does (a new game's is `tor`: Tor
+  alone; `free` lets Roberta come, as the Whinny races mod's Crokabek Shoot needs).
 - While a play from the editor runs (the play-test, part 37): `fly [on|off]` (the stick moves the hero through the
   air and through walls the way the camera looks, `CROSS` held rises, `SQUARE` held sinks, `R1` held is faster; with
   it off he falls), `god [on|off]` (the hero takes no harm), `fire ID` (event ID's actions run now, whatever its

@@ -92,7 +92,9 @@ pub fn show_quests(
             text = if text.is_empty() { c } else { format!("{c}\n\n{text}") };
         }
         // The Whinny races mod's bet and places while a race runs (play/race.rs), above all.
-        let race = p.play.race_lines();
+        let mut race = p.play.race_lines();
+        // The Crokabek Shoot's round, score and shots while a game is under way (play/gallery.rs).
+        race.extend(p.play.gallery_lines());
         if !race.is_empty() {
             let r = race.join("\n");
             text = if text.is_empty() { r } else { format!("{r}\n\n{text}") };

@@ -1,0 +1,44 @@
+neo-rs template 1
+# Opening a new area (part 125; docs/LEVEL-AI.md, How the game's quests are shaped): the way into a new world is
+# shut; its keeper needs a thing from someone in another world; brought back, the way opens, and the last step is to
+# go in. The game's story quests carry the way on like this: what they give is most often the way into the next
+# place, which stays shut until then. The way is an area in the home world that takes the hero into the new world
+# once the quest is on its last step (and ever after); before then it says it is shut. A way back is made in the new
+# world. A quest across worlds (part 124), made with --level-make opening campaign [with] NAME=VALUE ... (or the
+# worlds' numbers with commas instead of campaign). Its numbers are examples from the catalogue, checked when made.
+about "Opening a new area: the way into a new world is shut until the hero brings its keeper a thing from another world; then the way opens and he goes in."
+blank home whole default 91000 min 91000 max 91999 "the world the keeper and the shut way are in"
+blank fetch whole default 91001 min 91000 max 91999 "the world the thing is got in"
+blank area whole default 91003 min 91000 max 91999 "the new world the way leads into (no other way should lead there)"
+blank area_name text default "the High Meadow" "what the new world is called in the lines"
+blank keeper character default 1026 3 "who keeps the way (--level-catalog character)"
+blank keeper_name text default "Warden Gale" "the keeper's name (a piece of that name already in the home world is used instead)"
+blank maker character default 745 0 "who has the thing"
+blank maker_name text default "Hob the Smith" "their name"
+blank tool item default 111 "what opens the way (--level-catalog item)"
+blank pay whole default 100 min 0 max 10000 "the Neopoints when the way is opened"
+blank quest text default "The shut way" "the quest's name"
+blank x number default -12 min -550 max 550 "where the keeper stands, the way is and the way back is: about this x"
+blank z number default -12 min -550 max 550 "and this z"
+outline
+{"quest": "{quest}", "about": "The way into {area_name} is shut.", "reward": ["money {pay}"],
+"make": [
+{"world": {home}, "line": "add _ character {keeper} at {x} 0 {z} turn 180 0 0", "name": "{keeper_name}"},
+{"world": {home}, "line": "event _ box at {x} 0 {z - 8} size 4 4 3 if step \"{quest}\" >= 3 do exit {area} 0", "name": "The way into {area_name}"},
+{"world": {home}, "line": "event _ box at {x} 0 {z - 8} size 4 4 3 if step \"{quest}\" < 3 do text \"The way into {area_name} is shut.\"", "name": "The shut way into {area_name}"},
+{"world": {fetch}, "line": "add _ character {maker} at {x} 0 {z} turn 180 0 0", "name": "{maker_name}"},
+{"world": {area}, "line": "door _ go {home} 0 touch at {x} 0 {z + 6} size 4 4 2", "name": "The way back from {area_name}"}
+],
+"giver": {"world": {home}, "who": "{keeper_name}",
+"say": ["Nobody goes into {area_name} now. The way is shut.", "{maker_name} has what I need to open it."],
+"ask": [{"choice": "I'll get it", "say": ["Then be quick. Ask for the {tool.name}."], "accept": true}, "Not now"]},
+"steps": [
+{"world": {fetch}, "text": "Get the {tool.name} from {maker_name}", "marker": "{maker_name}",
+"needs": {"talk": "{maker_name}"},
+"say": ["{keeper_name} sent you? Take it, then.", "Mind how you go up there."], "do": ["give {tool} 1"]},
+{"world": {home}, "text": "Bring the {tool.name} to {keeper_name}", "marker": "{keeper_name}",
+"needs": {"talk": "{keeper_name}", "bring": [[{tool}, 1]]},
+"say": ["That's it. There, the way is open.", "Go on into {area_name}."]},
+{"world": {area}, "text": "Go into {area_name}", "marker": "The way back from {area_name}",
+"needs": {"on": "enter"}}
+]}

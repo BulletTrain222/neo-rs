@@ -30,10 +30,10 @@ const AXES: [f32; 2] = [122.0, 90.0];
 /// rail's distance from the centre line.
 const TRACK_WIDTH: f32 = 13.0;
 /// The finish line's look (level_edit's `PATH_LOOKS`: snow, a white strip) and width.
-const FINISH_LOOK: u32 = 7;
+pub(super) const FINISH_LOOK: u32 = 7;
 const FINISH_WIDTH: f32 = 1.2;
 const LANE: f32 = 1.7;
-const FENCE_OUT: f32 = 7.6;
+pub(super) const FENCE_OUT: f32 = 7.6;
 const RAIL_IN: f32 = -7.6;
 /// The farm's fence section (909's object 11) and its length.
 const FENCE: (u32, u32) = (909, 11);
@@ -287,7 +287,7 @@ fn lane(k: usize) -> f32 {
 }
 
 /// The yaw (degrees about y) that faces along `(x, z)`: 0 faces +z, 90 faces +x.
-fn yaw_of(x: f32, z: f32) -> f32 {
+pub(super) fn yaw_of(x: f32, z: f32) -> f32 {
     x.atan2(z).to_degrees()
 }
 
@@ -304,7 +304,7 @@ fn spread(k: u32, salt: f32) -> f32 {
 /// The racetrack world's hills: long low swells under the track (it is nearly flat, not quite),
 /// a ring of rolling hills outside the fence (leaving the view from the line open), and bigger
 /// ones further out.
-fn hills() -> Vec<le::Hill> {
+pub(super) fn hills() -> Vec<le::Hill> {
     let mut v = Vec::new();
     let round = |at: [f32; 2], yaw: f32, size: [f32; 3]| le::Hill { place: Place { at: [at[0], 0.0, at[1]], turn: [yaw, 0.0, 0.0], size }, shape: 0 };
     let ellipse = |a: f32| [AXES[0] * a.cos(), AXES[1] * a.sin()];
@@ -426,6 +426,7 @@ fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
     use neopets_sim::foliage as fo;
     let Some(kind) = fo::kind(PINE_KEY) else { return Vec::new() };
     let exit = exit_path(track);
+    let shoot = super::gallery::Frame::new(track);
     let n = ((AXES[0] + PINES_OUT) / PINE_STEP).ceil() as i32 + 1;
     let mut v = Vec::new();
     for i in -n..=n {
@@ -434,7 +435,7 @@ fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
             let x = i as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 40.0) - 1.0);
             let z = j as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 41.0) - 1.0);
             let out = out_of(x, z);
-            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || exit_gap(&exit, x, z) < EXIT_CLEAR {
+            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || exit_gap(&exit, x, z) < EXIT_CLEAR || shoot.cleared(x, z, 1.5, true) {
                 continue;
             }
             let scale = kind.s0 + (fo::scale_max(&kind) - kind.s0) * spread(k, 43.0);
@@ -455,7 +456,7 @@ pub fn pines() -> Vec<LivePatch> {
 }
 
 /// The ground's height in the racetrack world at (x, z): the floor and the hills.
-fn ground(hills: &[le::Hill], x: f32, z: f32) -> f32 {
+pub(super) fn ground(hills: &[le::Hill], x: f32, z: f32) -> f32 {
     hills.iter().map(|h| h.lift(x, z)).sum()
 }
 
@@ -531,7 +532,10 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     use std::f32::consts::TAU;
     let keep = [bookie_at(track), track.beside(-2.5, FENCE_OUT + 5.5)];
     let exit = exit_path(track);
-    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r) && exit_gap(&exit, p[0], p[1]) > r;
+    // The Crokabek Shoot's clearing and path (play/gallery.rs) are kept clear too; the boulders at the cliff's foot behind
+    // its birds stay.
+    let shoot = super::gallery::Frame::new(track);
+    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r) && exit_gap(&exit, p[0], p[1]) > r && !shoot.cleared(p[0], p[1], r, true);
     let clump = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32| {
         for i in 0..3 {
             let j = k * 7 + i;
@@ -542,7 +546,7 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     };
     // A boulder sized `s` (of its size on the disc), sunk a little into the ground.
     let rock = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32, s: f32| {
-        if exit_gap(&exit, p[0], p[1]) < 4.0 {
+        if exit_gap(&exit, p[0], p[1]) < 4.0 || shoot.cleared(p[0], p[1], 2.0, false) {
             return;
         }
         let (look, fit) = ROCKS[(k % ROCKS.len() as u32) as usize];
@@ -711,8 +715,30 @@ fn bookie_at(track: &Track) -> [f32; 2] {
     track.beside(-6.0, FENCE_OUT + 3.5)
 }
 
-/// The racetrack world, made of the level editor's pieces (rebuilt the same each time).
+/// The racetrack as the user edited it and shipped it (2026-12-12, "I edited the whinny racing world how do we push
+/// that edit?"): the level file the editor saved, built into the program. It began as `built_edits` and the user sank
+/// the rocks into the ground, added rocks, a bush and a model, lowered a hill, moved the bookie and changed the music.
+/// This build's own content: pieces of the level format that name the disc's models and scenery by number.
+const SHIPPED: &str = include_str!("racetrack.txt");
+
+/// The racetrack world: the shipped file (`SHIPPED`), or the code's own (`built_edits`) if that file can't be read
+/// whole. Read once.
 pub fn world_edits() -> le::Edits {
+    static WORLD: std::sync::OnceLock<le::Edits> = std::sync::OnceLock::new();
+    WORLD
+        .get_or_init(|| match le::Edits::parse(SHIPPED) {
+            (e, errors) if errors.is_empty() && e.level.is_some() => e,
+            (_, errors) => {
+                bevy::log::warn!("the shipped racetrack has {} unreadable lines; the code's is used", errors.len());
+                built_edits()
+            }
+        })
+        .clone()
+}
+
+/// The racetrack world the code builds from the level editor's pieces (rebuilt the same each time): what the shipped
+/// file began as.
+pub fn built_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
     let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None, keep_script: false, script_off: Default::default(), sun: None, ambient: None, interior: false, joins: Default::default() }), ..Default::default() };
@@ -1214,13 +1240,30 @@ mod tests {
         assert_eq!(added.iter().filter(|a| near(a) == Some(POT)).count(), 2);
         assert!(added.iter().all(|a| door(a) || near(a).is_some_and(|l| [POT, GRASS, SMALL_BOULDER].contains(&l))));
         // The way back goes to that point.
-        let w = world_edits();
+        let w = built_edits();
         assert!(w.pieces.values().any(|p| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT })));
     }
 
     #[test]
+    fn the_shipped_racetrack_reads_whole_and_keeps_the_track() {
+        let (e, errors) = le::Edits::parse(SHIPPED);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(world_edits(), e);
+        let built = built_edits();
+        // The race runs on the code's track: the shipped world keeps its start, its closed track path, the finish
+        // line and the door back to Meridell.
+        assert_eq!(e.start, built.start);
+        let paths = |w: &le::Edits| w.pieces.values().filter_map(|p| if let Piece::Path(x) = p { Some(x.clone()) } else { None }).collect::<Vec<_>>();
+        for p in paths(&built) {
+            assert!(paths(&e).contains(&p), "the shipped world lacks a path of the code's ({} points)", p.points.len());
+        }
+        assert!(e.pieces.values().any(|p| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT })));
+        assert_eq!(e.level.as_ref().map(|l| l.name.as_str()), Some("Whinny Racetrack"));
+    }
+
+    #[test]
     fn the_world_has_its_pieces() {
-        let e = world_edits();
+        let e = built_edits();
         assert!(e.level.is_some() && e.start.is_some());
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Path(x) if x.closed)));
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Door(_))));
@@ -1232,7 +1275,7 @@ mod tests {
     #[test]
     fn the_copies_stand_off_the_track() {
         let t = Track::new();
-        let e = world_edits();
+        let e = built_edits();
         let line: Vec<[f32; 2]> = (0..720).map(|i| t.at(i as f32 / 720.0 * t.length).0).collect();
         let mut n = 0;
         for p in e.pieces.values() {
@@ -1259,7 +1302,7 @@ mod tests {
     /// Report 369 ("can you add in a finish line"): a white strip across the dirt where the race starts and ends.
     #[test]
     fn the_finish_line_crosses_the_track_at_the_start() {
-        let (t, e) = (Track::new(), world_edits());
+        let (t, e) = (Track::new(), built_edits());
         let lines: Vec<&le::Path> = e.pieces.values().filter_map(|p| if let Piece::Path(x) = p { (!x.closed && le::PATH_LOOKS[x.look as usize] == "snow").then_some(x) } else { None }).collect();
         assert_eq!(lines.len(), 1);
         let x = lines[0];
@@ -1274,7 +1317,7 @@ mod tests {
     /// way in's pieces one by one).
     #[test]
     fn the_rocks_are_whole_boulders() {
-        let e = world_edits();
+        let e = built_edits();
         let mut rocks = 0;
         for p in e.pieces.values() {
             let Piece::Added(a) = p else { continue };
@@ -1309,7 +1352,7 @@ mod tests {
     /// behind it, and a path from it to the bookie.
     #[test]
     fn the_way_out_is_a_door_in_the_cliff_with_a_path_to_the_bookie() {
-        let e = world_edits();
+        let e = built_edits();
         let (p, n, a) = exit_door();
         assert!((out_of(p[0], p[1]) - EDGE_LOOKS[0].2.out).abs() < 0.5);
         let doors: Vec<&le::Door> = e.pieces.values().filter_map(|x| if let Piece::Door(d) = x { Some(d) } else { None }).collect();

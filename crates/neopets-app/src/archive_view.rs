@@ -205,7 +205,8 @@ pub fn world_scene(
 /// region's own k-th type-22/25 pair, or a global set for a negative index (-7: header 492 and
 /// body 526; -6: Tor's main set; -5: Roberta's); sub-part and face families are the region's
 /// types 23/26 and 24/27. Each family's action table is the region's kind-2 record that the
-/// placement names. Families that are missing or out of range are left out.
+/// placement names; a family with no table is still bound (`family_table`). Families whose
+/// skeleton is missing or out of range are left out.
 pub fn region_character(
     disc: &mut Disc,
     index: &ArchiveIndex,
@@ -270,14 +271,10 @@ pub fn region_character(
         .find(|c| c.kind == 18 && !bytes[set.payload.start + c.payload.start..].starts_with(b"IDM"))
         .ok_or("Model set has no bone table")?;
     let bones = BoneTable::parse(&bytes[set.payload.start + flat.payload.start..set.payload.start + flat.payload.end])?;
-    let table = |i: i16| -> Option<&[u8]> {
-        let r = region.records.tables.get(usize::try_from(i).ok()?)?;
-        Some(&bytes[r.clone()])
-    };
     let mut families = Vec::new();
     for f in 0..3 {
         let (s, t) = (placement.skeletons[f], placement.tables[f]);
-        let Some(table) = table(t) else { continue };
+        let table = family_table(bytes, &region.records.tables, t);
         let family = if s >= 0 {
             let (Some(h), Some(b)) = (region.skeletons[f].get(s as usize), region.clip_sets[f].get(s as usize)) else { continue };
             FamilyData::parse(&bytes[h.payload.clone()], &bytes[b.payload.clone()], table)?
@@ -301,6 +298,14 @@ pub fn region_character(
     if std::env::var_os("NEOPETS_TRACE_RIG").is_some() {
         let f: Vec<(u8, i16, usize)> = families.iter().map(|(r, d)| (*r, placement.skeletons[*r as usize], d.def.len())).collect();
         println!("      rig {}: scale set {}, bones {}, families (role, skeleton, joints) {f:?}, tree roles {roles:?}, body parts {}, attachments {:?}", placement.name, placement.scale_set, bones.len(), model.parts.len(), model.attachments.iter().map(|(k, m)| (*k, m.parts.len())).collect::<Vec<_>>());
+        println!(
+            "        record skeletons {:?} tables {:?}; region skeletons {:?} clip sets {:?} tables {}",
+            placement.skeletons,
+            placement.tables,
+            region.skeletons.iter().map(|s| s.len()).collect::<Vec<_>>(),
+            region.clip_sets.iter().map(|s| s.len()).collect::<Vec<_>>(),
+            region.records.tables.len()
+        );
         for (i, p) in model.parts.iter().enumerate() {
             let bmax = p.bones.iter().flat_map(|b| b.iter()).max();
             let n = p.colors.len().max(1) as f32;
@@ -320,6 +325,20 @@ pub fn region_character(
     anim.set_scale_set(placement.scale_set);
     anim.play(0);
     Ok((model, anim))
+}
+
+/// An empty action table (N = 0): every id is a lookup miss.
+static NO_TABLE: [u8; 4] = [0; 4];
+
+/// The action table a region character's family binds with (SPEC-0005 Lookup miss: "or no
+/// table"): the region's kind-2 record that the placement names, or, for an index of -1 or one
+/// out of range, an empty table, under which every lookup misses and gives clip 0 of that family.
+/// The family is bound either way, so its joints keep their place in the skin bone order (main,
+/// sub-part, face). Leaving it out put Queen Fyora's face joints 9 bones low (her sub-part family
+/// has skeleton 0 and table -1), and her eyes and dress were drawn from the wrong joints (user
+/// report 412).
+fn family_table<'a>(bytes: &'a [u8], tables: &[std::ops::Range<usize>], index: i16) -> &'a [u8] {
+    usize::try_from(index).ok().and_then(|i| tables.get(i)).and_then(|r| bytes.get(r.clone())).unwrap_or(&NO_TABLE)
 }
 
 /// A hero outfit (resources 504–519) with its hero's animation families, or None for any
@@ -360,6 +379,18 @@ pub fn hero(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_family_with_no_table_binds_with_an_empty_one() {
+        // Report 412: table -1 (and one out of range) gives the empty table of N = 0, so the
+        // family is still bound and every lookup misses to clip 0; a named table is its bytes.
+        let bytes: Vec<u8> = (0u8..16).collect();
+        let tables = [0..8, 8..16];
+        assert_eq!(family_table(&bytes, &tables, 1), &bytes[8..16]);
+        assert_eq!(family_table(&bytes, &tables, -1), &[0u8; 4][..]);
+        assert_eq!(family_table(&bytes, &tables, 2), &[0u8; 4][..]);
+        assert_eq!(u32::from_le_bytes(family_table(&bytes, &tables, -1)[..4].try_into().unwrap()), 0);
+    }
 
     #[test]
     fn collapses_runs_of_chunk_types() {

@@ -82,6 +82,8 @@
 //!   and that script listed (its triggers, characters, placed objects, story flags and doors).
 //! - `--level-graph campaign|W1,W2|W [--quest NAME] [--flag N|VALUE] [--json] [--markdown [FILE]] [--picture OUT.png]`
 //!   (part 86, quest_map.rs): the quest map of a campaign or of worlds, its problems each with a fix.
+//! - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` (part 125, game_quests.rs): the game's own
+//!   quests from the disc's quest rows, with their steps, flags, areas, worlds and joins, and what they have in common.
 
 use crate::level_editor::{folder, path};
 use neopets_sim::level_edit::{self as le, Action, Edits, Piece, Thing};
@@ -158,6 +160,7 @@ pub fn run() -> Option<i32> {
         "--level-script-info" => crate::script_info::command(rest),
         "--level-copy" => crate::script_info::copy_command(rest),
         "--level-graph" => crate::quest_map::command(rest),
+        "--level-game-quests" => crate::game_quests::command(rest),
         _ => return None,
     })
 }

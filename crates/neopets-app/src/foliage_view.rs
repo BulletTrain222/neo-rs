@@ -533,7 +533,7 @@ fn sprite_shape(m: &neopets_data::model::ModelData, plane_x: bool) -> Vec3 {
 /// The floor a far sprite's blend is matched over, as a display byte / 255 (this build's choice):
 /// 51, the low end of the mid-tones. NEOPETS_SPRITE_FLOOR=byte sets another and "linear" draws
 /// the GS weight unchanged in linear light (diagnostics).
-fn sprite_floor() -> Option<f32> {
+pub(crate) fn sprite_floor() -> Option<f32> {
     match std::env::var("NEOPETS_SPRITE_FLOOR").ok().as_deref().map(str::trim) {
         Some("linear") => None,
         Some(v) => Some(v.parse::<f32>().map_or(0.2, |b| (b / 255.0).clamp(0.0, 1.0))),
@@ -549,7 +549,7 @@ fn sprite_floor() -> Option<f32> {
 /// of the same sprites gives about 30). This build's choice: the weight exact over the floor of
 /// `sprite_floor` for the sprite's alpha-weighted mean colour at its peak opacity. Over a darker
 /// floor the sprite still lifts a little more than on the GS, over a brighter one a little less.
-fn gamma_blend_factor(m: &neopets_data::model::ModelData, part: usize, colour: [u8; 4]) -> f32 {
+pub(crate) fn gamma_blend_factor(m: &neopets_data::model::ModelData, part: usize, colour: [u8; 4]) -> f32 {
     let Some(floor) = sprite_floor() else { return 1.0 };
     let Some(img) = m.parts.get(part).and_then(|p| p.texture).and_then(|t| m.textures.get(t)).map(|t| &t.image) else { return 1.0 };
     let (mut w, mut c, mut top) = (0.0f32, 0.0f32, 0.0f32);

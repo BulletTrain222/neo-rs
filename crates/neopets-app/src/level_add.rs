@@ -1978,11 +1978,13 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
             p.spawn(Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Row, ..default() }).with_children(|body| {
                 // The folders' tree.
                 body.spawn((
-                    Node { width: px(TREE_W), flex_shrink: 0.0, flex_direction: FlexDirection::Column, padding: UiRect::vertical(px(2)), border: UiRect::right(px(1)), overflow: Overflow::clip(), ..default() },
+                    Node { width: px(TREE_W), flex_shrink: 0.0, flex_direction: FlexDirection::Column, padding: UiRect { top: px(2), bottom: px(2), right: px(ui::scroll_bar::WIDTH), ..default() }, border: UiRect::right(px(1)), overflow: Overflow::clip(), ..default() },
                     BackgroundColor(Color::srgb(0.20, 0.20, 0.20)),
                     BorderColor::all(ui::EDGE),
                 ))
                 .with_children(|col| {
+                    // Report 407: its scroll bar.
+                    ui::scroll_bar::spawn(col, ui::scroll_bar::Bar::Folders, 0.0);
                     for (k, (name, depth)) in FOLDERS.iter().enumerate() {
                         let mut row = col.spawn((
                             Node { height: px(16), flex_shrink: 0.0, flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::left(px(4.0 + 12.0 * *depth as f32)), ..default() },
@@ -2004,10 +2006,12 @@ pub(crate) fn spawn_window(commands: &mut Commands) {
                 });
                 // The tiles.
                 body.spawn((
-                    Node { flex_grow: 1.0, flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_content: AlignContent::FlexStart, padding: UiRect::all(px(4)), overflow: Overflow::clip(), ..default() },
+                    Node { flex_grow: 1.0, flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, align_content: AlignContent::FlexStart, padding: UiRect { right: px(4.0 + ui::scroll_bar::WIDTH), ..UiRect::all(px(4)) }, overflow: Overflow::clip(), ..default() },
                     AddGrid,
                 ))
                 .with_children(|grid| {
+                    // Report 407: the tiles' scroll bar (by rows).
+                    ui::scroll_bar::spawn(grid, ui::scroll_bar::Bar::Tiles, 0.0);
                     for k in 0..TILES {
                         grid.spawn((
                             Node { width: px(TILE_W), height: px(TILE_H), flex_shrink: 0.0, flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::top(px(5)), border_radius: BorderRadius::all(px(3)), ..default() },
@@ -2500,7 +2504,7 @@ pub fn add_input(
         // The World list's rows (part 44).
         let last = win.world_choices().len().saturating_sub(WORLD_ROWS);
         win.world_top = (win.world_top as i64 - lines.round() as i64).clamp(0, last as i64) as usize;
-    } else if lines != 0.0 && matches!(eui.under, Some(Hit::Folder(_))) {
+    } else if lines != 0.0 && matches!(eui.under, Some(Hit::Folder(_) | Hit::Bar(ui::scroll_bar::Bar::Folders))) {
         // The folders' tree (part 44).
         let last = FOLDERS.len().saturating_sub(win.tree_rows.max(1));
         win.tree_top = (win.tree_top as i64 - lines.round() as i64).clamp(0, last as i64) as usize;
@@ -2684,7 +2688,7 @@ fn stamp_set(win: &mut AddWindow, ed: &mut Editor, on: bool) {
 pub fn add_show(
     mut win: ResMut<AddWindow>,
     ed: Res<Editor>,
-    eui: Res<ui::EditorUi>,
+    mut eui: ResMut<ui::EditorUi>,
     grid: Query<&ComputedNode, With<AddGrid>>,
     mut texts: ParamSet<(Query<(&mut Text, &mut TextColor), With<AddSearch>>, Query<&mut Text, With<AddCount>>, Query<&mut Text, With<AddPath>>, Query<(&mut Text, &mut TextColor, &AddName)>, Query<&mut Text, With<AddDragText>>, Query<(&mut Text, &AddBarText)>, Query<(&mut Text, &AddWorldRow)>)>,
     mut hits: Query<(&Hit, &mut BackgroundColor, &mut Node, &mut Visibility), Without<AddIcon>>,
@@ -2697,13 +2701,28 @@ pub fn add_show(
     }
     if let Ok(n) = grid.single() {
         let s = n.size() * n.inverse_scale_factor();
-        win.cols = (((s.x - 8.0) / TILE_W).floor() as usize).max(1);
+        // Report 407: the scroll bar's width is the grid's own, beside the tiles.
+        win.cols = (((s.x - 8.0 - ui::scroll_bar::WIDTH) / TILE_W).floor() as usize).max(1);
         win.rows = (((s.y - 8.0) / TILE_H).floor() as usize).max(1);
         win.top = win.top.min(win.max_top());
         // The tree's rows (16 high, 2 of padding above and below) in the same height.
         win.tree_rows = (((s.y - 4.0) / 16.0).floor() as usize).max(1);
         win.tree_top = win.tree_top.min(FOLDERS.len().saturating_sub(win.tree_rows));
     }
+    // Report 407: the tiles' and the folders' scroll bars, dragged or clicked, and where each list is now.
+    {
+        use ui::scroll_bar::{Bar, Span};
+        if let Some(first) = eui.bars.take(Bar::Tiles) {
+            win.top = (first.round().max(0.0) as usize).min(win.max_top());
+        }
+        if let Some(first) = eui.bars.take(Bar::Folders) {
+            win.tree_top = (first.round().max(0.0) as usize).min(FOLDERS.len().saturating_sub(win.tree_rows));
+        }
+        let rows = win.view.len().div_ceil(win.cols.max(1));
+        eui.bars.set(Bar::Tiles, Span { first: win.top as f32, shown: win.rows.max(1) as f32, total: rows as f32 });
+        eui.bars.set(Bar::Folders, Span { first: win.tree_top as f32, shown: win.tree_rows.max(1) as f32, total: FOLDERS.len() as f32 });
+    }
+    let eui = &*eui;
     let win = &*win;
     let set = |t: &mut Text, s: String| {
         if t.0 != s {

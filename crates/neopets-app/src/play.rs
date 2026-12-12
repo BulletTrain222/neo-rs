@@ -31,7 +31,9 @@ pub(crate) mod query;
 pub(crate) mod reach;
 pub mod quests;
 pub(crate) mod race;
+pub(crate) mod gallery;
 mod riding;
+pub mod play_as;
 mod shops;
 pub mod spawns;
 pub mod touches;
@@ -3159,10 +3161,23 @@ pub struct Play {
     /// Stacked health bars (mod_manager.rs sets it each frame): every monster's bar stacks, not only the Faerie
     /// Sisters' (user report 399).
     pub stacked_bars: bool,
+    /// Play as (mod_manager.rs sets it each frame; play/play_as.rs), Tor's then Roberta's: 0 the hero itself, else
+    /// the stand-in the hero is drawn as.
+    pub play_as: [u8; 2],
+    /// Play as's sword and shield size (mod_manager.rs sets it each frame): 0 sized to fit the stand-in, else that
+    /// share of their own size.
+    pub play_as_size: f32,
+    /// Each hero's loaded stand-in and the choice whose region was asked for, and whether player 1's model was last
+    /// built from a stand-in (a change builds it again).
+    pub stand_ins: [Option<play_as::StandIn>; 2],
+    stand_in_asked: [Option<u8>; 2],
+    pub stand_in_shown: bool,
     /// The stacked monster bars above the current one (user report 399; hud_view.rs draws them).
     pub bar_stack: neopets_sim::hud::BarStack,
     /// The racetrack's state (play/race.rs).
     race: race::RaceState,
+    /// The Crokabek Shoot in the racetrack world (play/gallery.rs).
+    gallery: gallery::GalleryState,
     mounted: Option<riding::Mounted>,
     trotting: Vec<riding::Trot>,
     pub price_lines: [(i32, u32); 2],
@@ -4530,8 +4545,14 @@ impl Play {
             whinny_riding: std::env::var_os("NEOPETS_WHINNY_RIDING").is_some(),
             whinny_races: std::env::var_os("NEOPETS_WHINNY_RACES").is_some(),
             stacked_bars: std::env::var_os("NEOPETS_STACKED_BARS").is_some(),
+            play_as: [0; 2],
+            play_as_size: 0.0,
+            stand_ins: [None, None],
+            stand_in_asked: [None; 2],
+            stand_in_shown: false,
             bar_stack: Default::default(),
             race: Default::default(),
+            gallery: Default::default(),
             mounted: None,
             trotting: Vec::new(),
             price_lines: [(0, 0); 2],
@@ -7593,6 +7614,10 @@ impl Play {
         if let Some(c) = self.race_camera() {
             return c;
         }
+        // The Crokabek Shoot (play/gallery.rs): behind Roberta's line, out over the birds' line.
+        if let Some(c) = self.gallery_camera() {
+            return c;
+        }
         // A joiner (net.rs) shows the host's cameras, not its own game's scripted ones.
         match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
             Some(p) => match self.cut_look.and_then(|id| self.added_anchor(id)).or_else(|| self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t))) {
@@ -8133,7 +8158,9 @@ impl Play {
             // SPEC-0036 Launch: in right-stick aim mode, mode 0 drops the target; with none the aim is the
             // stored point of the aim scan below.
             let aiming = self.player.aim.on;
-            let target = if row.homing == 0 && aiming {
+            // The Crokabek Shoot (play/gallery.rs): no homing target; the shot goes to the sight.
+            let gallery = self.gallery_sight_point();
+            let target = if gallery.is_some() || (row.homing == 0 && aiming) {
                 None
             } else if row.homing <= 1 {
                 // The first record of the hero target list when its flag is set (SPEC-0036
@@ -8177,11 +8204,11 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_AIM").is_some() && aiming {
                 println!("      aimed shot tick {}: from {:.2?} to {:.2?}", self.ticks, anchor, stored);
             }
-            let aim = target.and_then(|id| self.aim_point(id)).unwrap_or_else(|| if aiming { stored } else { default_aim(p, f) });
+            let aim = gallery.or_else(|| target.and_then(|id| self.aim_point(id))).unwrap_or_else(|| if aiming { stored } else { default_aim(p, f) });
             // SPEC-0030 row 90: the override is tested and cleared for each shot; the target stays.
             let aim = self.state.external_missile.take().and_then(|k| self.locator(self.world.pack, k)).map_or(aim, |l| l.0);
             let mut dir = launch_dir(anchor, aim);
-            if (2..=5).contains(&row.homing) {
+            if (2..=5).contains(&row.homing) && gallery.is_none() {
                 let (r1, r2) = (fan_draw(&mut self.rng), fan_draw(&mut self.rng));
                 dir = fan(dir, r1, r2);
             }
@@ -8217,6 +8244,10 @@ impl Play {
             launched += 1;
         }
         self.last_hit = format!("Roberta launched {launched} shot(s) (class {class}, held {held}, homing {}) on tick {}", row.homing, self.ticks);
+        // The Crokabek Shoot (play/gallery.rs) counts the cast as one of the flight's shots.
+        if launched > 0 {
+            self.gallery_fired();
+        }
     }
 
     /// The point the aim reticle (the view's centre) is on, for an aimed shot (this build): along
@@ -8320,6 +8351,8 @@ impl Play {
             let gelert = c.gelert.as_ref().is_some_and(|g| g.state == neopets_sim::gelert::State::Deflect) && c.anim.clip_state().action == 21;
             c.deflects |= knight || gelert;
         }
+        // The Crokabek Shoot's birds (play/gallery.rs) are met by its own test, never as characters.
+        let birds = self.gallery_ids();
         let mut shots = std::mem::take(&mut self.player.hero_shots);
         let mut keep = Vec::new();
         for mut s in shots.drain(..) {
@@ -8345,6 +8378,10 @@ impl Play {
             // A hit area of the level editor's (part 35) meets the hero's shots.
             if !s.hostile {
                 self.user_hit_segments(&[(before, s.position)], false);
+                // A bird of the Crokabek Shoot (play/gallery.rs) knocked out of the air ends the shot.
+                if self.gallery_shot(before, s.position, s.radius) {
+                    continue;
+                }
             }
             // A hostile (deflected) shot tests the hero's body cylinder instead of the
             // characters: a guarding hero bounces it again (it stays hostile); otherwise the
@@ -8385,7 +8422,7 @@ impl Play {
             // SPEC-0036 Hit on characters: a candidate passes the eligibility test, or guards
             // while the shot is armed (a guarding target is tested even when not hittable).
             let armed = s.armed();
-            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
+            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !birds.contains(&c.id) && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
                 let place = placement(c.position, c.facing);
                 let frames = c.anim.bone_frames();
                 let touches = c.anim.bones().hurt.iter().zip(&frames).any(|(&(base, length, radius), f)| {
@@ -11178,18 +11215,25 @@ impl Play {
     /// the camera eye.
     fn weapon_tip(&self) -> Option<[f32; 3]> {
         let (base, z0) = self.weapon_line()?;
-        let p = add(base, scale(z0, self.weapon_reach()));
+        let p = add(base, scale(z0, self.weapon_reach() * self.drawn_item_size()));
         Some(add(p, scale(unit(sub_v(self.camera().0, p)), 0.2)))
     }
 
     /// The drawn weapon's base point and long axis: its frame's third axis, in the hand or stowed.
     fn weapon_line(&self) -> Option<([f32; 3], [f32; 3])> {
-        let held = self.hero_items().into_iter().find(|(res, _, _)| matches!(res, 544..=559)).map(|(_, a, _)| a);
-        let a = held.or_else(|| self.hero_attach(0))?;
+        // As drawn: with the Play as mod, in the stand-in's hand (its own weapon when it fights with one), so the
+        // glows and Roberta's magic shield are where the weapon is seen (play/play_as.rs).
+        let held = self.hero_items_drawn().into_iter().find(|(res, _, _)| matches!(res, 544..=559)).map(|(_, a, _)| a);
+        let a = held.or_else(|| self.stand_in_own_weapon()).or_else(|| self.hero_attach(0))?;
         Some((a.t, unit(a.cols[2])))
     }
 
     pub fn hero_items(&self) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
+        self.hero_items_with(&|k| self.hero_attach(k))
+    }
+
+    /// `hero_items` with the attach points taken from `attach` (Tor's own bones, or the Play as mod's stand-in's).
+    pub(crate) fn hero_items_with(&self, attach: &dyn Fn(usize) -> Option<neopets_data::anim::Affine>) -> Vec<(u32, neopets_data::anim::Affine, HeroItemScale)> {
         let mut out = Vec::new();
         // (Nor while a mode hides the hero: part 87.)
         if self.player.loco.state == hero_states::DEAD || self.mode_hides_hero() {
@@ -11201,11 +11245,11 @@ impl Play {
             let s = id as i32 - 106;
             if (0..=4).contains(&s) {
                 let frame = if self.player.shield_raised {
-                    self.hero_attach(5).map(|w| (w, HeroItemScale::None))
+                    attach(5).map(|w| (w, HeroItemScale::None))
                 } else if cloak {
                     None
                 } else {
-                    self.hero_attach(8).map(|w| (neopets_data::anim::Affine { cols: [neg(w.cols[0]), w.cols[2], w.cols[1]], t: w.t }, HeroItemScale::Shield))
+                    attach(8).map(|w| (neopets_data::anim::Affine { cols: [neg(w.cols[0]), w.cols[2], w.cols[1]], t: w.t }, HeroItemScale::Shield))
                 };
                 if let Some((w, scale)) = frame {
                     out.push((560 + s as u32, w, scale));
@@ -11216,11 +11260,11 @@ impl Play {
             let w = if id <= 110 { id as i32 - 98 } else { id as i32 - 103 };
             if (0..=15).contains(&w) {
                 let frame = if self.player.weapon_drawn {
-                    self.hero_attach(0).map(|a| (a, HeroItemScale::None))
+                    attach(0).map(|a| (a, HeroItemScale::None))
                 } else if cloak {
                     None
                 } else {
-                    self.hero_attach(6).map(|a| (neopets_data::anim::Affine { cols: [a.cols[1], a.cols[2], a.cols[0]], t: a.t }, HeroItemScale::Weapon))
+                    attach(6).map(|a| (neopets_data::anim::Affine { cols: [a.cols[1], a.cols[2], a.cols[0]], t: a.t }, HeroItemScale::Weapon))
                 };
                 if let Some((a, scale)) = frame {
                     out.push((544 + w as u32, a, scale));
@@ -11232,7 +11276,7 @@ impl Play {
         // at Q, with the axes (Z0, Y0, -X0) and the origin T0 of attach point 0 (the hand). It
         // was not drawn, only the rope (user's reports 286 and 287).
         if self.player.loco.state == neopets_sim::rope::STATE && !self.player.weapon_drawn && self.state.has_item(neopets_sim::rope::ITEM) {
-            if let Some(a) = self.hero_attach(0) {
+            if let Some(a) = attach(0) {
                 out.push((ROPE_GUN_MODEL, neopets_data::anim::Affine { cols: [a.cols[2], a.cols[1], neg(a.cols[0])], t: a.t }, HeroItemScale::None));
             }
         }
@@ -11409,6 +11453,31 @@ impl Play {
                 }
             }
         }
+    }
+
+    /// The script's lists of the current world's characters (IsAI_Dead, the entities' navmeshes, the aggressive ones),
+    /// from the characters and this load's kill memory. Refreshed before the world's Update as well as after the
+    /// characters' step: on the tick a world arrives they still held the old world's, so 1398's stage 2 check
+    /// read 1363's defeated Minions 13 to 15 as its own AI 13 to 15 and finished the stage unplayed (user reports
+    /// 418 to 420).
+    fn script_lists(&mut self) {
+        // IsAI_Dead (SPEC-0030 row 45): a bound character's dead test, else the kill memory of
+        // this load for its entity id.
+        let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { u16::try_from(c.ordinal).ok() } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
+        for (p, e, b) in dead {
+            if let Some(e) = e {
+                self.killed.insert((p, e));
+            }
+            if let Some(b) = b {
+                self.kill_live.insert((p, b));
+            }
+        }
+        let pack = self.world.pack;
+        self.state.ai_dead = self.killed.iter().filter(|(p, _)| *p == pack).map(|&(_, e)| e).collect();
+        self.state.entity_mesh = self.characters.iter().filter(|c| c.pack == pack && !c.inactive).filter_map(|c| Some((c.entity?, c.walker.as_ref()?.mesh.map_or(-1, |m| m as i32)))).collect();
+        // A bound living character does not suppress the kill bit (SPEC-0030 row 45, corrected
+        // 2026-11-08).
+        self.state.aggressive = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).filter_map(|c| c.entity).collect();
     }
 
     /// A world load copies its row of the kill table into its live block, once while it stays
@@ -11793,6 +11862,14 @@ impl Play {
     fn hero_trail_step(&mut self) {
         use neopets_sim::trail;
         if self.hero_index != 0 || self.player.hero.frame_bits() & 1 == 0 {
+            return;
+        }
+        // The Play as mod: from the sword as drawn, in the stand-in's hand.
+        if self.stand_in_drawn().is_some() {
+            if let Some((base, dir)) = self.weapon_line() {
+                let (p1, p2) = trail::held_points(base, dir, 0.6 * self.weapon_reach() * self.drawn_item_size());
+                self.player.hero_trail = self.trails.hold(self.player.hero_trail, trail::HELD, p1, p2);
+            }
             return;
         }
         let place = placement(self.player.loco.position(), self.player.loco.facing);
@@ -13608,6 +13685,10 @@ impl Play {
             self.dev_spawn_loaded(region, loaded);
             return;
         }
+        if let Some(h) = play_as::STAND_IN_SLOTS.iter().position(|&s| s == slot) {
+            self.stand_in_loaded(h, region, loaded);
+            return;
+        }
         if slot == EDIT_SLOT {
             self.added_loaded(pack, region, loaded);
             return;
@@ -13622,6 +13703,10 @@ impl Play {
         }
         if slot == race::RACE_SLOT {
             self.race_loaded(pack, loaded);
+            return;
+        }
+        if gallery::SLOTS.contains(&slot) {
+            self.gallery_loaded(slot, loaded);
             return;
         }
         if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
@@ -13949,7 +14034,10 @@ impl Play {
             // stretch of its tail read the two skin slots, and in the late game, with flag 216 on
             // in the Treasure Vault, they were violet against its bone body; the user: "the legs
             // aren't supposed to be purple it should be the same color as the bone body".)
-            let skin_override = self.skin_override_for(pack, slot) && !row.is_some_and(|r| r.class == Some(12));
+            // The Mortogs, class 39, keep theirs as well: their bodies read the two skin slots, so in
+            // 1363 with flag 216 on they were lavender and plum frogs (user report 416, "These frogs
+            // aren't green").
+            let skin_override = self.skin_override_for(pack, slot) && !row.is_some_and(|r| matches!(r.class, Some(12 | 39)));
             if std::env::var_os("NEOPETS_TRACE_SKIN").is_some() {
                 println!("SKIN {:?} of pack {pack} slot {slot}: selector {:?}, override {skin_override}", pl.name, world.and_then(|w| w.music).map(|m| m.1));
             }
@@ -16427,6 +16515,8 @@ impl Play {
         // Whinny races (play/race.rs): the betting screen takes the pad, and the hero waits
         // through a race.
         self.race_input(&mut input);
+        // The Crokabek Shoot (play/gallery.rs): the sticks and the mouse move the sight, Circle shoots, Triangle stops.
+        self.gallery_input(&mut input, pad);
         // Part 91: a minigame's end screen takes the pad (Circle or Cross retries, Triangle closes it); the hero waits.
         self.end_input(&mut input);
         // Part 87: a mode on leaves the hero only what its controls do (`le::mode_input`): an aim mode's stick turns him
@@ -16824,7 +16914,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !self.statue_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.gallery_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !self.statue_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -16921,6 +17011,8 @@ impl Play {
             }
             self.state.cloak_worn = self.wears_cloak(self.hero_index);
             self.state.hero.hp_fraction = self.player.hero_hp as f32 / self.player.hero_max.max(1) as f32;
+            // The lists the Update reads are this world's (user reports 418 to 420).
+            self.script_lists();
             let actions = if swapping { Vec::new() } else { level::on_update(self.script_pack(self.world.pack), &mut self.state, self.dialogue_open) };
             // NEOPETS_TRACE_WORDS: the current module's words, object 0's time and the hero
             // every 30 ticks.
@@ -16990,6 +17082,8 @@ impl Play {
         }
         self.prompt_shown = self.door_prompt.take();
         self.player.root_step = self.player.hero.tick();
+        // The Play as mod's stand-in takes the pose (play/play_as.rs).
+        self.stand_in_follow();
         if self.player.loco.state == hero_states::HELD {
             self.player.root_step = [0.0; 3];
         }
@@ -17178,23 +17272,8 @@ impl Play {
                 }
             }
         }
-        // IsAI_Dead (SPEC-0030 row 45): a bound character's dead test, else the kill memory of
-        // this load for its entity id.
-        let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { u16::try_from(c.ordinal).ok() } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
-        for (p, e, b) in dead {
-            if let Some(e) = e {
-                self.killed.insert((p, e));
-            }
-            if let Some(b) = b {
-                self.kill_live.insert((p, b));
-            }
-        }
+        self.script_lists();
         let pack = self.world.pack;
-        self.state.ai_dead = self.killed.iter().filter(|(p, _)| *p == pack).map(|&(_, e)| e).collect();
-        self.state.entity_mesh = self.characters.iter().filter(|c| c.pack == pack && !c.inactive).filter_map(|c| Some((c.entity?, c.walker.as_ref()?.mesh.map_or(-1, |m| m as i32)))).collect();
-        // A bound living character does not suppress the kill bit (SPEC-0030 row 45, corrected
-        // 2026-11-08).
-        self.state.aggressive = self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).filter_map(|c| c.entity).collect();
         self.slot_arrived.retain(|(p, _)| *p == pack || self.other.as_ref().is_some_and(|o| o.pack == *p));
         // The switch-group stages whose 0.4 s has passed become breakable.
         // The wait runs on when the other resident world becomes current in the meantime (pack
@@ -17264,6 +17343,7 @@ impl Play {
         self.ride_tick();
         // Whinny races (play/race.rs): the racers run.
         self.race_step();
+        self.gallery_step();
         let ride_busy = self.ride_busy();
         // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick. The
         // developer menu's spawned Whinnies run the routine but are not members of the group.
@@ -23645,6 +23725,10 @@ impl Play {
     /// The aim-view marker's draw frame when it is active: its centre (the camera eye plus 10
     /// times the forward row), its spin angle, its scale and its colour (SPEC-0033 section 23).
     pub fn aim_marker(&self) -> Option<([f32; 3], [f32; 3], f32, f32, [f32; 4])> {
+        // The Crokabek Shoot's sight (play/gallery.rs).
+        if let Some(m) = self.gallery_marker() {
+            return Some(m);
+        }
         let v = &self.player.aim_view;
         if !v.active {
             return None;
@@ -23980,8 +24064,9 @@ impl Play {
         // sword has no line or tip light (SPEC-0034 3.17; R-0227 answered, G-117: only while the weapon is drawn).
         let drawn = self.player.weapon_drawn;
         let (base, z0) = self.weapon_line().unwrap_or((pos, z0));
-        let n = toward(add(base, scale(z0, 0.48)));
-        let t = toward(add(base, scale(z0, self.weapon_reach())));
+        let size = self.drawn_item_size();
+        let n = toward(add(base, scale(z0, 0.48 * size)));
+        let t = toward(add(base, scale(z0, self.weapon_reach() * size)));
         let fw = unit([self.player.loco.facing[0], 0.0, self.player.loco.facing[2]]);
         let frame = [[fw[2], 0.0, -fw[0]], [0.0, 1.0, 0.0], fw];
         let fx = &mut self.attack_fx;
@@ -24118,7 +24203,7 @@ impl Play {
         let s = unit(cross(f, [0.0, 1.0, 0.0]));
         let her_frame: neopets_sim::effect::Frame = [s, f, scale(unit(cross(s, f)), -1.0)];
         let pos = self.player.loco.position();
-        let her_at = self.weapon_line().map_or(pos, |(base, z0)| add(add(base, scale(z0, 0.5 * self.weapon_reach())), scale(f, 0.5)));
+        let her_at = self.weapon_line().map_or(pos, |(base, z0)| add(add(base, scale(z0, 0.5 * self.weapon_reach() * self.drawn_item_size())), scale(f, 0.5)));
         if self.attack_fx.shield.map(|(id, _)| id) != want {
             if let Some((_, hd)) = self.attack_fx.shield.take() {
                 self.effects.stop(&table, hd);
@@ -24142,7 +24227,7 @@ impl Play {
         let mote = self.equipment.motes[h][1].and_then(|m| usize::try_from(i32::from(m) - 160).ok()).and_then(|k| tb.shield_mote.get(k).copied()).filter(|&id| id >= 0);
         let placed = if h == 0 {
             let up = shield.is_some() && self.player.shield_raised;
-            up.then(|| self.hero_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
+            up.then(|| self.drawn_attach(5)).flatten().map(|a| ([a.cols[0], a.cols[1], a.cols[2]], a.t))
         } else {
             her_live.then_some((her_frame, her_at))
         };
@@ -29133,8 +29218,27 @@ impl Play {
         use neopets_sim::stairs::{Pad, Puzzle, SPIN};
         let pack = self.world.pack;
         let p = self.player.loco.position();
-        if self.stairs.as_ref().is_none_or(|s| s.0 != pack) {
-            self.stairs = Some((pack, Puzzle::new(self.stair_types.clone()), false, p[1]));
+        // SPEC-0028 Resets: the build starts at state 0, rezeroes the spin angles, re-activates every placed object
+        // and keeps the accumulator, a program-wide total, so a later visit starts with the old offset (it lives on in
+        // the objects' offset). The five placed objects are the starry void around the staircase (bug reports 408 and
+        // 409: the original shows them behind the stairs; left in state 3 they were never drawn and dome 1's blue sky
+        // and sea showed instead). A fresh copy of the world (a restart) has its objects back in state 3: they are
+        // activated again.
+        let built = self.stairs.as_ref().is_none_or(|s| s.0 != pack);
+        if built {
+            let mut puzzle = Puzzle::new(self.stair_types.clone());
+            puzzle.accumulator = self.obj_offset.get(&(pack, 0)).copied().unwrap_or(0.0);
+            self.stairs = Some((pack, puzzle, false, p[1]));
+        }
+        if built || self.world.object_anims.iter().any(|a| !a.scripted) {
+            let w = &mut self.world;
+            for (k, (o, m)) in w.object_anims.iter_mut().zip(&w.motions).enumerate() {
+                if built || !o.scripted {
+                    o.init_on(m, false);
+                    self.obj_yaw.insert((pack, k), 0.0);
+                }
+            }
+            println!("      stair puzzle of {pack}: {} placed objects on, accumulator {:.2}", w.object_anims.len(), self.stairs.as_ref().map_or(0.0, |s| s.1.accumulator));
         }
         // SPEC-0028 Pad trigger: on the back side within 10, in the height band, along the width.
         let coords = |t: &TeleportPlane, q: [f32; 3]| {
