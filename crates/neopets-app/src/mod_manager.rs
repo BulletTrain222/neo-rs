@@ -26,7 +26,17 @@ pub const CORNERS: [&str; 4] = ["Bottom left", "Bottom right", "Top left", "Top 
 pub const SIZES: [(&str, f32); 3] = [("Small", 0.75), ("Medium", 1.0), ("Large", 1.35)];
 pub const STYLES: [&str; 2] = ["Xbox", "PlayStation"];
 /// Play as's choices (play/play_as.rs): Tor himself, then the stand-ins, as private/mods.txt names them.
-pub const PLAY_AS: [(&str, &str); 3] = [("Tor", "tor"), ("Lucy", "lucy"), ("Papa Hubert", "hubert")];
+pub const PLAY_AS: [(&str, &str); 9] = [
+    ("Tor", "tor"),
+    ("Lucy", "lucy"),
+    ("Papa Hubert", "hubert"),
+    ("King Skarl", "skarl"),
+    ("Black Knight", "knight"),
+    ("Darkest Faerie", "darkest"),
+    ("Vanity", "vanity"),
+    ("Spite", "spite"),
+    ("Malice", "malice"),
+];
 /// Play as's sword and shield size (play/play_as.rs): the Mods page's name, private/mods.txt's word, and the size
 /// (0: Fit, sized to the stand-in by its skeleton against Tor's; else that share of the items' own size).
 pub const ITEM_SIZES: [(&str, &str, f32); 12] = [
@@ -562,10 +572,11 @@ mod tests {
         assert_eq!((Mods::parse(&s.text()).play_as, s.play_as_on()), (1, 1), "Play as Lucy round trip");
         s.change_built_in(12, 1);
         assert_eq!(Mods::parse(&s.text()).play_as, 2, "Play as Papa Hubert round trip");
+        s.change_built_in(12, -3);
+        assert_eq!(Mods::parse(&s.text()).play_as, 8, "Play as wraps the other way, to Malice");
         s.change_built_in(12, 1);
-        assert_eq!(s.play_as, 0, "Play as wraps back to Tor");
-        s.change_built_in(12, -1);
-        assert_eq!(s.play_as, 2, "and the other way");
+        assert_eq!(s.play_as, 0, "and back to Tor");
+        assert_eq!(Mods::parse("play as = knight").play_as, 4, "the Black Knight by his word");
         assert_eq!(Mods::parse("play as = nobody").play_as, 0, "an unknown name is Tor");
         assert_eq!((s.play_as_size, s.play_as_item_size()), (0, 0.0), "the sword and shield size starts at Fit");
         s.change_built_in(13, 1);

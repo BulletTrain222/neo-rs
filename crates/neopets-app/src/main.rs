@@ -6627,8 +6627,11 @@ fn sync_attachments(
     let _span = crate::perf::span("sync_attachments");
     let Some(state) = state else { return };
     let p = &state.play;
-    let frames: std::collections::HashMap<(u64, u8), neopets_data::anim::Affine> = p.character_attachments().into_iter().map(|(id, slot, f)| ((id, slot), f)).collect();
-    let live: std::collections::HashSet<u64> = p.characters.iter().map(|c| c.id).collect();
+    // Play as (play/play_as.rs): a stand-in's own held models (the Black Knight's sword) are drawn here too, under
+    // its own id.
+    let frames: std::collections::HashMap<(u64, u8), neopets_data::anim::Affine> = p.character_attachments().into_iter().chain(p.stand_in_attachments()).map(|(id, slot, f)| ((id, slot), f)).collect();
+    let stand_in = p.stand_in_attachment_models();
+    let live: std::collections::HashSet<u64> = p.characters.iter().map(|c| c.id).chain(stand_in.map(|s| s.0)).collect();
     lit.retain(|id, _| live.contains(id));
     // SPEC-0046 Light slots and the lit draw: a world-table character's main attachment (slot 0)
     // is lit from the character's own light state; the other slots pass no context and keep the
@@ -6653,17 +6656,18 @@ fn sync_attachments(
             None => *vis = Visibility::Hidden,
         }
     }
-    for c in &p.characters {
-        for (slot, m) in &c.model.attachments {
-            if !spawned.insert((c.id, *slot)) {
+    let owners = p.characters.iter().map(|c| (c.id, c.model.attachments.as_slice(), true)).chain(stand_in.map(|(id, a)| (id, a, false)));
+    for (id, attachments, relit) in owners {
+        for (slot, m) in attachments {
+            if !spawned.insert((id, *slot)) {
                 continue;
             }
             let parts = part_assets(m, &mut meshes, &mut materials, &mut images);
             let second = pass1_assets(m, &mut meshes, &mut pass1_materials, &mut images);
-            if *slot == 0 {
-                lit.insert(c.id, parts.iter().filter(|(k, ..)| m.parts[*k].lit).map(|(k, mesh, _)| (mesh.clone(), *k)).collect());
+            if *slot == 0 && relit {
+                lit.insert(id, parts.iter().filter(|(k, ..)| m.parts[*k].lit).map(|(k, mesh, _)| (mesh.clone(), *k)).collect());
             }
-            commands.spawn((AttachmentRoot(c.id, *slot), Transform::IDENTITY, Visibility::Hidden)).with_children(|ch| {
+            commands.spawn((AttachmentRoot(id, *slot), Transform::IDENTITY, Visibility::Hidden)).with_children(|ch| {
                 for (_, mesh, material) in parts {
                     ch.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
                 }
