@@ -715,8 +715,30 @@ fn bookie_at(track: &Track) -> [f32; 2] {
     track.beside(-6.0, FENCE_OUT + 3.5)
 }
 
-/// The racetrack world, made of the level editor's pieces (rebuilt the same each time).
+/// The racetrack as the user edited it and shipped it (2026-12-12, "I edited the whinny racing world how do we push
+/// that edit?"): the level file the editor saved, built into the program. It began as `built_edits` and the user sank
+/// the rocks into the ground, added rocks, a bush and a model, lowered a hill, moved the bookie and changed the music.
+/// This build's own content: pieces of the level format that name the disc's models and scenery by number.
+const SHIPPED: &str = include_str!("racetrack.txt");
+
+/// The racetrack world: the shipped file (`SHIPPED`), or the code's own (`built_edits`) if that file can't be read
+/// whole. Read once.
 pub fn world_edits() -> le::Edits {
+    static WORLD: std::sync::OnceLock<le::Edits> = std::sync::OnceLock::new();
+    WORLD
+        .get_or_init(|| match le::Edits::parse(SHIPPED) {
+            (e, errors) if errors.is_empty() && e.level.is_some() => e,
+            (_, errors) => {
+                bevy::log::warn!("the shipped racetrack has {} unreadable lines; the code's is used", errors.len());
+                built_edits()
+            }
+        })
+        .clone()
+}
+
+/// The racetrack world the code builds from the level editor's pieces (rebuilt the same each time): what the shipped
+/// file began as.
+pub fn built_edits() -> le::Edits {
     let track = Track::new();
     let hills = hills();
     let mut e = le::Edits { level: Some(le::NewLevel { name: "Whinny Racetrack".into(), ground: 1, sky: 1, music: Some(MUSIC), light: Some(LIGHT), haze: Some(le::Haze::From(FARM_ROAD)), base: None, keep_script: false, script_off: Default::default(), sun: None, ambient: None, interior: false, joins: Default::default() }), ..Default::default() };
@@ -1218,13 +1240,30 @@ mod tests {
         assert_eq!(added.iter().filter(|a| near(a) == Some(POT)).count(), 2);
         assert!(added.iter().all(|a| door(a) || near(a).is_some_and(|l| [POT, GRASS, SMALL_BOULDER].contains(&l))));
         // The way back goes to that point.
-        let w = world_edits();
+        let w = built_edits();
         assert!(w.pieces.values().any(|p| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT })));
     }
 
     #[test]
+    fn the_shipped_racetrack_reads_whole_and_keeps_the_track() {
+        let (e, errors) = le::Edits::parse(SHIPPED);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(world_edits(), e);
+        let built = built_edits();
+        // The race runs on the code's track: the shipped world keeps its start, its closed track path, the finish
+        // line and the door back to Meridell.
+        assert_eq!(e.start, built.start);
+        let paths = |w: &le::Edits| w.pieces.values().filter_map(|p| if let Piece::Path(x) = p { Some(x.clone()) } else { None }).collect::<Vec<_>>();
+        for p in paths(&built) {
+            assert!(paths(&e).contains(&p), "the shipped world lacks a path of the code's ({} points)", p.points.len());
+        }
+        assert!(e.pieces.values().any(|p| matches!(p, Piece::Door(d) if d.to == le::Action::Go { pack: MERIDELL, point: WAY_BACK_POINT })));
+        assert_eq!(e.level.as_ref().map(|l| l.name.as_str()), Some("Whinny Racetrack"));
+    }
+
+    #[test]
     fn the_world_has_its_pieces() {
-        let e = world_edits();
+        let e = built_edits();
         assert!(e.level.is_some() && e.start.is_some());
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Path(x) if x.closed)));
         assert!(e.pieces.values().any(|p| matches!(p, Piece::Door(_))));
@@ -1236,7 +1275,7 @@ mod tests {
     #[test]
     fn the_copies_stand_off_the_track() {
         let t = Track::new();
-        let e = world_edits();
+        let e = built_edits();
         let line: Vec<[f32; 2]> = (0..720).map(|i| t.at(i as f32 / 720.0 * t.length).0).collect();
         let mut n = 0;
         for p in e.pieces.values() {
@@ -1263,7 +1302,7 @@ mod tests {
     /// Report 369 ("can you add in a finish line"): a white strip across the dirt where the race starts and ends.
     #[test]
     fn the_finish_line_crosses_the_track_at_the_start() {
-        let (t, e) = (Track::new(), world_edits());
+        let (t, e) = (Track::new(), built_edits());
         let lines: Vec<&le::Path> = e.pieces.values().filter_map(|p| if let Piece::Path(x) = p { (!x.closed && le::PATH_LOOKS[x.look as usize] == "snow").then_some(x) } else { None }).collect();
         assert_eq!(lines.len(), 1);
         let x = lines[0];
@@ -1278,7 +1317,7 @@ mod tests {
     /// way in's pieces one by one).
     #[test]
     fn the_rocks_are_whole_boulders() {
-        let e = world_edits();
+        let e = built_edits();
         let mut rocks = 0;
         for p in e.pieces.values() {
             let Piece::Added(a) = p else { continue };
@@ -1313,7 +1352,7 @@ mod tests {
     /// behind it, and a path from it to the bookie.
     #[test]
     fn the_way_out_is_a_door_in_the_cliff_with_a_path_to_the_bookie() {
-        let e = world_edits();
+        let e = built_edits();
         let (p, n, a) = exit_door();
         assert!((out_of(p[0], p[1]) - EDGE_LOOKS[0].2.out).abs() < 0.5);
         let doors: Vec<&le::Door> = e.pieces.values().filter_map(|x| if let Piece::Door(d) = x { Some(d) } else { None }).collect();
