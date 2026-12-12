@@ -636,6 +636,26 @@
     - effects placed at Tor's bones (weapon trails, sparks) on a smaller Lucy or a larger Hubert: they follow Tor's own skeleton;
     - what other players see online (the swap isn't sent);
     - Hubert's bigger frame against walls (Tor's capsules are used).
+- **Editor part 126, rounds 1 and 2 (built 2026-12-11, landed 2026-12-12): dressed like the game.** Part of the plan from 2026-12-11 (docs/LEVEL-EDITOR.md part 126; docs/LEVEL-AI.md "Dressed like the game"). The measurement is read from the user's disc at run time and kept beside the levels (`styles/PACK.txt`, with the pack's hash); the rules and their numbers (what "near", "bare" and "too even" are) are this build's own judgement, not the game's. Paused with the editor work on 2026-12-11; landed on the user's "work on the editor" of 2026-12-12.
+  - **Measuring a disc world** (`--level-style PACK [again] [--picture OUT.png]`, MCP `world_style`):
+    - what stands about its ground: its foliage (each plant where its record puts it), its placed objects that stand still, its scene's pieces on the ground (by their look), its point lights;
+    - per kind: its density on the dressed part of its open ground, nearest distances, spread and clumps, what it stands by (paths, walls, water, open ground), slope, turn and lift;
+    - round 2: its buildings (roofs' boxes, models as big as a house, the ground its walls close in) with their doors (its teleport planes, SPEC-0006), what stands round them in groups (at doors, corners, walls), and its fences in runs;
+    - a picture from above with the buildings, doors and fence runs marked.
+  - **Dressing one of the user's worlds** (`--level-dress WORLD like PACK [area ...] [--seed N] [--density D] [--most N] [--no-houses] [--dry] [--propose]`, MCP `world_dress`, script `dress`):
+    - round 2: a house of a building kit on each empty plot, fences end to end along plot edges (a gate at each front) and paths, groups against the buildings' doors, corners and walls;
+    - then the style's kinds by part 83's scatter rules, and the bare patches left filled with its commonest plant;
+    - all of it through part 67's operations: all or none, a dry run, or a part 85 proposal.
+  - **How a world looks** (`--level-looks WORLD [like PACK] [--picture OUT.png]`, MCP `world_looks`, script `looks`, and the level report's "looks" section): bare patches, floating or sunken pieces, pieces inside each other, spacing too even, dark spots, each with a fix (a part 67 operation where there is one).
+  - **Checked:**
+    - unit tests (sim 1090, app 333, with part 86 and master merged);
+    - scenarios "dressed like the game" (a village laid out by part 83 in a fresh world, found bare; Meridell Village measured and read back; dressed; after: fewer findings, fewer bare patches, nothing floating, sunken or inside each other) and its editor scenario, "level report" (both), "mcp server" (rows 190 to 198), "an editable copy of a game world";
+    - Check.cmd's tests and spec audit on the merge (its source audit run in the main checkout: in a worktree it stops at the worktree's `.git` file); the whole editor scenario run (45 passed) was on part 86's branch just before this merge, with part 126's own scenarios run again on it.
+  - **Not verified, and why there is a round 3:**
+    - it doesn't look like Meridell yet: the houses are a building kit's (Market Town's tiled roofs), not Meridell's tents and cottages;
+    - the building measure takes a hedge and a rock pile for buildings, and misses Meridell's thatched houses and its big tent;
+    - no wood round the place, and the world keeps its own sky and haze;
+    - dressing an editable copy (part 102) isn't tested.
 - **Editor part 86 (2026-12-12): a quest map across a campaign.** Part of the plan from 2026-12-11, its scope changed to a campaign (docs/LEVEL-EDITOR.md part 86; docs/LEVEL-AI.md "The quest map"). This build's own tool, not something of the original game. Started 2026-12-11, paused by the user with the rest of the editor work, finished on the user's "work on the editor" of 2026-12-12.
   - **The graph** (neopets-sim quest_map.rs), from a campaign's level files (or the worlds named):
     - **Nodes:** each world (an interior under the world it's inside), quest, step, event and talk, each story flag and value (with part 84's meanings), and the game's own script hooks of an editable copy (part 102).

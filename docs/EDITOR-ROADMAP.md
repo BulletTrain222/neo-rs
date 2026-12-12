@@ -702,6 +702,8 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      inside each other, spacing too even, and dark spots, each with a fix; it is in the report.
      Checked by: a village laid out by part 83, dressed like Meridell Village, with the looks check before and after
      and pictures beside the game's own village.
+     Status: rounds 1 and 2 built 2026-12-11, landed 2026-12-12 (docs/LEVEL-EDITOR.md part 126); round 3 (Meridell's
+     own buildings, a wood round the place, its sky and haze) next.
 104. (From phase 6.) **Houses you can enter.** Insides entered from an outside, as the game swaps them, and big
      worlds loaded in regions.
 102. (From phase 6.) **An editable copy of a game world.** A user's world on a disc world's land keeps that world's
