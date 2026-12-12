@@ -3956,6 +3956,8 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   plays from entry point ID (on the ground under it, facing its way). `play at X Y Z [YAW]` plays from that spot
   (on the ground under it), facing YAW degrees (0 faces +z, 90 faces +x).
 - `link on|off` turns the live link (above) on or off for the run; `link` prints how it stands.
+- `swap tor|roberta|free|locked` sets the story's swap mode, as the `swap` action does (a new game's is `tor`: Tor
+  alone; `free` lets Roberta come, as the Whinny races mod's Crokabek Shoot needs).
 - While a play from the editor runs (the play-test, part 37): `fly [on|off]` (the stick moves the hero through the
   air and through walls the way the camera looks, `CROSS` held rises, `SQUARE` held sinks, `R1` held is faster; with
   it off he falls), `god [on|off]` (the hero takes no harm), `fire ID` (event ID's actions run now, whatever its

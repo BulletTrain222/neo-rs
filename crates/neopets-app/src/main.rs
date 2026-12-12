@@ -2009,7 +2009,7 @@ fn step_sim(
                 let ctx = menus::Ctx {
                     game_over: play.play.death.page.is_some() || play.play.death.flag_e,
                     dpad: if l.left { menus::LEFT } else { 0 } | if l.right { menus::RIGHT } else { 0 },
-                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy(),
+                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy() && !play.play.gallery_on(),
                     book_gate: play.play.books.gate(),
                     book_index: play.play.books.index(),
                     box_busy: play.play.dialogue_open && play.play.textbox.open,

@@ -164,7 +164,10 @@ pub fn read(pack: u32) -> (Edits, usize) {
 /// and its way in is added to Meridell's while the mod is on.
 pub fn stored(pack: u32) -> Edits {
     if pack == crate::play::race::RACE_WORLD {
-        return racetrack_edits();
+        // The Crokabek Shoot's path, line and sign (play/gallery.rs), on the mod's racetrack or the user's copy.
+        let mut e = racetrack_edits();
+        crate::play::gallery::add_gallery(pack, &mut e);
+        return e;
     }
     let mut e = read(pack).0;
     crate::play::race::add_way_in(pack, &mut e);
@@ -900,6 +903,8 @@ impl Editor {
         let mut e = self.edits.clone();
         // The Whinny races mod's way in stays while Meridell is edited (it is not the user's, so it isn't saved).
         crate::play::race::add_way_in(self.pack, &mut e);
+        // So do the Crokabek Shoot's pieces in the racetrack (play/gallery.rs).
+        crate::play::gallery::add_gallery(self.pack, &mut e);
         if self.show_hidden {
             for o in e.objects.values_mut().chain(e.scenery.values_mut()) {
                 o.hidden = false;
@@ -10666,6 +10671,15 @@ pub fn editor_script(
         // Every enemy and boss of the world defeated (the developer menu's), and how a boss fight stands.
         ["defeat"] => println!("script: defeat: {} acted on in world {}", play.dev_kill_enemies(), play.world.pack),
         // The developer menu's god mode (the hero takes no harm), turned over.
+        // The story's swap mode (SPEC-0053; the level action's words: tor, roberta, free or locked), for checks that
+        // need Roberta with Tor (the Crokabek Shoot's scenario).
+        ["swap", word] => match neopets_sim::level_edit::SWAP_WORDS.iter().position(|w| w == word) {
+            Some(m) => {
+                play.swap_mode = m as u32;
+                println!("script: swap mode {m} ({word})");
+            }
+            None => println!("script: swap: tor, roberta, free or locked"),
+        },
         ["god", rest @ ..] => {
             play.cheats.god = match rest.first() {
                 Some(&"on") => true,

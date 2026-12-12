@@ -544,6 +544,35 @@
     - saves from and to PCSX2's memory card;
     - the level editor (opened with Dev mode on), with editor roadmap parts 1 to 71, 73 to 92, 102, 104, 124 and 125.
   - **Left out, paused on their own branches:** parts 126 and 86, and the Linux build.
+- **The Crokabek Shoot (the user's request of 2026-12-12: "a mini game inside of the whinny racing world", "like duck hunt": Roberta shoots Crokabeks and Swamp Crokabeks that fly straight along a wall at different speeds, left or right as the camera sees them; this build's own minigame, part of the Whinny races mod, not in the original game).**
+  - **Where:** the racetrack world (92000) while the Whinny races mod is on: a clearing against the cliff 40 along the track before the finish line (play/gallery.rs `ALONG`), reached by a dirt path from the track, with a short white line to stand on and a sign that says how to play.
+    - The path, line and sign are added as the world loads (`add_gallery`, called from `level_editor::stored` and the editor's `applied`). They go on the mod's racetrack or on the user's own saved copy of it (report 396), and they are never saved.
+    - On the mod's racetrack the pines and rocks keep out of the clearing (`Frame::cleared`). The user's copy keeps its own, and this stretch has none between the line and the cliff.
+  - **Starting:** Square on the line ("Play the Crokabek Shoot"). Free to play.
+    - Tor hands over to Roberta where the story lets the heroes switch (SPEC-0053's swap mode). It is refused with "Roberta must be with you to play" in a new game's mode 0, while she is down, or mid-switch.
+    - Her wand must be in her weapon entry (SPEC-0033 Behavior 1A's gate on her attack); otherwise "Roberta needs her wand to play".
+  - **The game (neopets-sim gallery.rs, engine-free, 5 tests):**
+    - Rounds of ten birds in flights of one or two. Each flies straight across the line from one side to the other at its own speed and height; about a third are Swamp Crokabeks.
+    - Speeds are 6 to 11 units a second in round 1, faster each round (up to 18 to 28). Pairs come more often each round and are kept 3 apart.
+    - Three shots a flight. Hits needed of each ten: 6 in rounds 1 and 2, 7 in 3 and 4, 8 in 5 and 6, then 9. A round short of its need ends the game.
+    - Points: 100 a Crokabek, 150 a Swamp Crokabek, 1000 more for a perfect round. The prize is a twentieth of the score in NP (coin 135, SPEC-0021).
+  - **Presentation (play/gallery.rs):**
+    - The camera stands behind and a little left of Roberta and looks at the cliff.
+    - The birds are the disc's own records (Crokabek: region 772 record 5; Swamp Crokabek: region 736 record 9, found in the record catalogue), held and moved by the game. They fly with SPEC-0065's strafe-forward animation (103) at a rate that follows their speed.
+    - The sight is the aim marker model (312, SPEC-0033 section 23) in red, moved by either stick or the mouse. The camera's inversion options (on at this build's start) don't apply to it: right is right and up is up.
+    - Circle (or R2) casts Roberta's quick shot at the sight. The shot counts when her bolt leaves the wand. A hit is tested along the bolt's step against the birds' hurt capsules, a little widened.
+    - A hit plays the weapon hit cue and the knock-down animation (76), and the bird falls to the ground.
+    - The HUD box shows the round, the score and best, the shots, the ten marks and the need. Triangle stops. The menus' D-pad shortcuts stay off during a game.
+    - At the end her magic is put back, and Tor comes back if he handed over (unless the swap mode lets the heroes switch only to Roberta).
+  - **Level scripts:** `swap tor|roberta|free|locked` sets the story's swap mode (docs/LEVEL-AI.md), for checks that need Roberta.
+  - **Diagnostic:** NEOPETS_TRACE_GALLERY prints the game each second, every hit, refused starts and the game over. NEOPETS_GALLERY_AIM=S puts the sight on the first bird, S seconds ahead (a test aim); `miss` aims 6 above it.
+  - **Checked:**
+    - scripts/scenarios.py "racetrack: the Crokabek Shoot ...", on the mod's racetrack: both refusals, the test aim passing round 1, and Triangle in round 2 with Tor back and the NP paid.
+    - Hidden-window pictures in the user's saved racetrack and the mod's: flights of one and two crossing the cliff both ways, hits with the bird falling, the HUD, and the sight at both sides and the top (each stick moves it the way it is pushed). Game over with its banner and NP.
+    - Traces: a whole round of misses ends the game; a 10-of-10 round adds the perfect points.
+    - App tests: the clearing off the track against the cliff, the line inside the sight's reach, and the pieces added once and only to 92000.
+    - Check.cmd passed (2026-12-12): 110 data, 1067 sim (5 new, the `gallery` tests) and 325 app tests (3 new), the Bevy compile check, the source audit and the clean-room audit.
+  - **Not verified:** played by hand (the mouse's feel, how hard it is); with the camera inversion off; co-op (the game is player 1's; player 2 is not handled) and online play. The birds make no cries.
 - **Play as (the user's request of 2026-12-11: model swaps with the sword and shield still working, Lucy and Tor's father as playable models, made into a mod; this build's own feature, a built-in mod, not in the original game).**
   - **The switch:** the Mods page's Built-in tab, under its own heading Play as (row 97, `AS_ROW`): Tor, Lucy or Papa Hubert, Tor by default. `play as = tor|lucy|hubert` in private/mods.txt; Tor in a `--no-mods` run (the row shows "(Tor this run)"); NEOPETS_PLAY_AS=lucy or hubert for one run. The bug report's Mods line lists it.
   - **How it works** (`play/play_as.rs`):

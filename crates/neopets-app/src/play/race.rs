@@ -30,10 +30,10 @@ const AXES: [f32; 2] = [122.0, 90.0];
 /// rail's distance from the centre line.
 const TRACK_WIDTH: f32 = 13.0;
 /// The finish line's look (level_edit's `PATH_LOOKS`: snow, a white strip) and width.
-const FINISH_LOOK: u32 = 7;
+pub(super) const FINISH_LOOK: u32 = 7;
 const FINISH_WIDTH: f32 = 1.2;
 const LANE: f32 = 1.7;
-const FENCE_OUT: f32 = 7.6;
+pub(super) const FENCE_OUT: f32 = 7.6;
 const RAIL_IN: f32 = -7.6;
 /// The farm's fence section (909's object 11) and its length.
 const FENCE: (u32, u32) = (909, 11);
@@ -287,7 +287,7 @@ fn lane(k: usize) -> f32 {
 }
 
 /// The yaw (degrees about y) that faces along `(x, z)`: 0 faces +z, 90 faces +x.
-fn yaw_of(x: f32, z: f32) -> f32 {
+pub(super) fn yaw_of(x: f32, z: f32) -> f32 {
     x.atan2(z).to_degrees()
 }
 
@@ -304,7 +304,7 @@ fn spread(k: u32, salt: f32) -> f32 {
 /// The racetrack world's hills: long low swells under the track (it is nearly flat, not quite),
 /// a ring of rolling hills outside the fence (leaving the view from the line open), and bigger
 /// ones further out.
-fn hills() -> Vec<le::Hill> {
+pub(super) fn hills() -> Vec<le::Hill> {
     let mut v = Vec::new();
     let round = |at: [f32; 2], yaw: f32, size: [f32; 3]| le::Hill { place: Place { at: [at[0], 0.0, at[1]], turn: [yaw, 0.0, 0.0], size }, shape: 0 };
     let ellipse = |a: f32| [AXES[0] * a.cos(), AXES[1] * a.sin()];
@@ -426,6 +426,7 @@ fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
     use neopets_sim::foliage as fo;
     let Some(kind) = fo::kind(PINE_KEY) else { return Vec::new() };
     let exit = exit_path(track);
+    let shoot = super::gallery::Frame::new(track);
     let n = ((AXES[0] + PINES_OUT) / PINE_STEP).ceil() as i32 + 1;
     let mut v = Vec::new();
     for i in -n..=n {
@@ -434,7 +435,7 @@ fn pine_spots(hills: &[le::Hill], track: &Track) -> Vec<([f32; 3], f32, f32)> {
             let x = i as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 40.0) - 1.0);
             let z = j as f32 * PINE_STEP + PINE_JITTER * (2.0 * spread(k, 41.0) - 1.0);
             let out = out_of(x, z);
-            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || exit_gap(&exit, x, z) < EXIT_CLEAR {
+            if out < PINES_IN + 5.0 * spread(k, 42.0) || out > PINES_OUT || exit_gap(&exit, x, z) < EXIT_CLEAR || shoot.cleared(x, z, 1.5, true) {
                 continue;
             }
             let scale = kind.s0 + (fo::scale_max(&kind) - kind.s0) * spread(k, 43.0);
@@ -455,7 +456,7 @@ pub fn pines() -> Vec<LivePatch> {
 }
 
 /// The ground's height in the racetrack world at (x, z): the floor and the hills.
-fn ground(hills: &[le::Hill], x: f32, z: f32) -> f32 {
+pub(super) fn ground(hills: &[le::Hill], x: f32, z: f32) -> f32 {
     hills.iter().map(|h| h.lift(x, z)).sum()
 }
 
@@ -531,7 +532,10 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     use std::f32::consts::TAU;
     let keep = [bookie_at(track), track.beside(-2.5, FENCE_OUT + 5.5)];
     let exit = exit_path(track);
-    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r) && exit_gap(&exit, p[0], p[1]) > r;
+    // The Crokabek Shoot's clearing and path (play/gallery.rs) are kept clear too; the boulders at the cliff's foot behind
+    // its birds stay.
+    let shoot = super::gallery::Frame::new(track);
+    let clear = |p: [f32; 2], r: f32| keep.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) > r) && exit_gap(&exit, p[0], p[1]) > r && !shoot.cleared(p[0], p[1], r, true);
     let clump = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32| {
         for i in 0..3 {
             let j = k * 7 + i;
@@ -542,7 +546,7 @@ fn plants(pieces: &mut Vec<Piece>, hills: &[le::Hill], track: &Track) {
     };
     // A boulder sized `s` (of its size on the disc), sunk a little into the ground.
     let rock = |pieces: &mut Vec<Piece>, p: [f32; 2], k: u32, s: f32| {
-        if exit_gap(&exit, p[0], p[1]) < 4.0 {
+        if exit_gap(&exit, p[0], p[1]) < 4.0 || shoot.cleared(p[0], p[1], 2.0, false) {
             return;
         }
         let (look, fit) = ROCKS[(k % ROCKS.len() as u32) as usize];

@@ -2122,7 +2122,27 @@ def open_ground_fought(out):
 # Part 60: Fyora's Palace Gardens (1300) brought in as a new world of the user's in an empty folder (its stalls' stock
 # as priced items in shop pieces), then played: a Red Juppie bought from the brought-in stall for its 25.
 TEST_LEVELS['shop_import'] = {}
-TEST_FRESH = ['shop_import']
+TEST_FRESH = ['shop_import', 'crokabek']
+# The Whinny races mod's Crokabek Shoot (play/gallery.rs): the mod's own racetrack (an empty levels folder), Square on
+# the white line with Tor alone (refused by a new game's swap mode), with the mode free but no wand (refused), then with
+# Roberta's wand: Tor hands over, the test aim (NEOPETS_GALLERY_AIM) shoots, and Triangle stops in round 2.
+TEST_LEVELS['crokabek'] = {}
+EDITOR_SCRIPTS['crokabek'] = '''wait 2
+world warp 92000
+wait 6
+hero to 53.69 0.3 141.39
+wait 2
+pad SQUARE
+wait 1
+swap free
+pad SQUARE
+wait 1
+give 111
+pad SQUARE
+wait 40
+pad TRIANGLE
+wait 2
+'''
 # Part 76 (text that fits): a world of the user's with two `say`s of Tor's, each fired by the script (their boxes are
 # out of the way): one short line that fits the dialogue box, and one too long for it (more lines than the box shows
 # with its Next row on the screen).
@@ -3038,6 +3058,30 @@ def timeline_moves(out):
               r'key 6 on Thing\(2\) at 2 for [\d.]+: wave', r'key 8 on Text at 2\.5 for 2 \(holds\)']:
         if not re.search(p, out):
             return f'no "{p}" in the editor log'
+    return None
+
+
+def crokabek_shoot(out):
+    # The Crokabek Shoot: both birds' disc records found; refused with Tor alone and then without the wand; with the
+    # wand Tor hands over, the test aim hits at least the six of round 1's ten it needs and round 2 begins; Triangle
+    # ends the game with Tor back and the score's NP (a twentieth) paid.
+    for name, region, record in (('Crokabek', 772, 5), ('Swamp Crokabek', 736, 9)):
+        if f'crokabek shoot: {name} from region {region}, record {record}' not in out:
+            return f'no {name} record'
+    if not re.search(r'GALLERY tick \d+: refused: Roberta must be with you to play \(swap mode 0\)', out):
+        return 'not refused with Tor alone'
+    if not re.search(r'GALLERY tick \d+: refused: Roberta needs her wand to play \(swap mode 2\)', out):
+        return 'not refused without the wand'
+    hits = re.findall(r'GALLERY tick \d+: bird \d hit at \[[^\]]*\] for (100|150)', out)
+    if len(hits) < 6:
+        return f'{len(hits)} hits'
+    if not re.search(r'GALLERY tick \d+: round 2 ', out):
+        return 'round 1 was not passed'
+    end = re.search(r'GALLERY tick \d+: game over in round (\d+), (\d+) points, (\d+) NP paid \(now \d+ NP\), hero (\d) back', out)
+    if not end:
+        return 'no game over'
+    if int(end[3]) != int(end[2]) // 20 or end[4] != '0':
+        return f'the game over: {end[0]}'
     return None
 
 
@@ -4856,6 +4900,7 @@ SCENARIOS = [
     ("editor grid: drags with Snap on land on the grid, a quarter turn, several picked set at once, lined up, spaced out, copied in a row and measured (roadmap part 29)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 29; Unity's grid snapping and Align, not the game's)", 0, 91000, ['--level-script', 'grid'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'grid')}, grid_arranged),
     ("racetrack: a white finish line crosses the track, every rock is a whole boulder, and the way out is the house's door (reports 369, 370, 371 and 385)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', **STILL}, both(has(r'level edits of 92000: .*path snow 1\b'), both(has(r'level edits of 92000: .*scenery near of 934 \d{3}'), both(has(r'level edits of 92000: .*scenery piece of 1023 11\b'), lacks(r'level edits of 92000: .*scenery piece of (?!1023 11\b)'))))),
     ("racetrack: the user's own copy of it, saved by the editor once its pieces changed, is the racetrack the game loads, not the mod's (report 396)", "this build's own Whinny races mod (play/race.rs) and level editor (level_editor.rs racetrack_edits)", 600, 1023, ['--start', '279,323.8,40'], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1', 'NEOPETS_TRACE_SQUARE': '120,180,240', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'racetrack'), **STILL}, both(has(r'level edits of 92000: character 1\s*\n'), lacks(r'level edits of 92000: .*scenery'))),
+    ("racetrack: the Crokabek Shoot refuses Tor alone and Roberta without her wand, then Tor hands over, her shots at the sight hit enough of round 1's ten Crokabeks and Swamp Crokabeks to go on, and Triangle stops with Tor back and the score's NP paid (the user's request)", "this build's own minigame in the Whinny races mod (play/gallery.rs, neopets-sim gallery.rs; not in the original game); the birds are the disc's Crokabek and Swamp Crokabek records with SPEC-0065's flying (103) and knock-down (76) animations; the swap mode SPEC-0053; the wand gate SPEC-0033 Behavior 1A", 0, 92000, ['--level-script', 'crokabek'], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'crokabek'), 'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_GALLERY_AIM': '0.4', 'NEOPETS_TRACE_GALLERY': '1'}, crokabek_shoot),
     ("1122: after a throw puts the camera up in the ceiling, it comes back down to the hero instead of staying on the floor above (report 397)", "SPEC-0027 Ground clearance, with this build's rule for a floor above the hero (camera.rs clear_ground)", 90, 1122, ['--start', '3.3,-195.4,-40'], {'NEOPETS_EYE_AT': '30:0.42,-25.38,-196.24', 'NEOPETS_TRACE_EYE': '30'}, both(has(r'EYE 30 pack 1122 hero [^\n]* eye -?[\d.]+,-2[0-9]\.'), has(r'EYE 60 pack 1122 hero [^\n]* eye -?[\d.]+,-4[0-6]\.'))),
     ("1122: each wave's Minions come at the hero, seen, as their region arrives, not only when he walks to their places (report 398)", "SPEC-0043 1122 trigger 5 and Update (each wave's LoadRegion, SetAI_Agro and DisableInvisibility); this build's hold for an entity not bound yet (play.rs pending_agro)", 1500, 1122, ['--flag', '31', '--start', ' -8,-140,-40', '--trace-to', ' -8,-127'], {'NEOPETS_TRACE_AGRO': '1', 'NEOPETS_TRACE_KILL': '1200', 'NEOPETS_TRACE_CHARS': '1450'}, both(has(r'held SetAI_Agro true DisableInvisibility true for entity 11 of 1122 run on tick \d+'), has(r'char Minion Brute 1122 entity Some\(14\) [^\n]* visible true'))),
     ("1122: the Faerie Sisters' health bars stack, each her own, three at most (report 399)", "this build's own stacked bars (hud.rs BarStack) over SPEC-0023 section 10's monster bar", 120, 1122, ['--flag', '31'], {'NEOPETS_ARM_BARS': '60'}, has(r'monster bars on tick 64: (Vanity|Spite|Malice) with \["(Vanity|Spite|Malice)", "(Vanity|Spite|Malice)"\] stacked above it')),

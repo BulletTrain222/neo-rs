@@ -95,6 +95,7 @@ pub mod playbot;
 pub mod prefab;
 pub mod puzzle;
 pub mod race;
+pub mod gallery;
 pub mod reverb;
 pub mod rng;
 pub mod rumble;

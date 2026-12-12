@@ -31,6 +31,7 @@ pub(crate) mod query;
 pub(crate) mod reach;
 pub mod quests;
 pub(crate) mod race;
+pub(crate) mod gallery;
 mod riding;
 pub mod play_as;
 mod shops;
@@ -3175,6 +3176,8 @@ pub struct Play {
     pub bar_stack: neopets_sim::hud::BarStack,
     /// The racetrack's state (play/race.rs).
     race: race::RaceState,
+    /// The Crokabek Shoot in the racetrack world (play/gallery.rs).
+    gallery: gallery::GalleryState,
     mounted: Option<riding::Mounted>,
     trotting: Vec<riding::Trot>,
     pub price_lines: [(i32, u32); 2],
@@ -4549,6 +4552,7 @@ impl Play {
             stand_in_shown: false,
             bar_stack: Default::default(),
             race: Default::default(),
+            gallery: Default::default(),
             mounted: None,
             trotting: Vec::new(),
             price_lines: [(0, 0); 2],
@@ -7610,6 +7614,10 @@ impl Play {
         if let Some(c) = self.race_camera() {
             return c;
         }
+        // The Crokabek Shoot (play/gallery.rs): behind Roberta's line, out over the birds' line.
+        if let Some(c) = self.gallery_camera() {
+            return c;
+        }
         // A joiner (net.rs) shows the host's cameras, not its own game's scripted ones.
         match self.cut.filter(|c| c.state != 0 && !self.net_follow).and_then(|c| c.last) {
             Some(p) => match self.cut_look.and_then(|id| self.added_anchor(id)).or_else(|| self.cut_target.and_then(|(pack, t)| self.target_anchor(pack, t))) {
@@ -8150,7 +8158,9 @@ impl Play {
             // SPEC-0036 Launch: in right-stick aim mode, mode 0 drops the target; with none the aim is the
             // stored point of the aim scan below.
             let aiming = self.player.aim.on;
-            let target = if row.homing == 0 && aiming {
+            // The Crokabek Shoot (play/gallery.rs): no homing target; the shot goes to the sight.
+            let gallery = self.gallery_sight_point();
+            let target = if gallery.is_some() || (row.homing == 0 && aiming) {
                 None
             } else if row.homing <= 1 {
                 // The first record of the hero target list when its flag is set (SPEC-0036
@@ -8194,11 +8204,11 @@ impl Play {
             if std::env::var_os("NEOPETS_TRACE_AIM").is_some() && aiming {
                 println!("      aimed shot tick {}: from {:.2?} to {:.2?}", self.ticks, anchor, stored);
             }
-            let aim = target.and_then(|id| self.aim_point(id)).unwrap_or_else(|| if aiming { stored } else { default_aim(p, f) });
+            let aim = gallery.or_else(|| target.and_then(|id| self.aim_point(id))).unwrap_or_else(|| if aiming { stored } else { default_aim(p, f) });
             // SPEC-0030 row 90: the override is tested and cleared for each shot; the target stays.
             let aim = self.state.external_missile.take().and_then(|k| self.locator(self.world.pack, k)).map_or(aim, |l| l.0);
             let mut dir = launch_dir(anchor, aim);
-            if (2..=5).contains(&row.homing) {
+            if (2..=5).contains(&row.homing) && gallery.is_none() {
                 let (r1, r2) = (fan_draw(&mut self.rng), fan_draw(&mut self.rng));
                 dir = fan(dir, r1, r2);
             }
@@ -8234,6 +8244,10 @@ impl Play {
             launched += 1;
         }
         self.last_hit = format!("Roberta launched {launched} shot(s) (class {class}, held {held}, homing {}) on tick {}", row.homing, self.ticks);
+        // The Crokabek Shoot (play/gallery.rs) counts the cast as one of the flight's shots.
+        if launched > 0 {
+            self.gallery_fired();
+        }
     }
 
     /// The point the aim reticle (the view's centre) is on, for an aimed shot (this build): along
@@ -8337,6 +8351,8 @@ impl Play {
             let gelert = c.gelert.as_ref().is_some_and(|g| g.state == neopets_sim::gelert::State::Deflect) && c.anim.clip_state().action == 21;
             c.deflects |= knight || gelert;
         }
+        // The Crokabek Shoot's birds (play/gallery.rs) are met by its own test, never as characters.
+        let birds = self.gallery_ids();
         let mut shots = std::mem::take(&mut self.player.hero_shots);
         let mut keep = Vec::new();
         for mut s in shots.drain(..) {
@@ -8362,6 +8378,10 @@ impl Play {
             // A hit area of the level editor's (part 35) meets the hero's shots.
             if !s.hostile {
                 self.user_hit_segments(&[(before, s.position)], false);
+                // A bird of the Crokabek Shoot (play/gallery.rs) knocked out of the air ends the shot.
+                if self.gallery_shot(before, s.position, s.radius) {
+                    continue;
+                }
             }
             // A hostile (deflected) shot tests the hero's body cylinder instead of the
             // characters: a guarding hero bounces it again (it stays hostile); otherwise the
@@ -8402,7 +8422,7 @@ impl Play {
             // SPEC-0036 Hit on characters: a candidate passes the eligibility test, or guards
             // while the shot is armed (a guarding target is tested even when not hittable).
             let armed = s.armed();
-            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
+            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !birds.contains(&c.id) && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
                 let place = placement(c.position, c.facing);
                 let frames = c.anim.bone_frames();
                 let touches = c.anim.bones().hurt.iter().zip(&frames).any(|(&(base, length, radius), f)| {
@@ -13660,6 +13680,10 @@ impl Play {
             self.race_loaded(pack, loaded);
             return;
         }
+        if gallery::SLOTS.contains(&slot) {
+            self.gallery_loaded(slot, loaded);
+            return;
+        }
         if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
             println!("      add {region} to ({pack}, {slot}): wanted {:?}, petpet type {:?}, keys {:?}", self.slot_regions.get(&(pack, slot)), self.petpet.as_ref().map(|p| p.type_id), loaded.iter().map(|l| (l.0.key, l.0.summon)).collect::<Vec<_>>());
         }
@@ -16463,6 +16487,8 @@ impl Play {
         // Whinny races (play/race.rs): the betting screen takes the pad, and the hero waits
         // through a race.
         self.race_input(&mut input);
+        // The Crokabek Shoot (play/gallery.rs): the sticks and the mouse move the sight, Circle shoots, Triangle stops.
+        self.gallery_input(&mut input, pad);
         // Part 91: a minigame's end screen takes the pad (Circle or Cross retries, Triangle closes it); the hero waits.
         self.end_input(&mut input);
         // Part 87: a mode on leaves the hero only what its controls do (`le::mode_input`): an aim mode's stick turns him
@@ -16860,7 +16886,7 @@ impl Play {
         // else (no doors, talk or shops while riding); beside one, Ride Whinny comes after the
         // block test.
         let riding = self.riding();
-        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !self.statue_step() && !(!riding && self.ride_offer_step()) {
+        if !self.dialogue_open && !(riding && self.ride_offer_step()) && !self.race_offer_step() && !self.gallery_offer_step() && !self.buy_step() && !self.game_square_step() && !self.story_square_step() && !self.edit_talk_step() && !self.talk_step() && !self.catch_step() && !self.block_step() && !self.statue_step() && !(!riding && self.ride_offer_step()) {
             // A joiner (net.rs) takes no doors of its own: the host's world changes arrive as
             // welcomes.
             if !self.net_follow {
@@ -17302,6 +17328,7 @@ impl Play {
         self.ride_tick();
         // Whinny races (play/race.rs): the racers run.
         self.race_step();
+        self.gallery_step();
         let ride_busy = self.ride_busy();
         // Whinnies: routine, group count after each member (SPEC-0049), motion-record tick. The
         // developer menu's spawned Whinnies run the routine but are not members of the group.
@@ -23683,6 +23710,10 @@ impl Play {
     /// The aim-view marker's draw frame when it is active: its centre (the camera eye plus 10
     /// times the forward row), its spin angle, its scale and its colour (SPEC-0033 section 23).
     pub fn aim_marker(&self) -> Option<([f32; 3], [f32; 3], f32, f32, [f32; 4])> {
+        // The Crokabek Shoot's sight (play/gallery.rs).
+        if let Some(m) = self.gallery_marker() {
+            return Some(m);
+        }
         let v = &self.player.aim_view;
         if !v.active {
             return None;
