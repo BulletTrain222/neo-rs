@@ -74,6 +74,7 @@ pub mod level_house;
 pub mod level_style;
 pub mod quest_outline;
 pub mod quest_span;
+pub mod quest_map;
 pub mod story_notes;
 pub mod talk_outline;
 pub mod mappage;

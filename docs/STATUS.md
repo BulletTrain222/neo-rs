@@ -636,6 +636,26 @@
     - effects placed at Tor's bones (weapon trails, sparks) on a smaller Lucy or a larger Hubert: they follow Tor's own skeleton;
     - what other players see online (the swap isn't sent);
     - Hubert's bigger frame against walls (Tor's capsules are used).
+- **Editor part 86 (2026-12-12): a quest map across a campaign.** Part of the plan from 2026-12-11, its scope changed to a campaign (docs/LEVEL-EDITOR.md part 86; docs/LEVEL-AI.md "The quest map"). This build's own tool, not something of the original game. Started 2026-12-11, paused by the user with the rest of the editor work, finished on the user's "work on the editor" of 2026-12-12.
+  - **The graph** (neopets-sim quest_map.rs), from a campaign's level files (or the worlds named):
+    - **Nodes:** each world (an interior under the world it's inside), quest, step, event and talk, each story flag and value (with part 84's meanings), and the game's own script hooks of an editable copy (part 102).
+    - **Edges:** doors, trips, joins, next steps, what sets, clears or reads a flag, what starts a quest and what moves a step on.
+    - **Problems, each with part 67 operations as its fix:** a flag tested that nothing sets; one set that nothing reads; a quest nothing starts; a step nothing moves on; a world no way reaches; a step the solver (part 73) doesn't reach.
+  - **Where it shows:**
+    - `--level-graph campaign|W1,W2 [--quest NAME] [--flag N|VALUE] [--json] [--markdown [FILE]] [--picture OUT.png]`;
+    - script `graph` (and `graph open|close|click NODE|shown` for the editor's page);
+    - MCP `quest_map`;
+    - a Quest map section in the level report (part 78);
+    - File > Quest map in the editor: a read-only page of the picture, where a click on a node picks its piece in its world.
+  - **The picture:** world boxes side by side with their nodes, door lanes above them, flags as circles with their meanings under them, problems in red and listed under the map.
+  - **Checked:**
+    - unit tests (sim 1073, app 329, after merging master);
+    - scenario "a quest map across a campaign": part 124's three worlds and their quest, with a fourth step in a mill no door leads to and an event testing a flag nothing sets. The map lists both with their fixes, and lists none once the fixes' operations are made. Pictures of the map and of the editor's page, looked at: the flag's words don't overlap;
+    - scenarios "mcp server" (rows 230 to 236; its check now looks at part 124's quest only, since part 125's errand adds a second quest to the same worlds), "quests across worlds" and "the game's quests";
+    - the editor scenarios and Check.cmd.
+  - **Not verified:**
+    - a big campaign's picture (only four worlds were drawn);
+    - the page in the editor by hand.
 - **Editor part 125 (2026-12-11): how the game's own quests are shaped.** Part of the plan from 2026-12-11 (docs/LEVEL-EDITOR.md part 125; docs/LEVEL-AI.md "How the game's quests are shaped" and "Quest templates across worlds"). The survey reads the game's quest rows from the disc at run time; the templates and their words are this build's own.
   - **The survey.**
     - `--level-game-quests [story|side] [WORDS...] [--summary] [--json]` reads every quest of the game off the disc as the game runs: 117 quests (77 story, 40 side) with 238 steps. For each it gives the kinds of step, how the steps move between areas, who hands the hero on to whom, and what they give.

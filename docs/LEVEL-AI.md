@@ -155,7 +155,8 @@ proposal the user accepts or rejects in the editor, nothing written; or `world_c
 `proposal_read` (`world`: what is still waiting) and `proposal_clear` (`world`); and an editable copy of a game
 world (part 102, below): `world_copy` (`land`, `world`, `import`, `show`) and `script_info` (`world`); the game's
 own quests (part 125, below): `game_quests` (`side`, `words`, `summary`: the game's quests from the disc, as
-`--level-game-quests --json`); and dressed like the game (part 126, below): `world_style` (`world`, `again`,
+`--level-game-quests --json`); the quest map (part 86, below): `quest_map` (`campaign` or `worlds`, `quest`,
+`flag`, `picture`, `solve`, `file`); and dressed like the game (part 126, below): `world_style` (`world`, `again`,
 `picture`, `file`, `area`: how a disc world is dressed, measured, and its picture), `world_dress` (`world`, `like`,
 `area`, `seed`, `density`, `most`, `houses`, `dry`, `propose`, `about`: one of your worlds dressed the same way,
 all or none) and `world_looks` (`world`, `like`, `area`, `picture`, `file`: what looks wrong, and the picture
@@ -1286,6 +1287,8 @@ worlds together (its start world first; the levels folder's campaign.txt when no
 - **A picture**: the grid view from above (part 69's `picture_grid`), as `WORLD-grid.png` (`--no-picture`: neither
   picture).
 - **The tests the world keeps** (below): each, and with `--tests` each run and answered.
+- **The quest map** (a campaign's; part 86, The quest map below): its nodes, edges and problems with their fixes, and
+  its picture as `quest-map.png`.
 
 Each tool runs once on one catalogue: the world is loaded once for its map, and the check takes the map and the
 solver's and the balance's answers already found instead of finding them again. Most of the time is the pictures (a
@@ -2388,7 +2391,9 @@ the wood `event 4 defeat 2 at 0 0 20 if step "The mayor's hay" = 2 do step "The 
 finishes it from the village, through the doors. In play, after talking to the mayor the journal in the village
 says "Step 1 of 3: Fetch the hay at the farm / In Farm" with the marker at the door to the farm; on the farm the
 marker is on the hay (each on its world's map page once the world has a map picture). `--level-quest campaign read
-"The mayor's hay" --json` gives the outline back (the pieces by id), and writing that back changes no file.
+"The mayor's hay" --json` gives the outline back (the pieces by id), and writing that back changes no file. Then
+look at the quest map (`--level-graph campaign --picture private/shots/map.png`, The quest map below): it lists a
+step in a world nothing leads to, or a flag one world tests that no world sets, with the operations that fix it.
 
 Checked by the scenario "quests across worlds" (`python scripts/scenarios.py "quests across worlds"`): the three
 worlds built with the tools, the quest written and read back across them, a mistake in one world's part refused
@@ -2503,6 +2508,101 @@ beside the game's own village (the chase's scene shows the game's lines and sets
 brought in by the import and so standing in for the land's, says after it what he says in the game, Darol stands
 where he was put, the sign is dark only in the copy, Oscar's talk and quest run, the check's warnings), with a
 picture of each.
+
+### The quest map
+
+Part 86 (this build's own, for you and the user, not the game's; docs/EDITOR-ROADMAP.md part 86): one graph of how a
+campaign's story hangs together across its worlds, with what looks wrong and how to fix it. **After you write a quest
+across worlds (or change one), look at the map** and fix what it lists before you say it is done:
+
+```
+neopets-app --level-graph campaign|W1,W2|W [--quest NAME] [--flag N|VALUE] [--json] [--markdown [FILE.md]]
+            [--picture OUT.png] [--no-solve] [--no-game]
+```
+
+`campaign` is the levels folder's campaign.txt (its start world first); worlds' numbers with commas, or one world,
+are those worlds (the first is where the hero starts). It reads the level files as they are; nothing runs and
+nothing is written but the picture and the Markdown you ask for.
+
+- **Nodes**: each world (an interior, part 104, goes with the world whose door leads into it); each quest (in its
+  home world) and its steps, each step in the world it is done in (part 124's `in WORLD`); each event, talk and mode
+  that touches the story (starts, moves or tests a quest, sets, clears, tests or shows a flag or value; the others
+  are left out), with its trigger, its tests and its actions in short; each story flag and value, with what the
+  story notes (part 84) say it means, or the game's own words for a flag of the game's story; and in a world of the
+  disc, or a copy that keeps the game's script (part 102), the game's own hooks (`trigger 17 (the game's)`) that set
+  or read a flag your pieces use (what `--level-script-info` finds; `--no-game` leaves them out).
+- **Edges**, the way the story goes: `door`, `trip` (an event's or talk's `go`, `exit` or `warp`) and `join` between
+  worlds; `next` from a quest to its first step and from each step to the next; `starts` from what starts a quest
+  to its first step; `moves` from what moves a step on (or passes it, or finishes the quest) to that step (to the
+  quest when it moves every step); `sets` and `clears` from a piece (or a quest's or step's `reward flag`, or the
+  game's hook) to a flag or value; `reads` from a flag or value to what tests or shows it, and from a step to a
+  piece that only tests it.
+- **Problems**, each with its fix in words and, where one is plain, the operations (part 67) that make it, each
+  with its `world`:
+  - `unset` (an error): a flag tested `on` that nothing in these worlds sets (no action, reward, campaign start
+    line or game's hook), so what tests it never happens. Its operation adds `flag N on` to the piece that comes
+    just before the one that tests it (what moves the step before the one it tests, or what starts the quest). A
+    value read that nothing sets is a warning (it stays 0).
+  - `unread` (a warning): a flag or value set that nothing tests or shows (a flag of the game's own story is read by
+    the game, so it isn't one).
+  - `unreachable` (an error): a step done in a world that no door, trip or join leads to (through the worlds' levels,
+    as part 124's way toward a world goes) from the world of the step before (the first step: from where the quest is
+    started). Its operation adds a door by the start of the world before that goes to the step's world's start
+    (`door _ go W 0 at X Y Z size 3 4 1`): move it where it belongs. A way through a world of the disc, or a land's own
+    door, isn't known here, so nothing is said of a step past one.
+  - `unmoved` (an error): a step nothing moves on (no event or talk does `step "Q" next` while it is at that step, or
+    `step "Q" N` past it, or `done "Q"`): the quest stops there. `unstarted`: a quest nothing starts.
+  - `unreached` (an error): a step the solver (part 73, `--level-solve`) finds no way to, when nothing above says
+    why (`--no-solve` leaves the solver out; it is left out too when it stops at its bound).
+
+`--quest NAME` narrows the map to that quest: its steps, what starts, moves and tests them, the flags and values those
+pieces use, and what else sets and reads those. `--flag N` (or a value's name) narrows it to that flag: what sets
+and reads it and the steps those move or test.
+
+With `--json`, one object a line: the head `{"graph": "campaign"|[WORLDS], "name", "worlds" (in the map's order),
+"start", "quest", "flag", "nodes", "edges", "problems", "errors" (how many of each), "solved" (whether the solver's
+answers are in it), "waiting", "picture", "markdown" (the files, when asked for)}`; then each node `{"node": ID,
+"kind": "world"|"quest"|"step"|"event"|"talk"|"mode"|"flag"|"value"|"game", "label", "world", "id" (its piece),
+"step", "detail": [...], "meaning", "game": true, "inside" (an interior's outside world), "reached" (a step: whether
+the solver gets the quest to it), "finished" (a quest: whether the solver finishes it)}`
+(ids: `world:91000`, `quest:NAME`, `step:NAME:2`, `event:91001:4`, `talk:91000:6`, `flag:300`, `value:NAME`,
+`game:WORLD:trigger 17`); then each edge `{"edge": KIND, "from": ID, "to": ID, "label"}`; then each problem:
+
+```
+{"problem": "unset", "node": "flag:300", "world": 91002, "id": 5, "level": "error",
+ "message": "flag 300 is tested on by event 5 in world 91002 but nothing in these worlds sets it, so it never happens",
+ "fix": "set it where it should happen first: the action `flag 300 on` in the event or talk that comes before ...",
+ "ops": [{"world": 91001, "op": "add_action", "id": 4, "action": "flag 300 on"}]}
+```
+
+To make the fixes, run each problem's `ops` on its world (`--level-op WORLD -` with the ops of that world as a
+list, or `world_change`), then look at the map again: it should list none. Without `--json` it prints the map in
+words (each world and its ways, each quest's steps, each flag's setters and readers, then the problems);
+`--markdown` prints it as Markdown (or writes it to the file named).
+
+**The picture** (`--picture OUT.png`): the worlds as big boxes side by side, the start first and the others in the
+order the doors lead (an interior under the world it is inside), each with its quest, its steps and the events and
+talks that touch the story inside, in the order of the steps; the flags and values as small circles in the gaps
+between the worlds, by what sets and reads them; arrows coloured by kind (the key at the bottom); the ways between
+worlds over the boxes, each labelled with whose way it is (`Village door 3`); a line between worlds two or more
+columns apart goes round under the boxes. A node with a problem is outlined in red with its number, and the problems are listed under
+it with their fixes. `--quest` and `--flag` narrow the picture too; it reads best at two or three worlds and about
+thirty nodes, so narrow a big campaign to one quest.
+
+The same map elsewhere: the script command `graph [campaign|W,W|W] [--quest NAME] [--flag N] [--picture FILE]`
+(JSON lines `graph {...}`; with no worlds, the campaign that holds the world being edited, else that world and your
+worlds its ways lead to); the MCP server's `quest_map` (`campaign` or `worlds`, `quest`, `flag`, `picture`, `solve`,
+`file`: its lines, then the picture as an image); the level report of a campaign (its "quest map" section, the
+picture as `quest-map.png`); and in the editor, **File > Quest map**: the picture over the editor, where a click on
+an event, talk or step picks it in its world (opening that world first when it is another; a step picks its quest
+line) and a click on a world goes there. The editor's page is read-only: change a step's words or the flag an action
+sets in the Inspector or with operations, then Refresh. Script commands for it: `graph open`, `graph click NODE` (a
+node's id, clicked where it is on the page), `graph shown` (`{open, world, editing, picked, graph, nodes, problems,
+...}`: the map's world, the world open and the piece picked), `graph close`.
+
+Checked by the scenario "a quest map across a campaign": part 124's three worlds with their quest, a flag one of
+its events tests that nothing sets and a fourth step in a world no door leads to; the map lists both with their
+fixes, and once the fixes' operations are made it lists none; with pictures of the map and of the editor's page.
 
 ### Dressed like the game
 
@@ -4135,6 +4235,9 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
   characters and items brought in (as `--level-import`), opened. `world copy [WORLD] [import]` (part 102; in the
   editor, in a world of the disc): an editable copy of it that keeps its script (as `--level-copy`), opened.
 - `scriptinfo` (part 102): prints the current world's land's script, a line each (as `--level-script-info`).
+- `graph [campaign|W,W|W] [--quest NAME] [--flag N] [--picture FILE]` (part 86): the quest map's JSON lines (The quest
+  map above), each printed as `graph {...}`; `graph open` and `graph close` the editor's Quest map page, `graph click
+  NODE` a node of it clicked where it is (`graph click {...}` says what it picked), `graph shown` what it shows.
   `hero by "NAME"`: puts the hero beside the character of that name standing here (the nearest of them), facing it,
   to talk (`pad SQUARE`).
 - `play`: closes the editor and plays (the game carries on where it is: in a world just opened, the hero is at
@@ -4399,3 +4502,5 @@ shot private/shots/after.png
 - Talk, pickup and defeat events name added characters and items (defeat also bosses) by their ids; cameras and
   points exist.
 - Values you test are set somewhere; quests you test or end are started somewhere.
+- A quest across worlds: `--level-graph campaign` (The quest map) lists no problems, and its picture shows each step
+  in the world you meant, reached from the step before.

@@ -35,6 +35,10 @@ pub(crate) mod live_link;
 #[path = "proposal_view.rs"]
 pub(crate) mod proposal_view;
 
+/// The quest map's page (docs/EDITOR-ROADMAP.md part 86, quest_map.rs): File > Quest map (a child module too).
+#[path = "quest_map_view.rs"]
+pub(crate) mod quest_map_view;
+
 /// Where the next Play puts the hero (part 37): a spot and heading (Play here), or an entry point of the level (Play
 /// from this point).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -717,6 +721,8 @@ pub struct Editor {
     pub(crate) fl: ui::flags_panel::Fl,
     /// The proposal shown over the world (part 85, `proposal_view`).
     pub(crate) proposal: proposal_view::Shown,
+    /// The Quest map page (part 86, `quest_map_view`; kept when another world is opened).
+    pub(crate) quest_map: quest_map_view::Page,
     /// The animation being tried in the view (an Inspector Try box): whose (None the hero), which, what was picked
     /// then (it stops when that changes) and the hero's animation before it.
     anim_try: Option<(Option<u32>, u32, Option<Sel>, u32)>,
@@ -2024,6 +2030,8 @@ pub fn editor_keys(
             // The tools and the view's distance stay as they were, and the camera comes back to where Play left it.
             let (tool, local, pivot, view_dist, played, show_ids) = (ed.tool, ed.local, ed.pivot, ed.view_dist, ed.played.take(), ed.show_ids);
             let layers_hidden = std::mem::take(&mut ed.layers_hidden);
+            // Part 86: the Quest map page and a piece its click asked for in this world.
+            let quest_map = std::mem::take(&mut ed.quest_map);
             // Part 64: the worlds kept as they were found in this run, and the last save of this world if it was open.
             let mut opened = std::mem::take(&mut ed.opened);
             let before = (ed.pack == pack).then(|| ed.saved.take()).flatten();
@@ -2052,6 +2060,7 @@ pub fn editor_keys(
                 view_dist: if view_dist > 0.0 { view_dist } else { 10.0 },
                 show_ids,
                 layers_hidden,
+                quest_map,
                 file_time: file_time(pack),
                 saved: Some(saved),
                 unsaved,
@@ -10608,6 +10617,23 @@ pub fn editor_script(
                 println!("script: template {a}");
             }
             ed.file_check = 0.0;
+        }
+        // Part 86: the quest map (quest_map.rs): `graph [campaign|W,W|W] [--quest NAME] [--flag N] [--picture FILE]
+        // [--markdown FILE] [--no-solve]`, its JSON lines (no worlds given: the campaign that holds the world being
+        // edited, else that world and the user's worlds its ways lead to); `graph open` and `graph close` the editor's
+        // Quest map page, `graph click NODE` a node of it clicked where it is, `graph shown` what the page shows.
+        ["graph", "open"] => quest_map_view::open(&mut ed),
+        ["graph", "close"] => quest_map_view::close(&mut ed),
+        ["graph", "shown"] => println!("script: graph {}", quest_map_view::shown_json(&ed)),
+        ["graph", "click", ..] => {
+            let rest = line["graph".len()..].trim();
+            let node = rest["click".len()..].trim().trim_matches('"').to_string();
+            quest_map_view::aim(&mut ed, &node);
+        }
+        ["graph", ..] => {
+            for a in crate::quest_map::script(line["graph".len()..].trim(), if ed.open { ed.pack } else { play.edit_pack() }) {
+                println!("script: graph {a}");
+            }
         }
         // Part 125: the game's own quests from the disc's quest rows (`--level-game-quests`'s answers, one a line).
         ["gamequests", ..] => {

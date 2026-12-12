@@ -4625,7 +4625,7 @@ SCENARIOS = [
     # Parts 65 and 66: the level tools' answers as JSON Lines, and the MCP server over its pipes (each with its own
     # levels folder, its catalogue read from the disc there the first time).
     ("level tools json", "part 65: --json on --level-catalog, --level-check and --level-script; --level-schema", 0, 0, ['--py', 'json'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'json'))}, None),
-    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused; part 125's game_quests (the summary, side quests only, a side that isn't true or false refused) and template_make with worlds (the errand over part 124's village and farm, finished; a template of pieces over worlds and world with worlds refused); part 126's world_style (Meridell Village measured, then read back, then its picture with its buildings marked), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
+    ("mcp server", "part 66: neopets-app --mcp: initialize, tools/list, world_new, check, world_write good and bad, part 67's world_change good and refused, picture; part 71's names_unnamed, name_set, names_find and name_clear; part 73's solve, and check with the solver's finding; part 69's picture_grid, picture_piece, a pair (before) and contact_sheet on names_unnamed's tile; part 68's world_query, its world kept and loaded again when its file changes; part 70's live tools with no game open; part 76's text_fit (a long say, a prompt's brackets), fonts and check's text-fit warning with its fix; part 75's playtest stuck on that quest with why and its picture (the quest written again); part 77's balance; part 81's quest_read, quest_write and a refused quest_write; part 74's world_reach, then with its picture; part 79's world_place (a ring round the tall box, each lamp got to; not written; no wall near, refused) and world_change with a place (a lamp against the box); part 78's world_test (tests written and run, one failing; a line that can't be read refused) and report (its sections, files, grid and reach pictures; no world refused); part 80's template_list, template_make (the fetch quest made and finished) and two refused; part 84's notes_read and notes_write (a list with a change refused, then written and read back); part 82's talk_write, talk_read (with the character's sheet) and a refused talk_write; part 83's world_layout (dry, a place laid out in a new world with the catalogue's kit, every plot reached; a step it doesn't take and a disc world refused); part 85's world_propose (nothing written), proposal_read, world_change with propose (the proposal replaced), proposal_clear, and a proposal that wouldn't go in refused; part 104's world_interior (dry, made, a second door sent into it, a door there isn't and an into a world that isn't an interior refused, the interior's check); part 124's quest_write and quest_read across three worlds joined by doors (worlds), one with a mistake in one world's part refused with every file as it was, and campaign with no campaign refused; part 102's world_copy (an editable copy of Meridell Village, its file's base 1023 script) and script_info (the chase start's flags, Heermedjet), a copy of a world of the user's and the script of a flat world refused; part 125's game_quests (the summary, side quests only, a side that isn't true or false refused) and template_make with worlds (the errand over part 124's village and farm, finished; a template of pieces over worlds and world with worlds refused); part 126's world_style (Meridell Village measured, then read back, then its picture with its buildings marked), world_dress on the laid-out world (dry, then as a proposal, cleared; nothing written), world_looks with its marked picture, a disc world refused for dressing and a user's world for a style; part 86's quest_map of the three worlds (no problems, its picture as an image), narrowed to a flag one of their events tests and nothing sets (the problem with its operation), the operation made and the map clean, a quest there isn't and campaign with no campaign refused", 0, 0, ['--py', 'mcp'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'mcp'))}, None),
     ("live link", "part 70: the MCP server and the open game over the live link: off (no game, then the game open with File > AI live link turned off), on (live_state, live_select with frame, live_picture, live_play from a point, live_read of a flag, a value and a quest step, live_stop), a wrong key and no key refused, --level-live (no game, a bad request, a select, a picture to a file), and the game gone", 0, 0, ['--py', 'live'], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'live'))}, None),
     ('brendel rests at his centroid', 'SPEC-0056 TV-0056-R228a', 2600, 1066, ['--start', '-640,660,40'], {'NEOPETS_TRACE_FACING': 'Brendel'}, brendel),
     ('farm road spore monster grows nothing', 'SPEC-0064 Seed spawn step 8', 1500, 934, [], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_PLACE': '30:-1266,977,60'}, count(r'summoned key 619', 0)),
@@ -5197,7 +5197,7 @@ def mcp_server(env):
                   'picture_grid', 'picture_piece', 'contact_sheet', 'world_query',
                   'live_state', 'live_picture', 'live_select', 'live_play', 'live_stop', 'live_read', 'text_fit', 'fonts', 'playtest', 'balance', 'quest_read', 'quest_write', 'world_reach', 'world_place', 'report', 'world_test',
                   'template_list', 'template_make', 'notes_read', 'notes_write', 'talk_read', 'talk_write', 'world_layout', 'world_propose', 'proposal_read', 'proposal_clear', 'world_interior',
-                  'world_style', 'world_dress', 'world_looks', 'game_quests'):
+                  'world_style', 'world_dress', 'world_looks', 'game_quests', 'quest_map'):
             if n not in names:
                 return f'tools/list has no {n}: {names}'
         # A new world (the catalogue is read for its check: once, slowly, the first time in this folder).
@@ -5889,6 +5889,39 @@ def mcp_server(env):
         bad, lines, _ = tool(223, 'script_info', {'world': world})
         if not bad or 'error' not in lines[0] or 'isn\'t built on a world of the game' not in lines[0]['error']:
             return f'script_info of a flat world: {bad} {lines}'
+        # Part 86: the quest map of part 124's three worlds (no problems; its picture given back as an image), an event in
+        # the wood that tests a flag nothing sets (the map narrowed to it: the problem, its operation on the farm's
+        # pickup), the operation made and the map clean, a quest there isn't and campaign with no campaign refused.
+        shot = os.path.abspath(os.path.join('private', 'shots', 'p86_mcp_map.png'))
+        bad, lines, images = tool(230, 'quest_map', {'worlds': across, 'file': shot}, 300)
+        head = lines[0] if lines else {}
+        # (Part 125's errand over the village and farm, above, is a second quest there: only part 124's steps.)
+        steps = [(l.get('step'), l.get('world')) for l in lines if l.get('kind') == 'step' and l.get('node', '').startswith("step:The mayor's hay:")]
+        if bad or head.get('graph') != across or head.get('problems') != 0 or head.get('worlds') != across or steps != [(1, fm), (2, wd), (3, v)] or len(images) != 1 or not os.path.exists(shot):
+            return f'quest_map of the three worlds: {bad} {lines[:3]} {steps} {len(images)}'
+        if not any(l.get('edge') == 'door' and l.get('from') == f'world:{v}' and l.get('to') == f'world:{fm}' for l in lines) or not any(l.get('edge') == 'starts' and l.get('to') == "step:The mayor's hay:1" for l in lines):
+            return f'quest_map has no door from the village to the farm, or nothing starts the quest: {[l for l in lines if "edge" in l]}'
+        pick = next((l for l in lines if l.get('kind') == 'event' and l.get('world') == fm), {})
+        bad, lines, _ = tool(231, 'world_change', {'world': wd, 'ops': [{'op': 'add', 'line': 'event _ box at 0 0 10 size 4 4 4 if step "The mayor\'s hay" = 2 and flag 9300 on do text "The wolf has gone."'}]})
+        if bad or lines[-1].get('ok') is not True:
+            return f'world_change adding the event that tests flag 9300: {lines}'
+        bad, lines, images = tool(232, 'quest_map', {'worlds': across, 'flag': 9300, 'picture': False}, 300)
+        probs = [l for l in lines if 'problem' in l]
+        if bad or lines[0].get('flag') != '9300' or images or len(probs) != 1 or probs[0].get('problem') != 'unset' or probs[0].get('level') != 'error' or probs[0].get('ops') != [{'world': fm, 'op': 'add_action', 'id': pick.get('id'), 'action': 'flag 9300 on'}]:
+            return f'quest_map narrowed to flag 9300: {bad} {lines}'
+        op = dict(probs[0]['ops'][0])
+        bad, lines, _ = tool(233, 'world_change', {'world': op.pop('world'), 'ops': [op]})
+        if bad or lines[-1].get('ok') is not True:
+            return f'world_change with the map\'s fix: {lines}'
+        bad, lines, images = tool(234, 'quest_map', {'worlds': across, 'quest': "The mayor's hay", 'picture': False}, 300)
+        if bad or lines[0].get('problems') != 0 or lines[0].get('quest') != "The mayor's hay" or not any(l.get('node') == 'flag:9300' for l in lines):
+            return f'quest_map after the fix: {bad} {lines}'
+        bad, lines, _ = tool(235, 'quest_map', {'worlds': across, 'quest': 'No such quest'})
+        if not bad or 'no quest "No such quest"' not in lines[0].get('error', '') or "The mayor's hay" not in lines[0].get('fix', ''):
+            return f'quest_map of a quest there isn\'t: {bad} {lines}'
+        bad, lines, _ = tool(236, 'quest_map', {'campaign': True})
+        if not bad or 'there is no campaign' not in lines[0].get('error', ''):
+            return f'quest_map of the campaign with none: {bad} {lines}'
         p.stdin.close()
         if p.wait(timeout=20) != 0:
             return f'it ended with {p.returncode}'
@@ -7338,6 +7371,190 @@ SCENARIOS.append(("quests across worlds (roadmap part 124): a campaign of three 
                   "and the campaign's report treating it as one quest, and a script playing it through the doors with the journal and map read in each world, "
                   "saved in the wood and loaded there to finish it",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 124; not in the original game)", 0, 91000, ['--py', 'across'], {'NEOPETS_LEVELS_DIR': ACROSS}, None))
+
+
+# Part 86, the quest map: part 124's three worlds and their quest made as its scenario makes them, with a mill no door
+# leads to and a fourth step there, and an event in the wood that tests flag 300, which nothing sets. The map (JSON,
+# words, Markdown, the picture) lists the two with their fixes; once the fixes' operations are made it lists none and
+# the solver finishes the quest; narrowed to the quest and to the flag; a quest there isn't refused; the campaign's
+# report has the map; and the editor's page shows it, a click on the farm's pickup opening the farm with it picked.
+QMAP = os.path.abspath(os.path.join(LEVELS, 'questmap'))
+QMAP_EDITOR = """world open 91000
+wait 4
+graph open
+wait 3
+graph shown
+shot private/shots/p86_editor_map.png
+graph click event:91001:4
+wait 8
+log STEP picked
+graph shown
+shot private/shots/p86_editor_picked.png
+"""
+
+
+def quest_map_across(env):
+    import json
+    folder = env['NEOPETS_LEVELS_DIR']
+    os.makedirs(folder, exist_ok=True)
+    worlds = [91000, 91001, 91002, 91003]
+    names = ['campaign.txt', 'catalog.txt', 'map.md', 'editor-map.txt', 'campaign.notes.md']
+    names += [f'{w}{e}' for w in worlds for e in ('.txt', '.land')]
+    report_dir = os.path.join(folder, 'report-out')
+    shots = {k: os.path.join('private', 'shots', f'p86_{k}.png') for k in ('map_before', 'map_after', 'map_quest', 'map_flag', 'editor_map', 'editor_picked')}
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+
+    def clean():
+        for n in names:
+            if os.path.exists(os.path.join(folder, n)):
+                os.remove(os.path.join(folder, n))
+        for w in worlds:
+            remove_world_files_versions(folder, w)
+        if os.path.isdir(report_dir):
+            for f in os.listdir(report_dir):
+                os.remove(os.path.join(report_dir, f))
+            os.rmdir(report_dir)
+
+    def run(*args, given=None, wait=600):
+        r = subprocess.run([exe, *args], env=env, capture_output=True, text=True, errors='replace', input=given, stdin=None if given is not None else subprocess.DEVNULL, timeout=wait)
+        return r.returncode, r.stdout, r.stderr
+
+    def jl(out):
+        return [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+
+    def write(name, text):
+        with open(os.path.join(folder, name), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    def graph(*more):
+        code, out, err = run('--level-graph', 'campaign', '--json', *more)
+        return code, jl(out), err
+
+    clean()
+    try:
+        for w, name in zip(worlds, ('Village', 'Farm', 'Wood', 'Mill')):
+            code, out, err = run('--level-new', name)
+            if code != 0 or out.split()[:1] != [str(w)]:
+                return f'--level-new {name}: {code} {out[:200]} {err[-200:]}'
+        ops = dict(ACROSS_OPS)
+        ops[91003] = [{'op': 'add', 'line': 'point 1 at 0 0 -6'}, {'op': 'add', 'line': 'door 3 go 91000 1 touch at 20 0 0 size 2 4 6'}]
+        for w in worlds:
+            code, out, err = run('--level-op', str(w), '-', given=json.dumps(ops[w]))
+            if code != 0:
+                return f'--level-op {w}: {code} {out[-300:]} {err[-200:]}'
+        write('campaign.txt', ACROSS_CAMPAIGN.replace('world 91002\n', 'world 91002\nworld 91003\n'))
+        write('campaign.notes.md', '# The mayor\'s errands\n\n## Flags and values\n\n- flag 300 "the wolf has left the wood"\n')
+        code, out, err = run('--level-quest', 'campaign', 'write', '-', given=json.dumps(across_outline()))
+        head = (jl(out) or [{}])[0]
+        if code != 0 or head.get('ok') is not True:
+            return f'--level-quest campaign write: {code} {out[:600]} {err[-300:]}'
+        q = head['id']
+        # The mistakes: a fourth step done at the mill (moved on by an event there), and the wood's event on flag 300.
+        mistakes = {
+            91000: [{'op': 'add_step', 'id': q, 'line': '"Take the hay to the mill" in 91003'}],
+            91003: [{'op': 'add', 'line': 'event _ box at 0 0 0 size 4 4 4 if step "The mayor\'s hay" = 4 do step "The mayor\'s hay" next'}],
+            91002: [{'op': 'add', 'line': 'event _ box at 0 0 10 size 4 4 4 if step "The mayor\'s hay" = 2 and flag 300 on do text "The wolf has gone from the wood."'}],
+        }
+        for w, o in mistakes.items():
+            code, out, err = run('--level-op', str(w), '-', given=json.dumps(o))
+            if code != 0:
+                return f'--level-op {w} (the mistakes): {code} {out[-400:]} {err[-200:]}'
+        # The map before: both problems, each with its fix and its operation.
+        code, lines, err = graph('--picture', shots['map_before'], '--markdown', os.path.join(folder, 'map.md'))
+        head = lines[0] if lines else {}
+        probs = [l for l in lines if 'problem' in l]
+        if code != 0 or head.get('graph') != 'campaign' or head.get('worlds') != worlds or head.get('start') != 91000 or head.get('errors') != 2 or sorted(p.get('problem') for p in probs) != ['unreachable', 'unset']:
+            return f'--level-graph campaign before: {code} {lines[:1]} {probs} {err[-300:]}'
+        if head.get('picture') != shots['map_before'].replace(os.sep, '/') or not os.path.exists(shots['map_before']) or head.get('markdown') is None:
+            return f'--level-graph wrote no picture or Markdown: {head}'
+        steps = [(l.get('step'), l.get('world')) for l in lines if l.get('kind') == 'step']
+        if steps != [(1, 91001), (2, 91002), (3, 91000), (4, 91003)]:
+            return f'the steps and their worlds: {steps}'
+        flag = next((l for l in lines if l.get('node') == 'flag:300'), {})
+        if flag.get('meaning') != 'the wolf has left the wood' or not any(l.get('edge') == 'reads' and l.get('from') == 'flag:300' and l.get('to', '').startswith('event:91002:') for l in lines):
+            return f'flag 300 on the map: {flag} {[l for l in lines if l.get("from") == "flag:300"]}'
+        for want in [('door', 'world:91000', 'world:91001'), ('door', 'world:91003', 'world:91000'), ('next', "step:The mayor's hay:3", "step:The mayor's hay:4"), ('moves', 'event:91001:', "step:The mayor's hay:1")]:
+            if not any(l.get('edge') == want[0] and l.get('from', '').startswith(want[1]) and l.get('to') == want[2] for l in lines):
+                return f'no {want} edge: {[l for l in lines if "edge" in l]}'
+        unset = next(p for p in probs if p['problem'] == 'unset')
+        farm_pickup = next((l for l in lines if l.get('kind') == 'event' and l.get('world') == 91001), {})
+        if unset.get('node') != 'flag:300' or unset.get('world') != 91002 or unset.get('ops') != [{'world': 91001, 'op': 'add_action', 'id': farm_pickup.get('id'), 'action': 'flag 300 on'}] or 'flag 300 on' not in unset.get('fix', ''):
+            return f'the unset flag: {unset}'
+        far = next(p for p in probs if p['problem'] == 'unreachable')
+        if far.get('node') != "step:The mayor's hay:4" or far.get('world') != 91003 or far.get('ops') != [{'world': 91000, 'op': 'add', 'line': 'door _ go 91003 0 at 0 0 6 size 3 4 1'}] or 'world 91000' not in far.get('message', ''):
+            return f'the step no door leads to: {far}'
+        with open(os.path.join(folder, 'map.md'), encoding='utf-8') as f:
+            md = f.read()
+        for want in ['# Quest map: campaign "The mayor\'s errands"', '![The quest map](', '## Problems', '**Error** (unset)', '**Error** (unreachable)', '| flag 300 | the wolf has left the wood |']:
+            if want not in md:
+                return f'the Markdown has no {want!r}: {md[:1500]}'
+        # In words.
+        code, out, err = run('--level-graph', 'campaign', '--no-solve')
+        if code != 0 or 'Quest "The mayor\'s hay" started by talk' not in out or 'Error: flag 300 is tested on' not in out:
+            return f'--level-graph in words: {code} {out[-800:]} {err[-200:]}'
+        # Narrowed: to the quest, then to the flag.
+        code, lines, err = graph('--quest', "The mayor's hay", '--picture', shots['map_quest'])
+        if code != 0 or lines[0].get('quest') != "The mayor's hay" or lines[0].get('problems') != 2 or not os.path.exists(shots['map_quest']):
+            return f'--level-graph --quest: {code} {lines[:1]} {err[-200:]}'
+        code, lines, err = graph('--flag', '300', '--picture', shots['map_flag'])
+        kinds = sorted({l['kind'] for l in lines if 'kind' in l})
+        if code != 0 or lines[0].get('flag') != '300' or [p.get('problem') for p in lines if 'problem' in p] != ['unset'] or kinds != ['event', 'flag', 'step', 'world'] or lines[0].get('worlds') != [91002]:
+            return f'--level-graph --flag 300: {code} {lines} {err[-200:]}'
+        code, lines, err = graph('--quest', 'No such quest')
+        if code != 2 or 'no quest "No such quest"' not in lines[0].get('error', '') or "The mayor's hay" not in lines[0].get('fix', ''):
+            return f'--level-graph --quest of one there isn\'t: {code} {lines}'
+        # The fixes made, as the map gives them: no problems, and the solver finishes it.
+        by_world = {}
+        for p_ in probs:
+            for o in p_['ops']:
+                o = dict(o)
+                by_world.setdefault(o.pop('world'), []).append(o)
+        for w, o in by_world.items():
+            code, out, err = run('--level-op', str(w), '-', given=json.dumps(o))
+            if code != 0:
+                return f'--level-op {w} with the map\'s fixes: {code} {out[-400:]} {err[-200:]}'
+        code, lines, err = graph('--picture', shots['map_after'])
+        if code != 0 or lines[0].get('problems') != 0 or lines[0].get('solved') is not True:
+            return f'--level-graph after the fixes: {code} {[l for l in lines if "problem" in l or "graph" in l]} {err[-300:]}'
+        if not all(l.get('reached') is True for l in lines if l.get('kind') == 'step') or not any(l.get('edge') == 'door' and l.get('from') == 'world:91000' and l.get('to') == 'world:91003' for l in lines):
+            return f'after the fixes, the steps reached and the door to the mill: {[l for l in lines if l.get("kind") == "step" or l.get("edge") == "door"]}'
+        if not any(l.get('edge') == 'sets' and l.get('from') == farm_pickup.get('node') and l.get('to') == 'flag:300' for l in lines):
+            return f'after the fixes, the farm\'s pickup sets flag 300: {[l for l in lines if l.get("to") == "flag:300"]}'
+        # The campaign's report has the map.
+        code, out, err = run('--level-report', 'campaign', '--json', '--no-bot', '--no-picture', '--out', report_dir, wait=900)
+        section = next((l for l in jl(out) if l.get('section') == 'quest map'), {})
+        if code != 0 or section.get('problems') != [] or section.get('graph') != 'campaign' or len(section.get('nodes', [])) < 10:
+            return f'the report\'s quest map: {code} {section} {err[-300:]}'
+        md = [f for f in os.listdir(report_dir) if f.endswith('.md')]
+        with open(os.path.join(report_dir, md[0] if md else 'none.md'), encoding='utf-8') as f:
+            if '## Quest map' not in f.read():
+                return 'the report\'s Markdown has no Quest map'
+        # The editor's page: the map shown over the editor, a click on the farm's pickup opening the farm with it picked.
+        write('editor-map.txt', QMAP_EDITOR.replace('event:91001:4', farm_pickup.get('node', 'event:91001:4')))
+        code, out, err = run('--level-script', os.path.join(folder, 'editor-map.txt'), wait=600)
+        shown = [json.loads(m) for m in re.findall(r'script: graph (\{.*)', out)]
+        clicked = re.search(r'script: graph click (\{.*)', out)
+        if len(shown) != 2 or shown[0].get('open') is not True or shown[0].get('graph') != 'campaign' or shown[0].get('problems') != 0 or shown[0].get('nodes', 0) < 10:
+            return f'the editor\'s page: {shown} {out[-1500:]} {err[-300:]}'
+        c = json.loads(clicked.group(1)) if clicked else {}
+        if c.get('node') != farm_pickup.get('node') or c.get('world') != 91001 or c.get('id') != farm_pickup.get('id') or 'Going to world 91001' not in c.get('said', ''):
+            return f'the click on the farm\'s pickup: {c} {out[-1500:]}'
+        if shown[1].get('open') is not False or shown[1].get('editing') != 91001 or shown[1].get('picked') != farm_pickup.get('id'):
+            return f'after the click, the farm open with its pickup picked: {shown[1]} {out.split("script: STEP picked")[-1][-1200:]}'
+        for k in ('editor_map', 'editor_picked'):
+            if not os.path.exists(shots[k]):
+                return f'no picture {shots[k]}'
+        return None
+    finally:
+        clean()
+
+
+PY_DRIVERS['questmap'] = quest_map_across
+SCENARIOS.append(("a quest map across a campaign (roadmap part 86): part 124's three worlds and their quest with a fourth step in a mill no door leads to and an event "
+                  "in the wood testing a flag nothing sets; the map (JSON, words, Markdown, pictures) lists both with their fixes and operations, narrowed to the quest "
+                  "and to the flag, a quest there isn't refused; the fixes made, it lists none and the solver reaches every step; the campaign's report has it; "
+                  "the editor's page shows it and a click on the farm's pickup opens the farm",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 86; not in the original game)", 0, 91000, ['--py', 'questmap'], {'NEOPETS_LEVELS_DIR': QMAP}, None))
 
 
 # Part 84, the story notes: a campaign of two worlds (the bell's world sets flag 300 and tests 301; the mill's tests

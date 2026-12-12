@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 const PROTOCOL: &str = "2025-06-18";
 
 /// What the server tells the client's AI at the start.
-const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout; dressed like a place of the game with world_dress (world_style measures how a disc world is dressed), and checked for how it looks with world_looks. Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
+const INSTRUCTIONS: &str = "Tools to build levels for this rewrite of Neopets: The Darkest Faerie: the user's own worlds (91000 to 91999), each a level file of plain lines. First read the guide (resources/read neopets://guide), or the schema tool for every line's form. Then work in a loop: make (world_new, then world_change's operations, or world_write with the whole file), look (picture), check (check), play (run_script), and fix (world_change, or world_write again) until check has no errors and the pictures look right; balance says whether a world's fights are fair and its prices payable for what the hero has by then. The numbers a file uses come from the catalog tool. When the user has the game open with the level editor's File > AI live link on, the live_ tools work in their open editor while they watch: live_state (the world, the selection, the view), live_picture (the window), live_select, live_play, live_read and live_stop. A quest is easiest written as an outline with quest_write (quest_read gives one of a world's quests as an outline to change). report gives a world whole in one go (its quests, flags, problems, and solve's and balance's answers), written as a Markdown file and a JSON file; a world can keep its own tests beside it (world_test writes and runs them): keep one for each thing it must go on doing and run them after every round of changes. A whole fetch quest, escort, arena, shop, square, time trial, treasure hunt or locked door is quickest made from a template (template_list, then template_make). Before writing a world's quests or lines read the story notes (notes_read: the story so far, its places, characters, what each story flag means, the style), and after, add to them (notes_write). A character's conversation is easiest written as an outline with talk_write (talk_read gives a character's talk as one, with their sheet from the notes: how they talk). A whole place (its ground, streets, rooms and plots, paths between places, trees and lamps scattered) is quickest laid out with world_layout; dressed like a place of the game with world_dress (world_style measures how a disc world is dressed), and checked for how it looks with world_looks. Changes the user should look at first go as a proposal (world_propose): the editor shows them over the world and the user accepts or rejects each. After writing a quest across worlds, look at quest_map: the campaign's story as one graph, with what is wrong and how to fix it. Text results are JSON, one object a line; a failure is {\"error\": ..., \"fix\": ...}.";
 
 /// The server's state between calls: the catalogue (read once), the lands' walking meshes (read once each), the
 /// pictures taken so far, the world `world_query` (or a placement, part 79) last loaded, and the map of where the hero
@@ -964,6 +964,26 @@ pub(crate) const TOOLS: &[Tool] = &[
         },
         run: game_quests,
     },
+    // Part 86: the quest map of a campaign or of worlds (quest_map.rs, `--level-graph`).
+    Tool {
+        name: "quest_map",
+        description: "The quest map of the campaign (campaign: true) or of worlds (worlds: [...]): one graph of how its story hangs together, and its picture. Nodes: each world (an interior with the world it is inside), each quest and its steps (each step in the world it is done in), each event and talk that touches the story (its trigger, tests and actions in short), each story flag and value (with what the story notes say it means), and the game's own script hooks that set or read them in a world of the disc or a copy that keeps its script. Edges: doors, trips and joins between worlds; each step to the next; what starts each quest and moves each step on; what sets, clears and reads each flag and value. Problems, each with a fix and, where it is plain, the operations that make it (each with its world, for world_change): a flag tested on that nothing sets, a flag or value set that nothing reads, a step whose world no door, trip or join reaches from the world of the step before, a step nothing moves on, a quest nothing starts, a step the solver finds no way to. quest narrows it to one quest and what touches it; flag to one flag (its number) or value (its name). Look at it after writing a quest across worlds. Returns {graph, name, worlds, start, quest, flag, nodes, edges, problems, errors, solved, picture}, then each node {node, kind, label, world, id, step, detail, meaning, game, inside, reached}, each edge {edge, from, to, label}, each problem {problem, node, world, id, level, message, fix, ops}; then the picture (worlds side by side, flags as circles between them, arrows coloured by kind, problems in red).",
+        schema: || {
+            object(
+                &[
+                    ("campaign", json!({"type": "boolean", "description": "the campaign's worlds (the levels folder's campaign.txt)"})),
+                    ("worlds", json!({"type": "array", "items": {"type": "integer"}, "description": "these worlds instead"})),
+                    ("quest", json!({"type": "string", "description": "only this quest and what touches it"})),
+                    ("flag", json!({"type": ["integer", "string"], "description": "only this story flag (a number) or value (a name) and what touches it"})),
+                    ("picture", json!({"type": "boolean", "description": "give the picture back (default true)"})),
+                    ("solve", json!({"type": "boolean", "description": "run the solver to mark the steps it reaches (default true)"})),
+                    ("file", json!({"type": "string", "description": "keep the picture in this .png file (default: the reports folder's quest-map.png)"})),
+                ],
+                &[],
+            )
+        },
+        run: quest_map,
+    },
 ];
 
 /// Part 126: `world_style`, with its picture as an image when asked.
@@ -1479,6 +1499,32 @@ fn script_info(_: &mut Server, args: &Value) -> Done {
         return Err(Fail::Tool(e.clone()));
     }
     Ok(vec![lines(out)])
+}
+
+/// Part 86: the quest map (`quest_map::make`): its JSON lines, then its picture.
+fn quest_map(_: &mut Server, args: &Value) -> Done {
+    let scope = quest_scope(args)?.ok_or_else(|| Fail::Params("give campaign: true or worlds: [...]".into()))?;
+    let flag = match args.get("flag") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => Some(n.to_string()),
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(v) => return Err(Fail::Params(format!("flag is a flag's number or a value's name, not {v}"))),
+    };
+    let flag_or = |k: &str, default: bool| args.get(k).and_then(Value::as_bool).unwrap_or(default);
+    let ask = crate::quest_map::Ask { scope, quest: arg_str(args, "quest")?.map(str::to_string), flag, solve: flag_or("solve", true), game: crate::quest_map::Game::Wait };
+    let m = crate::quest_map::make(&ask).map_err(|(e, fix)| fail(e, fix))?;
+    let mut out = crate::quest_map::answers(&m);
+    if !flag_or("picture", true) {
+        return Ok(vec![lines(out)]);
+    }
+    let file = arg_str(args, "file")?.map_or_else(|| crate::level_report::reports_folder().join("quest-map.png"), PathBuf::from);
+    let p = crate::quest_map::save_picture(&m, &file).map_err(|(e, fix)| fail(e, fix))?;
+    out[0]["picture"] = p["picture"].clone();
+    let mut content = vec![lines(out)];
+    if let Ok(bytes) = std::fs::read(&file) {
+        content.push(image(&bytes));
+    }
+    Ok(content)
 }
 
 fn export(_: &mut Server, args: &Value) -> Done {
@@ -2167,7 +2213,7 @@ mod tests {
         let a = ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
         let tools = a["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_interior", "world_propose", "proposal_read", "proposal_clear", "world_copy", "script_info", "world_style", "world_dress", "world_looks", "game_quests"] {
+        for n in ["world_new", "catalog", "schema", "world_read", "world_write", "check", "picture", "run_script", "import", "export", "names_find", "names_unnamed", "name_set", "name_clear", "solve", "world_change", "world_query", "live_state", "live_picture", "live_select", "live_play", "live_stop", "live_read", "text_fit", "fonts", "playtest", "balance", "quest_read", "quest_write", "world_reach", "world_place", "report", "world_test", "template_list", "template_make", "notes_read", "notes_write", "talk_read", "talk_write", "world_layout", "world_interior", "world_propose", "proposal_read", "proposal_clear", "world_copy", "script_info", "world_style", "world_dress", "world_looks", "game_quests", "quest_map"] {
             assert!(names.contains(&n), "{n}");
         }
         // Part 70: the guide has each live tool.

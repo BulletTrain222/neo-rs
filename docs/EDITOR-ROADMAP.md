@@ -708,6 +708,7 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
      own behaviour, and the user's quests are added on top.
 86.  (Scope changed.) **A quest map across a campaign.** The events graph, showing which world each step is in and
      which flags join them.
+     Status: built 2026-12-12 (docs/LEVEL-EDITOR.md part 86).
 72.  (Scope changed.) **The guide, second edition.** Its worked examples become a quest across worlds and a dressed
      village.
 110. (From phase 6.) **Rebuild a region.** The test of all of it: an AI, given only the tools and the guide,
