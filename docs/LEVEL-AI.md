@@ -3211,6 +3211,8 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   prompt). One he arrives standing in doesn't send him back until he has stepped out of it, so a point inside the
   way back is safe; still, put the arrival point a few steps in front of the way back. Into one of the user's
   interiors (`interior`), and out of one, it goes as the game's interior doors go (part 104: Houses you can enter).
+  A door to one of the user's worlds must go to a point that world has: to join two new worlds both ways with
+  operations (`--level-op`, `world_change`), add each world's arrival point first, then the doors.
 - `door ID land N [exit] [touch] at ... turn ... size W H 1` (part 59; a world with `base PACK` only): the land's own
   door N (`--level-catalog door PACK` lists them with their places, prompts and where they go): the hero takes it as
   the game takes him through that door of the land, by the game's own rule and the story's flags. Its prompt is the

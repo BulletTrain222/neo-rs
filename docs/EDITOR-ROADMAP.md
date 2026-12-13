@@ -718,6 +718,28 @@ the original game's quests do. No more minigame work: parts 93 and 94 are droppe
 110. (From phase 6.) **Rebuild a region.** The test of all of it: an AI, given only the tools and the guide,
      rebuilds part of the Meridell region with quests spanning its worlds, checked against the game. What is missing
      becomes the next parts.
+     Status: built 2026-12-12 (docs/LEVEL-EDITOR.md part 110: Ellis Farm, Farm Road and Meridell Village with the
+     game's "Deliver Package" across them). What it found missing, proposed as parts 127 to 135 below (not approved).
+
+### Found by part 110 (proposed 2026-12-12, not approved)
+
+127. **Cliffs and rock walls.** A layout step for a place walled by cliffs (the Ellis farm's valley, the road's
+     edges), from the style world's own rock faces where it has them.
+128. **Far land.** Views out past the tree belt: the style world's distant hills and cliffs, or a sculpted rim,
+     beyond the playable ground.
+129. **Rocks in the dressing.** Boulders, rock piles and stone walls dressed like the style world's (round 3 of part
+     126 leaves rock piles out of the copies).
+130. **A village's street.** Broadleaf street trees, stone kerbs, a raised plaza with steps and market stalls, as
+     Meridell Village has them.
+131. **Pens and corrals.** A layout step for a fenced paddock with a gate (the Ellis farm's corral).
+132. **Joining worlds.** One operation that joins two of the user's worlds both ways (their points and doors), instead
+     of points first in each and doors after.
+133. **The bot plays a campaign.** Through doors, so a quest across worlds is played end to end by the bot.
+134. **Talk through.** A script command that presses on until a talk or text box ends, instead of a guessed number of
+     presses.
+135. **Checking one world of a campaign.** `--level-check` of a campaign's world takes the other worlds into account
+     (a quest line or an item given in another world). With it: a talk piece follows its character when the character is
+     moved (where the editor shows it; in play the talk is the character's wherever its piece stands), and the dressing doesn't write a sky the checker warns about.
 
 ### Phase 5: the AI inside the editor (parts 95 to 100)
 

@@ -7576,6 +7576,7 @@ def guide_examples_run(env):
         if missing:
             return f'the pictures weren\'t taken: {missing}'
         if keep:
+            os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
             for s in shots:
                 shutil.copy(s, os.path.join('private', 'shots', 'guide-' + os.path.basename(s)))
         return None
@@ -7588,6 +7589,39 @@ SCENARIOS.append(("the guide's worked examples (roadmap part 72): docs/LEVEL-AI.
                   "folder: a quest across three worlds (made, written, joined in a campaign, checked, its quest written as an outline, solved and played "
                   "through to done) and a village laid out and dressed like Meridell Village (looked at before and after, checked, pictured and walked)",
                   "this build's own level editor (docs/EDITOR-ROADMAP.md part 72; not in the original game)", 0, 91000, ['--py', 'guide'], {'NEOPETS_LEVELS_DIR': QMAP}, None))
+
+
+def region_rebuilt(env):
+    """Part 110: part of the Meridell region rebuilt with the level tools only (scripts/rebuild_region.py) in a fresh
+    folder: three worlds laid out and dressed like the game's farm, road and village, joined both ways, a quest across
+    them written as an outline, checked, solved, played through by a script and its fight won by the bot."""
+    import rebuild_region
+    root = os.path.abspath(os.path.join(LEVELS, 'region'))
+    catalog = os.path.join(env['NEOPETS_LEVELS_DIR'], 'catalog.txt')
+    try:
+        problems = rebuild_region.rebuild(exe, root, catalog if os.path.exists(catalog) else None)
+        if problems:
+            return '\n'.join(problems[:4])
+        shots = [os.path.join(root, 'shots', n) for n in ('play-farm.png', 'play-road.png', 'play-village.png', '91000-grid.png', '91001-grid.png', '91002-grid.png')]
+        missing = [x for x in shots if not os.path.exists(x)]
+        if missing:
+            return f"the pictures weren't taken: {missing}"
+        if os.environ.get('NEOPETS_SCEN_KEEP_PICTURES'):
+            os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+            for x in shots:
+                shutil.copy(x, os.path.join('private', 'shots', 'region-' + os.path.basename(x)))
+        return None
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+PY_DRIVERS['region'] = region_rebuilt
+SCENARIOS.append(("rebuild a region (roadmap part 110): part of the Meridell region rebuilt with the level tools only, from an empty levels folder: "
+                  "Ellis Farm, Farm Road and Meridell Village laid out and dressed in the style of the game's own (its buildings copied onto the "
+                  "plots), joined both ways by doors in a campaign, the game's \"Deliver Package\" rewritten across them as an outline (the package "
+                  "given with a sword, snatched by two thieves on the road, won back, delivered to the recruiter), checked with no errors and no "
+                  "fight too strong, solved with no lock, played through to done by a script and both thieves beaten by the player bot",
+                  "this build's own level editor (docs/EDITOR-ROADMAP.md part 110; not in the original game)", 0, 91000, ['--py', 'region'], {'NEOPETS_LEVELS_DIR': QMAP}, None))
 
 
 # Part 84, the story notes: a campaign of two worlds (the bell's world sets flag 300 and tests 301; the mill's tests

@@ -2353,7 +2353,12 @@ fn say_all(answers: &[J], json_only: bool) {
         if json_only {
             let _ = writeln!(std::io::stdout(), "{a}");
         } else {
-            eprintln!("{}", said(a));
+            // The words for a person on standard error; an answer with no words of its own isn't said twice (part
+            // 110: a terminal showed each such JSON line once from each stream).
+            let words = said(a);
+            if words != a.to_string() {
+                eprintln!("{words}");
+            }
             let _ = writeln!(std::io::stdout(), "{a}");
         }
     }
