@@ -4,6 +4,9 @@
 //! run rule, the hold end's goal with no position term and the wander zone rule with 2L and 3L.
 //! "Pick a random point for wandering" is read as the Whinny's rule, a uniformly drawn triangle
 //! centroid of its mesh, and the flee path test as the away point lying on its mesh (Medium).
+//! This build adds a leash (after the user's report 423, not in SPEC-0029): with `Zone::leash`
+//! above 0 the wander goals stay within that distance of the zone centre, so a Mortog left alone
+//! does not walk off across the world; fleeing from the hero is not limited.
 
 use crate::hero::Vec3;
 use crate::nav::NavMesh;
@@ -13,6 +16,10 @@ use crate::walker::{Gait, Walker};
 const IDLE: u32 = 0;
 const WALK: u32 = 2;
 const RUN: u32 = 3;
+
+/// This build's leash radius (report 423): the horizontal distance from the zone centre that a
+/// wander goal may reach. Not the original's; 0 in `Zone::leash` turns it off.
+pub const LEASH: f32 = 40.0;
 
 /// The tuning words: 11 from 0x2DB214.
 pub const BASE: u32 = 0x002D_B214;
@@ -53,6 +60,9 @@ pub struct Zone {
     /// The squared horizontal radius L.
     pub l: f32,
     pub hold: (f32, f32),
+    /// This build's leash (report 423; not in SPEC-0029): above 0, the horizontal distance from
+    /// the centre that a wander goal may reach. 0 is the original rule, no limit.
+    pub leash: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +115,35 @@ pub fn zone_goal(p: Vec3, facing: Vec3, z: &Zone) -> Option<Vec3> {
     }
 }
 
+/// The wander pick: the centroid of a uniformly drawn triangle of the mesh. With this build's
+/// leash the draw is over the triangles whose centroid lies within the leash of the zone centre
+/// (all of them when none does).
+pub fn pick_goal(m: &NavMesh, zone: &Zone, rng: &mut Rng) -> Vec3 {
+    if zone.leash > 0.0 {
+        let near: Vec<usize> = (0..m.len()).filter(|&t| hsq(m.centroid(t), zone.centre) <= zone.leash * zone.leash).collect();
+        if !near.is_empty() {
+            return m.centroid(near[rng.index(near.len() as u32) as usize]);
+        }
+    }
+    m.centroid(rng.index(m.len() as u32) as usize)
+}
+
+/// This build's leash on a goal: one farther than the leash (horizontal) from the zone centre is
+/// taken to the leash circle on the line from the centre to it, then to the nearest centroid of
+/// the mesh triangles whose centroid lies within the leash, so the walker keeps a goal on its mesh
+/// and inside the leash (the point on the circle when no centroid is inside). With no leash, or the
+/// goal within it, the goal is kept.
+pub fn leash_goal(goal: Vec3, zone: &Zone, mesh: Option<&NavMesh>) -> Vec3 {
+    let d = [goal[0] - zone.centre[0], goal[2] - zone.centre[2]];
+    let l = d[0].hypot(d[1]);
+    if zone.leash <= 0.0 || l <= zone.leash {
+        return goal;
+    }
+    let q = [zone.centre[0] + d[0] / l * zone.leash, goal[1], zone.centre[2] + d[1] / l * zone.leash];
+    let inside = |c: &Vec3| hsq(*c, zone.centre) <= zone.leash * zone.leash;
+    mesh.and_then(|m| (0..m.len()).map(|t| m.centroid(t)).filter(inside).min_by(|a, b| hsq(*a, q).total_cmp(&hsq(*b, q)))).unwrap_or(q)
+}
+
 impl Mortog {
     fn go(&mut self, w: &mut Walker, meshes: &[NavMesh], t: Vec3, hero: Vec3, clip: u32) -> u32 {
         match w.nav_step(meshes, t, hero) {
@@ -135,7 +174,7 @@ impl Mortog {
                 if hero_sq < words.notice {
                     self.state = State::Flee;
                 } else if self.idle < 1 {
-                    self.goal = w.mesh.and_then(|i| meshes.get(i)).filter(|m| !m.is_empty()).map(|m| m.centroid(rng.index(m.len() as u32) as usize));
+                    self.goal = w.mesh.and_then(|i| meshes.get(i)).filter(|m| !m.is_empty()).map(|m| pick_goal(m, zone, rng));
                     self.state = State::Wander;
                     w.set_target();
                 }
@@ -155,7 +194,7 @@ impl Mortog {
                     return IDLE;
                 }
                 if let Some(g) = zone_goal(p, w.facing, zone) {
-                    self.goal = Some(g);
+                    self.goal = Some(leash_goal(g, zone, w.mesh.and_then(|i| meshes.get(i))));
                     w.set_target();
                 }
                 let g = self.goal.unwrap_or(goal);
@@ -165,7 +204,7 @@ impl Mortog {
             State::Hold => {
                 self.hold -= 1;
                 if self.hold < 1 && zone.hold.1 != 0.0 {
-                    self.goal = Some(hold_goal(p, zone.centre, rng.range(4, 8)));
+                    self.goal = Some(leash_goal(hold_goal(p, zone.centre, rng.range(4, 8)), zone, w.mesh.and_then(|i| meshes.get(i))));
                     self.state = State::Wander;
                     *count = count.saturating_sub(1);
                     w.set_target();
@@ -217,11 +256,11 @@ mod tests {
         assert!((g[0] - 3.0).abs() < 1e-5 && (g[1] - 4.0).abs() < 1e-5);
         // The zone rule: L 25, A at the origin, P (4, 0, 0): facing +x no change; facing -x the
         // goal (79, 0, 0).
-        let z = Zone { centre: [0.0; 3], l: 25.0, hold: (10.0, 20.0) };
+        let z = Zone { centre: [0.0; 3], l: 25.0, hold: (10.0, 20.0), leash: 0.0 };
         assert_eq!(zone_goal([4.0, 0.0, 0.0], [1.0, 0.0, 0.0], &z), None);
         assert_eq!(zone_goal([4.0, 0.0, 0.0], [-1.0, 0.0, 0.0], &z), Some([79.0, 0.0, 0.0]));
         // L 4, the look-ahead at 7.9 below 2L = 8: P plus 12 along the unit from A.
-        let z = Zone { centre: [0.0; 3], l: 4.0, hold: (10.0, 20.0) };
+        let z = Zone { centre: [0.0; 3], l: 4.0, hold: (10.0, 20.0), leash: 0.0 };
         assert_eq!(zone_goal([8.0, 0.0, 0.0], [-1.0, 0.0, 0.0], &z), Some([20.0, 0.0, 0.0]));
     }
 
@@ -242,7 +281,7 @@ mod tests {
         .unwrap();
         let mut rng = Rng::seeded(1);
         let meshes: Vec<NavMesh> = Vec::new();
-        let zone = Zone { centre: [0.0; 3], l: 25.0, hold: (12.5, 12.5) };
+        let zone = Zone { centre: [0.0; 3], l: 25.0, hold: (12.5, 12.5), leash: 0.0 };
         // A fleeing Mortog at squared distance 24.99 holds (750 ticks at 12.5 s); 25.0 does not.
         let mut w = Walker::new([4.999, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0, 1.0, 1);
         let mut m = Mortog { state: State::Flee, ..Mortog::default() };
@@ -268,5 +307,39 @@ mod tests {
             m.tick(&mut w, &meshes, &stuck, &words, &mut count, [90.0, 0.0, 0.0], &mut rng);
         }
         assert_eq!((m.state, count), (State::Hold, 1));
+    }
+
+    /// A strip of 1 by 1 squares (two triangles each) along +x from x = 0 to x = n.
+    fn strip(n: usize) -> NavMesh {
+        let mut triangles = Vec::new();
+        for i in 0..n {
+            let x = i as f32;
+            triangles.push([[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 0.0, 1.0]]);
+            triangles.push([[x + 1.0, 0.0, 0.0], [x + 1.0, 0.0, 1.0], [x, 0.0, 1.0]]);
+        }
+        NavMesh { kind: 1, neighbours: vec![[-1; 3]; triangles.len()], triangles, table: Vec::new() }
+    }
+
+    #[test]
+    fn the_leash_keeps_wander_goals_near_the_zone() {
+        // This build's leash (report 423). A strip 200 long, the zone at the origin, leash 40:
+        // every wander pick lies within 40 of the centre; with no leash the picks reach the far end.
+        let m = strip(200);
+        let mut rng = Rng::seeded(7);
+        let leashed = Zone { centre: [0.0; 3], l: 25.0, hold: (10.0, 20.0), leash: 40.0 };
+        assert!((0..500).all(|_| hsq(pick_goal(&m, &leashed, &mut rng), leashed.centre) <= 40.0 * 40.0));
+        let free = Zone { leash: 0.0, ..leashed };
+        assert!((0..500).any(|_| pick_goal(&m, &free, &mut rng)[0] > 100.0));
+        // The zone rule's far goal (P + 3L x u = 4 + 75 along +x) is taken to the leash circle at
+        // x 40, then to the nearest triangle centroid inside the leash (39.33 or 39.67 along x).
+        let g = zone_goal([4.0, 0.0, 0.0], [-1.0, 0.0, 0.0], &leashed).unwrap();
+        assert_eq!(g, [79.0, 0.0, 0.0]);
+        let l = leash_goal(g, &leashed, Some(&m));
+        assert!((l[0] - 40.0).abs() < 0.7 && hsq(l, leashed.centre) <= 40.0 * 40.0, "{l:?}");
+        // A goal inside the leash, or any goal with the leash off, is kept.
+        assert_eq!(leash_goal([10.0, 0.0, 0.5], &leashed, Some(&m)), [10.0, 0.0, 0.5]);
+        assert_eq!(leash_goal(g, &free, Some(&m)), g);
+        // No mesh: the point on the circle itself.
+        assert_eq!(leash_goal(g, &leashed, None), [40.0, 0.0, 0.0]);
     }
 }

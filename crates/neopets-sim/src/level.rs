@@ -3348,8 +3348,17 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.push(Action::StopEffect { slot: 16 });
             // SPEC-0031 R-0111: the nine object sounds after the state-106 join.
             v.extend(obj_sounds(&[(1, 7, 0.0), (2, 7, 0.0), (5, 7, 0.0), (6, 7, 0.0), (7, 7, 0.0), (9, 7, 0.0), (3, 8, 0.0), (4, 8, 0.0), (8, 8, 0.0)]));
-            // SetToNormalCamera (SPEC-0043 1398 Init thread).
-            v.extend([Action::LoadRegion { slot: 1, region: Some(1404) }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }]);
+            // SetToNormalCamera (SPEC-0043 1398 Init thread). The one-entry slot loads set 5 (region 1404) with keep
+            // false, which binds nothing until a script forces it (SPEC-0030 row 205), so its characters 0 and 1 (entities
+            // 22 and 23, the yellow one and the Evil Harris stand-in) stay off until a stage-4 pass switches them on.
+            // Before, both stood in the column from the load, the yellow one seen there before any pass (reports 425
+            // and 426).
+            v.extend([
+                Action::LoadRegion { slot: 1, region: Some(1404) },
+                Action::SlotCharacter { region: 1404, n: 0, on: false },
+                Action::SlotCharacter { region: 1404, n: 1, on: false },
+                Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
+            ]);
             v
         }
         // SPEC-0042 714 Init: P on trigger 0; with 220 set and 301 clear F on 2; with 301 and 284
@@ -4558,6 +4567,11 @@ pub fn collide_entities(pack: u32) -> &'static [usize] {
     }
 }
 
+/// This build's wait in a stage-4 pass of 1398 between the fade in's start and the sparkle (effect
+/// 17) that turns the Evil Harris stand-in into the yellow one (the user's reports 425 and 426;
+/// SPEC-0043 waits 0.5 s): the stand-in is seen in the column's square of light first.
+pub const HOLD_1398: f32 = 2.0;
+
 /// SPEC-0043 1398 routine 1 (trigger 34), one stage-4 pass by a non-hero firer: the pass count
 /// (word 36) goes up, a 0.2 s fade, the firer deactivated, camera 7, the fade in, camera 9 for
 /// counts 1 to 3 and 8 for 4 to 7, 5 s, a fade out and in and the normal camera; at a count of 6
@@ -4567,32 +4581,40 @@ pub fn collide_entities(pack: u32) -> &'static [usize] {
 /// 22 walks to locator 46 + count for 3.5 s, moves to 52 + count and walks to 46 + count again.
 /// The fade outs (0.2 and 0.5 s) are waited and the fade ins (0.5 s) are not (SPEC-0043 1398).
 /// Effect 17 runs for one tick at the firer (entity 23 stands there) at height 10.151.
+/// The spec waits 0.5 s after the fade in starts (not waited, 0.5 s) before that tick and the swap
+/// of entity 23 (the Evil Harris stand-in) for entity 22, so the stand-in was hardly seen in the
+/// column's square of light. This build (after the user's reports 425 and 426) waits `HOLD_1398`.
+/// The firer's position is read before the six moves, which move the firer too, and both slot
+/// characters are put at that position: 23 is switched on and moved to the firer in the fade out,
+/// before the moves (the screen is black, and the order is otherwise the spec's), and 22 to 23,
+/// which still stands there. Before, both were moved to the firer after its random move, so the
+/// stand-in waited off camera at a group-1 locator and the column stayed empty (reports 425, 426).
+/// The two are the slot's characters 1 and 0 (CharacterActivate and CharacterDeactivate).
 fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
     let p = 1398;
     let count = s.word(p, 36) + 1;
     s.set_word(p, 36, count);
     s.set_word(p, 35, 1);
     let harrises = |code: i16| (16..=21).map(move |entity| Action::AiBehavior { entity, code });
-    let mut v = vec![Action::FadeOut { seconds: 0.2, wait: true }];
+    let slot_char = |n: usize, on: bool| Action::SlotCharacter { region: 1404, n, on };
+    let mut v = vec![Action::FadeOut { seconds: 0.2, wait: true }, slot_char(1, true), Action::MoveEntityToEntity { entity: 23, to: firer }];
     for entity in 16..=21 {
         v.extend([Action::AiBehavior { entity, code: 0 }, Action::MoveEntityRandom { entity, first: 35, count: 12 }]);
     }
     let to = 46 + count as usize;
     v.extend([
         Action::DeactivateEntity { entity: firer },
-        Action::ActivateEntity { entity: 23 },
-        Action::MoveEntityToEntity { entity: 23, to: firer },
         Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
         Action::FadeIn { seconds: 0.5, wait: false },
-        wait(0.5),
+        wait(HOLD_1398),
         Action::EffectToEntity { slot: 17, entity: 23, height: 10.151 },
         Action::StartEffect { slot: 17, camera: false },
         Action::Sleep { ticks: 1 },
         Action::EffectToEntity { slot: 17, entity: 23, height: 10.151 },
         Action::StopEffect { slot: 17 },
-        Action::DeactivateEntity { entity: 23 },
-        Action::ActivateEntity { entity: 22 },
-        Action::MoveEntityToEntity { entity: 22, to: firer },
+        slot_char(1, false),
+        slot_char(0, true),
+        Action::MoveEntityToEntity { entity: 22, to: 23 },
         Action::WalkEntity { entity: 22, locator: to, wait: false, orient: false, stop: 1.1, free: false },
         wait(3.5),
         Action::MoveEntity { entity: 22, locator: 52 + count as usize, face: true },
@@ -4602,7 +4624,7 @@ fn pass_1398(firer: usize, s: &mut GameState) -> Vec<Action> {
         Action::Sleep { ticks: 1 },
         Action::StopEffect { slot: 17 },
         Action::FadeOut { seconds: 0.5, wait: true },
-        Action::DeactivateEntity { entity: 22 },
+        slot_char(0, false),
     ]);
     v.extend(harrises(5));
     v.extend([
@@ -15964,8 +15986,14 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // is taken as entities 9 to 12 (the stage-5 region's four characters, the ones Update
             // collides; R-0100).
             let penned = (9..=12).all(|e| state.entity_mesh.get(&e).is_some_and(|m| (7..=10).contains(m)));
+            // This build (after the user's report 427; not in SPEC-0043, which swaps a pen back once its firer
+            // has left the trigger): pen i's plate stays down while a Whinny stands penned in pen i, on its inner
+            // mesh 7 + i. A penned Whinny keeps walking between points of that mesh, in and out of the plate's
+            // trigger, so the plate went up and down over and over. Pen i is trigger 40 + i's: its point, locator
+            // 61 + i, is that trigger's centre on the disc.
+            let held = |i: u8| (9..=12).any(|e| state.entity_mesh.get(&e) == Some(&(7 + i as i32)));
             // One a tick: each swap is a thread of its own.
-            if let Some(i) = (0..4u8).find(|i| state.word(pack, 40 + i) == 2) {
+            if let Some(i) = (0..4u8).find(|&i| state.word(pack, 40 + i) == 2 && !held(i)) {
                 state.set_word(pack, 40 + i, if penned { 0 } else { 4 });
                 if !penned {
                     let twin = 15 + 2 * i as usize;
@@ -21927,7 +21955,10 @@ mod tests {
         for f in [720, 721, 722] {
             s.set(f, true);
         }
-        on_init(1398, &mut s);
+        // The one-entry slot's characters (22 and 23) start off (keep false; reports 425 and 426).
+        let init = on_init(1398, &mut s);
+        let load = init.iter().position(|a| *a == Action::LoadRegion { slot: 1, region: Some(1404) }).unwrap();
+        assert!(init[load + 1..load + 3] == [Action::SlotCharacter { region: 1404, n: 0, on: false }, Action::SlotCharacter { region: 1404, n: 1, on: false }]);
         s.set_word(1398, 30, 1);
         let call = |object| TriggerCall { index: 34, state: 1, object, square: false, block: -1 };
         assert!(on_trigger(1398, 1, call(true), &mut s).actions.is_empty());
@@ -21938,6 +21969,17 @@ mod tests {
             assert!(on_trigger(1398, 1, call(false), &mut s).actions.is_empty(), "a pass runs");
             s.set_word(1398, 35, 0);
             assert_eq!(a.contains(&Action::SetFlag { flag: 723, on: true }), k == 5);
+            // Reports 425 and 426 (this build): the stand-in stays HOLD_1398 in the light before the sparkle,
+            // which still runs one tick, and the swap.
+            let at = |x: &Action| a.iter().position(|y| y == x).unwrap();
+            let start = at(&Action::StartEffect { slot: 17, camera: false });
+            assert!(at(&Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 }) < start && a[start - 2] == wait(HOLD_1398));
+            let slot_char = |n: usize, on: bool| Action::SlotCharacter { region: 1404, n, on };
+            assert!(a[start + 1] == Action::Sleep { ticks: 1 } && a[start + 3] == Action::StopEffect { slot: 17 } && a[start + 4] == slot_char(1, false));
+            assert!(a[start + 5] == slot_char(0, true) && a[start + 6] == Action::MoveEntityToEntity { entity: 22, to: 23 });
+            // The stand-in is put at the firer before the six moves (the firer's own among them).
+            assert!(a[1] == slot_char(1, true) && a[2] == Action::MoveEntityToEntity { entity: 23, to: e });
+            assert!(at(&Action::MoveEntityRandom { entity: e, first: 35, count: 12 }) > 2 && a.contains(&slot_char(0, false)));
             if k == 5 {
                 s.set(723, true);
                 s.set_word(1398, 24, 1);
@@ -21950,6 +21992,11 @@ mod tests {
         assert!(a.contains(&Action::DeactivateObj { obj: 18 }) && a.contains(&Action::PlayAnim { obj: 17, speed: 1.0, wait: true }));
         assert!(on_trigger(1398, 6, pen(false), &mut s).actions.is_empty());
         s.set_word(1398, 41, 2);
+        // Report 427 (this build): while a Whinny stands penned in pen 1 (inner mesh 8) its plate stays down.
+        s.entity_mesh.insert(9, 8);
+        let a = on_update(1398, &mut s, false);
+        assert!(!a.contains(&Action::DeactivateObj { obj: 17 }) && s.word(1398, 41) == 2);
+        s.entity_mesh.insert(9, 6);
         let a = on_update(1398, &mut s, false);
         assert!(a.contains(&Action::DeactivateObj { obj: 17 }) && a.contains(&Action::PlayAnim { obj: 18, speed: 1.0, wait: true }));
         // Stage 5: entities 9 to 12 on the pen meshes 7 to 10 set 724, 356 and 106.

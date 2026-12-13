@@ -225,7 +225,7 @@ impl Play {
             // the hold range, the zone count 0); the world has one, so another shrine under way stops.
             GameKind::Shrine { hold, .. } => {
                 let (centre, l) = GameKind::shrine_zone(&g.place);
-                self.mortog_zone = Some((pack, neopets_sim::mortog::Zone { centre, l, hold: *hold }, -1));
+                self.mortog_zone = Some((pack, neopets_sim::mortog::Zone { centre, l, hold: *hold, leash: 0.0 }, -1));
                 self.state.mortogs_on_target = 0;
                 for (o, r) in self.world.game_runs.iter_mut() {
                     if *o != id && self.world.user_games.get(o).is_some_and(|x| matches!(x.kind, GameKind::Shrine { .. })) {

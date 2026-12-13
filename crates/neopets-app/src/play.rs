@@ -7216,7 +7216,7 @@ impl Play {
                     // SPEC-0030 row 84: both locators must exist; the zone count starts at 0.
                     if let (Some((a, _)), Some((b, _))) = (self.locator(pack, centre), self.locator(pack, edge)) {
                         let l = (a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2);
-                        self.mortog_zone = Some((pack, neopets_sim::mortog::Zone { centre: a, l, hold }, target));
+                        self.mortog_zone = Some((pack, neopets_sim::mortog::Zone { centre: a, l, hold, leash: 0.0 }, target));
                         self.state.mortogs_on_target = 0;
                     }
                 }
@@ -7387,7 +7387,12 @@ impl Play {
                     if crate::envs::var_os("NEOPETS_TRACE_PEN").is_some() {
                         let m = &self.world.navmeshes;
                         let info = |i: usize| m.get(i).map(|n| (n.kind, n.len(), n.locate_full(point).is_some()));
-                        println!("      Whinny pen: point {point:?}; inner {inner} (kind, triangles, holds point) {:?}; entrance {entrance} {:?}", info(inner), info(entrance));
+                        // The mean of a mesh's triangle centroids (x, z), to place a test Whinny in it.
+                        let mid = |i: usize| m.get(i).filter(|n| !n.is_empty()).map(|n| {
+                            let k = n.len() as f32;
+                            ((0..n.len()).map(|t| n.centroid(t)[0]).sum::<f32>() / k, (0..n.len()).map(|t| n.centroid(t)[2]).sum::<f32>() / k)
+                        });
+                        println!("      Whinny pen: point {point:?}; inner {inner} (kind, triangles, holds point) {:?} middle {:?}; entrance {entrance} {:?} middle {:?}", info(inner), mid(inner), info(entrance), mid(entrance));
                     }
                 }
                 Action::PlaySound { cue, locator } | Action::PlaySoundNoRestart { cue, locator } | Action::LoopSound { cue, locator } | Action::VisitLoopSound { cue, locator } | Action::KillSound { cue, locator } => {
@@ -12290,6 +12295,8 @@ impl Play {
         if self.standing_boss(i) {
             return;
         }
+        // The developer menu's one-hit kill: a hit that does damage takes every hit point.
+        let damage = if self.cheats.one_hit && damage > 0 { 1_000_000 } else { damage };
         let hero_at = from;
         // SPEC-0029 Behavior 33 Hit rule: a ghost-phase hit is absorbed and reveals the character.
         let rng = &mut self.rng;
@@ -14921,6 +14928,8 @@ impl Play {
     /// on the hero (raw, with the push along the reverse of the hero's facing), HP loss, level
     /// flags, death sequence and the head cylinder blocker.
     fn boss_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         let hits = std::mem::take(&mut self.boss_hits);
         let pack = self.world.pack;
         let hero = self.player.loco.position();
@@ -15005,6 +15014,9 @@ impl Play {
                 self.monster_bar.arm(c.id, &c.name, width, c.hp, max, &self.monster_words);
             }
             c.hp -= act.hp_loss;
+            if one_hit && act.hp_loss > 0 {
+                c.hp = c.hp.min(0);
+            }
             if act.death {
                 c.hp = 1;
             }
@@ -16915,6 +16927,19 @@ impl Play {
                 self.state.set_word(self.world.pack, n[1] as u8, n[2] as i32);
             }
         }
+        // NEOPETS_DEV_PUT="tick:entity:x,z[;...]" (diagnostic, window or trace): that entity of the current world put on
+        // the ground at (x, z) on that tick (`diag_put_entity`), so a character can be sent into a trigger in a window.
+        for v in crate::envs::var("NEOPETS_DEV_PUT").unwrap_or_default().split(';') {
+            let parts: Vec<&str> = v.split(':').collect();
+            if let [t, e, at] = parts[..] {
+                let xz: Vec<f32> = at.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                if let (Ok(t), Ok(e), &[x, z]) = (t.trim().parse::<u64>(), e.trim().parse::<usize>(), &xz[..]) {
+                    if t == self.ticks {
+                        self.diag_put_entity(e, x, z);
+                    }
+                }
+            }
+        }
         for v in crate::envs::var("NEOPETS_DEV_FIRE").unwrap_or_default().split(';') {
             let n: Vec<u64> = v.split(':').filter_map(|s| s.trim().parse().ok()).collect();
             if n.len() >= 2 && n[0] == self.ticks {
@@ -17393,10 +17418,16 @@ impl Play {
         }
         // Mortogs (SPEC-0029 Behavior 3): the routine against the world's zone (none: the data
         // defaults, L = 0), the shared zone count, the motion-record tick.
-        let zone = match self.mortog_zone {
+        let mut zone = match self.mortog_zone {
             Some((p, z, _)) if p == world.pack => z,
-            _ => neopets_sim::mortog::Zone { centre: [0.0; 3], l: 0.0, hold: self.mortog_words.hold },
+            _ => neopets_sim::mortog::Zone { centre: [0.0; 3], l: 0.0, hold: self.mortog_words.hold, leash: 0.0 },
         };
+        // This build's leash (after the user's report 423): with a zone set, the Mortogs' wander goals
+        // stay within mortog::LEASH of its centre, so the frogs of the Mortog shrine (1363) do not walk
+        // far off while the hero is away. NEOPETS_MORTOG_LEASH=0 keeps the original rule (no limit).
+        if zone.l > 0.0 && !crate::envs::var("NEOPETS_MORTOG_LEASH").is_ok_and(|v| v.trim() == "0") {
+            zone.leash = neopets_sim::mortog::LEASH;
+        }
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
             let (Some(wk), Some(m)) = (c.walker.as_mut(), c.mortog.as_mut()) else { continue };
             let before = m.state;
@@ -18050,6 +18081,8 @@ impl Play {
     /// segment query and takes the reversed beam direction as the face normal; at death the
     /// companion goes with the boss and the world is marked so the boss does not respawn.
     fn cloud_fight(&mut self, pack: u32) {
+        // The developer menu's one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         self.storm_collision();
         let Some(w) = self.cloud_words else { return };
         self.cloud_bursts.retain_mut(|b| {
@@ -18186,6 +18219,9 @@ impl Play {
         c.facing = act.forward;
         if act.self_damage > 0 {
             c.hp -= act.self_damage;
+            if one_hit {
+                c.hp = c.hp.min(0);
+            }
             c.flash = HIT_FLASH;
         }
         let at = add(c.position, [0.0, crate::placeholder::CLOUD_HOVER + 1.8, 0.0]);
@@ -20805,6 +20841,8 @@ impl Play {
     /// requests (the clip, the steering and travel, the hits and knockback on the hero, the
     /// level events, the phase 2 heal).
     fn gnarfas_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         let pack = self.world.pack;
         let hero = self.player.loco.position();
         let hf = self.player.loco.facing;
@@ -20938,6 +20976,9 @@ impl Play {
                 }
             }
             c.hp -= act.hp_loss;
+            if one_hit && act.hp_loss > 0 {
+                c.hp = c.hp.min(0);
+            }
             // SPEC-0023 10.1: this boss arms the monster health bar from its own hit code (user's
             // report 67: the bosses showed no bar).
             if act.hp_loss > 0 {
@@ -20991,6 +21032,8 @@ impl Play {
     /// clip, facing, travel by its locomotion mode on the clip's root motion, hits, push, level
     /// flags, HP loss and hit flash (effect 222).
     fn ixi_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         use neopets_sim::combat::Cylinder;
         let pack = self.world.pack;
         let hero_touch = self.player.hero_touch.1.clone();
@@ -21138,6 +21181,9 @@ impl Play {
             // report 54: no bar was shown).
             if act.hp_loss > 0 {
                 c.hp = (c.hp - act.hp_loss).max(0);
+                if one_hit && act.hp_loss > 0 {
+                    c.hp = 0;
+                }
                 let width = self.name_font.as_ref().map_or(10, |(f, sp)| f.measure(c.name.as_bytes(), *sp));
                 let max = c.row.map_or(300, |r| r.hit_points as i32);
                 self.monster_bar.arm(c.id, &c.name, width, c.hp, max, &self.monster_words);
@@ -21326,6 +21372,8 @@ impl Play {
     /// up axis; the walk-mesh edge contact is not measured (false); the hand is 1.1 ahead of the
     /// body at 3.0 up and the sword's return point the body at 3.0 up.
     fn knight_step(&mut self) {
+        // The developer menu's one-hit kill (`Cheats::one_hit`): a weak-point hit takes all six.
+        let one_hit = self.cheats.one_hit;
         use neopets_sim::combat::Cylinder;
         use neopets_sim::knight as kn;
         let pack = self.world.pack;
@@ -21483,7 +21531,11 @@ impl Play {
             // every tick (1.0, then 1.25 times larger at each en garde); the en garde entry raises M
             // after the write, so its own tick still runs at the old rate.
             c.anim.set_rate(k.speed);
+            let parts_before = k.parts;
             let act = k.tick(&v, &words, &mut self.rng);
+            if one_hit && k.parts.iter().zip(parts_before).any(|(now, was)| *now < was) {
+                k.parts = [0; 6];
+            }
             let after = k.state;
             self.boss_info = k.summary(&v, &words);
             // SPEC-0012 Blend: the six weak-point glow colours drive the knight's mesh colour
@@ -21580,6 +21632,8 @@ impl Play {
     /// tests use the body cylinder for the bone cylinders; the clones are the block's records
     /// after the first; a hidden clone is inactive.
     fn gelert_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         use neopets_sim::combat::Cylinder;
         use neopets_sim::gelert as ge;
         let pack = self.world.pack;
@@ -21751,6 +21805,9 @@ impl Play {
             // G7: damage only when the hit makes the boss flinch, times the time factor.
             let act = g.tick(&v, &words, &mut self.rng);
             c.hp = (c.hp - act.hp_loss).max(0);
+            if one_hit && act.hp_loss > 0 {
+                c.hp = 0;
+            }
             // SPEC-0023 10.1: this boss arms the monster health bar from its own hit code (user's
             // report 67: the bosses showed no bar).
             if act.hp_loss > 0 {
@@ -22090,6 +22147,8 @@ impl Play {
     /// step's speed with her height kept, refused off her mesh (the route step and collision are
     /// not built).
     fn sisters_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         let pack = self.world.pack;
         let hero = self.player.loco.position();
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.sister.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
@@ -22239,6 +22298,9 @@ impl Play {
                 }
             }
             c.hp -= act.hp_loss;
+            if one_hit && act.hp_loss > 0 {
+                c.hp = c.hp.min(0);
+            }
             // SPEC-0023 10.1: this boss arms the monster health bar from its own hit code (user's
             // report 67: the bosses showed no bar).
             if act.hp_loss > 0 {
@@ -22390,6 +22452,8 @@ impl Play {
     /// length; the beam touches the hero when its segment comes within the hero's radius of a
     /// 3.5-tall hero axis; the claw and bite use the monster weapon test of the strike.
     fn draik_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         use neopets_sim::combat::Cylinder;
         let pack = self.world.pack;
         let hero = self.player.loco.position();
@@ -22533,6 +22597,9 @@ impl Play {
                 neopets_sim::draik::Move::Still => {}
             }
             c.hp -= act.hp_loss;
+            if one_hit && act.hp_loss > 0 {
+                c.hp = c.hp.min(0);
+            }
             // SPEC-0023 10.1 (Undead Draik): the monster bar is armed after the subtraction in
             // its hit reactions; the lethal hit arms it at 0, which cuts its timer to 60 at once.
             if act.hp_loss > 0 {
@@ -23055,6 +23122,8 @@ impl Play {
     /// head cylinder is not tested), and the mouth is the posed head joint 18. A landed lunge is unreduced damage with the hit
     /// flash 222 at the hero; the hero's reaction state 0x36 is not built (the neck look is).
     fn serpent_step(&mut self) {
+        // The developer menu\'s one-hit kill (`Cheats::one_hit`).
+        let one_hit = self.cheats.one_hit;
         use neopets_sim::combat::Cylinder;
         let pack = self.world.pack;
         let hero = self.player.loco.position();
@@ -23188,6 +23257,9 @@ impl Play {
                 c.position = p;
             }
             c.hp = (c.hp - act.hp_loss).max(0);
+            if one_hit && act.hp_loss > 0 {
+                c.hp = 0;
+            }
             // SPEC-0023 10.1: this boss arms the monster health bar from its own hit code (user's
             // report 67: the bosses showed no bar).
             if act.hp_loss > 0 {
@@ -27834,6 +27906,71 @@ impl Play {
     }
 
     /// Diagnostic: the placed records of `pack` from `a` to `b` that are active.
+    /// Diagnostic: the current world's Mortog zone (its centre, its radius and this build's leash) and each Mortog's
+    /// entity, state and horizontal distance from the centre, with the farthest.
+    pub fn diag_mortogs(&self) -> String {
+        let pack = self.world.pack;
+        let Some((_, z, _)) = self.mortog_zone.filter(|(p, _, _)| *p == pack) else { return "no zone".into() };
+        let leash = if z.l > 0.0 && !crate::envs::var("NEOPETS_MORTOG_LEASH").is_ok_and(|v| v.trim() == "0") { neopets_sim::mortog::LEASH } else { 0.0 };
+        let mut far = 0.0f32;
+        let each: Vec<String> = self
+            .characters
+            .iter()
+            .filter(|c| c.pack == pack && c.mortog.is_some())
+            .map(|c| {
+                let d = (c.position[0] - z.centre[0]).hypot(c.position[2] - z.centre[2]);
+                far = far.max(d);
+                format!("{:?} {:?} {d:.1}", c.entity, c.mortog.as_ref().map(|m| m.state))
+            })
+            .collect();
+        format!("zone ({:.2}, {:.2}) radius {:.2} leash {leash}: farthest {far:.1}; {}", z.centre[0], z.centre[2], z.l.sqrt(), each.join(", "))
+    }
+
+    /// Diagnostic: entity `entity` of the current world put on the ground at (x, z), its walker too.
+    pub fn diag_put_entity(&mut self, entity: usize, x: f32, z: f32) {
+        let pack = self.world.pack;
+        let y = self.ground_in(pack, x, z, 1.0e4).unwrap_or(0.0);
+        let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
+        let meshes = world.map(|w| w.navmeshes.clone()).unwrap_or_default();
+        if let Some(c) = self.entity_mut(pack, entity) {
+            c.position = [x, y, z];
+            if let Some(wk) = c.walker.as_mut() {
+                // Placed with its confinement point, and on the first ground mesh holding it.
+                wk.place(c.position);
+                let pick = meshes.iter().position(|m| m.kind == 1 && m.locate_full(c.position).is_some());
+                wk.assign_mesh(None, &meshes);
+                wk.assign_mesh(pick, &meshes);
+            }
+        }
+    }
+
+    /// Diagnostic: the states of the current world's trigger records a to b, and where the characters that its
+    /// module's Update collides with triggers stand (with the navmesh the script reads for each).
+    pub fn diag_records(&self, a: u16, b: u16) -> String {
+        let pack = self.world.pack;
+        let recs: Vec<String> = (a..=b).map(|i| format!("{i}:{}", self.world.records.get(&i).map_or(0, |r| r.state))).collect();
+        let chars: Vec<String> = neopets_sim::level::collide_entities(self.script_pack(pack))
+            .iter()
+            .filter_map(|&e| self.characters.iter().find(|c| c.pack == pack && c.entity == Some(e) && !c.inactive).map(|c| format!("e{e} ({:.2}, {:.2}, {:.2}) mesh {:?}", c.position[0], c.position[1], c.position[2], self.state.entity_mesh.get(&e))))
+            .collect();
+        format!("{} | {}", recs.join(" "), chars.join("; "))
+    }
+
+    /// Diagnostic: each placed effect record of the current world, as a line: slot, definition, place, zone, cull, on
+    /// (in the placed set) and running (a live spawner).
+    pub fn diag_placed_list(&self) -> Vec<String> {
+        let pack = self.world.pack;
+        self.world
+            .placed_effects
+            .iter()
+            .enumerate()
+            .map(|(k, r)| {
+                let runs = self.placed_fx.get(&(pack, k)).and_then(|&h| self.effects.objects.get(h)).and_then(|o| o.as_ref()).is_some_and(|o| o.slots.iter().flatten().next().is_some());
+                format!("world {pack} slot {k}: effect {} at {:.2} {:.2} {:.2} zone {} cull {:.1} on {} running {runs}", r.id, r.position[0], r.position[1], r.position[2], r.zone, r.cull, self.placed_on.contains(&(pack, k)))
+            })
+            .collect()
+    }
+
     pub fn diag_placed(&self, pack: u32, a: usize, b: usize) -> usize {
         (a..=b).filter(|&k| self.placed_on.contains(&(pack, k))).count()
     }
@@ -31173,6 +31310,11 @@ pub struct Cheats {
     /// The developer menu's "endless spin": holding attack keeps Roberta's spin and Tor's
     /// clockwise and counter-clockwise attacks going with no end (a test tool, not the original).
     pub spin: bool,
+    /// The developer menu's "one-hit kill" (the user's ask, a test tool of this build's, not the original): any hit
+    /// that takes hit points from an enemy, a creature or a boss takes all of them. The script's undamageable
+    /// characters (the Drackonacks and Evil Harrises of 1398, among others) still take none, and a boss that refuses a
+    /// hit still refuses it.
+    pub one_hit: bool,
 }
 
 impl Cheats {

@@ -4070,6 +4070,24 @@ pub(crate) fn fails_alpha_test(m: &neopets_data::model::ModelData, p: &neopets_d
     texture * vertex < 120.0 / 128.0
 }
 
+/// A still additive scene part (ALPHA 0x48, Cs x As + Cd; no scroll, no flipbook, not environment-mapped) whose
+/// strongest pixel (its texture's largest alpha times its largest vertex alpha) adds something but stays under the 0.5
+/// mask, which therefore drew none of it. The GS adds it over what lies behind it (SPEC-0034 4.7; TCC is always 1,
+/// SPEC-0003), so it is drawn with `pass1::gamma_add`, as a scrolling additive part is (bug report 424: the square of
+/// light on the floor of Fyora's shrine garden column, 1398 part 0, solid texels at vertex alpha 38 of 128 fading to 0
+/// at its edge, had never shown). An additive part some pixel of which passes the mask keeps its material, and one that
+/// adds nothing (1398 part 1, the beam over the square: texels of alpha 0) is left as it is. NEOPETS_NO_STILL_ADD turns
+/// the rule off (diagnostic).
+pub(crate) fn still_adds_unseen(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
+    let Some(t) = p.texture.and_then(|t| m.textures.get(t)) else { return false };
+    if p.scroll.is_some() || p.flipbook.is_some() || p.env_map || p.alpha.is_none() || pass1::blend_of(p.alpha).0 != 0 || crate::envs::var_os("NEOPETS_NO_STILL_ADD").is_some() {
+        return false;
+    }
+    let texture = t.image.rgba.chunks_exact(4).map(|q| q[3]).max().unwrap_or(255) as f32 / 255.0;
+    let vertex = p.colors.iter().map(|c| c[3].min(1.0)).fold(0.0f32, f32::max);
+    texture * vertex > 0.0 && texture * vertex < 0.5
+}
+
 /// The cut core of a soft material: Mask at the alpha test's reference, 120 of 128.
 fn cut_twin(materials: &mut Assets<StandardMaterial>, mask: &Handle<StandardMaterial>) -> Handle<StandardMaterial> {
     let mut m = materials.get(mask).cloned().unwrap_or_default();
@@ -7723,9 +7741,9 @@ fn play_trace(
     play.difficulty = crate::envs::var("NEOPETS_DIFFICULTY").ok().and_then(|v| neopets_sim::difficulty::parse(&v)).unwrap_or(neopets_sim::difficulty::NORMAL);
     // NEOPETS_TRACE_TARGET=<name>: the fight trace fights only characters with that name.
     play.fight_target = crate::envs::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
-    // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start ("fly": the play-test's fly).
+    // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start ("fly": the play-test's fly; "onehit": the one-hit kill).
     if let Ok(v) = crate::envs::var("NEOPETS_TRACE_CHEATS") {
-        play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: 0, swarm: v.contains("swarm"), spin: v.contains("spin") };
+        play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: 0, swarm: v.contains("swarm"), spin: v.contains("spin"), one_hit: v.contains("onehit") };
     }
     // NEOPETS_TRACE_HASTE=k: the developer menu's Hero Haste slider at step k (17 is 10x; diagnostic).
     if let Some(k) = crate::envs::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
@@ -8112,6 +8130,30 @@ fn play_trace(
             }
         }
     }
+    // NEOPETS_TRACE_PART_PNG="i,...": those scene parts' decoded textures of this world as PNGs in private/shots/texdump, and
+    // each texture's mean and largest colour (diagnostic: a part drawn too dark or not at all, user report 424).
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_PART_PNG") {
+        let want: Vec<usize> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+        if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
+            if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
+                if let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) {
+                    let dir = std::path::Path::new("private/shots/texdump");
+                    let _ = std::fs::create_dir_all(dir);
+                    for &i in &want {
+                        let Some(t) = m.parts.get(i).and_then(|q| q.texture).and_then(|t| m.textures.get(t)) else { continue };
+                        let px: Vec<&[u8]> = t.image.rgba.chunks_exact(4).collect();
+                        let n = px.len().max(1) as u32;
+                        let mean: Vec<u32> = (0..4).map(|k| px.iter().map(|p| p[k] as u32).sum::<u32>() / n).collect();
+                        let top: Vec<u8> = (0..4).map(|k| px.iter().map(|p| p[k]).max().unwrap_or(0)).collect();
+                        println!("PARTPNG {} part {i}: {}x{} mean {mean:?} largest {top:?}", play.world.pack, t.image.width, t.image.height);
+                        if let Ok(png) = neopets_data::png::encode_rgba(t.image.width, t.image.height, &t.image.rgba) {
+                            let _ = std::fs::write(dir.join(format!("{}-part{i}.png", play.world.pack)), png);
+                        }
+                    }
+                }
+            }
+        }
+    }
     // NEOPETS_TRACE_PART_VERTS=n: the scene parts of this world with n vertices: their vertex alpha, in tenths, and material (diagnostic).
     if let Some(n) = crate::envs::var("NEOPETS_TRACE_PART_VERTS").ok().and_then(|v| v.parse::<usize>().ok()) {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
@@ -8274,6 +8316,13 @@ fn play_trace(
         if let Some((pk, ws)) = crate::envs::var("NEOPETS_TRACE_WORDS").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u32>().unwrap_or(0), b.split(',').filter_map(|w| w.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
             if play.ticks % if crate::envs::var_os("NEOPETS_TRACE_WORDS_EVERY").is_some() { 1 } else { 30 } == 0 {
                 println!("WORDS tick {} pack {pk}: {:?} shots {} at {:?}", play.ticks, ws.iter().map(|&w| play.state.words.get(&(pk, w as u8)).copied().unwrap_or(0)).collect::<Vec<_>>(), play.shots.slots.iter().flatten().count(), play.shots.slots.iter().flatten().map(|s| s.position.map(|v| v.round() as i32)).collect::<Vec<_>>());
+            }
+        }
+        // NEOPETS_TRACE_PLACEDLIST=tick: on that tick, each placed effect record of the current world: its slot, its
+        // definition, its place, its zone, and whether it is on and has a running spawner (diagnostic).
+        if crate::envs::var("NEOPETS_TRACE_PLACEDLIST").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+            for line in play.diag_placed_list() {
+                println!("PLACEDLIST {line}");
             }
         }
         // NEOPETS_TRACE_PLACED="pack:a-b": how many of those placed effects are active, every 100 ticks.
@@ -9432,6 +9481,32 @@ fn play_trace(
                     }
                 }
             }
+        }
+        // NEOPETS_TRACE_PUT="tick:entity:x,z;...": that entity of the current world put on the ground there on that
+        // tick (diagnostic).
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_PUT") {
+            for e in v.split(';') {
+                let mut it = e.trim().splitn(3, ':');
+                let (Some(k), Some(ent), Some(r)) = (it.next(), it.next(), it.next()) else { continue };
+                let n: Vec<f32> = r.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+                if k.parse::<u64>().ok() == Some(play.ticks) && n.len() >= 2 {
+                    if let Ok(ent) = ent.trim().parse::<usize>() {
+                        play.diag_put_entity(ent, n[0], n[1]);
+                    }
+                }
+            }
+        }
+        // NEOPETS_TRACE_MORTOGS=n: every n ticks, the current world's Mortog zone and each Mortog's state and horizontal
+        // distance from its centre (diagnostic).
+        if let Some(n) = crate::envs::var("NEOPETS_TRACE_MORTOGS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+            if play.ticks % n == 0 {
+                println!("MORTOGS tick {} {}", play.ticks, play.diag_mortogs());
+            }
+        }
+        // NEOPETS_TRACE_RECS="a-b": each tick, the states of the current world's trigger records a to b and the
+        // positions of the characters the module's Update collides with them (diagnostic).
+        if let Some((a, b)) = crate::envs::var("NEOPETS_TRACE_RECS").ok().as_deref().and_then(|v| v.split_once('-')).and_then(|(a, b)| Some((a.trim().parse::<u16>().ok()?, b.trim().parse::<u16>().ok()?))) {
+            println!("RECS tick {}: {}", play.ticks, play.diag_records(a, b));
         }
         // NEOPETS_TRACE_BOSSHP="tick:hp;...": the Gelert Assassin's HP set on that tick.
         if let Ok(v) = crate::envs::var("NEOPETS_TRACE_BOSSHP") {
@@ -11039,7 +11114,7 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     }
     if t == 5 {
         if let Ok(v) = crate::envs::var("NEOPETS_TRACE_CHEATS") {
-            play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: play.cheats.haste, swarm: v.contains("swarm"), spin: v.contains("spin") };
+            play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: play.cheats.haste, swarm: v.contains("swarm"), spin: v.contains("spin"), one_hit: v.contains("onehit") };
         }
         if let Some(k) = crate::envs::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
             play.cheats.haste = k;

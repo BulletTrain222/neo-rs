@@ -519,8 +519,14 @@ pub fn spawn(
             Some(t) if p.flipbook.is_none() && crate::mask_never_cuts(&m.textures[t], p) => b.opaque.get(&t).cloned().unwrap_or_else(|| b.textures[t].clone()),
             Some(t) => b.textures[t].clone(),
         };
+        // Bug report 424: a still additive part that the mask drew none of adds, as a scrolling one does (`still_adds_unseen`).
+        let still_adds = !fades && env.is_none() && crate::still_adds_unseen(m, p);
+        // NEOPETS_TRACE_LAYER: each such part (diagnostic).
+        if still_adds && crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() {
+            println!("STILLADD {pack} part {i} tex {:?} verts {}", p.texture, p.positions.len());
+        }
         // A blended part is kept apart so it sorts with the other transparent draws.
-        let apart = no_merge || env.is_some() || scrolling || fades || soft || p.flipbook.is_some() || p.cull.is_some() || b.shared[i];
+        let apart = no_merge || env.is_some() || scrolling || fades || soft || still_adds || p.flipbook.is_some() || p.cull.is_some() || b.shared[i];
         if !apart {
             let n = p.positions.len().max(1) as f32;
             let c = p.positions.iter().fold([0.0f32; 2], |a, q| [a[0] + q[0] / n, a[1] + q[2] / n]);
@@ -601,6 +607,9 @@ pub fn spawn(
                 }
                 meshes.add(part_mesh(&neopets_data::model::MeshPart { indices: faded.clone(), ..p.clone() }))
             }
+            // A still additive part keeps every triangle: `drawn_indices` leaves out those the 0.5 mask cuts, which
+            // were all of 1398's square of light (vertex alpha 38 of 128 at most; bug report 424).
+            None if still_adds => meshes.add({ let mut whole = part_mesh(p); whole.insert_indices(Indices::U32(p.indices.clone())); whole }),
             None => meshes.add(part_mesh(p)),
         };
         // A soft part's blended layer over its cut core.
@@ -660,7 +669,7 @@ pub fn spawn(
                 }
             }
         }
-        let adds = scrolling && env.is_none() && p.alpha.is_some() && pass1::blend_of(p.alpha).0 == 0;
+        let adds = (scrolling && env.is_none() && p.alpha.is_some() && pass1::blend_of(p.alpha).0 == 0) || still_adds;
         let mut e = match env {
             // An environment-mapped pass 0 is drawn by the pass-1 shader with view-generated UVs
             // (pass1.rs), its texture shared per model texture.
@@ -682,7 +691,7 @@ pub fn spawn(
             }
             // A scrolling part's own blend: an additive ALPHA (Cs x As + Cd, 0x48) adds over what
             // lies behind it, in display space (`pass1::gamma_add`); any other blends by alpha.
-            // Before, every scrolling part blended by alpha.
+            // Before, every scrolling part blended by alpha. A still one the mask hid adds the same way.
             None if adds => {
                 let image = images.add(model_texture(&m.textures[p.texture.unwrap_or(0)]));
                 let mut e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(pass1_materials.add(pass1::Pass1Material { params: pass1::Pass1Params { offset: pass1::scroll_speeds(p.scroll), ..pass1::gamma_add(image.clone()).params }, ..pass1::gamma_add(image) })), Transform::IDENTITY, part, bevy::light::NotShadowCaster));

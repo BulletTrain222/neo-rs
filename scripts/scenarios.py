@@ -6570,6 +6570,144 @@ SCENARIOS.append(("bug report 422: the awnings of the Mortog shrine (1363) are b
                             has(r'pos \(\s+208\.\d+\s+1[45]\.\d+\s+331\.\d+\) state  7 ')),
                        lacks(r'pos \(\s+208\.\d+\s+1[6-9]\.\d+\s+331\.\d+\)'))))
 
+# Bug report 423 (the user, in the Mortog shrine 1363: "These frogs can get too far away from the plate since they are
+# always loaded in ... Can you put a limit on how far they can get??"): SPEC-0029 Behavior 3's Mortogs walk the whole
+# world's mesh. This build keeps their goals within a leash of 40 round the Mortog zone's centre (mortog.rs LEASH). The
+# hero stands where the report was made for ten minutes; every 600 ticks the farthest Mortog from the zone's centre is
+# printed, and it stays within the leash (40 and a little for a walker's step past its goal).
+def mortogs_leashed(out):
+    far = [float(m) for m in re.findall(r'MORTOGS tick \d+ zone \([^)]*\) radius [\d.]+ leash 40: farthest ([\d.]+);', out)]
+    if len(far) < 25:
+        return f'{len(far)} MORTOGS lines with the leash, wanted 25 or more'
+    if max(far[1:]) > 42.0:
+        return f'a Mortog {max(far[1:]):.1f} from the zone centre (the leash is 40): {far}'
+    return None
+
+
+SCENARIOS.append(("bug report 423: the Mortogs of the Mortog shrine (1363) stay within 40 of their zone's centre over ten minutes",
+                  "SPEC-0029 Behavior 3 (the idle pick, the zone rule, the hold's end); this build: a leash of 40 after the user's report",
+                  18000, 1363, ['--start', '-56.34,244.29,0.18'],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_MORTOGS': '600', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1'},
+                  mortogs_leashed))
+
+# Bug report 427 (the user, in Fyora's shrine garden 1398 at stage 5: "Once the whinny is on the pressure plate can you
+# keep it down until the whinny steps off. right now its looping where its going up and down constantly. This is how the
+# original game has it, but I dont like it"): SPEC-0043 swaps a pen's plate back once the Whinny that pressed it has left
+# the trigger, and a penned Whinny walks about its pen, so the plate went up and down. This build keeps pen i's plate down
+# while a Whinny stands on its inner mesh 7 + i. Whinny 9 is put in pen 0's entrance on tick 100 beside the hero, flees into
+# the pen and presses the plate (word 40 goes 1, then 2 when it steps off the trigger); the plate stays down (word 40
+# stays 2, no swap) to the end while the Whinny walks about the pen (several points of mesh 7).
+def plate_held(out):
+    w40 = [(int(t), int(v)) for t, v in re.findall(r'WORDS tick (\d+) pack 1398: \[(\d+), ', out)]
+    down = next((t for t, v in w40 if v == 2), None)
+    if down is None or down > 400:
+        return f'the plate of pen 0 never went down (word 40 to 2) by tick 400: {sorted(set(v for _, v in w40))}'
+    after = sorted(set(v for t, v in w40 if t >= down))
+    if after != [2]:
+        return f'after tick {down} word 40 took {after}, not only 2 (the plate swapped back)'
+    xs = [float(x) for t, x in re.findall(r'RECS tick (\d+): .*?\| e9 \(([-\d.]+), [-\d.]+, [-\d.]+\) mesh Some\(7\)', out) if int(t) >= down]
+    if len(xs) < 1000 or max(xs) - min(xs) < 3.0:
+        return f'Whinny 9 was not seen walking about pen 0 (mesh 7) after the plate went down ({len(xs)} ticks, x {min(xs or [0]):.1f} to {max(xs or [0]):.1f})'
+    return None
+
+
+SCENARIOS.append(("bug report 427: in Fyora's shrine garden (1398) a pen's plate stays down while its Whinny walks about the pen",
+                  "SPEC-0043 1398 pen triggers 40 to 43 (the swap back once the firer has left); SPEC-0029 Behavior 5 (penned); "
+                  "this build: held while a Whinny stands on the pen's inner mesh, after the user's report",
+                  4000, 1398, ['--flag', '355', '--flag', '692', '--flag', '720', '--flag', '721', '--flag', '722', '--flag', '723', '--start', '-0.27,1172.58,-4.9'],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_PLACE': '99:25.5,1175',
+                   'NEOPETS_TRACE_PUT': '100:9:29.5,1175', 'NEOPETS_TRACE_RECS': '40-43', 'NEOPETS_TRACE_WORDS': '1398:40,41,42,43',
+                   'NEOPETS_TRACE_WORDS_EVERY': '1'},
+                  plate_held))
+
+# Bug report 424 (the user, in Fyora's shrine garden 1398 at stage 4: "There is no light here. There is supposed to be a
+# square of light that I get these guys to walk into to turn them yellow"): the square is scene part 0, still and additive
+# (ALPHA 0x48) with vertex alpha 38 of 128 at most, which the ordinary material's 0.5 mask cut away whole (and the mesh
+# builder had dropped all its triangles). Seen from straight above, the square's middle is much brighter than the floor
+# beside it, and the part is drawn as a still additive one (a STILLADD line).
+SQUARE_SHOT = os.path.join('private', 'shots', 'scen_r424_square.png')
+
+
+def square_lit(out):
+    if not re.search(r'STILLADD 1398 part 0 ', out):
+        return 'part 0 of 1398 was not drawn as a still additive part (no STILLADD line)'
+    try:
+        w, h, bpp, rows = png_rows(SQUARE_SHOT)
+    except (OSError, ValueError) as e:
+        return f'no picture: {e}'
+    def mean(x0, y0, x1, y1):
+        xs, ys = range(x0 * w // 1920, x1 * w // 1920, 4), range(y0 * h // 1080, y1 * h // 1080, 4)
+        n = len(xs) * len(ys)
+        return [sum(rows[y][x * bpp + k] for y in ys for x in xs) / n for k in range(3)]
+    inner, floor = mean(840, 500, 1080, 750), mean(200, 500, 440, 750)
+    if min(inner[0] - floor[0], inner[1] - floor[1]) < 30:
+        return f'the square is not lit: its middle {[round(v) for v in inner]}, the floor beside it {[round(v) for v in floor]}'
+    return None
+
+
+SCENARIOS.append(("bug report 424: Fyora's shrine garden (1398) shows the square of light on the floor at the column",
+                  "SPEC-0003 (TCC always 1; the alpha test), SPEC-0034 4.7 and SPEC-0046 (ALPHA 0x48 adds Cs x As); scene part 0 of 1398",
+                  0, 1398, ['--window', '--pack', '1398', '--start', '-44,1044,20', '--screenshot', SQUARE_SHOT],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_TRACE_LAYER': '1',
+                   'NEOPETS_FREECAM': '0.4,30,1043.5,0,-1.5', 'NEOPETS_SHOT_TICK': '200'},
+                  square_lit))
+
+# Bug reports 425 and 426 (the user: "The cutscene is broken. Its supposed to show them in the square light on the ground
+# and then show them turn into the yellow version"; "it only shows the end"): the one-entry slot's characters (the yellow
+# one, entity 22, and the Evil Harris stand-in, 23) stood in the column from the load (its keep-false load binds nothing),
+# and the pass moved the stand-in to the firer after the firer's own random move. Stage 4 is armed (trigger 35 fired on
+# tick 60) and Evil Harris 16 is put in the column on tick 150, which fires a pass: before it neither slot character is
+# on; under camera 7 the stand-in stands in the column (within 3 of its centre) and the yellow one is still off; it comes
+# on there at least 100 ticks after camera 7 starts (this build's 2 s hold).
+def pass_shows_change(out):
+    rows, tick = [], None
+    for line in out.splitlines():
+        m = re.match(r'CHARS tick (\d+) world 1398', line)
+        if m:
+            tick = int(m.group(1))
+            continue
+        m = re.search(r'char .*1398 entity Some\((22|23)\) at \(([-\d.]+), [-\d.]+, ([-\d.]+)\) inactive (\w+)', line)
+        if m and tick is not None:
+            rows.append((tick, int(m.group(1)), float(m.group(2)), float(m.group(3)), m.group(4) == 'false'))
+    cam = re.search(r'scene on tick (\d+): camera Some\(\(7, 1\)\)', out)
+    if not rows or not cam:
+        return f'{len(rows)} slot character rows, camera 7 {"seen" if cam else "not seen"}'
+    c7 = int(cam.group(1))
+    near = lambda x, z: (x - 0.405) ** 2 + (z - 1043.506) ** 2 <= 9.0
+    early = [r for r in rows if r[0] <= 140 and r[4]]
+    if early:
+        return f'a slot character was on before the pass: {early[:2]}'
+    stand = [r for r in rows if r[1] == 23 and c7 <= r[0] < c7 + 100]
+    if not stand or not all(r[4] and near(r[2], r[3]) for r in stand):
+        return f'the stand-in was not in the column under camera 7 (from tick {c7}): {stand[:3]}'
+    if any(r[4] for r in rows if r[1] == 22 and r[0] < c7 + 100):
+        return 'the yellow one was on within 100 ticks of camera 7'
+    on = next((r for r in rows if r[1] == 22 and r[4]), None)
+    if on is None or not near(on[2], on[3]):
+        return f'the yellow one did not come on in the column: {on}'
+    return None
+
+
+SCENARIOS.append(("bug reports 425 and 426: in Fyora's shrine garden (1398) the pass shows the Evil Harris in the light, then the yellow one there",
+                  "SPEC-0043 1398 routine 1 (the firer's position read before the six moves); SPEC-0030 row 205 (a keep-false slot "
+                  "binds nothing); this build: a 2 s hold before the swap, after the user's reports",
+                  700, 1398, ['--flag', '355', '--flag', '692', '--flag', '720', '--flag', '721', '--flag', '722', '--start', '-44,1044,20'],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_DEV_FIRE': '60:35',
+                   'NEOPETS_DEV_PUT': '150:16:0.4,1043.5', 'NEOPETS_TRACE_CHARS': 'every:10'},
+                  pass_shows_change))
+
+# The developer menu's one-hit kill (the user: "can you also make a one-hit kill cheat in the f1 dev menu?"): with it on,
+# the Gelert Assassin sword test's first counted hit takes all of its health (a hit takes 7 without it) and the boss
+# falls at its next decision, long before the fight's 4,000 ticks end.
+SCENARIOS.append(("developer menu one-hit kill: the Gelert Assassin falls after one counted sword hit",
+                  "this build's developer menu (Cheats::one_hit; not in the original game); SPEC-0013 G7 (the boss's damage), 4.13",
+                  4000, 985, ['--give', '98'],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_CHEATS': 'onehit', 'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_TRACE_NOAUTO': '1',
+                   'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_GELERT': '1', 'NEOPETS_TRACE_NEARBOSS': '3',
+                   'NEOPETS_TRACE_ATTACK': ','.join(str(t) for t in range(900, 4000, 15))},
+                  both(both(has(r'GELERTHIT .*\(hittable true\) for 1000000 on tick'), has(r'Gelert Assassin \w+ -> Death \(hp 0, ')),
+                       count(r'GELERTHIT .*\(hittable true\)', 2))))
+
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
 # characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line
