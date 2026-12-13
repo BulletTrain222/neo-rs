@@ -173,7 +173,7 @@ impl Play {
                     match s.tick() {
                         Some(true) => {
                             let (on, angle) = (s.on(), s.angle);
-                            if std::env::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
+                            if crate::envs::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
                                 println!("      PUZZLE statue {id} turned to {angle} on tick {} (on {on})", self.ticks);
                             }
                             if on != was {
@@ -219,7 +219,7 @@ impl Play {
         }
         self.puzzle_models(&pieces);
         for (id, on, what) in changed {
-            if std::env::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
                 println!("      PUZZLE {} {id} {what} on tick {}", pieces.get(&id).map_or("piece", |x| x.kind.word()), self.ticks);
             }
             self.happened.push(Happening::Switched { id, on });
@@ -297,7 +297,7 @@ impl Play {
                     let s = self.world.puzzles.switches.entry(id).or_default();
                     if s.struck(stays) {
                         let on = s.on;
-                        if std::env::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
+                        if crate::envs::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
                             println!("      PUZZLE hitswitch {id} struck: {} on tick {}", if on { "on" } else { "off" }, self.ticks);
                         }
                         self.happened.push(Happening::Switched { id, on });
@@ -346,7 +346,7 @@ impl Play {
                 s.start(step);
             }
             self.world.puzzles.holding = Some(id);
-            if std::env::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
                 println!("      PUZZLE statue {id} turned by Square on tick {}", self.ticks);
             }
         }
@@ -465,7 +465,7 @@ impl Play {
             None => 60,
         };
         self.world.puzzles.reacting.insert(id, ticks.max(1));
-        if std::env::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_PUZZLES").is_some() {
             println!("      PUZZLE reaction {id} set off for {ticks} ticks on tick {}", self.ticks);
         }
         self.happened.push(Happening::Switched { id, on: true });

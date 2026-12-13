@@ -112,7 +112,7 @@ pub fn pick(world: &mut World, mut fired: Local<bool>) {
     }
     if !*fired && world.resource::<Time<bevy::time::Real>>().elapsed_secs() > 7.0 {
         *fired = true;
-        if let Ok(v) = std::env::var("NEOPETS_PICK") {
+        if let Ok(v) = crate::envs::var("NEOPETS_PICK") {
             at.extend(v.split(';').filter_map(|p| p.split_once(',')).filter_map(|(u, v)| Some((u.trim().parse().ok()?, v.trim().parse().ok()?))));
         }
     }

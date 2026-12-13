@@ -127,7 +127,7 @@ impl Play {
     pub(super) fn give_dig_map(&mut self, world: Option<u32>, dig: u32) {
         let w = world.unwrap_or_else(|| self.edit_pack());
         let new = self.progress.maps.insert((w, dig));
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      MAP of dig {dig} of world {w} given on tick {}{}", self.ticks, if new { "" } else { " (held already)" });
         }
         self.last_pickup = format!("map of dig {dig} of world {w} given on tick {}{}", self.ticks, if new { "" } else { " (held already)" });
@@ -165,7 +165,7 @@ impl Play {
             if !game {
                 let memory = w.land_of.unwrap_or(w.pack);
                 self.progress.taken.insert((memory, id));
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      TAKEN item {id} of {memory} on tick {}", self.ticks);
                 }
             }
@@ -211,7 +211,7 @@ impl Play {
         for (id, d) in digs {
             let Some(src) = self.treasure.sources.get(&(d.pack, d.group)).cloned().flatten() else { continue };
             let (centre, radius) = src.sphere(&d);
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() && self.treasure.told.insert((self.world.pack, id)) {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() && self.treasure.told.insert((self.world.pack, id)) {
                 let (p, f) = src.locator(&d);
                 println!("      DIG {id} of {pack}: sphere at {centre:?} radius {radius}, dug from {:?} facing {f:?}", [p[0] - 2.2 * f[0], p[1], p[2] - 2.2 * f[2]]);
             }
@@ -256,7 +256,7 @@ impl Play {
             Action::Sleep { ticks: 1 },
         ]);
         self.apply(&v);
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      DIG {id} of {pack} started on tick {}: P {p:?} D {f:?}, hero at {:?}, reward {:?}", self.ticks, [at[0], y, at[2]], d.reward);
         }
     }
@@ -278,7 +278,7 @@ impl Play {
                 let at = [p[0] + 2.2 * f[0], p[1] + 2.2 * f[1], p[2] + 2.2 * f[2]];
                 self.chest_drop = Some((at, f, d.reward));
                 self.user_chest_reward();
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     let n = self.pools.get(&self.world.pack).map_or(0, |pool| pool.slots.iter().flatten().count());
                     println!("      DIG {id} of {pack} reward {:?} dropped at {at:?} on tick {} ({n} world items)", d.reward, self.ticks);
                 }
@@ -286,7 +286,7 @@ impl Play {
             13 => {
                 self.progress.ran.insert((pack, id));
                 self.happened.push(Happening::Dug(id));
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      DIG {id} of {pack} dug on tick {}: reward {:?}", self.ticks, d.reward);
                 }
             }
@@ -345,7 +345,7 @@ impl Play {
         }
         let listener = self.camera_listener();
         for (key, fx, axes, at, on) in want {
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() && on != self.treasure.shown.contains(&key) {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() && on != self.treasure.shown.contains(&key) {
                 println!("      MARKER of dig {} of {} {} on tick {} (effect {fx})", key.1, key.0, if on { "on" } else { "off" }, self.ticks);
             }
             if on {
@@ -419,7 +419,7 @@ impl Play {
             self.treasure.found.insert((pack, k));
             let spawn = neopets_sim::items::Spawn { id: item, point: hero, placed: false, charm: false, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
             let made = self.spawn_item(here, spawn);
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      CLOVER bed {k} of {pack} found item {item} at {hero:?} on tick {} (spawned {made})", self.ticks);
             }
         }

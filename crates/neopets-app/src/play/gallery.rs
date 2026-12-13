@@ -249,7 +249,7 @@ impl Play {
             return;
         }
         self.gallery_hold_roberta();
-        if std::env::var_os("NEOPETS_TRACE_GALLERY").is_some() && self.ticks % 60 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_GALLERY").is_some() && self.ticks % 60 == 0 {
             if let Some(g) = self.gallery.game.as_ref() {
                 let birds: Vec<String> = g.birds.iter().map(|b| format!("{} {:?} at {:.1} height {:.1} speed {:.1}", b.kind.name(), b.fate, b.along, b.height, b.speed)).collect();
                 println!("GALLERY tick {}: round {} {:?}, score {}, shots {}, marks {:?}, sight {:.1?}, birds [{}]", self.ticks, g.round, g.phase, g.score, g.shots, g.marks, self.gallery.sight, birds.join("; "));
@@ -413,7 +413,7 @@ impl Play {
         let f = Frame::new(&Track::new());
         let h = self.player.loco.position();
         let gap = (h[0] - f.mark[0]).hypot(h[2] - f.mark[1]);
-        if std::env::var_os("NEOPETS_TRACE_GALLERY").is_some() && self.ticks % 60 == 0 && gap < 10.0 {
+        if crate::envs::var_os("NEOPETS_TRACE_GALLERY").is_some() && self.ticks % 60 == 0 && gap < 10.0 {
             println!("GALLERY tick {}: the hero at {:.1?}, {gap:.1} from the line's middle at {:.1?}; Square {}", self.ticks, h, f.mark, self.square_now);
         }
         if gap > MARK_REACH {
@@ -482,7 +482,7 @@ impl Play {
             }
             self.quest_banner = Some((text, 300));
         }
-        if std::env::var_os("NEOPETS_TRACE_GALLERY").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_GALLERY").is_some() {
             println!("GALLERY tick {}: game over in round {}, {} points, {} NP paid (now {} NP), hero {} back", self.ticks, game.round, game.score, if paid { np } else { 0 }, self.state.neopoints, self.hero_index);
         }
     }
@@ -490,7 +490,7 @@ impl Play {
     /// A start refused: its reason on the screen (and in the trace).
     fn gallery_refused(&mut self, why: &str) {
         self.quest_banner = Some((why.into(), 180));
-        if std::env::var_os("NEOPETS_TRACE_GALLERY").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_GALLERY").is_some() {
             println!("GALLERY tick {}: refused: {why} (swap mode {})", self.ticks, self.swap_mode);
         }
     }
@@ -537,7 +537,7 @@ impl Play {
         let mut press = input.attack;
         // NEOPETS_GALLERY_AIM=S (diagnostic): the sight goes onto the first flying bird in sight, S seconds ahead of
         // it, and shoots when Roberta is free; NEOPETS_GALLERY_AIM=miss aims a little above every bird.
-        if let Ok(v) = std::env::var("NEOPETS_GALLERY_AIM") {
+        if let Ok(v) = crate::envs::var("NEOPETS_GALLERY_AIM") {
             let (lead, lift) = match v.trim().parse::<f32>() {
                 Ok(t) => (t, 0.0),
                 Err(_) => (0.5, 6.0),
@@ -596,7 +596,7 @@ impl Play {
             let at = c.position;
             let points = self.gallery.game.as_mut().map_or(0, |g| g.hit(k));
             self.sound.play(neopets_sim::sound::WEAPON, HIT_CUE, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
-            if std::env::var_os("NEOPETS_TRACE_GALLERY").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_GALLERY").is_some() {
                 println!("GALLERY tick {}: bird {k} hit at {:.1?} for {points}", self.ticks, at);
             }
             return true;

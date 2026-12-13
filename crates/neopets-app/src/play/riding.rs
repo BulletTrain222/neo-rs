@@ -125,7 +125,7 @@ impl Play {
 
     /// The roaming Whinny the hero may get on: the nearest in reach, wandering or fleeing.
     fn rideable_near(&self) -> Option<u64> {
-        if std::env::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() && self.ticks % 10 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() && self.ticks % 10 == 0 {
             let h = self.player.loco.position();
             let near: Vec<String> = self.characters.iter().filter(|c| c.whinny.is_some() && c.pack == self.world.pack).map(|c| format!("{} {:.1} away {:?} held {} inactive {}", c.id, (c.position[0] - h[0]).hypot(c.position[2] - h[2]), c.whinny.as_ref().map(|w| w.mode), c.held, c.inactive)).collect();
             println!("WHINNYRIDE tick {}: allowed {} state {} carried {:?} airborne {} | {near:?}", self.ticks, self.ride_allowed(), self.player.loco.state, self.player.carried, self.player.loco.airborne());
@@ -179,7 +179,7 @@ impl Play {
         self.place_hero(pose);
         self.mounted = Some(Mounted { id, pack, home, lift, speed: 0.0, top, push: 0.0 });
         self.player.hero.set_seat(true);
-        if std::env::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() {
             println!("WHINNYRIDE on tick {}: Whinny {id} at {:?}, home mesh {home:?}, lift {lift:.2}, top speed {top:.3}", self.ticks, pose.0);
         }
     }
@@ -220,7 +220,7 @@ impl Play {
                 (None, None) => {}
             }
         }
-        if std::env::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() {
             println!("WHINNYRIDE off tick {}: hero state {}, Whinny {} on mesh {mesh:?}, walking home {}", self.ticks, self.player.loco.state, m.id, mesh.is_none() && m.home.is_some());
         }
     }
@@ -271,7 +271,7 @@ impl Play {
         }
         c.anim.set_rate(rate.clamp(0.4, 3.0));
         // NEOPETS_TRACE_WHINNYRIDE (diagnostic): the ride every 30 ticks.
-        if std::env::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() && self.ticks % 30 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() && self.ticks % 30 == 0 {
             println!("WHINNYRIDE tick {}: at {:.1},{:.1},{:.1} state {state} speed {:.3} of {:.3} (push {:.2}), Whinny clip {id} rate {rate:.2} (walk {walk:.3}, run {run:.3})", self.ticks, p[0], p[1], p[2], m.speed, m.top, m.push);
         }
     }
@@ -299,7 +299,7 @@ impl Play {
             let p = wk.position();
             let nearest = (0..mesh.len()).map(|k| mesh.centroid(k)).min_by(|a, b| ((a[0] - p[0]).powi(2) + (a[2] - p[2]).powi(2)).total_cmp(&((b[0] - p[0]).powi(2) + (b[2] - p[2]).powi(2))));
             let home = mesh.locate_full(p).is_some();
-            if std::env::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() && (t.ticks % 60 == 0 || home) {
+            if crate::envs::var_os("NEOPETS_TRACE_WHINNYRIDE").is_some() && (t.ticks % 60 == 0 || home) {
                 println!("WHINNYRIDE trot tick {}: Whinny {} at {:.1},{:.1} home {home} after {} ticks, to {:?}", self.ticks, t.id, p[0], p[2], t.ticks, nearest.map(|q| [q[0].round(), q[2].round()]));
             }
             if home || t.ticks > TROT_LIMIT || nearest.is_none() || c.held {

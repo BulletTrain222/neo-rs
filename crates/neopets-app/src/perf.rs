@@ -118,7 +118,7 @@ pub fn perf_overlay(
     (mut started, settings): (Local<bool>, Res<crate::display::DisplaySettings>),
 ) {
     // NEOPETS_F3=1 (diagnostic): the view on from the start (for a screenshot).
-    if !std::mem::replace(&mut *started, true) && std::env::var_os("NEOPETS_F3").is_some() {
+    if !std::mem::replace(&mut *started, true) && crate::envs::var_os("NEOPETS_F3").is_some() {
         overlay.on = true;
     }
     // F3 is a developer tool: only in Dev mode (the Gameplay page).
@@ -250,7 +250,7 @@ pub struct PerfLog {
 }
 
 pub fn perf_enabled() -> bool {
-    std::env::var_os("NEOPETS_PERF").is_some()
+    crate::envs::var_os("NEOPETS_PERF").is_some()
 }
 
 pub fn perf_first(mut log: ResMut<PerfLog>) {
@@ -443,4 +443,172 @@ pub fn add_render_timing(app: &mut App) {
             mark("render:end").after(S::PostCleanup),
         ),
     );
+}
+
+// NEOPETS_PERF_LAG=FILE (diagnostic; scripts/perf_bench.py reads it): the times of every frame,
+// to measure how long a press takes to reach the screen. Lines, in microseconds from the start:
+// `m,FRAME,FIRST,PRE,TICKS,WORK,END,FOCUSED` for the main world (First begins, the controllers
+// are read in PreUpdate, the game ticks run, the frame's work ends before the frame limit's wait,
+// the wait ends, the window had the focus), `r,FRAME,START,PRESENT` for the render world (its schedule begins; the frame is
+// submitted and presented) and `g,FRAME,DONE` when the GPU has finished that frame.
+
+static LAG_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The benchmark's output file, if NEOPETS_PERF_LAG names one.
+pub fn lag_file() -> Option<&'static str> {
+    static FILE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| crate::envs::var("NEOPETS_PERF_LAG").ok().filter(|f| !f.is_empty())).as_deref()
+}
+
+/// Microseconds since the first call.
+fn lag_now() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+}
+
+/// A line for the file, written by a thread of its own so the frame is not held up.
+fn lag_line(line: String) {
+    static TX: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<String>>> = std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let path = lag_file().unwrap_or("private/perf-lag.csv").to_string();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let Ok(f) = std::fs::File::create(&path) else { return };
+            let mut out = std::io::BufWriter::new(f);
+            while let Ok(l) = rx.recv() {
+                let _ = writeln!(out, "{l}");
+                // Written out in batches: whatever has come in, then the file is flushed.
+                while let Ok(l) = rx.try_recv() {
+                    let _ = writeln!(out, "{l}");
+                }
+                let _ = out.flush();
+            }
+        });
+        std::sync::Mutex::new(tx)
+    });
+    if let Ok(tx) = tx.lock() {
+        let _ = tx.send(line);
+    }
+}
+
+/// The main world's times of this frame.
+#[derive(Resource, Default)]
+pub struct LagMain {
+    frame: u64,
+    first: u64,
+    pre: u64,
+    work: u64,
+}
+
+pub fn lag_first(mut m: ResMut<LagMain>) {
+    m.frame = LAG_FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    m.first = lag_now();
+}
+
+pub fn lag_pre(mut m: ResMut<LagMain>) {
+    m.pre = lag_now();
+}
+
+pub fn lag_work(mut m: ResMut<LagMain>) {
+    m.work = lag_now();
+}
+
+static LAG_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the window had the focus this frame (`display::limit_frame`), for the benchmark: the
+/// frame limit waits before the frame only then.
+pub fn lag_note_focus(focused: bool) {
+    LAG_FOCUSED.store(focused, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn lag_end(m: Res<LagMain>, driver: Res<SimDriver>) {
+    let focused = LAG_FOCUSED.load(std::sync::atomic::Ordering::Relaxed) as u8;
+    lag_line(format!("m,{},{},{},{},{},{},{focused}", m.frame, m.first, m.pre, driver.last_ticks, m.work, lag_now()));
+}
+
+/// The render world's frame (the main world's frame it was extracted from) and when its
+/// schedule began.
+#[derive(Resource, Default)]
+struct LagRender {
+    frame: u64,
+    start: u64,
+}
+
+/// Adds the benchmark's systems (with NEOPETS_PERF_LAG). The frame limit's wait is
+/// `display::limit_frame`, between the work and the end.
+pub fn add_lag_timing(app: &mut App) {
+    use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems as S};
+    app.init_resource::<LagMain>()
+        .add_systems(First, lag_first.before(bevy::time::TimeSystems))
+        .add_systems(PreUpdate, lag_pre.after(bevy::input::InputSystems))
+        .add_systems(Last, (lag_work.before(crate::display::limit_frame), lag_end.after(crate::display::limit_frame)));
+    let Some(r) = app.get_sub_app_mut(RenderApp) else { return };
+    r.init_resource::<LagRender>();
+    r.add_systems(ExtractSchedule, |mut l: ResMut<LagRender>| l.frame = LAG_FRAME.load(std::sync::atomic::Ordering::Relaxed));
+    r.add_systems(Render, (|mut l: ResMut<LagRender>| l.start = lag_now()).before(S::ExtractCommands));
+    r.add_systems(
+        Render,
+        (|l: Res<LagRender>, device: Res<bevy::render::renderer::RenderDevice>, queue: Res<bevy::render::renderer::RenderQueue>| {
+            lag_line(format!("r,{},{},{}", l.frame, l.start, lag_now()));
+            // An empty submission after the frame's: it is done when the frame's work is.
+            let encoder = device.create_command_encoder(&bevy::render::render_resource::CommandEncoderDescriptor::default());
+            let index = queue.submit([encoder.finish()]);
+            let device = device.wgpu_device().clone();
+            let frame = l.frame;
+            lag_wait(Box::new(move || {
+                let _ = device.poll(bevy::render::render_resource::PollType::Wait { submission_index: Some(index), timeout: Some(std::time::Duration::from_secs(1)) });
+                lag_line(format!("g,{frame},{}", lag_now()));
+            }));
+        })
+        .after(S::Render)
+        .before(S::Cleanup),
+    );
+}
+
+/// Runs a wait for the GPU on a thread of its own, in order.
+fn lag_wait(job: Box<dyn FnOnce() + Send>) {
+    static TX: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>>> = std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        std::thread::spawn(move || {
+            while let Ok(job) = rx.recv() {
+                job();
+            }
+        });
+        std::sync::Mutex::new(tx)
+    });
+    if let Ok(tx) = tx.lock() {
+        let _ = tx.send(job);
+    }
+}
+
+/// NEOPETS_PERF: every 240 frames, the standard materials changed in that time (each change
+/// makes Bevy prepare the material again and look again at the meshes that use it), by the
+/// nearest named owner of a mesh that uses them.
+pub fn perf_materials(mut events: MessageReader<AssetEvent<StandardMaterial>>, users: Query<(Entity, &MeshMaterial3d<StandardMaterial>)>, parents: Query<&ChildOf>, names: Query<&Name>, mut by: Local<std::collections::HashMap<AssetId<StandardMaterial>, usize>>, mut frames: Local<u32>) {
+    for e in events.read() {
+        if let AssetEvent::Modified { id } = e {
+            *by.entry(*id).or_default() += 1;
+        }
+    }
+    *frames += 1;
+    if *frames % 240 != 0 {
+        return;
+    }
+    let mut owners: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+    let mut seen = std::collections::HashSet::new();
+    for (e, m) in &users {
+        let Some(&n) = by.get(&m.0.id()) else { continue };
+        if !seen.insert(m.0.id()) {
+            continue;
+        }
+        let name = std::iter::successors(Some(e), |&x| parents.get(x).ok().map(|p| p.parent())).find_map(|x| names.get(x).ok()).map_or("unnamed".to_string(), |n| n.to_string());
+        let o = owners.entry(name).or_default();
+        o.0 += n;
+        o.1 += 1;
+    }
+    let unused = by.keys().filter(|id| !seen.contains(*id)).count();
+    info!("perf: material changes over 240 frames by owner (changes, materials) {owners:?}; {unused} changed materials no mesh uses");
+    by.clear();
 }

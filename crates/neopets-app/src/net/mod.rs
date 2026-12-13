@@ -517,7 +517,7 @@ const REFUSALS_A_SECOND: u32 = 10;
 /// NEOPETS_NET_FUZZ=percent (diagnostic): the share of messages sent damaged.
 fn fuzz_percent() -> Option<u64> {
     static P: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *P.get_or_init(|| std::env::var("NEOPETS_NET_FUZZ").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&p| p > 0))
+    *P.get_or_init(|| crate::envs::var("NEOPETS_NET_FUZZ").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&p| p > 0))
 }
 
 impl Net {
@@ -818,7 +818,7 @@ impl Net {
             if !self.levels_told {
                 self.levels_told = true;
                 info!("net: player {} holds the level files {hash:016x}", self.seat + 2);
-                if std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_LEVELNET").is_some() {
                     println!("NETLEVELS host: player {} holds the level files {hash:016x} ({} bytes in {} parts)", self.seat + 2, bytes.len(), self.levels_have.len());
                 }
             }
@@ -893,13 +893,13 @@ impl Net {
             let sig = s.world.as_ref().map(|w| (w.pack, w.breakables.clone(), w.items.iter().map(|(p, k, it)| (*p, *k, it.id, it.state)).collect::<Vec<_>>(), w.chars.clone(), w.objects.iter().map(|o| (o.0, o.1, o.2.to_bits(), o.3)).collect::<Vec<_>>()));
             if sig != self.world_last {
                 self.world_rev += 1;
-                if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() {
                     println!("NETREV host {} items {:?} broken {:?}", self.world_rev, s.world.as_ref().map(|w| w.items.len()), s.world.as_ref().map(|w| w.breakables.iter().filter(|&&b| b == 2).count()));
                 }
                 self.world_last = sig;
             }
             s.world_rev = self.world_rev;
-            if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() && s.tick % 300 == 0 {
+            if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() && s.tick % 300 == 0 {
                 println!("NETW host tick {}: world rev {} acknowledged {} items {:?}", s.tick, self.world_rev, self.world_acked, s.world.as_ref().map(|w| w.items.len()));
             }
             // The story and the world sync go as parts on their own channels (below).
@@ -1038,7 +1038,7 @@ impl Net {
             for m in extra {
                 self.send(&m);
             }
-            if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() && s.tick % 300 == 0 {
+            if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() && s.tick % 300 == 0 {
                 println!("NETEV host tick {}: {} events made, {} acknowledged, {} waiting; state {} bytes ({} characters, {} flags, {} items, {} events, {} moving, {} shots, talk {}); sent {} received {} bytes; round trip {:.1} ms; {}; made by kind (play set stop add oneshot update fx voice clip other) {:?}; state work {:.1} us a tick", s.tick, self.next_event, self.acked, self.events.len(), bytes.len(), s.characters.len(), s.flags.len(), s.items.len(), s.events.len(), s.moving.len(), s.shots.len(), s.talk.is_some(), self.bytes_out, self.bytes_in, self.rtt_ms, self.status, std::mem::take(&mut self.kinds), std::mem::take(&mut self.cpu_us) as f32 / 300.0);
             }
             self.send(&bytes);
@@ -1064,7 +1064,7 @@ impl Net {
         // The states kept in hand follow how unevenly they arrive (Default): one, two after
         // repeated ticks with nothing new, three when that goes on; back down when they come
         // evenly. NEOPETS_NET_HOLD=n (diagnostic) fixes it.
-        let hold = std::env::var("NEOPETS_NET_HOLD").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(if self.jitter > 6.0 {
+        let hold = crate::envs::var("NEOPETS_NET_HOLD").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(if self.jitter > 6.0 {
             3
         } else if self.jitter > 2.0 {
             2
@@ -1095,7 +1095,7 @@ impl Net {
             self.play_t = newest - hold as f64;
         }
         let rate = 1.0 + (behind * 0.05).clamp(-0.15, 0.25);
-        self.play_t += if std::env::var_os("NEOPETS_NET_STEADY").is_some() { 1.0 } else { rate };
+        self.play_t += if crate::envs::var_os("NEOPETS_NET_STEADY").is_some() { 1.0 } else { rate };
         // The states the clock has passed, in order.
         let mut took = false;
         while self.queue.front().is_some_and(|s| s.tick as f64 <= self.play_t) {
@@ -1130,7 +1130,7 @@ impl Net {
                 }
                 self.play_t = self.play_t.min(s.tick as f64 + 4.0);
                 let past = self.play_t - s.tick as f64;
-                match self.prev_state.as_ref().filter(|p| p.generation == s.generation && past > 0.0 && std::env::var_os("NEOPETS_NET_NOSMOOTH").is_none()) {
+                match self.prev_state.as_ref().filter(|p| p.generation == s.generation && past > 0.0 && crate::envs::var_os("NEOPETS_NET_NOSMOOTH").is_none()) {
                     Some(p) => Some(carried(s, p, past as f32 / s.tick.saturating_sub(p.tick).max(1) as f32)),
                     None => Some(s.clone()),
                 }
@@ -1206,7 +1206,7 @@ impl Net {
         // now), counting events on from there.
         // NEOPETS_NET_QUEUE=n (diagnostic): a smaller limit, to test it.
         static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        let limit = *LIMIT.get_or_init(|| std::env::var("NEOPETS_NET_QUEUE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4000));
+        let limit = *LIMIT.get_or_init(|| crate::envs::var("NEOPETS_NET_QUEUE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4000));
         if self.events.len() > limit {
             self.events.clear();
             self.resync = true;
@@ -1293,7 +1293,7 @@ impl Net {
                 let last = self.in_applied.unwrap_or(i);
                 let (h, c) = i.to_hero(&last);
                 // NEOPETS_TRACE_NETINPUT (diagnostic): each jump press as the host plays it.
-                if h.jump && std::env::var_os("NEOPETS_TRACE_NETINPUT").is_some() {
+                if h.jump && crate::envs::var_os("NEOPETS_TRACE_NETINPUT").is_some() {
                     info!("net: jump {} played (input {})", i.jumps, i.seq);
                 }
                 coop.remote[self.seat] = Some((h, c));
@@ -1683,7 +1683,7 @@ fn take_welcome(net: &mut Net, r: &mut Reader, from: SocketAddr) {
 /// The port to host on: NEOPETS_NET_PORT, else a line `port=N` in private/net.txt (the older
 /// way), else the Multiplayer page's Port row (`setting`; 47817 by default).
 pub fn host_port(setting: u16) -> u16 {
-    if let Some(p) = std::env::var("NEOPETS_NET_PORT").ok().and_then(|v| v.trim().parse().ok()) {
+    if let Some(p) = crate::envs::var("NEOPETS_NET_PORT").ok().and_then(|v| v.trim().parse().ok()) {
         return p;
     }
     std::fs::read_to_string("private/net.txt")
@@ -1699,7 +1699,7 @@ fn outage() -> bool {
     static WINDOW: std::sync::OnceLock<Option<(f32, f32)>> = std::sync::OnceLock::new();
     let start = *START.get_or_init(Instant::now);
     let Some((a, len)) = *WINDOW.get_or_init(|| {
-        let v = std::env::var("NEOPETS_NET_OUTAGE").ok()?;
+        let v = crate::envs::var("NEOPETS_NET_OUTAGE").ok()?;
         let (a, b) = v.split_once(':')?;
         Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
     }) else {
@@ -1854,13 +1854,13 @@ pub fn net_step(mut net: ResMut<Net>, mut play: Option<ResMut<PlayState>>, mut a
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     // NEOPETS_NET_HOST=title hosts five seconds after start too, before any game.
     let early = START.get_or_init(Instant::now).elapsed() > Duration::from_secs(5);
-    let started = early && std::env::var("NEOPETS_NET_HOST").map_or(true, |v| v == "title");
+    let started = early && crate::envs::var("NEOPETS_NET_HOST").map_or(true, |v| v == "title");
     if net.role == Role::Off && net.request.is_none() && (started || play.as_ref().is_some_and(|p| p.play.ticks > 60)) {
         static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            if std::env::var_os("NEOPETS_NET_HOST").is_some() {
+            if crate::envs::var_os("NEOPETS_NET_HOST").is_some() {
                 net.request = Some(Request::Host);
-            } else if let Ok(a) = std::env::var("NEOPETS_NET_JOIN") {
+            } else if let Ok(a) = crate::envs::var("NEOPETS_NET_JOIN") {
                 net.request = Some(Request::Join(a));
             }
         }
@@ -1888,7 +1888,7 @@ pub fn net_step(mut net: ResMut<Net>, mut play: Option<ResMut<PlayState>>, mut a
                     net.host_line = net.status.clone();
                     // The Multiplayer page's UPnP row (or NEOPETS_UPNP, diagnostic): ask the
                     // router to forward the port, on its own thread.
-                    if settings.upnp || std::env::var_os("NEOPETS_UPNP").is_some() {
+                    if settings.upnp || crate::envs::var_os("NEOPETS_UPNP").is_some() {
                         if let Some(ip) = local_address() {
                             let (tx, rx) = std::sync::mpsc::channel();
                             std::thread::spawn(move || {
@@ -1960,7 +1960,7 @@ pub fn net_step(mut net: ResMut<Net>, mut play: Option<ResMut<PlayState>>, mut a
     // The game finder: while the Multiplayer page's Online tab shows and this computer neither
     // hosts nor joins (NEOPETS_NET_FIND=1, diagnostic: always, with each game heard printed).
     let online_tab = menu.as_ref().is_some_and(|m| m.flow.current == crate::menus::DISPLAY && m.flow.display_page == 2 && m.flow.display_tab == 1);
-    let find = net.role == Role::Off && (online_tab || std::env::var_os("NEOPETS_NET_FIND").is_some());
+    let find = net.role == Role::Off && (online_tab || crate::envs::var_os("NEOPETS_NET_FIND").is_some());
     net.finder.step(find, host_port(settings.net_port));
     if net.role == Role::Off {
         return;
@@ -2006,9 +2006,9 @@ pub fn net_step(mut net: ResMut<Net>, mut play: Option<ResMut<PlayState>>, mut a
     // lossy, slow network, made here by dropping that share of received messages and holding
     // the rest that long.
     let mut buf = vec![0u8; 65536];
-    let drop = std::env::var("NEOPETS_NET_DROP").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
-    let delay = Duration::from_millis(std::env::var("NEOPETS_NET_DELAY").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0));
-    let jitter_ms = std::env::var("NEOPETS_NET_JITTER").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+    let drop = crate::envs::var("NEOPETS_NET_DROP").ok().and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
+    let delay = Duration::from_millis(crate::envs::var("NEOPETS_NET_DELAY").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0));
+    let jitter_ms = crate::envs::var("NEOPETS_NET_JITTER").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
     while let Some(s) = net.socket.as_ref() {
         let Ok((n, from)) = s.recv_from(&mut buf) else { break };
         net.bytes_in += n as u64 + 28;
@@ -2490,7 +2490,7 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                     }
                     _ => {
                         if let Some(ws) = WorldSync::read(&mut br) {
-                            if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() {
+                            if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() {
                                 println!("NETREV joiner {} items {} broken {}", rev, ws.items.len(), ws.breakables.iter().filter(|&&b| b == 2).count());
                             }
                             net.world_held = Some((rev, ws));
@@ -2532,7 +2532,7 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                             Some(Ok(files)) => {
                                 let worlds: Vec<String> = files.files.iter().map(|(p, (_, land))| if land.is_some() { format!("{p}+land") } else { p.to_string() }).collect();
                                 info!("net: the host's level files {hash:016x}: {} ({} bytes); played from here while in its game", worlds.join(", "), whole.len());
-                                if std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some() {
+                                if crate::envs::var_os("NEOPETS_TRACE_LEVELNET").is_some() {
                                     println!("NETLEVELS joiner: received the host's level files {hash:016x}: worlds [{}], {} bytes in {total} parts", worlds.join(" "), whole.len());
                                 }
                                 crate::level_editor::set_received(Some(files));
@@ -2635,7 +2635,7 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                     match s.world.take() {
                         Some(ws) => {
                             if net.world_held.as_ref().is_none_or(|h| s.world_rev >= h.0) {
-                                if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() && net.world_held.as_ref().is_none_or(|h| h.0 != s.world_rev) {
+                                if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() && net.world_held.as_ref().is_none_or(|h| h.0 != s.world_rev) {
                                     println!("NETREV joiner {} items {} broken {}", s.world_rev, ws.items.len(), ws.breakables.iter().filter(|&&b| b == 2).count());
                                 }
                                 net.world_held = Some((s.world_rev, ws.clone()));
@@ -2681,7 +2681,7 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
         w.u64(password_hash(&password.0));
         // This side's Player 2 choice: player 2 is this side's player.
         // NEOPETS_NET_PARTNER=0/1 (diagnostic) in place of the setting (two windows share it).
-        let partner = std::env::var("NEOPETS_NET_PARTNER").ok().map_or(settings.coop_partner, |v| v.trim() == "1");
+        let partner = crate::envs::var("NEOPETS_NET_PARTNER").ok().map_or(settings.coop_partner, |v| v.trim() == "1");
         w.u8(partner as u8);
         let bytes = w.0;
         net.send(&bytes);
@@ -2879,7 +2879,7 @@ impl Default for NetPassword {
     fn default() -> Self {
         // NEOPETS_NET_PASSWORD (diagnostic) in place of the file, so two windows on one computer
         // can differ.
-        if let Ok(p) = std::env::var("NEOPETS_NET_PASSWORD") {
+        if let Ok(p) = crate::envs::var("NEOPETS_NET_PASSWORD") {
             return Self(p);
         }
         Self(std::fs::read_to_string("private/password.txt").map(|t| t.trim().to_string()).unwrap_or_default())

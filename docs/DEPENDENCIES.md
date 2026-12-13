@@ -37,6 +37,7 @@ No Linux machine, WSL, C cross-compiler or new Rust crate is needed: the Linux b
 ## Already included as source
 
 - third_party/ps2-float (0.3.0), MIT OR Apache-2.0. See docs/PROVENANCE.md.
+- third_party/gilrs-core (0.6.8), MIT OR Apache-2.0: Bevy's controller library with a 1 ms wait between its reads of the controllers on Windows (upstream 8 to 10 ms), patched in by Cargo.toml's `[patch.crates-io]`. See docs/PROVENANCE.md.
 
 Reverse-engineering tools (Python, Ghidra, Java, Emotion Engine extension, the oracle, the decomp kit) belong to the research workspace only and are documented in the research workspace. **Clean-room implementers do not install, open, or use them.**
 

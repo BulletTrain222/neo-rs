@@ -41,7 +41,7 @@ pub fn record(pack: u32, samples: impl Iterator<Item = ([f32; 3], f32)>) {
     }
     means.sort_by(f32::total_cmp);
     let reference = means[(means.len() * 4 / 5).min(means.len() - 1)].max(1e-3);
-    if std::env::var_os("NEOPETS_TRACE_GROUND_SHADE").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_GROUND_SHADE").is_some() {
         println!("GROUND SHADE recorded {pack}: {} cells, reference {reference:.3}", cells.len());
     }
     let mut g = GRIDS.lock().unwrap_or_else(|e| e.into_inner());
@@ -51,7 +51,7 @@ pub fn record(pack: u32, samples: impl Iterator<Item = ([f32; 3], f32)>) {
 /// The light scale of a character at `at` in one of `packs`: 1 where nothing is recorded.
 pub fn factor(packs: &[u32], at: [f32; 3]) -> f32 {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var_os("NEOPETS_NO_GROUND_SHADE").is_some()) {
+    if *OFF.get_or_init(|| crate::envs::var_os("NEOPETS_NO_GROUND_SHADE").is_some()) {
         return 1.0;
     }
     let g = GRIDS.lock().unwrap_or_else(|e| e.into_inner());
@@ -73,7 +73,7 @@ pub fn factor(packs: &[u32], at: [f32; 3]) -> f32 {
         }
         if n > 0 {
             let k = (sum / n as f32 / DAY).clamp(MIN, 1.0);
-            if std::env::var_os("NEOPETS_TRACE_GROUND_SHADE").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_GROUND_SHADE").is_some() {
                 println!("GROUND SHADE pack {pack} at ({:.0}, {:.1}, {:.0}): mean {:.3} reference {:.3} -> {k:.2}", at[0], at[1], at[2], sum / n as f32, grid.reference);
             }
             return k;

@@ -220,7 +220,7 @@ impl Play {
                     return;
                 }
                 let her = (h == 1).then(|| self.hero_anim(1)).flatten();
-                if let Some(r) = her.filter(|r| anim.same_main_skeleton(r) && std::env::var_os("NEOPETS_PLAY_AS_VIA_TOR").is_none()) {
+                if let Some(r) = her.filter(|r| anim.same_main_skeleton(r) && crate::envs::var_os("NEOPETS_PLAY_AS_VIA_TOR").is_none()) {
                     // Roberta's own pose on its bones; at Fit her wand is as big in its hand as in hers.
                     anim.follow_main_rest(r);
                     fit = size_against(r.bones(), anim.bones(), r.main_joints());
@@ -244,7 +244,7 @@ impl Play {
         }
         // NEOPETS_TRACE_PLAY_AS (diagnostic): the stand-in as it arrives; on its own skeleton, the action ids its main
         // table names a clip for (id:seconds) and its attach points.
-        if std::env::var_os("NEOPETS_TRACE_PLAY_AS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_PLAY_AS").is_some() {
             let of = if h == 0 { "Tor's" } else { "Roberta's" };
             println!("PLAY AS {label}{who}: record {} of region {region}, scale set {}, {} bones, {} parts, size {fit:.3} of {of}, attachment slots {:?}", pl.name, pl.scale_set, anim.bones().len(), model.parts.len(), model.attachments.iter().map(|a| a.0).collect::<Vec<_>>());
             if choice.moves.is_some() {
@@ -351,14 +351,14 @@ impl Play {
         };
         let mut want = if s.anim.has(want) { want } else { m.idle };
         // NEOPETS_TRACE_PLAY_AS (diagnostic): each new action id of the hero's, and what the stand-in plays for it.
-        if action != s.last_logged && std::env::var_os("NEOPETS_TRACE_PLAY_AS").is_some() {
+        if action != s.last_logged && crate::envs::var_os("NEOPETS_TRACE_PLAY_AS").is_some() {
             println!("PLAY AS hero {h} action {action} ({kind:?}) plays {want}");
         }
         s.last_logged = action;
         // NEOPETS_PLAY_AS_POSES="a,b,..." (diagnostic): while the hero stands idle, each of those action ids in turn
         // for 120 ticks, printed as it starts (to choose a stand-in's moves from pictures).
         if kind == HeroMove::Idle {
-            if let Some(list) = std::env::var("NEOPETS_PLAY_AS_POSES").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<u32>().ok()).collect::<Vec<u32>>()).filter(|l| !l.is_empty()) {
+            if let Some(list) = crate::envs::var("NEOPETS_PLAY_AS_POSES").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<u32>().ok()).collect::<Vec<u32>>()).filter(|l| !l.is_empty()) {
                 let k = (s.idle_ticks / 120) as usize % list.len();
                 if s.idle_ticks % 120 == 0 {
                     println!("PLAY AS pose {} (idle tick {})", list[k], s.idle_ticks);

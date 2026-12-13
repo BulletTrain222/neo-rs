@@ -151,7 +151,7 @@ impl Play {
         }
         happened.push(if won { Happening::Won(id) } else { Happening::Lost(id) });
         let kind = self.world.user_games.get(&id).map_or("game", |g| g.kind.word());
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      GAME {kind} {id} of {} {} with score {score} on tick {}", self.edit_pack(), if won { "won" } else { "lost" }, self.ticks);
         }
         self.test_note(format!("{kind} {id} {} (score {score})", if won { "won" } else { "lost" }));
@@ -160,7 +160,7 @@ impl Play {
     /// A `game` action: the game started (`on`) or stopped.
     pub(super) fn game_do(&mut self, id: u32, on: bool) {
         let Some(g) = self.world.user_games.get(&id).cloned() else { return };
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      GAME {} {id} {} by an action on tick {}", g.kind.word(), if on { "started" } else { "stopped" }, self.ticks);
         }
         if !on {
@@ -246,7 +246,7 @@ impl Play {
             }
         }
         self.world.game_runs.insert(id, run);
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      GAME {} {id} of {} started on tick {}", g.kind.word(), self.edit_pack(), self.ticks);
         }
     }
@@ -258,7 +258,7 @@ impl Play {
         if let Ok(i) = u16::try_from(item) {
             self.party_add(i, count as i32);
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      GAME delivery {id} gave {count} of item {item} on tick {}", self.ticks);
         }
     }
@@ -317,7 +317,7 @@ impl Play {
             self.dialogue_open = false;
             self.textbox.open = false;
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      GAME wheel {} given up on tick {}", wp.id, self.ticks);
         }
     }
@@ -350,7 +350,7 @@ impl Play {
             wheel::round(&copy, &mut w).into()
         };
         self.world.wheels.insert(id, w);
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      GAME wheel {id} (copy {copy_pack}) pressed with {} NP on tick {}", self.state.neopoints, self.ticks);
         }
         self.wheel_play = Some(WheelPlay { pack: self.world.pack, id, copy_pack, copy, steps, wait: WheelWait::None, line_wait: 0 });
@@ -387,7 +387,7 @@ impl Play {
             return;
         }
         let mut w = self.wheel_now(wp.id);
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         loop {
             match &mut wp.wait {
                 WheelWait::None => {}
@@ -645,7 +645,7 @@ impl Play {
                                         a.hidden = true;
                                     }
                                 }
-                                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                                     println!("      GAME targets {id}: target {t} hit ({} of {need}) on tick {}", run.blows[&t], self.ticks);
                                 }
                             }
@@ -718,7 +718,7 @@ impl Play {
                                     }
                                 }
                             }
-                            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                                 let hold = self.mortog_zone.map(|z| z.1.hold).unwrap_or_default();
                                 println!("      GAME shrine {id}: {n} Mortogs hold (rise {}, hold {} to {} s) on tick {}", run.rises, hold.0, hold.1, self.ticks);
                             }

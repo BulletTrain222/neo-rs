@@ -167,7 +167,7 @@ pub const GRAPHICS_API_ROW: usize = 22;
 /// The window is on Wayland: winit takes Wayland whenever WAYLAND_DISPLAY or WAYLAND_SOCKET is
 /// set (not empty), else X11. Never on Windows.
 pub fn wayland() -> bool {
-    !cfg!(windows) && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|v| std::env::var_os(v).is_some_and(|x| !x.is_empty()))
+    !cfg!(windows) && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().any(|v| crate::envs::var_os(v).is_some_and(|x| !x.is_empty()))
 }
 /// Rows no page shows any more (27, the Player 2 partner choice: every player starts as Tor and
 /// switches on its own; 8 and 23, Bloom and Light shafts, always off now; 92, the Difficulty
@@ -684,13 +684,13 @@ impl DisplaySettings {
     pub fn load() -> Self {
         let mut s = std::fs::read_to_string(SETTINGS_FILE).map(|t| Self::parse(&t)).unwrap_or_default();
         // NEOPETS_DEV_MODE=1: Dev mode on for this run (diagnostic; not saved unless changed).
-        if std::env::var("NEOPETS_DEV_MODE").is_ok_and(|v| v.trim() == "1") {
+        if crate::envs::var("NEOPETS_DEV_MODE").is_ok_and(|v| v.trim() == "1") {
             s.dev_mode = true;
         }
         // NEOPETS_GFX="aa,textures,bloom,colour,ao[,foliage]" (0/1 for the switches): the graphics options
         // for this run (diagnostic, for screenshot comparisons; not saved unless changed).
         // NEOPETS_SHADOWS="char,world[,quality]": the shadow settings for this run (diagnostic).
-        if let Some(v) = std::env::var("NEOPETS_SHADOWS").ok() {
+        if let Some(v) = crate::envs::var("NEOPETS_SHADOWS").ok() {
             let n: Vec<usize> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
             if let Some(&c) = n.first() {
                 s.char_shadows = c.min(CHAR_SHADOWS.len() - 1);
@@ -708,40 +708,40 @@ impl DisplaySettings {
             }
         }
         // NEOPETS_FPS=index: the frame rate limit for this run (diagnostic).
-        if let Some(i) = std::env::var("NEOPETS_FPS").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+        if let Some(i) = crate::envs::var("NEOPETS_FPS").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
             s.fps = i.min(FPS_LIMITS.len() - 1);
         }
         // NEOPETS_SCALE=percent: the render scale for this run (diagnostic).
-        if let Some(i) = std::env::var("NEOPETS_SCALE").ok().and_then(|v| v.trim().parse::<u32>().ok()).and_then(|p| SCALES.iter().position(|&x| x == p)) {
+        if let Some(i) = crate::envs::var("NEOPETS_SCALE").ok().and_then(|v| v.trim().parse::<u32>().ok()).and_then(|p| SCALES.iter().position(|&x| x == p)) {
             s.scale = i;
         }
         // NEOPETS_BUTTONS=xbox, keyboard or auto: those button pictures for this run (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_BUTTONS") {
+        if let Ok(v) = crate::envs::var("NEOPETS_BUTTONS") {
             s.buttons = BUTTON_PICTURES.iter().position(|b| b.eq_ignore_ascii_case(v.trim())).unwrap_or(0);
         }
         // NEOPETS_DPAD_HUD=0 or 1: the D-pad HUD for this run (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_DPAD_HUD") {
+        if let Ok(v) = crate::envs::var("NEOPETS_DPAD_HUD") {
             s.dpad_hud = v.trim() != "0";
         }
         // NEOPETS_FOV=degrees: the Field of view for this run (diagnostic).
-        if let Some(d) = std::env::var("NEOPETS_FOV").ok().and_then(|v| v.trim().parse::<u8>().ok()) {
+        if let Some(d) = crate::envs::var("NEOPETS_FOV").ok().and_then(|v| v.trim().parse::<u8>().ok()) {
             s.fov = d.clamp(FOV_RANGE.0, FOV_RANGE.1);
         }
         // NEOPETS_MONITOR=k or a name: the window on that monitor for this run (diagnostic; k
         // counts from 1 in the Monitor row's order).
-        if let Ok(v) = std::env::var("NEOPETS_MONITOR") {
+        if let Ok(v) = crate::envs::var("NEOPETS_MONITOR") {
             let v = v.trim();
             s.monitor = (!v.is_empty()).then(|| if v.bytes().all(|b| b.is_ascii_digit()) { format!("#{v}") } else { v.to_string() });
         }
         // NEOPETS_NEIGHBOUR=original or full: the Neighbour world option for this run (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_NEIGHBOUR") {
+        if let Ok(v) = crate::envs::var("NEOPETS_NEIGHBOUR") {
             s.original_neighbour = v.trim().eq_ignore_ascii_case("original");
         }
         // NEOPETS_MOVIES=0 or 1: Movie cutscenes for this run (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_MOVIES") {
+        if let Ok(v) = crate::envs::var("NEOPETS_MOVIES") {
             s.movies = v.trim() != "0";
         }
-        if let Some(v) = std::env::var("NEOPETS_GFX").ok() {
+        if let Some(v) = crate::envs::var("NEOPETS_GFX").ok() {
             let n: Vec<usize> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
             if let [aa, tex, bloom, colour, ao, ref rest @ ..] = n[..] {
                 (s.aa, s.sharp_textures, s.bloom, s.colour, s.ao) = (aa.min(3), tex != 0, bloom.min(2), colour.min(2), ao != 0);
@@ -1026,19 +1026,46 @@ pub fn pad_name(n: u8) -> String {
     }
 }
 
-/// The frame rate limit: the frame waits out the rest of its time (the last millisecond by
-/// spinning, as a sleep can overrun). Runs last in the frame; the game's ticks are timed apart
-/// from it.
-pub fn limit_frame(settings: Res<DisplaySettings>, mut windows: Query<&mut Window, With<PrimaryWindow>>, mut next: Local<Option<std::time::Instant>>) {
+/// The frame rate limit while the window has the focus: Bevy's window loop waits out the rest
+/// of each frame before the next one begins (`UpdateMode::Reactive` with the frame's time), so the
+/// keys, the mouse and the controllers are read after the wait, just before the frame is drawn.
+/// Until 2026-12-13 the wait was at the end of the frame (`limit_frame`), between reading them and
+/// drawing, which added the wait to the time a press takes to reach the screen (about 3 ms at
+/// 120 frames a second on the user's PC; scripts/perf_bench.py). Uncapped, the loop runs on.
+pub fn pace_frames(settings: Res<DisplaySettings>, mut winit: ResMut<bevy::winit::WinitSettings>) {
     let limit = FPS_LIMITS[settings.fps];
-    // The limit is this timer alone, vsync off: measured exact at 30, 60 and 120, where vsync held
+    let want = if limit == 0 || crate::envs::var_os("NEOPETS_PERF_NOVSYNC").is_some() || crate::envs::var_os("NEOPETS_PERF_WAIT_LAST").is_some() {
+        bevy::winit::UpdateMode::Continuous
+    } else {
+        bevy::winit::UpdateMode::Reactive {
+            wait: std::time::Duration::from_secs_f64(1.0 / limit as f64),
+            react_to_device_events: false,
+            react_to_user_events: false,
+            react_to_window_events: false,
+        }
+    };
+    if winit.focused_mode != want {
+        winit.focused_mode = want;
+    }
+}
+
+/// The frame rate limit when the window loop does not wait (`pace_frames`: the window is not
+/// focused): the frame waits out the rest of its time (the last millisecond by spinning, as a
+/// sleep can overrun). Runs last in the frame; the game's ticks are timed apart from it.
+pub fn limit_frame(settings: Res<DisplaySettings>, winit: Res<bevy::winit::WinitSettings>, mut windows: Query<&mut Window, With<PrimaryWindow>>, mut next: Local<Option<std::time::Instant>>) {
+    let limit = FPS_LIMITS[settings.fps];
+    // The limit is a timer alone, vsync off: measured exact at 30, 60 and 120, where vsync held
     // this laptop at about 30 whatever the limit (with its lid closed; not tested open).
+    let mut focused = false;
     for mut w in &mut windows {
         if w.present_mode != bevy::window::PresentMode::AutoNoVsync {
             w.present_mode = bevy::window::PresentMode::AutoNoVsync;
         }
+        focused |= w.focused;
     }
-    if limit == 0 || std::env::var_os("NEOPETS_PERF_NOVSYNC").is_some() {
+    let paced = focused && matches!(winit.focused_mode, bevy::winit::UpdateMode::Reactive { .. });
+    crate::perf::lag_note_focus(focused);
+    if limit == 0 || paced || crate::envs::var_os("NEOPETS_PERF_NOVSYNC").is_some() {
         *next = None;
         return;
     }
@@ -1361,7 +1388,7 @@ pub fn apply_window(
     if last.is_none() {
         let default = DisplaySettings::default();
         // NEOPETS_WINDOW (diagnostic) keeps the window as built over the settings file.
-        let keep = std::env::var_os("NEOPETS_WINDOW").is_some();
+        let keep = crate::envs::var_os("NEOPETS_WINDOW").is_some();
         if settings.mode == default.mode && settings.size == default.size || keep {
             settings.mode = 0;
             settings.size = (window.physical_width(), window.physical_height());
@@ -1846,7 +1873,7 @@ pub fn shot_display(menu: Option<ResMut<crate::menu_view::Menu>>, time: Res<Time
     if *done {
         return;
     }
-    let Some(v) = std::env::var("NEOPETS_SHOT_DISPLAY").ok() else {
+    let Some(v) = crate::envs::var("NEOPETS_SHOT_DISPLAY").ok() else {
         *done = true;
         return;
     };

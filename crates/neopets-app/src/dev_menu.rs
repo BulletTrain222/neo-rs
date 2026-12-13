@@ -114,7 +114,7 @@ fn read_cursor(text: &str) -> usize {
 impl Default for DevMenu {
     fn default() -> Self {
         // NEOPETS_DEBUG holding "menu": the menu open from the start, for a picture of it.
-        let open = std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
+        let open = crate::envs::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("menu"));
         let cursor = read_cursor(&std::fs::read_to_string(CURSOR_FILE).unwrap_or_default());
         Self { debug: crate::debug_tools::Switches::from_env(), want_picker: false, picking: false, group_at: 0, group: None, extra_at: 0, warp_point: None, haste_drag: None, open, cursor, saved_cursor: cursor, amount: 0, item: 0, flag: 0, warp_at: 0, warp: None, boss_at: 0, boss: None, attack_at: 0, speed: NORMAL, step: false, start: 0, free: None, note: String::new(), toast: None, weapon_at: 0, armour_at: 0, shield_at: 0, states_open: false, clicked: false, click_step: 0, swallow: false, editing: None, warp_names: Default::default(), quests: None, editor_open: false, editor_typing: false, want_editor: false, editor_no_look: false, test_mouse: false }
     }
@@ -674,14 +674,14 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // Closed on another row than the kept one (a diagnostic run keeps nothing).
     if !dev.open && dev.saved_cursor != dev.cursor {
         dev.saved_cursor = dev.cursor;
-        if std::env::var_os("NEOPETS_DEV").is_none() {
+        if crate::envs::var_os("NEOPETS_DEV").is_none() {
             let _ = std::fs::write(CURSOR_FILE, format!("{}\n", dev.cursor));
         }
     }
     if dev.open && dev.quests.is_none() {
         dev.quests = Some(play.play.map_tables().0);
         // NEOPETS_DEV containing "quests": list each quest's start and done flags (diagnostic).
-        if std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("quests")) {
+        if crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("quests")) {
             for q in dev.quests.iter().flatten() {
                 println!("quest start {} done {} {}", q.start, q.done, String::from_utf8_lossy(&q.title));
             }
@@ -699,14 +699,14 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     *frames += 1;
     // "warpat=T": the warp once play has reached tick T instead (for example after an online join).
     if *frames > 30 && !*warped {
-        let v = std::env::var("NEOPETS_DEV").unwrap_or_default();
+        let v = crate::envs::var("NEOPETS_DEV").unwrap_or_default();
         if v.split(',').find_map(|t| t.trim().strip_prefix("warpat=")?.parse::<u64>().ok()).is_some_and(|t| play.play.ticks >= t) {
             dev.warp = v.split(',').find_map(|t| t.trim().strip_prefix("warp=")?.parse().ok());
             *warped = true;
         }
     }
     if *frames == 30 {
-        let v = std::env::var("NEOPETS_DEV").unwrap_or_default();
+        let v = crate::envs::var("NEOPETS_DEV").unwrap_or_default();
         dev.open |= v.contains("menu");
         perf.on |= v.contains("perf");
         // "god": god mode on (diagnostic, for long fights in a window).
@@ -760,7 +760,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // character, looking at its chest; tried at frame 30 and again at frame 400 (after a
     // developer boss fight has loaded its world).
     if *frames == 30 || (*frames == 400 && dev.free.is_none()) {
-        let v = std::env::var("NEOPETS_DEV").unwrap_or_default();
+        let v = crate::envs::var("NEOPETS_DEV").unwrap_or_default();
         // "fx=k[:d[:yaw]]": the free camera d units (default 8) out from placed effect record
         // k along its direction (or the given yaw), 1.5 up, looking at it.
         if let Some(arg) = v.split(',').find_map(|t| t.trim().strip_prefix("fx=")) {
@@ -799,7 +799,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         }
     }
     if *frames == 30 {
-        let v = std::env::var("NEOPETS_DEV").unwrap_or_default();
+        let v = crate::envs::var("NEOPETS_DEV").unwrap_or_default();
         if v.contains("free") && dev.free.is_none() {
             toggle_free(&mut dev);
             if let Some(fc) = dev.free.as_mut() {
@@ -819,7 +819,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // NEOPETS_DEV_WARPLOOP="T:a,b,...": once play reaches tick T in each world, a developer warp
     // to the next pack of the list in turn, 30 times (diagnostic, for leaks across loads; the
     // memory comes from the ASSETS trace and the test's sampling).
-    if let Some((t, packs)) = std::env::var("NEOPETS_DEV_WARPLOOP").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(600), b.split(',').filter_map(|p| p.trim().parse::<u32>().ok()).collect::<Vec<_>>())) {
+    if let Some((t, packs)) = crate::envs::var("NEOPETS_DEV_WARPLOOP").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(600), b.split(',').filter_map(|p| p.trim().parse::<u32>().ok()).collect::<Vec<_>>())) {
         static DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
         let n = DONE.load(std::sync::atomic::Ordering::Relaxed);
@@ -831,7 +831,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     }
     // NEOPETS_DEV_REEDAT=T: the developer menu's Reed field once play reaches tick T
     // (diagnostic, for the reed field online).
-    if let Some(t) = std::env::var("NEOPETS_DEV_REEDAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+    if let Some(t) = crate::envs::var("NEOPETS_DEV_REEDAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
         static REED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if play.play.ticks >= t && !REED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             info!("{}", play.play.enter_reed_field());
@@ -839,7 +839,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     }
     // NEOPETS_DEV_KILLAT=T: the developer menu's enemy defeat once play reaches tick T (diagnostic, for the level
     // editor's defeat events).
-    if let Some(t) = std::env::var("NEOPETS_DEV_KILLAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+    if let Some(t) = crate::envs::var("NEOPETS_DEV_KILLAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
         static KILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if play.play.ticks >= t && !KILL.swap(true, std::sync::atomic::Ordering::Relaxed) {
             let (tick, n) = (play.play.ticks, play.play.dev_kill_enemies());
@@ -848,13 +848,13 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     }
     // NEOPETS_DEV_BOSS=n: the boss fight request for boss n, once, a second in (diagnostic).
     if *frames == 60 {
-        if let Some(n) = std::env::var("NEOPETS_DEV_BOSS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n < crate::play::BOSSES.len()) {
+        if let Some(n) = crate::envs::var("NEOPETS_DEV_BOSS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n < crate::play::BOSSES.len()) {
             dev.boss = Some(n);
         }
     }
     // NEOPETS_DEV_QUEST: every quest item (category 7) given, two seconds in (diagnostic, for
     // the item screen's Quest-items tab).
-    if *frames == 120 && std::env::var_os("NEOPETS_DEV_QUEST").is_some() {
+    if *frames == 120 && crate::envs::var_os("NEOPETS_DEV_QUEST").is_some() {
         let ids = play.play.items_of_category(7);
         for &id in &ids {
             play.play.give(id);
@@ -864,29 +864,29 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // NEOPETS_DEV_NP=n: the wallet set to n Neopoints ten seconds in, after a boss fight's setup
     // (diagnostic, for the item screens' balance).
     if *frames == 600 {
-        if let Some(n) = std::env::var("NEOPETS_DEV_NP").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
+        if let Some(n) = crate::envs::var("NEOPETS_DEV_NP").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
             play.play.state.neopoints = n;
         }
     }
     // NEOPETS_DEV="drop": the coin drop (with item 160) a second after the options apply.
-    if *frames == 90 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drop") && !v.contains("drophere")) {
+    if *frames == 90 && crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drop") && !v.contains("drophere")) {
         info!("Developer drop: {} world items", play.play.dev_drop(160, 6.0));
     }
     // NEOPETS_DEV="drophere": the drop's coins alone at the hero's feet fifteen seconds in, after
     // a boss fight's setup (diagnostic, for the coin pickup showcase and caption).
-    if *frames == 900 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drophere")) {
+    if *frames == 900 && crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drophere")) {
         info!("Developer drop: {} world items", play.play.dev_drop(0, 0.0));
     }
     // NEOPETS_DEV="p2coins" (co-op): the same coins at player 2's feet fifteen seconds in
     // (diagnostic, for its pickup showing on its own view alone).
-    if *frames == 900 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("p2coins")) && !play.play.others.is_empty() {
+    if *frames == 900 && crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("p2coins")) && !play.play.others.is_empty() {
         play.play.swap_player(0);
         let n = play.play.dev_drop(0, 0.0);
         play.play.swap_player(0);
         info!("Developer drop at player 2: {n} world items");
     }
     // With "chars": the world and its characters (name, pack, active) logged ten seconds in.
-    if *frames == 600 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("chars")) {
+    if *frames == 600 && crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("chars")) {
         let p = &play.play;
         let list: Vec<String> = p.characters.iter().map(|c| format!("{} {}{}", c.name, c.pack, if c.inactive || c.deactivated { " (off)" } else { "" })).collect();
         let flags: Vec<String> = [2, 3, 4, 5, 6, 124, 126, 143, 145, 146, 148, 149].iter().map(|&f| format!("{f}:{}", u8::from(p.state.flag(f)))).collect();
@@ -894,16 +894,16 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
         info!("Developer chars: world {} other {:?} hero {:?} flags [{}]: {}", p.world.pack, p.other.as_ref().map(|w| w.pack), p.player.loco.position(), flags.join(" "), list.join(", "));
     }
     // With "objnear": the drawn objects near the hero logged ten seconds in (diagnostic).
-    if *frames == 600 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("objnear")) {
+    if *frames == 600 && crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("objnear")) {
         info!("Developer objects: {}", play.play.objects_near());
     }
     // With "placed": the active placed records logged ten seconds in (diagnostic).
-    if *frames == 600 && std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("placed")) {
+    if *frames == 600 && crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("placed")) {
         info!("Developer placed: {}", play.play.placed_summary());
         info!("Developer placed gates: {}", play.play.placed_gates());
     }
     // With "drophere" or "log": each new pickup and boss state change logged (diagnostic).
-    if std::env::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drophere") || v.contains("log")) {
+    if crate::envs::var("NEOPETS_DEV").is_ok_and(|v| v.contains("drophere") || v.contains("log")) {
         static LAST: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
         if let Ok(mut last) = LAST.lock() {
             if last.0 != play.play.last_pickup {
@@ -975,7 +975,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // NEOPETS_VIEW=n or "last": the camera of saved view n, as the free camera, once play has
     // run a second (the world and the hero position come from the launch: --pack and --start).
     if *frames == 60 {
-        if let Some(v) = std::env::var("NEOPETS_VIEW").ok() {
+        if let Some(v) = crate::envs::var("NEOPETS_VIEW").ok() {
             let text = std::fs::read_to_string("private/views.txt").unwrap_or_default();
             let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("view ")).collect();
             let line = if v == "last" { lines.last().copied() } else { lines.iter().copied().find(|l| l.starts_with(&format!("view {v}:"))) };
@@ -991,7 +991,7 @@ pub fn dev_input(keys: Res<ButtonInput<KeyCode>>, gamepads: Query<&Gamepad>, bin
     // of a place without a saved view), from frame 60 or the frame given. A later frame lets a
     // scene's dialog close first, since the free camera holds back the hero's input.
     if *frames >= 60 {
-        if let Some(n) = std::env::var("NEOPETS_FREECAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()) {
+        if let Some(n) = crate::envs::var("NEOPETS_FREECAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()) {
             if matches!(n.len(), 5 | 6) && *frames == n.get(5).map_or(60, |&f| f as u32) {
                 dev.free = Some(FreeCam { pos: Vec3::new(n[0], n[1], n[2]), yaw: n[3], pitch: n[4] });
             }

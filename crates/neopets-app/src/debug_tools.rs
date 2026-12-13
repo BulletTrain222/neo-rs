@@ -49,7 +49,7 @@ pub struct Switches {
 impl Switches {
     /// NEOPETS_DEBUG="inspector,collision,wireframe,wireonly,log,hud,noaim": the tools on from the start, for picture runs (diagnostic).
     pub fn from_env() -> Self {
-        let v = std::env::var("NEOPETS_DEBUG").unwrap_or_default();
+        let v = crate::envs::var("NEOPETS_DEBUG").unwrap_or_default();
         Self { inspector: v.contains("inspector"), collision: v.contains("collision") || v.contains("lineonly"), lines_only: v.contains("lineonly"), gallery: v.contains("gallery"), note_open: false, collision_layer: if v.contains("layersolid") { 1 } else { 0 }, wireframe: if v.contains("wireonly") { 2 } else if v.contains("wireframe") { 1 } else { 0 }, log: v.contains("log"), hide_hud: v.contains("hud"), no_aim_marker: v.contains("noaim"), report: false }
     }
 }
@@ -216,7 +216,7 @@ pub fn trace_shadows(
     cameras: Query<(Entity, &Camera, Option<&Name>, Has<Camera3d>, Option<&bevy::light::ShadowFilteringMethod>)>,
     sun_cascades: Query<&bevy::light::Cascades, With<crate::shadow_view::Sun>>,
 ) {
-    let Some(every) = std::env::var("NEOPETS_TRACE_SHADOWS").ok().and_then(|v| v.trim().parse::<f32>().ok()) else { return };
+    let Some(every) = crate::envs::var("NEOPETS_TRACE_SHADOWS").ok().and_then(|v| v.trim().parse::<f32>().ok()) else { return };
     let Some(state) = state else { return };
     let now = time.elapsed_secs();
     if now < *next {
@@ -250,7 +250,7 @@ pub fn save_report(
 ) {
     // NEOPETS_DEBUG holding "report": one report 9 s in, for checking this tool without a player.
     let elapsed = time.elapsed_secs();
-    let auto = !*fired && elapsed > 9.0 && std::env::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("report"));
+    let auto = !*fired && elapsed > 9.0 && crate::envs::var("NEOPETS_DEBUG").is_ok_and(|v| v.contains("report"));
     *fired |= auto;
     if dev.debug.note_open || !(auto || keys.just_pressed(KeyCode::End) || std::mem::take(&mut dev.debug.report)) {
         return;
@@ -309,7 +309,7 @@ pub fn save_report(
     info!("Bug report {n} saved to {}", dir.display());
     // The note's prompt comes up after the picture has been taken. A trial run with no player has no prompt, unless
     // NEOPETS_TEST_NOTE gives it the words.
-    if auto && std::env::var_os("NEOPETS_TEST_NOTE").is_none() {
+    if auto && crate::envs::var_os("NEOPETS_TEST_NOTE").is_none() {
         dev.toast = Some((format!("Report {n} saved"), 240));
     } else {
         d.note = Note { number: n, dir, text: String::new(), frames: 0, speed: dev.note_begin(), playing, ..default() };
@@ -451,7 +451,7 @@ pub fn note_input(
         }
         // NEOPETS_TEST_NOTE: the offer is answered No by itself (the form's address goes to the
         // log), so a test opens no browser.
-        if d.note.stage == 2 && std::env::var_os("NEOPETS_TEST_NOTE").is_some() {
+        if d.note.stage == 2 && crate::envs::var_os("NEOPETS_TEST_NOTE").is_some() {
             let url = crate::report_send::issue_url(&d.note.text, &crate::report_send::build_id(), &d.note.playing);
             info!("Bug report {n}: the bug form would open at {url}");
             answer = Some(false);
@@ -507,7 +507,7 @@ pub fn note_input(
     }
     d.note.frames += 1;
     // NEOPETS_TEST_NOTE: those words, entered as if typed (diagnostic).
-    if let Ok(words) = std::env::var("NEOPETS_TEST_NOTE") {
+    if let Ok(words) = crate::envs::var("NEOPETS_TEST_NOTE") {
         d.note.text = words;
         if d.note.frames == 900 {
             done = Some(true);
@@ -734,7 +734,7 @@ pub fn window_replay(p: &mut crate::play::Play, input: &mut neopets_sim::hero::H
 
 impl Replay {
     pub fn from_env() -> Option<Self> {
-        let dir = std::env::var("NEOPETS_REPLAY").ok()?;
+        let dir = crate::envs::var("NEOPETS_REPLAY").ok()?;
         let dir = std::path::Path::new(&dir);
         let start = std::fs::read_to_string(dir.join("start.txt")).ok()?;
         let start = start.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -815,7 +815,7 @@ pub fn trace_assets(
     frames: Res<bevy::diagnostic::FrameCount>,
     mut last: Local<f32>,
 ) {
-    if std::env::var_os("NEOPETS_TRACE_ASSETS").is_none() {
+    if crate::envs::var_os("NEOPETS_TRACE_ASSETS").is_none() {
         return;
     }
     let now = time.elapsed_secs();

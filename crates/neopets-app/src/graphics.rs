@@ -203,7 +203,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
 /// chooses another (diagnostic).
 fn ssao_quality() -> bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel {
     use bevy::pbr::ScreenSpaceAmbientOcclusionQualityLevel as Q;
-    match std::env::var("NEOPETS_SSAO").ok().as_deref() {
+    match crate::envs::var("NEOPETS_SSAO").ok().as_deref() {
         Some("low") => Q::Low,
         Some("medium") => Q::Medium,
         Some("ultra") => Q::Ultra,
@@ -253,7 +253,7 @@ fn apply_camera(mut commands: Commands, settings: Res<DisplaySettings>, state: O
         }
         // NEOPETS_GFX_LIT_ONLY: the lit surfaces without the occlusion pass (diagnostic, to
         // check the matched colours against the unlit ones).
-        if settings.ao && (split || std::env::var_os("NEOPETS_GFX_LIT_ONLY").is_some()) {
+        if settings.ao && (split || crate::envs::var_os("NEOPETS_GFX_LIT_ONLY").is_some()) {
             c.remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass)>();
             c.insert(AmbientLight { color: Color::WHITE, brightness: ambient(&settings, indoors), affects_lightmapped_meshes: true });
         } else if settings.ao {
@@ -266,7 +266,7 @@ fn apply_camera(mut commands: Commands, settings: Res<DisplaySettings>, state: O
             // 1920 x 1080 on Vulkan, performance pass of 2026-11-12). With only the characters
             // casting it cost more than it saved (about 1 ms under MSAA at 2560 x 1600, and 1 to 6 ms
             // on DX12, where every extra draw is dear). NEOPETS_SUN_PREPASS: always, for comparison.
-            if (settings.world_shadows && std::env::var_os("NEOPETS_NO_SUN_PREPASS").is_none()) || std::env::var_os("NEOPETS_SUN_PREPASS").is_some() {
+            if (settings.world_shadows && crate::envs::var_os("NEOPETS_NO_SUN_PREPASS").is_none()) || crate::envs::var_os("NEOPETS_SUN_PREPASS").is_some() {
                 c.insert(DepthPrepass);
             } else {
                 c.remove::<DepthPrepass>();
@@ -274,12 +274,12 @@ fn apply_camera(mut commands: Commands, settings: Res<DisplaySettings>, state: O
         } else {
             c.remove::<(ScreenSpaceAmbientOcclusion, DepthPrepass, NormalPrepass, AmbientLight)>();
             // NEOPETS_PREPASS_ALWAYS: a depth prepass without the sun too (diagnostic).
-            if std::env::var_os("NEOPETS_PREPASS_ALWAYS").is_some() {
+            if crate::envs::var_os("NEOPETS_PREPASS_ALWAYS").is_some() {
                 c.insert(DepthPrepass);
             }
         }
         // NEOPETS_OCCLUSION: GPU occlusion culling, with the depth prepass it needs (diagnostic).
-        if std::env::var_os("NEOPETS_OCCLUSION").is_some() {
+        if crate::envs::var_os("NEOPETS_OCCLUSION").is_some() {
             c.insert((DepthPrepass, bevy::render::occlusion_culling::OcclusionCulling));
         }
     }
@@ -414,7 +414,7 @@ fn apply_textures(settings: Res<DisplaySettings>, mut images: ResMut<Assets<Imag
 /// swamp 722 had 1.8 by the user's choice (reports 140 and 141) until the user took it back
 /// (report 232). NEOPETS_WORLD_LIFT="pack:lift" adds one (diagnostic; lift 1 is none).
 fn world_lift(pack: u32) -> f32 {
-    if let Some((p, l)) = std::env::var("NEOPETS_WORLD_LIFT").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<f32>().ok()?)))) {
+    if let Some((p, l)) = crate::envs::var("NEOPETS_WORLD_LIFT").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<f32>().ok()?)))) {
         if p == pack {
             return l;
         }
@@ -429,7 +429,7 @@ fn world_lift(pack: u32) -> f32 {
 /// 266). Meridell's warm golds stay undrawn by the user's choice (reports 134, 173 and 174).
 pub fn atmosphere_tint(o: &neopets_sim::atmosphere::Output) -> Vec4 {
     let byte = o.b[3].round().clamp(0.0, 128.0);
-    if byte <= 0.0 || crate::warm_gold(o) || std::env::var_os("NEOPETS_NO_ATMOS").is_some() {
+    if byte <= 0.0 || crate::warm_gold(o) || crate::envs::var_os("NEOPETS_NO_ATMOS").is_some() {
         return Vec4::ZERO;
     }
     let c = |v: f32| v.clamp(0.0, 255.0) / 255.0;

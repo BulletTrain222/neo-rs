@@ -35,7 +35,7 @@ pub struct PrepassNormalsPlugin;
 
 impl Plugin for PrepassNormalsPlugin {
     fn build(&self, app: &mut App) {
-        if std::env::var_os("NEOPETS_STORED_AO_NORMALS").is_none() {
+        if crate::envs::var_os("NEOPETS_STORED_AO_NORMALS").is_none() {
             app.add_systems(Update, replace_shader);
         }
     }

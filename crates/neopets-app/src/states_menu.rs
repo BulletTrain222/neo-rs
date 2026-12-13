@@ -138,7 +138,7 @@ pub fn states_menu(
     // (a test tool, e.g. to host from a state without opening the list).
     let mut archive = archive;
     if !menu.auto_loaded && play.play.ticks > 2 {
-        if let Ok(want) = std::env::var("NEOPETS_LOAD_STATE") {
+        if let Ok(want) = crate::envs::var("NEOPETS_LOAD_STATE") {
             menu.auto_loaded = true;
             let want = want.trim().to_lowercase();
             let found = read_entries().into_iter().find(|e| e.id.to_lowercase() == want || e.name.trim().to_lowercase() == want);
@@ -170,7 +170,7 @@ pub fn states_menu(
     let pad = |b: GamepadButton| gamepads.iter().any(|g| g.just_pressed(b));
     if !dev.states_open {
         // F9 opens the list, unless the report note or the developer menu has the keys.
-        let test = !menu.tested && std::env::var_os("NEOPETS_TEST_STATES").is_some() && play.play.ticks > 120;
+        let test = !menu.tested && crate::envs::var_os("NEOPETS_TEST_STATES").is_some() && play.play.ticks > 120;
         // F9 is a developer tool: only in Dev mode (the Gameplay page).
         if ((settings.dev_mode && keys.just_pressed(KeyCode::F9)) || test) && !dev.debug.note_open && !dev.open {
             menu.tested = true;

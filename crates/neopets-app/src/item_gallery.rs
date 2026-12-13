@@ -221,7 +221,7 @@ pub fn step(
             Visibility::Hidden,
         ));
         gallery.rows = rows;
-        gallery.page = std::env::var("NEOPETS_GALLERY_PAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        gallery.page = crate::envs::var("NEOPETS_GALLERY_PAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         return;
     }
     if !gallery.shown {

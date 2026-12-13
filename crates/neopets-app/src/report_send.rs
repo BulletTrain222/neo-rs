@@ -18,7 +18,7 @@ pub fn build_id() -> String {
 /// Whether this copy runs from the source folder (the developer's), which keeps End's quick
 /// flow with no send offer. NEOPETS_REPORT_SEND=1 makes the offer anyway (for testing it).
 pub fn developer_copy() -> bool {
-    std::path::Path::new("Cargo.toml").exists() && std::env::var_os("NEOPETS_REPORT_SEND").is_none()
+    std::path::Path::new("Cargo.toml").exists() && crate::envs::var_os("NEOPETS_REPORT_SEND").is_none()
 }
 
 /// The CRC-32 of the zip format (the reflected polynomial 0xEDB88320).

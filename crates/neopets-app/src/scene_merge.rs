@@ -184,7 +184,7 @@ fn split_fading(p: &neopets_data::model::MeshPart) -> (Vec<u32>, Vec<u32>) {
 
 /// Whether a texture has soft alpha (see `Built::soft`).
 fn soft_texture(t: &neopets_data::model::ModelTexture) -> bool {
-    std::env::var_os("NEOPETS_NO_SOFT").is_none() && t.image.rgba.chunks_exact(4).any(|q| (16..240).contains(&q[3]))
+    crate::envs::var_os("NEOPETS_NO_SOFT").is_none() && t.image.rgba.chunks_exact(4).any(|q| (16..240).contains(&q[3]))
 }
 
 /// The solid core of a flat fading part (`i`): for each triangle, whether it is solid at all three
@@ -310,7 +310,7 @@ impl Built {
     /// The parts that repeat a part of one of `others` (the other drawn scenes' signatures).
     pub fn twins(&self, others: &[&[PartSig]]) -> Vec<bool> {
         // NEOPETS_TRACE_TWINS: each large part's closest part in the other scenes (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_TWINS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_TWINS").is_some() {
             for s in self.sigs.iter().filter(|s| s.size() > 200.0) {
                 let best = others.iter().flat_map(|o| o.iter()).map(|t| (t.diff(s), t.count, t.pack, t.same(s), s.same(t))).min_by(|a, b| a.0.total_cmp(&b.0));
                 println!("twin check {} part ({} verts, size {:.0}, lo {:?}): closest {best:?}", s.pack, s.count, s.size(), s.lo);
@@ -319,7 +319,7 @@ impl Built {
         // A twin repeats a part of another scene, or its box is covered by 90 percent by the
         // other scene's boxes together (`sync_zones` hides it while the other world is current).
         let out: Vec<bool> = self.sigs.iter().map(|s| others.iter().any(|o| o.iter().any(|t| t.same(s)) || (crate::dup_level() >= 4 && o.iter().map(|t| t.contains(s)).sum::<f32>() >= 0.9))).collect();
-        if std::env::var_os("NEOPETS_TRACE_TWINS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_TWINS").is_some() {
             println!("twins of {:?}: {} of {} against {} other scenes", self.sigs.first().map(|s| s.pack), out.iter().filter(|&&t| t).count(), out.len(), others.len());
             for (s, t) in self.sigs.iter().zip(&out).filter(|(s, _)| s.size() > 1000.0) {
                 println!("  big part {} verts lo {:?}: twin {t}", s.count, s.lo);
@@ -401,9 +401,9 @@ pub fn spawn(
     ext_materials: &mut Assets<OverlayMaterial>,
 ) -> usize {
     let m = &*b.model;
-    let no_pass1 = std::env::var_os("NEOPETS_NO_PASS1").is_some();
+    let no_pass1 = crate::envs::var_os("NEOPETS_NO_PASS1").is_some();
     // NEOPETS_NO_MERGE: every part keeps its own entity, as before (diagnostic).
-    let no_merge = std::env::var_os("NEOPETS_NO_MERGE").is_some();
+    let no_merge = crate::envs::var_os("NEOPETS_NO_MERGE").is_some();
     let mut env_textures: HashMap<usize, Handle<Image>> = HashMap::new();
     // Each group's parts, whole or (Some) only some of their triangles.
     #[allow(clippy::type_complexity)]
@@ -417,21 +417,21 @@ pub fn spawn(
     let soft_textured: Vec<bool> = m.parts.iter().map(|q| q.texture.is_some_and(|t| b.soft[t])).collect();
     let mut layered: Vec<Vec<bool>> = vec![Vec::new(); m.parts.len()];
     // NEOPETS_FLAT_LAYERS: flat fading parts are layers through and through, as before (diagnostic).
-    let no_flat_core = std::env::var_os("NEOPETS_FLAT_LAYERS").is_some();
+    let no_flat_core = crate::envs::var_os("NEOPETS_FLAT_LAYERS").is_some();
     // NEOPETS_NO_OVERLAY: flat parts over other ground stay in the depth prepass (diagnostic).
-    let no_overlay = std::env::var_os("NEOPETS_NO_OVERLAY");
+    let no_overlay = crate::envs::var_os("NEOPETS_NO_OVERLAY");
     // Each part's triangles already drawn outside the prepass (empty: none).
     let mut overlaid: Vec<Vec<bool>> = vec![Vec::new(); m.parts.len()];
     let built_at = std::time::Instant::now();
     let tris = TriGrid::new(m);
-    if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() {
         println!("TRIGRID {pack} {:.1} ms, {} cells, {} entries, {} wide", built_at.elapsed().as_secs_f64() * 1000.0, tris.0.len(), tris.0.values().map(Vec::len).sum::<usize>(), tris.1.values().map(Vec::len).sum::<usize>());
     }
     let mut count = 0;
     let ranks = crate::draw_order::ranks(m);
     let rank = |i: usize, second: u32| crate::draw_order::DrawRank { pack: Some(pack), rank: ranks[i] + second };
     // NEOPETS_TRACE_FLAT: each part's mean normal height, flat share of its area and bounds (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_FLAT").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_FLAT").is_some() {
         for (i, p) in m.parts.iter().enumerate() {
             let n = p.normals.len().max(1) as f32;
             let mean = p.normals.iter().map(|q| q[1]).sum::<f32>() / n;
@@ -449,7 +449,7 @@ pub fn spawn(
     }
     // NEOPETS_TRACE_COVER="x,z;x,z;...": for each point, the parts with a triangle over it and
     // the height there (diagnostic, for holes in the level mesh).
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_COVER") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_COVER") {
         for pt in v.split(';').filter_map(|e| e.split_once(',')).filter_map(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
             let mut hits = Vec::new();
             for (i, p) in m.parts.iter().enumerate() {
@@ -473,7 +473,7 @@ pub fn spawn(
     }
     // NEOPETS_TRACE_GAP="pack:i": the parts with a vertex nearest that part's vertices, and how
     // near (diagnostic, for pieces that look set apart).
-    if let Some((pk, pi)) = std::env::var("NEOPETS_TRACE_GAP").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<usize>().ok()?)))) {
+    if let Some((pk, pi)) = crate::envs::var("NEOPETS_TRACE_GAP").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<usize>().ok()?)))) {
         if let (true, Some(p)) = (pk == pack, m.parts.get(pi)) {
             let mut near: Vec<(f32, usize)> = m
                 .parts
@@ -490,7 +490,7 @@ pub fn spawn(
         }
     }
     // NEOPETS_TRACE_PART="pack:i": one part's material facts (diagnostic).
-    if let Some((pk, pi)) = std::env::var("NEOPETS_TRACE_PART").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<usize>().ok()?)))) {
+    if let Some((pk, pi)) = crate::envs::var("NEOPETS_TRACE_PART").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<usize>().ok()?)))) {
         if pk == pack {
             if let Some(p) = m.parts.get(pi) {
                 let ta = p.texture.and_then(|t| m.textures.get(t)).map(|t| {
@@ -503,7 +503,7 @@ pub fn spawn(
         }
     }
     // NEOPETS_HIDE_PART="pack:i,i,...": those parts are not spawned (diagnostic).
-    let hidden: Vec<usize> = std::env::var("NEOPETS_HIDE_PART").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| (a.trim().parse::<u32>().ok()? == pack).then(|| b.split(',').filter_map(|x| x.trim().parse().ok()).collect()))).unwrap_or_default();
+    let hidden: Vec<usize> = crate::envs::var("NEOPETS_HIDE_PART").ok().and_then(|v| v.split_once(':').and_then(|(a, b)| (a.trim().parse::<u32>().ok()? == pack).then(|| b.split(',').filter_map(|x| x.trim().parse().ok()).collect()))).unwrap_or_default();
     for (i, p) in m.parts.iter().enumerate() {
         if hidden.contains(&i) {
             continue;
@@ -536,7 +536,7 @@ pub fn spawn(
             let over = if no_overlay.is_none() && lies_flat(p) { ground_under(m, &tris, i, &|j, t| not_ground(j) || overlaid[j].get(t).copied().unwrap_or(false), 0.02) } else { Vec::new() };
             let count_over = over.iter().filter(|&&o| o).count();
             overlaid[i] = over.clone();
-            if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() && (count_over > 0 || started.elapsed().as_secs_f64() > 0.005) {
+            if crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() && (count_over > 0 || started.elapsed().as_secs_f64() > 0.005) {
                 println!("OVERLAY {pack} part {i} tex {:?} {count_over} of {} triangles, {:.2} ms", p.texture, p.indices.len() / 3, started.elapsed().as_secs_f64() * 1000.0);
             }
             let key = |overlay: bool| (material.id(), p.zone, (c[0] / CELL).floor() as i32, (c[1] / CELL).floor() as i32, (is_ground(p), overlay));
@@ -559,16 +559,16 @@ pub fn spawn(
         // through its texture keeps the cut core of SPEC-0003: without it the 758 street wrote no
         // depth and the water drawn after it showed through (user report 115).
         // NEOPETS_SOFT_LAYER brings back the layer for those too (diagnostic).
-        let layer = lies_flat(p) && (fades || (soft && std::env::var_os("NEOPETS_SOFT_LAYER").is_some()));
+        let layer = lies_flat(p) && (fades || (soft && crate::envs::var_os("NEOPETS_SOFT_LAYER").is_some()));
         // A flat part soft only through its texture keeps its cut core (it hides what lies under it:
         // the 758 water, report 115; the hairline gaps between the 934 grass and path, report 128),
         // drawn outside the depth prepass so that ambient occlusion draws no crease along it (user
         // reports 124 and 125). NEOPETS_CORE_PREPASS: such cores in the prepass, as before
         // (diagnostic).
-        let core_out = soft && !layer && lies_flat(p) && std::env::var_os("NEOPETS_CORE_PREPASS").is_none();
+        let core_out = soft && !layer && lies_flat(p) && crate::envs::var_os("NEOPETS_CORE_PREPASS").is_none();
         // NEOPETS_TRACE_LAYER: each flat part drawn as a layer or with its core outside the
         // prepass (diagnostic).
-        if (layer || core_out) && std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
+        if (layer || core_out) && crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() {
             println!("LAYER {pack} part {i} tex {:?} fades {fades} soft {soft} core outside {core_out}", p.texture);
         }
         let split = if !fades || scrolling || env.is_some() {
@@ -644,10 +644,10 @@ pub fn spawn(
         if let (true, None, Some(t), Some(speed)) = (scrolling, env, p.texture, p.scroll) {
             let core_tris = scroll_core(p);
             // NEOPETS_TRACE_SCROLLCORE: each scrolling part's cut core, its triangles out of the part's (diagnostic).
-            if std::env::var_os("NEOPETS_TRACE_SCROLLCORE").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_SCROLLCORE").is_some() {
                 println!("scroll core of {pack} part {i}: {} of {} triangles", core_tris.len() / 3, p.indices.len() / 3);
             }
-            if std::env::var_os("NEOPETS_NO_SCROLL_CORE").is_none() && !core_tris.is_empty() && scroll_core_passes(&m.textures[t].image.rgba, &p.raw_colors) {
+            if crate::envs::var_os("NEOPETS_NO_SCROLL_CORE").is_none() && !core_tris.is_empty() && scroll_core_passes(&m.textures[t].image.rgba, &p.raw_colors) {
                 let core = materials.add(StandardMaterial { base_color_texture: Some(images.add(model_texture(&m.textures[t]))), unlit: true, alpha_mode: AlphaMode::Mask(120.0 / 128.0), cull_mode: None, ..default() });
                 let core_mesh = if core_tris.len() == p.indices.len() { mesh.clone() } else { meshes.add(part_mesh(&neopets_data::model::MeshPart { indices: core_tris, ..p.clone() })) };
                 let mut c = commands.spawn((Mesh3d(core_mesh), MeshMaterial3d(core), Transform::IDENTITY, part, b.sigs[i], UvScroll(speed), bevy::light::NotShadowCaster));
@@ -671,7 +671,7 @@ pub fn spawn(
                 // (`pass1::ENV_LAYER_FLOOR`); NEOPETS_SPRITE_FLOOR=linear blends it in linear light. NEOPETS_TRACE_LAYER
                 // names each (diagnostic).
                 let material = if crate::fails_alpha_test(m, p) {
-                    if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() {
                         println!("ENVLAYER {pack} part {i} tex {:?} verts {}", p.texture, p.positions.len());
                     }
                     pass1::layer(image, true, crate::foliage_view::sprite_floor().map(|_| pass1::ENV_LAYER_FLOOR))

@@ -24,7 +24,7 @@ impl Plugin for FastLitPlugin {
     fn build(&self, app: &mut App) {
         // NEOPETS_FULL_PBR: keep Bevy's full lighting (diagnostic; a screenshot pair at 934 differs
         // by 0.16 of 255 on average, 0.01 percent of pixels by more than 12).
-        if std::env::var_os("NEOPETS_FULL_PBR").is_none() {
+        if crate::envs::var_os("NEOPETS_FULL_PBR").is_none() {
             app.add_systems(Update, replace_shader);
         }
     }

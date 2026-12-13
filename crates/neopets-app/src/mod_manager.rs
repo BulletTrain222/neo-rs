@@ -248,25 +248,25 @@ impl Mods {
         s.safe = safe;
         // NEOPETS_EXTRA_SAVES=1 (diagnostic): Extra save slots on for this run (not saved unless
         // the Mods page is changed).
-        s.extra_saves |= std::env::var_os("NEOPETS_EXTRA_SAVES").is_some();
+        s.extra_saves |= crate::envs::var_os("NEOPETS_EXTRA_SAVES").is_some();
         // NEOPETS_READABLE_SIGNS=1 (diagnostic): Readable signs on for this run, the same way.
-        s.readable_signs |= std::env::var_os("NEOPETS_READABLE_SIGNS").is_some();
+        s.readable_signs |= crate::envs::var_os("NEOPETS_READABLE_SIGNS").is_some();
         // NEOPETS_WHINNY_RIDING=1 (diagnostic): Whinny riding on for this run, the same way.
-        s.whinny_riding |= std::env::var_os("NEOPETS_WHINNY_RIDING").is_some();
+        s.whinny_riding |= crate::envs::var_os("NEOPETS_WHINNY_RIDING").is_some();
         // NEOPETS_WHINNY_RACES=1 (diagnostic): Whinny races on for this run, the same way.
-        s.whinny_races |= std::env::var_os("NEOPETS_WHINNY_RACES").is_some();
+        s.whinny_races |= crate::envs::var_os("NEOPETS_WHINNY_RACES").is_some();
         // NEOPETS_STACKED_BARS=1 (diagnostic): Stacked health bars on for this run, the same way.
-        s.stacked_bars |= std::env::var_os("NEOPETS_STACKED_BARS").is_some();
+        s.stacked_bars |= crate::envs::var_os("NEOPETS_STACKED_BARS").is_some();
         // NEOPETS_PLAY_AS=lucy or hubert (diagnostic): Play as for this run, the same way.
-        if let Some(k) = std::env::var("NEOPETS_PLAY_AS").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
+        if let Some(k) = crate::envs::var("NEOPETS_PLAY_AS").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
             s.play_as = k;
         }
         // NEOPETS_PLAY_AS_ROBERTA=lucy, knight and so on (diagnostic): Play as for Roberta for this run, the same way.
-        if let Some(k) = std::env::var("NEOPETS_PLAY_AS_ROBERTA").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
+        if let Some(k) = crate::envs::var("NEOPETS_PLAY_AS_ROBERTA").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
             s.play_as_roberta = k;
         }
         // NEOPETS_PLAY_AS_SIZE=fit or 50 to 150 (diagnostic): Play as's sword and shield size for this run.
-        if let Some(k) = std::env::var("NEOPETS_PLAY_AS_SIZE").ok().and_then(|v| ITEM_SIZES.iter().position(|c| c.1 == v.trim())) {
+        if let Some(k) = crate::envs::var("NEOPETS_PLAY_AS_SIZE").ok().and_then(|v| ITEM_SIZES.iter().position(|c| c.1 == v.trim())) {
             s.play_as_size = k;
         }
         s.scan(Path::new(MODS_DIR));
@@ -513,7 +513,7 @@ pub fn open_folder() {
 /// after the start (not saved), for checking that the drawn scenes are built again without
 /// working the Mods page in a hidden window.
 pub fn flip_signs(time: Res<Time<bevy::time::Real>>, mods: Option<ResMut<Mods>>, mut plan: Local<Option<Vec<(f32, bool)>>>) {
-    let plan = plan.get_or_insert_with(|| std::env::var("NEOPETS_SIGNS_FLIP_AT").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).map(|at| (at, false)).collect());
+    let plan = plan.get_or_insert_with(|| crate::envs::var("NEOPETS_SIGNS_FLIP_AT").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).map(|at| (at, false)).collect());
     let Some(mut mods) = mods else { return };
     let now = time.elapsed_secs();
     for (at, done) in plan.iter_mut() {

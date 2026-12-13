@@ -229,7 +229,7 @@ impl EffectsLink {
         // list is new, so nothing would ever stop what the old game left playing, and its ids start
         // again (reports 229 and 231: an Ixi's walk loop went on for good).
         // NEOPETS_KEEP_OLD_VOICES: as before (diagnostic, for measuring it).
-        if std::mem::replace(&mut link.generation, p.generation) != p.generation && std::env::var_os("NEOPETS_KEEP_OLD_VOICES").is_none() {
+        if std::mem::replace(&mut link.generation, p.generation) != p.generation && crate::envs::var_os("NEOPETS_KEEP_OLD_VOICES").is_none() {
             if let Ok(mut e) = link.engine.lock() {
                 e.clear();
             }
@@ -269,7 +269,7 @@ impl EffectsLink {
         }
         let requests = std::mem::take(&mut p.sound.requests);
         // NEOPETS_TRACE_VOICES also lists each cue started, with its tick (a test tool).
-        if std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_VOICES").is_some() {
             for r in &requests {
                 if let neopets_sim::sound::Request::Play { block, cue, volume, .. } = r {
                     println!("CUE tick {}: block {block} cue {cue} volume {volume}", p.ticks);
@@ -297,7 +297,7 @@ impl EffectsLink {
             p.sound_finished.extend(e.take_finished());
             // NEOPETS_TRACE_VOICES: the engine's running cues once a second, with the game's voice
             // count (a test tool of this build, for sounds that do not stop).
-            if p.ticks % 60 == 0 && std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+            if p.ticks % 60 == 0 && crate::envs::var_os("NEOPETS_TRACE_VOICES").is_some() {
                 println!("VOICES tick {} ({} kept by the game): {:?}; synth {:?}; streams {:?}; bank {:?} at {}; stinger {}", p.ticks, p.sound.voices(), e.describe(), e.synth.describe(), p.music.channels, p.bank_music.playing, p.bank_music.volume, p.stinger_playing);
             }
         }
@@ -521,7 +521,7 @@ pub fn sync_music(
     // The Sound page's Ambience level, applied here so a change is heard at once (report 342).
     let scale = state.play.stream_scale();
     // NEOPETS_TRACE_VOICES: each change of the streams' level, with the tick (a test tool).
-    if *last_scale != Some(scale) && std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+    if *last_scale != Some(scale) && crate::envs::var_os("NEOPETS_TRACE_VOICES").is_some() {
         println!("STREAM LEVEL tick {}: {scale:.3} (streams {:?})", state.play.ticks, channels.map(|c| (c.stream, c.volume)));
     }
     *last_scale = Some(scale);

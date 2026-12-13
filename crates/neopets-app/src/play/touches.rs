@@ -81,7 +81,7 @@ impl Play {
             self.world.touching.clear();
             return;
         }
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         for (eid, a, b, within) in touches {
             let (sa, sb) = (self.toucher_bodies(a, feet), self.toucher_bodies(b, feet));
             let mut now = BTreeSet::new();
@@ -147,7 +147,7 @@ impl Play {
             *c += 1;
             *c
         };
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             let of = if source != t { format!(" (of {source})") } else { String::new() };
             println!("      HIT piece {t}{of}: {n} on tick {}", self.ticks);
         }

@@ -16,7 +16,7 @@ const TILE: f32 = 4.0;
 /// theirs over about 30 to 35 units); NEOPETS_CLOUD_RING sets another radius (diagnostic).
 pub fn ring() -> f32 {
     static R: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *R.get_or_init(|| std::env::var("NEOPETS_CLOUD_RING").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|r| *r > 2.0).unwrap_or(46.0))
+    *R.get_or_init(|| crate::envs::var("NEOPETS_CLOUD_RING").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|r| *r > 2.0).unwrap_or(46.0))
 }
 const LINE: f32 = 0.35;
 

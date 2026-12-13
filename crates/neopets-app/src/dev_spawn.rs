@@ -241,7 +241,7 @@ pub fn picker_input(
     // NEOPETS_DEV="picker" and "spawn=NAME" (diagnostic, for pictures).
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(|| {
-        let v = std::env::var("NEOPETS_DEV").unwrap_or_default();
+        let v = crate::envs::var("NEOPETS_DEV").unwrap_or_default();
         pick.wanted = v.split(',').find_map(|t| t.trim().strip_prefix("spawn=")).map(str::to_string);
         if v.split(',').any(|t| t.trim() == "picker") {
             dev.open = true;

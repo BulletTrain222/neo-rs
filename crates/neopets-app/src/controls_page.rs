@@ -328,7 +328,7 @@ pub fn page_input(
         if std::mem::take(&mut m.flow.controls_request) {
             *page = ControlsPage { open: true, ..default() };
             // NEOPETS_TRACE_PAGE="pad@n": the Gamepad tab (diagnostic, for a screenshot).
-            if std::env::var("NEOPETS_TRACE_PAGE").is_ok_and(|v| v.starts_with("pad@")) {
+            if crate::envs::var("NEOPETS_TRACE_PAGE").is_ok_and(|v| v.starts_with("pad@")) {
                 page.tab = 1;
             }
         }
@@ -337,7 +337,7 @@ pub fn page_input(
     // With the window in the background the controllers are muted too, unless the Gamepad tab's
     // option lets them play (NEOPETS_BACKGROUND_INPUT=1, diagnostic, the same): the user's
     // reports 177 to 190, the camera turned while they played another game.
-    let away = windows.single().is_ok_and(|w| !w.focused) && !bindings.background_pad && std::env::var_os("NEOPETS_BACKGROUND_INPUT").is_none();
+    let away = windows.single().is_ok_and(|w| !w.focused) && !bindings.background_pad && crate::envs::var_os("NEOPETS_BACKGROUND_INPUT").is_none();
     mute.0 = page.open || page.closing > 0 || away;
     if !page.open {
         return;
@@ -700,7 +700,7 @@ pub fn grab_cursor(
     let _span = crate::perf::span("grab_cursor");
     let in_play = play.is_some() && menu.as_ref().is_some_and(|m| matches!(m.flow.current, crate::menus::PLAY | crate::menus::BOX_HOST));
     let Ok((window, mut cursor)) = windows.single_mut() else { return };
-    let on = bindings.mouse_look && in_play && window.focused && !dev.blocks_input() && !page.open && std::env::var_os("NEOPETS_NO_GRAB").is_none();
+    let on = bindings.mouse_look && in_play && window.focused && !dev.blocks_input() && !page.open && crate::envs::var_os("NEOPETS_NO_GRAB").is_none();
     look.0 = on;
     // Frames the cursor has been locked (the first is passed over by read_pad).
     look.1 = if on { look.1.saturating_add(1) } else { 0 };

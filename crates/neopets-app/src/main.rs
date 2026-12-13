@@ -27,6 +27,7 @@ mod speedrun;
 mod report_send;
 mod mod_manager;
 mod draw_order;
+mod envs;
 mod perf;
 mod ground_shade;
 mod prepass_normals;
@@ -161,7 +162,7 @@ fn check_effects(disc: &mut Disc, index: &ArchiveIndex) -> Result<(), String> {
     // The bars' loss effects (SPEC-0023 section 3): started as the loss step starts them, the
     // spawners and particles live after each tick count.
     // NEOPETS_FX_IDS="a,b,...": more effect ids to run the same way (diagnostic).
-    let extra: Vec<i32> = std::env::var("NEOPETS_FX_IDS").map(|v| v.split(',').filter_map(|t| t.trim().parse().ok()).collect()).unwrap_or_default();
+    let extra: Vec<i32> = crate::envs::var("NEOPETS_FX_IDS").map(|v| v.split(',').filter_map(|t| t.trim().parse().ok()).collect()).unwrap_or_default();
     // NEOPETS_FX_IDS also dumps each extra definition's gates and emitters (diagnostic).
     for &id in &extra {
         let Some(d) = table.find(id) else { continue };
@@ -193,7 +194,7 @@ fn check_effects(disc: &mut Disc, index: &ArchiveIndex) -> Result<(), String> {
         t.definitions[d].nodes = vec![node];
         let n = &t.nodes[node];
         println!("Vector: id {id} node {node} (A {}, B {}, C {})", n.a, n.b, n.c);
-        if std::env::var_os("NEOPETS_EFFECT_DUMP").is_some() {
+        if crate::envs::var_os("NEOPETS_EFFECT_DUMP").is_some() {
             println!("  B {:?}
   A rates {:?} thresholds {:?} size {:?}", t.b[n.b], t.a[n.a].size_rates, t.a[n.a].thresholds, t.a[n.a].size);
         }
@@ -237,7 +238,7 @@ fn read_save(path: &str) -> Option<neopets_sim::save::SaveFile> {
 /// The save file's path: SAVE_FILE, or NEOPETS_SAVE_FILE (diagnostic, so a test file can be
 /// used without touching the player's saves).
 fn save_file() -> String {
-    std::env::var("NEOPETS_SAVE_FILE").unwrap_or_else(|_| SAVE_FILE.to_string())
+    crate::envs::var("NEOPETS_SAVE_FILE").unwrap_or_else(|_| SAVE_FILE.to_string())
 }
 
 /// Where a joiner's save screen reads and writes while it follows the host's game online: a
@@ -247,7 +248,7 @@ const COOP_SAVE_FILE: &str = "private/saves/coop-savegame.bin";
 
 /// The save screen's file: the co-op one while following a host, else the player's own.
 fn save_file_for(following: bool) -> String {
-    if following { std::env::var("NEOPETS_COOP_SAVE_FILE").unwrap_or_else(|_| COOP_SAVE_FILE.to_string()) } else { save_file() }
+    if following { crate::envs::var("NEOPETS_COOP_SAVE_FILE").unwrap_or_else(|_| COOP_SAVE_FILE.to_string()) } else { save_file() }
 }
 
 fn write_save(path: &str, file: &neopets_sim::save::SaveFile) -> Result<(), String> {
@@ -333,7 +334,7 @@ fn load_game_with(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
     // there) starts from the game's first world: the progress below takes the hero back into the user's world.
     let here = if (old.world.pack as usize) < index.len() { old.world.pack } else { PLAY_PACK };
     let current = e.or(t).unwrap_or(here);
-    if std::env::var_os("NEOPETS_TRACE_BIND").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_BIND").is_some() {
         println!("      save load: keys {} and {}, T {t:?}, E {e:?}", slot.key(0), slot.key(1));
     }
     // SPEC-0026 Load game and SPEC-0025 Loading: the slot's progress flags are restored first,
@@ -784,7 +785,7 @@ struct BrowserText;
 fn render_settings() -> bevy::render::settings::WgpuSettings {
     use bevy::render::settings::Backends;
     let mut s = bevy::render::settings::WgpuSettings::default();
-    if cfg!(target_os = "windows") && std::env::var_os("WGPU_BACKEND").is_none() {
+    if cfg!(target_os = "windows") && crate::envs::var_os("WGPU_BACKEND").is_none() {
         let dx12 = display::GRAPHICS_APIS[display::DisplaySettings::load().graphics_api] == "DX12";
         s.backends = Some(if dx12 { Backends::DX12 } else { Backends::VULKAN | Backends::DX12 });
     }
@@ -1064,7 +1065,7 @@ fn main() {
         let block = index.read(disc, number).and_then(|b| neopets_data::block::Block::parse(&b));
         match block {
             Ok(b) => {
-                if std::env::var_os("NEOPETS_CUE_DUMP").is_some() {
+                if crate::envs::var_os("NEOPETS_CUE_DUMP").is_some() {
                     if let Some(c) = b.cues.get(cue as usize) {
                         println!("cue {c:?}");
                         for cmd in &b.commands[c.first..c.first + c.count as usize] {
@@ -1177,7 +1178,7 @@ fn main() {
             typing: None,
         })
         // NEOPETS_BOSS_BOX: the F6 boss box starts on (diagnostic, for screenshots).
-        .insert_resource(BossBoxOn(std::env::var_os("NEOPETS_BOSS_BOX").is_some()))
+        .insert_resource(BossBoxOn(crate::envs::var_os("NEOPETS_BOSS_BOX").is_some()))
         // `--autoplay`: the autopilot turns on once play has started.
         .insert_resource(AutoplayStart(autoplay))
         .add_systems(PreUpdate, (press_keys, press_pad).after(bevy::input::InputSystems))
@@ -1193,7 +1194,7 @@ fn main() {
                 // Linux: the name the shortcut's StartupWMClass matches, for the window's icon.
                 name: win_shell::window_name(),
                 // NEOPETS_WINDOW=WxH: the starting window size (diagnostic; 1000 x 600 by default).
-                resolution: std::env::var("NEOPETS_WINDOW")
+                resolution: crate::envs::var("NEOPETS_WINDOW")
                     .ok()
                     .and_then(|v| {
                         let (w, h) = v.split_once('x')?;
@@ -1204,7 +1205,7 @@ fn main() {
                 // NEOPETS_HIDDEN_WINDOW: no window on the screen and no sound, for a --screenshot run (diagnostic).
                 visible: !smoke_test && !hidden_window(),
                 // NEOPETS_PERF_NOVSYNC: no vsync, to measure the real frame cost (diagnostic).
-                present_mode: if std::env::var_os("NEOPETS_PERF_NOVSYNC").is_some() { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
+                present_mode: if crate::envs::var_os("NEOPETS_PERF_NOVSYNC").is_some() { bevy::window::PresentMode::AutoNoVsync } else { bevy::window::PresentMode::AutoVsync },
                 ..default()
             }),
             ..default()
@@ -1378,14 +1379,17 @@ fn main() {
     app.add_systems(Update, (story_run::goal_walk_step.before(play_frame), story_run::show_goal_panel));
     app.add_systems(PostUpdate, ui_fit::fit_to_window.after(bevy::ui::UiSystems::Layout));
     app.init_resource::<button_style::LastDevice>().add_systems(Update, (button_style::track_device, button_style::apply).chain());
-    app.add_systems(Last, display::limit_frame);
+    app.add_systems(Last, (display::pace_frames, display::limit_frame).chain());
     // NEOPETS_PERF_GPU: Bevy's render diagnostics (CPU and GPU time per render pass), logged
     // every 4 seconds (diagnostic).
-    if std::env::var_os("NEOPETS_PERF_GPU").is_some() {
+    if crate::envs::var_os("NEOPETS_PERF_GPU").is_some() {
         app.add_plugins((bevy::render::diagnostic::RenderDiagnosticsPlugin, bevy::diagnostic::LogDiagnosticsPlugin { wait_duration: std::time::Duration::from_secs(4), ..default() }));
     }
+    if perf::lag_file().is_some() {
+        perf::add_lag_timing(&mut app);
+    }
     if perf::perf_enabled() {
-        app.init_resource::<perf::PerfLog>().add_systems(First, perf::perf_first).add_systems(Last, (perf::perf_last, perf_kinds, perf::perf_text));
+        app.init_resource::<perf::PerfLog>().add_systems(First, perf::perf_first).add_systems(Last, (perf::perf_last, perf_kinds, perf::perf_text, perf::perf_materials));
         perf::add_render_timing(&mut app);
     }
     audio_view::register(&mut app);
@@ -1408,7 +1412,7 @@ static SERIES_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 
 /// NEOPETS_HIDDEN_WINDOW (diagnostic): a run that shows no window and plays no sound.
 fn hidden_window() -> bool {
-    std::env::var_os("NEOPETS_HIDDEN_WINDOW").is_some()
+    crate::envs::var_os("NEOPETS_HIDDEN_WINDOW").is_some()
 }
 
 /// Waits on real time, not frames: render pipelines compile asynchronously after startup,
@@ -1427,12 +1431,12 @@ fn screenshot_and_exit(
     // NEOPETS_SHOT_ON="text:ms" (diagnostic): the capture is taken ms after the boss or pickup
     // line first contains the text, instead of at the fixed time (which then only bounds the
     // wait at 120 s).
-    let on = std::env::var("NEOPETS_SHOT_ON").ok().and_then(|v| {
+    let on = crate::envs::var("NEOPETS_SHOT_ON").ok().and_then(|v| {
         let (text, ms) = v.rsplit_once(':')?;
         Some((text.to_string(), ms.trim().parse::<f32>().ok()? / 1000.0))
     });
     // NEOPETS_SHOT_TICK=n (diagnostic): the capture is taken once play reaches tick n.
-    let on_tick = std::env::var("NEOPETS_SHOT_TICK").ok().and_then(|v| v.trim().parse::<u64>().ok());
+    let on_tick = crate::envs::var("NEOPETS_SHOT_TICK").ok().and_then(|v| v.trim().parse::<u64>().ok());
     let at = match (&on, on_tick) {
         (_, Some(n)) => {
             if seen.is_none() && state.as_ref().is_some_and(|s| s.play.ticks >= n) {
@@ -1451,7 +1455,7 @@ fn screenshot_and_exit(
     let path = ScreenshotPath(path.0.clone(), at);
     // NEOPETS_SHOT_SERIES=n: n captures on consecutive frames, saved as <path>.<k>.png
     // (diagnostic, for flicker).
-    let series = std::env::var("NEOPETS_SHOT_SERIES").ok().and_then(|v| v.parse::<usize>().ok());
+    let series = crate::envs::var("NEOPETS_SHOT_SERIES").ok().and_then(|v| v.parse::<usize>().ok());
     if let Some(n) = series {
         if elapsed >= path.1 && !*taken {
             let k = SERIES_TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1539,7 +1543,7 @@ fn setup_viewer(
         // light or spotlight added later still lights correctly, only less efficiently.
         bevy::light::cluster::ClusterConfig::Single,
         // NEOPETS_SHADOW_FILTER=0/1/2: hardware 2x2, Gaussian, temporal (diagnostic).
-        match std::env::var("NEOPETS_SHADOW_FILTER").ok().as_deref() {
+        match crate::envs::var("NEOPETS_SHADOW_FILTER").ok().as_deref() {
             Some("0") => bevy::light::ShadowFilteringMethod::Hardware2x2,
             Some("2") => bevy::light::ShadowFilteringMethod::Temporal,
             _ => bevy::light::ShadowFilteringMethod::Gaussian,
@@ -1681,7 +1685,7 @@ fn step_sim(
         // The autopilot playing player 1 skips movies (docs/AUTOPLAY.md phase 1): Cross held
         // from half a second into each, as a player would (SPEC-0026's skip latches after a
         // frame without it and five with it). Players 2 to 4 only on autoplay skip nothing.
-        let auto = play.as_deref().is_some_and(|p| p.play.autopilot.is_some()) && std::env::var_os("NEOPETS_AUTO_MOVIES").is_none();
+        let auto = play.as_deref().is_some_and(|p| p.play.autopilot.is_some()) && crate::envs::var_os("NEOPETS_AUTO_MOVIES").is_none();
         let held = vpad.held(bindings::CROSS) || vpad.held(bindings::START) || (auto && *movie_frames > 30);
         let playing = mv.step(elapsed, held, archive.as_deref_mut().map(|a| &mut a.disc));
         // Frames into the movie playing (from 0 again as each one starts).
@@ -1732,7 +1736,7 @@ fn step_sim(
             cross_held: vpad.held(bindings::CROSS),
             // NEOPETS_TRACE_GUARD="n-m" holds the guard here too, as in the trace (diagnostic).
             guard: vpad.held(bindings::L1)
-                || std::env::var("NEOPETS_TRACE_GUARD").ok().is_some_and(|v| {
+                || crate::envs::var("NEOPETS_TRACE_GUARD").ok().is_some_and(|v| {
                     let (a, b) = v.split_once('-').unwrap_or((v.as_str(), ""));
                     a.trim().parse::<u64>().is_ok_and(|n| play.play.ticks >= n) && b.trim().parse::<u64>().map_or(true, |m| play.play.ticks <= m)
                 }),
@@ -1764,12 +1768,12 @@ fn step_sim(
         }
         // NEOPETS_TRACE_SWITCHKEY="tick,...": the Switch hero input on those ticks here too
         // (diagnostic).
-        if std::env::var("NEOPETS_TRACE_SWITCHKEY").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.play.ticks + 1) {
+        if crate::envs::var("NEOPETS_TRACE_SWITCHKEY").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.play.ticks + 1) {
             play.play.switch_latch = true;
         }
         // NEOPETS_TRACE_EFFECT="id": a diagnostic one-shot of that effect 3 units in front of
         // the hero every 120 play ticks.
-        if let Some(id) = std::env::var("NEOPETS_TRACE_EFFECT").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
+        if let Some(id) = crate::envs::var("NEOPETS_TRACE_EFFECT").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
             static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let n = play.play.ticks / 120;
             if LAST.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
@@ -1778,20 +1782,20 @@ fn step_sim(
         }
         // NEOPETS_TRACE_TIMER="start": a diagnostic countdown timer from `start` seconds (limit 0),
         // shown at play tick 60.
-        if let Some(start) = std::env::var("NEOPETS_TRACE_TIMER").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+        if let Some(start) = crate::envs::var("NEOPETS_TRACE_TIMER").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
             static TIMER_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if play.play.ticks >= 60 && !TIMER_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 play.play.state.timer.activate(start, 0.0, false);
             }
         }
         // NEOPETS_TRACE_POPUP=id: the small pickup popup started every 150 ticks (diagnostic, for pictures).
-        if let Some(id) = std::env::var("NEOPETS_TRACE_POPUP").ok().and_then(|v| v.trim().parse::<u16>().ok()) {
+        if let Some(id) = crate::envs::var("NEOPETS_TRACE_POPUP").ok().and_then(|v| v.trim().parse::<u16>().ok()) {
             if play.play.ticks % 150 == 1 {
                 play.play.diag_popup(id);
             }
         }
         // NEOPETS_TRACE_SHOWCASE="tick:id" in the window too: the item showcase started once.
-        if let Some((k, id)) = std::env::var("NEOPETS_TRACE_SHOWCASE").ok().and_then(|v| {
+        if let Some((k, id)) = crate::envs::var("NEOPETS_TRACE_SHOWCASE").ok().and_then(|v| {
             let (a, b) = v.split_once(':')?;
             Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))
         }) {
@@ -1801,7 +1805,7 @@ fn step_sim(
             }
         }
         // NEOPETS_TRACE_MOVIE="index[,index...]": diagnostic PlayFMV calls at play tick 60.
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_MOVIE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_MOVIE") {
             static MOVIE_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if play.play.ticks >= 60 && !MOVIE_DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 for m in v.split(',').filter_map(|t| t.trim().parse::<u16>().ok()) {
@@ -1811,7 +1815,7 @@ fn step_sim(
         }
         // NEOPETS_TRACE_STATUS="code,seconds": a diagnostic status on the hero once, at play
         // tick 60.
-        if let Some((code, secs)) = std::env::var("NEOPETS_TRACE_STATUS").ok().and_then(|v| {
+        if let Some((code, secs)) = crate::envs::var("NEOPETS_TRACE_STATUS").ok().and_then(|v| {
             let (a, b) = v.split_once(',')?;
             Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<i32>().ok()?))
         }) {
@@ -1826,7 +1830,7 @@ fn step_sim(
         {
             static FIRED: std::sync::Mutex<Vec<(u8, u64)>> = std::sync::Mutex::new(Vec::new());
             for (dir, var) in [(0u8, "NEOPETS_TRACE_DOWN"), (1, "NEOPETS_TRACE_LEFT"), (2, "NEOPETS_TRACE_CIRCLE")] {
-                for k in std::env::var(var).unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()) {
+                for k in crate::envs::var(var).unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()) {
                     let mut fired = FIRED.lock().unwrap();
                     if play.play.ticks >= k && !fired.contains(&(dir, k)) {
                         fired.push((dir, k));
@@ -1840,11 +1844,11 @@ fn step_sim(
             }
         }
         // NEOPETS_TRACE_ATTACK also works in the window: the attack pressed on those play ticks.
-        if std::env::var("NEOPETS_TRACE_ATTACK").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.play.ticks + 1))) {
+        if crate::envs::var("NEOPETS_TRACE_ATTACK").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.play.ticks + 1))) {
             play.play.attack_latch = true;
         }
         // NEOPETS_TRACE_SWITCH also works in the window: the chord on those play ticks.
-        if std::env::var("NEOPETS_TRACE_SWITCH").ok().is_some_and(|v| v.split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| (k..k + 3).contains(&(play.play.ticks + 1)))) {
+        if crate::envs::var("NEOPETS_TRACE_SWITCH").ok().is_some_and(|v| v.split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| (k..k + 3).contains(&(play.play.ticks + 1)))) {
             play.play.l1_latch = true;
             play.play.r1_latch = true;
         }
@@ -1860,7 +1864,7 @@ fn step_sim(
         play.play.jump_latch |= vpad.pressed(bindings::CROSS);
         if let Some(auto) = autowalk.as_deref() {
             // NEOPETS_AUTO_STAND: --autojump presses only, the hero stands (diagnostic).
-            input.forward = if std::env::var_os("NEOPETS_AUTO_STAND").is_some() { 0.0 } else { 0.7 };
+            input.forward = if crate::envs::var_os("NEOPETS_AUTO_STAND").is_some() { 0.0 } else { 0.7 };
             if auto.jump && ticks > 0 && play.play.ticks % 120 == 0 {
                 play.play.jump_latch = true;
             }
@@ -1919,7 +1923,7 @@ fn step_sim(
         }
         // --autojump also presses Square every 10 ticks while a dialogue box is open, as the
         // trace does (diagnostic, for screenshots past a scene's lines).
-        let shot_lines = std::env::var_os("NEOPETS_SHOT_BOSS").is_some() && play.play.ticks > 120;
+        let shot_lines = crate::envs::var_os("NEOPETS_SHOT_BOSS").is_some() && play.play.ticks > 120;
         if (autowalk.as_deref().is_some_and(|a| a.jump) || shot_lines) && ticks > 0 && play.play.dialogue_open && play.play.ticks % 10 == 0 {
             play.play.square_latch = true;
         }
@@ -1973,7 +1977,7 @@ fn step_sim(
         // NEOPETS_LOAD_SLOT=k (diagnostic): load slot k (1 to 4) of the save file once, on the
         // first play frame, as the Load page would.
         static SLOT_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        if let Some(k) = std::env::var("NEOPETS_LOAD_SLOT").ok().and_then(|v| v.parse::<usize>().ok()) {
+        if let Some(k) = crate::envs::var("NEOPETS_LOAD_SLOT").ok().and_then(|v| v.parse::<usize>().ok()) {
             if !SLOT_LOADED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 pending = read_save(&save_file()).and_then(|f| f.slot(k.saturating_sub(1)).cloned());
                 if pending.is_none() {
@@ -2046,7 +2050,7 @@ fn step_sim(
                 }
                 // NEOPETS_TRACE_MENUKEYS (diagnostic): each tick's menu press words with the page,
                 // the focused row and the quit box.
-                if (edge | buttons) != 0 && std::env::var_os("NEOPETS_TRACE_MENUKEYS").is_some() {
+                if (edge | buttons) != 0 && crate::envs::var_os("NEOPETS_TRACE_MENUKEYS").is_some() {
                     info!("menu keys on tick {}: edge {edge:#06x} buttons {buttons:#06x} page {} focus {} quit box {} box busy {} players {}", play.play.ticks, m.flow.current, m.flow.focus, m.flow.quit_box, ctx.box_busy, play.play.others.len() + 1);
                 }
                 // SPEC-0025 Clean-side mapping of the card jobs: the scans read the save file,
@@ -2058,7 +2062,7 @@ fn step_sim(
                         m.flow.scanned(read_save(&save_file_for(netr.following())));
                         // NEOPETS_TRACE_PICKER_CURSOR=k: the picker's cursor on slot k after the
                         // scan (diagnostic, for a screenshot of the scrolled list).
-                        if let Some(k) = std::env::var("NEOPETS_TRACE_PICKER_CURSOR").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+                        if let Some(k) = crate::envs::var("NEOPETS_TRACE_PICKER_CURSOR").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
                             m.flow.picker.cursor = k.min(m.flow.slot_count().max(1) - 1);
                         }
                     }
@@ -2118,7 +2122,7 @@ fn step_sim(
                     }
                     Some(c) => {
                         play.play.as_menu_player(|p| p.item_command(&c));
-                        if play.play.menu_player != 0 && std::env::var_os("NEOPETS_TRACE_COOPMENU").is_some() {
+                        if play.play.menu_player != 0 && crate::envs::var_os("NEOPETS_TRACE_COOPMENU").is_some() {
                             println!("COOPMENU tick {}: player 2's item command {c:?}; p2 hp {:?}", play.play.ticks, play.play.others.first().map(|o| o.hero_hp));
                         }
                     }
@@ -2127,7 +2131,7 @@ fn step_sim(
                 // NEOPETS_SHOT_BOOK=value: the window opens that book at once (diagnostic, to picture it).
                 static SHOT_BOOK: std::sync::Once = std::sync::Once::new();
                 SHOT_BOOK.call_once(|| {
-                    if let Some(v) = std::env::var("NEOPETS_SHOT_BOOK").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
+                    if let Some(v) = crate::envs::var("NEOPETS_SHOT_BOOK").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
                         play.play.books.cursor = v;
                     }
                 });
@@ -2180,7 +2184,7 @@ fn step_sim(
                     play.play.cue_menu(c);
                     // NEOPETS_TRACE_VOICES: the page's cue with its tick (a test tool; a window
                     // with no sound starts no voices).
-                    if std::env::var_os("NEOPETS_TRACE_VOICES").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_VOICES").is_some() {
                         println!("PAGE CUE tick {}: cue {c} page {} live {live}", play.play.ticks, m.flow.current);
                     }
                 }
@@ -2230,7 +2234,7 @@ fn step_sim(
             input.attack = std::mem::take(&mut play.play.attack_latch);
             // NEOPETS_HOST_WALK (diagnostic, not on a joiner): this side runs round in circles
             // (R1 held), running into whatever is in the way.
-            if let Some(v) = std::env::var_os("NEOPETS_HOST_WALK").filter(|_| !play.play.net_follow) {
+            if let Some(v) = crate::envs::var_os("NEOPETS_HOST_WALK").filter(|_| !play.play.net_follow) {
                 (input.forward, input.side, input.run) = (1.0, 0.35, true);
                 // NEOPETS_HOST_WALK=slash: a swing every 40 ticks as well (and not running).
                 if v == "slash" {
@@ -2262,13 +2266,13 @@ fn step_sim(
             }
             // NEOPETS_DEV_SCRIPT=1 (diagnostic): the trace's NEOPETS_TRACE_STICK, _FACE, _CROSS and _SQUARE
             // scripts drive the window's hero by play tick, so a traced moment can be pictured.
-            if std::env::var_os("NEOPETS_DEV_SCRIPT").is_some() {
+            if crate::envs::var_os("NEOPETS_DEV_SCRIPT").is_some() {
                 dev_script(&mut play.play, &mut input);
                 rope_script(&mut play.play, &mut input, &mut pad);
             }
             // NEOPETS_SHOT_CLOAK="on,off" (diagnostic): from play tick `on` the active hero wears
             // the Tattered Cloak; from tick `off` its removal sequence runs, as a hit starts it.
-            if let Ok(v) = std::env::var("NEOPETS_SHOT_CLOAK") {
+            if let Ok(v) = crate::envs::var("NEOPETS_SHOT_CLOAK") {
                 let t: Vec<u64> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
                 let (on, off) = (t.first().copied().unwrap_or(0), t.get(1).copied().unwrap_or(u64::MAX));
                 let now = play.play.ticks;
@@ -2278,12 +2282,12 @@ fn step_sim(
             }
             // NEOPETS_SHOT_BOSS's companions: NEOPETS_TRACE_AUTO, _BOSSHP and _LEVEL, as in the
             // trace, on those play ticks (diagnostic).
-            if std::env::var_os("NEOPETS_SHOT_BOSS").is_some() {
-                play.play.cheats.god |= std::env::var_os("NEOPETS_TRACE_GOD").is_some();
-                if play.play.ticks == 5 && std::env::var_os("NEOPETS_TRACE_AUTO").is_some() && play.play.autopilot.is_none() {
+            if crate::envs::var_os("NEOPETS_SHOT_BOSS").is_some() {
+                play.play.cheats.god |= crate::envs::var_os("NEOPETS_TRACE_GOD").is_some();
+                if play.play.ticks == 5 && crate::envs::var_os("NEOPETS_TRACE_AUTO").is_some() && play.play.autopilot.is_none() {
                     play.play.toggle_autopilot();
                 }
-                for (k, h) in std::env::var("NEOPETS_TRACE_BOSSHP").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')) {
+                for (k, h) in crate::envs::var("NEOPETS_TRACE_BOSSHP").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')) {
                     if k.trim().parse::<u64>().ok() == Some(play.play.ticks) {
                         if let Ok(h) = h.trim().parse::<i32>() {
                             play.play.diag_gelert_hp(h);
@@ -2292,7 +2296,7 @@ fn step_sim(
                 }
                 // NEOPETS_SHOT_BREAK="first:every": from that tick, on each period, the hero is put beside
                 // the nearest intact breakable and it breaks (diagnostic, for the debris).
-                if let Some((a, b)) = std::env::var("NEOPETS_SHOT_BREAK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
+                if let Some((a, b)) = crate::envs::var("NEOPETS_SHOT_BREAK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
                     if play.play.ticks >= a && (play.play.ticks - a) % b.max(1) == 0 {
                         play.play.diag_break_nearest();
                     }
@@ -2302,7 +2306,7 @@ fn step_sim(
                 // with the camera behind, so the shot frames the arc; a negative dist puts the hero
                 // that far behind him when the loop starts (LightArc 2), out of the beam's way
                 // (diagnostic, for its look).
-                if let Some(dist) = std::env::var("NEOPETS_SHOT_LOOKBOSS").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+                if let Some(dist) = crate::envs::var("NEOPETS_SHOT_LOOKBOSS").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
                     let p = &mut play.play;
                     let pack = p.world.pack;
                     let when = neopets_sim::gelert::State::LightArc(if dist < 0.0 { 2 } else { 0 });
@@ -2327,7 +2331,7 @@ fn step_sim(
                 // looking at the floor ahead units in front of him, where the beam sweeps
                 // (diagnostic, for its pictures; the free camera holds the hero's input).
                 if dev.free.is_none() {
-                    if let Some(n) = std::env::var("NEOPETS_SHOT_ARCCAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|n| n.len() == 3) {
+                    if let Some(n) = crate::envs::var("NEOPETS_SHOT_ARCCAM").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|n| n.len() == 3) {
                         let p = &play.play;
                         let pack = p.world.pack;
                         let looping = neopets_sim::gelert::State::LightArc(2);
@@ -2341,7 +2345,7 @@ fn step_sim(
                     }
                 }
                 // NEOPETS_SHOT_WARP="tick:x,z,y": the hero placed on the ground below y.
-                if let Some((k, r)) = std::env::var("NEOPETS_SHOT_WARP").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
+                if let Some((k, r)) = crate::envs::var("NEOPETS_SHOT_WARP").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
                     let n: Vec<f32> = r.split(',').filter_map(|t| t.trim().parse().ok()).collect();
                     if k.trim().parse::<u64>().ok() == Some(play.play.ticks) && n.len() == 3 {
                         let y = play.play.world.ground_at(n[0], n[1], n[2]).unwrap_or(n[2]);
@@ -2349,7 +2353,7 @@ fn step_sim(
                         play.play.player.loco.teleport([n[0], y, n[1]], f);
                     }
                 }
-                for (f, k) in std::env::var("NEOPETS_TRACE_LEVEL").unwrap_or_default().split(',').filter_map(|e| e.split_once('@')) {
+                for (f, k) in crate::envs::var("NEOPETS_TRACE_LEVEL").unwrap_or_default().split(',').filter_map(|e| e.split_once('@')) {
                     if k.trim().parse::<u64>().ok() == Some(play.play.ticks) {
                         if let Ok(f) = f.trim().parse() {
                             play.play.state.set_level(f, true);
@@ -2359,7 +2363,7 @@ fn step_sim(
             }
             // NEOPETS_TRACE_NETCHAR (diagnostic, host and joiner): the clip, progress and rate of
             // the enemy nearest player 1, every 30 ticks (to see the joiner's play as the host's).
-            if std::env::var_os("NEOPETS_TRACE_NETCHAR").is_some() && play.play.ticks % 30 == 0 {
+            if crate::envs::var_os("NEOPETS_TRACE_NETCHAR").is_some() && play.play.ticks % 30 == 0 {
                 let p = &play.play;
                 let h = p.player.loco.position();
                 let d = |c: &crate::play::Character| (c.position[0] - h[0]).powi(2) + (c.position[2] - h[2]).powi(2);
@@ -2372,13 +2376,13 @@ fn step_sim(
             }
             // NEOPETS_NET_LEAVEAT=T (diagnostic, hosting or joining): this side leaves the online
             // game on play tick T, as the Join or Host row's press would.
-            if std::env::var("NEOPETS_NET_LEAVEAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) && netr.role != net::Role::Off {
+            if crate::envs::var("NEOPETS_NET_LEAVEAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) && netr.role != net::Role::Off {
                 netr.request = Some(net::Request::Leave);
                 info!("net: leaving on tick {} (diagnostic)", play.play.ticks);
             }
             // NEOPETS_NET_HITP="T:k" (diagnostic, hosting or local co-op): on play tick T the
             // player of seat k (0 is player 2) takes a hit of 5, as an enemy's would.
-            if let Some((t, k)) = std::env::var("NEOPETS_NET_HITP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
+            if let Some((t, k)) = crate::envs::var("NEOPETS_NET_HITP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
                 if t == play.play.ticks && k < play.play.others.len() && !play.play.net_follow {
                     play.play.swap_player(k);
                     play.play.diag_hurt(5.0);
@@ -2389,7 +2393,7 @@ fn step_sim(
             // NEOPETS_NET_BLOCK="T:dx,dz" (diagnostic, hosting): on play tick T the current
             // world's block nearest player 1 is moved by (dx, dz), its box with it.
             // NEOPETS_TRACE_BLOCKS: every 60 ticks, the current world's moved blocks.
-            if let Some((t, d)) = std::env::var("NEOPETS_NET_BLOCK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| {
+            if let Some((t, d)) = crate::envs::var("NEOPETS_NET_BLOCK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| {
                 let n: Vec<f32> = b.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                 Some((a.trim().parse::<u64>().ok()?, [*n.first()?, *n.get(1)?]))
             }) {
@@ -2404,18 +2408,18 @@ fn step_sim(
                     }
                 }
             }
-            if std::env::var_os("NEOPETS_TRACE_BLOCKS").is_some() && play.play.ticks % 60 == 0 {
+            if crate::envs::var_os("NEOPETS_TRACE_BLOCKS").is_some() && play.play.ticks % 60 == 0 {
                 let moved: Vec<String> = play.play.world.blocks.iter().enumerate().filter(|(_, b)| (0..3).any(|k| (b.position[k] - b.home[k]).abs() > 1e-3)).map(|(i, b)| format!("{i} at {:?}", b.position.map(|v| (v * 10.0).round() / 10.0))).collect();
                 println!("BLOCKS {} tick {}: world {} has {} blocks, moved {:?}", if play.play.net_follow { "joiner" } else { "host" }, play.play.ticks, play.play.world.pack, play.play.world.blocks.len(), moved);
             }
             // NEOPETS_TRACE_TALKSTATE (diagnostic): the dialogue and scene state every 60 ticks.
-            if std::env::var_os("NEOPETS_TRACE_TALKSTATE").is_some() && play.play.ticks % 60 == 0 {
+            if crate::envs::var_os("NEOPETS_TRACE_TALKSTATE").is_some() && play.play.ticks % 60 == 0 {
                 let p = &play.play;
                 println!("TALKSTATE tick {}: dialogue {} box open {} asking {} partner {:?} held {} cut {:?} fade {:.2} job {:?} bars {:.2} state {} flags {}", p.ticks, p.dialogue_open, p.textbox.open, p.textbox.asking(), p.talk_partner, p.held, p.cut.map(|c| c.state), p.fade.alpha, p.job_pack(), p.bars.progress, p.player.loco.state, p.state.flags.len());
             }
             // NEOPETS_TRACE_COOPPOS (diagnostic): every player's position, hero and camera eye
             // every 60 ticks (local co-op).
-            if std::env::var_os("NEOPETS_TRACE_COOPPOS").is_some() && play.play.ticks % 60 == 0 && !play.play.others.is_empty() {
+            if crate::envs::var_os("NEOPETS_TRACE_COOPPOS").is_some() && play.play.ticks % 60 == 0 && !play.play.others.is_empty() {
                 let p = &play.play;
                 let row = |q: &crate::play::Player| format!("{:?} who {} eye {:?} flash {} items {}", q.loco.position().map(|v| v.round()), q.who, q.camera.eye.map(|v| v.round()), q.hero_flash, q.items_drawn.len());
                 let others: Vec<String> = p.others.iter().map(row).collect();
@@ -2425,10 +2429,10 @@ fn step_sim(
             // NEOPETS_NET_GAMEOVER=T (diagnostic, not on a joiner): every player falls on play
             // tick T (the game-over page); NEOPETS_NET_CONTINUE: Cross on the page every second.
             if !play.play.net_follow {
-                if std::env::var("NEOPETS_NET_GAMEOVER").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+                if crate::envs::var("NEOPETS_NET_GAMEOVER").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
                     // NEOPETS_NET_SNAPSHOT: as if the game had been saved just before (Continue
                     // then reloads it instead of going to the title screen).
-                    if std::env::var_os("NEOPETS_NET_SNAPSHOT").is_some() {
+                    if crate::envs::var_os("NEOPETS_NET_SNAPSHOT").is_some() {
                         let mut slot = neopets_sim::save::Slot::empty();
                         play.play.write_slot(&mut slot, b"DIAG");
                         play.play.snapshot = Some(slot);
@@ -2436,12 +2440,12 @@ fn step_sim(
                     play.play.diag_game_over();
                     info!("net: game over forced on tick {}", play.play.ticks);
                 }
-                if let Some(t) = std::env::var("NEOPETS_NET_GAMEOVER").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&t| play.play.ticks > t && (play.play.ticks - t) % 120 == 0) {
+                if let Some(t) = crate::envs::var("NEOPETS_NET_GAMEOVER").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&t| play.play.ticks > t && (play.play.ticks - t) % 120 == 0) {
                     let p = &play.play;
                     info!("net: {} ticks after the fall: state {} hero {} page {:?} flag E {} mode {} timer E {} clip {:?} hp {} others down {:?} job {} dialogue {}", p.ticks - t, p.player.loco.state, p.hero_index, p.death.page, p.death.flag_e, p.death.mode, p.death.timer_e.running(), p.player.hero.clip_state(), p.player.hero_hp, p.others.iter().map(|o| o.down).collect::<Vec<_>>(), p.job.is_some(), p.dialogue_open);
                 }
                 // NEOPETS_NET_MOVIE="T:m": movie m queued on play tick T, as a script would.
-                if let Some((t, m)) = std::env::var("NEOPETS_NET_MOVIE").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
+                if let Some((t, m)) = crate::envs::var("NEOPETS_NET_MOVIE").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
                     if t == play.play.ticks {
                         // Queued before this tick's count of new movies: sent here.
                         play.play.state.movie_queue.push(m);
@@ -2451,7 +2455,7 @@ fn step_sim(
                     }
                 }
                 // NEOPETS_NET_P2HP="T:hp": player 2's health set on play tick T.
-                if let Some((t, hp)) = std::env::var("NEOPETS_NET_P2HP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<i32>().ok()?))) {
+                if let Some((t, hp)) = crate::envs::var("NEOPETS_NET_P2HP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<i32>().ok()?))) {
                     if t == play.play.ticks {
                         if let Some(o) = play.play.others.first_mut() {
                             o.hero_hp = hp;
@@ -2461,7 +2465,7 @@ fn step_sim(
                 }
                 // NEOPETS_NET_PET="T:type": a petpet of that type activated on play tick T (after
                 // any fresh game the start makes).
-                if let Some((t, ty)) = std::env::var("NEOPETS_NET_PET").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<i32>().ok()?))) {
+                if let Some((t, ty)) = crate::envs::var("NEOPETS_NET_PET").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<i32>().ok()?))) {
                     if t == play.play.ticks {
                         play.play.activate_pet(ty, 30000, 30000);
                         info!("net: petpet {ty} activated on tick {t}");
@@ -2473,29 +2477,29 @@ fn step_sim(
                 }
                 // NEOPETS_NET_BOSSHP="T:hp[;T:hp...]": every boss of the world set to hp on tick T
                 // (as hits would; the monster bar follows).
-                for (t, hp) in std::env::var("NEOPETS_NET_BOSSHP").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<i32>().ok()?))) {
+                for (t, hp) in crate::envs::var("NEOPETS_NET_BOSSHP").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<i32>().ok()?))) {
                     if t == play.play.ticks {
                         play.play.diag_gelert_hp(hp);
                         info!("net: bosses set to {hp} on tick {t}");
                     }
                 }
                 // NEOPETS_TRACE_NETCLIP: the host's own hero's clip every 30 ticks (to compare).
-                if std::env::var_os("NEOPETS_TRACE_NETCLIP").is_some() && play.play.ticks % 30 == 0 {
+                if crate::envs::var_os("NEOPETS_TRACE_NETCLIP").is_some() && play.play.ticks % 30 == 0 {
                     println!("NETCLIP host tick {}: hero state {} clip {:?} rate {:.2}", play.play.ticks, play.play.player.loco.state, play.play.player.hero.clip_state(), play.play.player.loco.rate);
                 }
                 // NEOPETS_NET_STOPAT=T: hosting (or joining) stopped on play tick T.
-                if std::env::var("NEOPETS_NET_STOPAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+                if crate::envs::var("NEOPETS_NET_STOPAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
                     netr.request = Some(net::Request::Leave);
                 }
                 // NEOPETS_NET_REMOVE=T: the Multiplayer page's Remove player 2 on play tick T.
-                if std::env::var("NEOPETS_NET_REMOVE").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) && netr.any_peer() {
+                if crate::envs::var("NEOPETS_NET_REMOVE").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) && netr.any_peer() {
                     netr.request = Some(net::Request::Remove);
                 }
                 // NEOPETS_NET_NOTICE=T: the saved notice sent on play tick T, as a save would.
-                if std::env::var("NEOPETS_NET_NOTICE").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) && netr.any_peer() {
+                if crate::envs::var("NEOPETS_NET_NOTICE").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) && netr.any_peer() {
                     netr.push_event(net::Event::Notice(net::NOTICE_SAVED));
                 }
-                if std::env::var_os("NEOPETS_NET_CONTINUE").is_some() && play.play.death.page.is_some() && play.play.ticks % 60 == 0 {
+                if crate::envs::var_os("NEOPETS_NET_CONTINUE").is_some() && play.play.death.page.is_some() && play.play.ticks % 60 == 0 {
                     input.jump = true;
                     info!("net: Cross on the game-over page on tick {}", play.play.ticks);
                 }
@@ -2503,7 +2507,7 @@ fn step_sim(
             // NEOPETS_TRACE_SETFLAG="tick:flag[,...]" in a window too (diagnostic, not on a
             // joiner): a story flag set on those play ticks, as in the trace.
             if !play.play.net_follow {
-                for g in std::env::var("NEOPETS_TRACE_SETFLAG").unwrap_or_default().split(',') {
+                for g in crate::envs::var("NEOPETS_TRACE_SETFLAG").unwrap_or_default().split(',') {
                     let n: Vec<u64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
                     if let [t, flag] = n[..] {
                         if t == play.play.ticks {
@@ -2514,7 +2518,7 @@ fn step_sim(
                 // NEOPETS_COOP_TALK="tick:name[:look]" in a window too (diagnostic, hosting or
                 // local co-op): player 2 (online, the joiner's) put in front of that character on
                 // that play tick, pressing Square (not with :look, which only shows its prompt).
-                if let Some((t, rest)) = std::env::var("NEOPETS_COOP_TALK").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string())) {
+                if let Some((t, rest)) = crate::envs::var("NEOPETS_COOP_TALK").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string())) {
                     if t == Some(play.play.ticks) {
                         let (name, look) = match rest.strip_suffix(":look") {
                             Some(n) => (n.to_string(), true),
@@ -2526,7 +2530,7 @@ fn step_sim(
                 }
                 // NEOPETS_BOSS_DEFEAT="tick" in a window too: the developer menu's defeat of
                 // every enemy and boss on that play tick (diagnostic, for a screenshot).
-                if let Some(k) = std::env::var("NEOPETS_BOSS_DEFEAT").ok().and_then(|v| v.split(',').next()?.trim().parse::<u64>().ok()) {
+                if let Some(k) = crate::envs::var("NEOPETS_BOSS_DEFEAT").ok().and_then(|v| v.split(',').next()?.trim().parse::<u64>().ok()) {
                     if play.play.ticks == k {
                         let n = play.play.diag_defeat_bosses();
                         info!("developer defeat on play tick {k}: {n} acted on");
@@ -2557,7 +2561,7 @@ fn step_sim(
                 netr.apart_sync(&mut play.play.state, me);
                 if play.play.net_apart {
                     play.play.apart_down_step();
-                    if std::env::var_os("NEOPETS_TRACE_APART").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_APART").is_some() {
                         static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
                         if let Ok(mut l) = LAST.lock() {
                             if *l != play.play.last_door {
@@ -2566,7 +2570,7 @@ fn step_sim(
                             }
                         }
                     }
-                    if std::env::var_os("NEOPETS_TRACE_APART").is_some() && play.play.ticks % 300 == 0 {
+                    if crate::envs::var_os("NEOPETS_TRACE_APART").is_some() && play.play.ticks % 300 == 0 {
                         let p = &play.play;
                         info!("net: apart tick {}: world {} job {:?} at {:?} state {} dialogue {} cut {} | {}", p.ticks, p.world.pack, p.job.is_some(), p.player.loco.position().map(|v| v.round()), p.player.loco.state, p.dialogue_open, p.cut.is_some_and(|c| c.state != 0), p.last_door);
                     }
@@ -2575,7 +2579,7 @@ fn step_sim(
             // NEOPETS_NET_P2AT="T:x,z,y" (diagnostic, hosting): player 2 put there on play tick T;
             // NEOPETS_NET_AT="T:x,z,y" (not following): player 1 the same.
             for (key, p2) in [("NEOPETS_NET_P2AT", true), ("NEOPETS_NET_AT", false)] {
-                if let Some((t, at)) = std::env::var(key).ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| {
+                if let Some((t, at)) = crate::envs::var(key).ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| {
                     let n: Vec<f32> = b.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                     Some((a.trim().parse::<u64>().ok()?, [*n.first()?, *n.get(2)?, *n.get(1)?]))
                 }) {
@@ -2593,7 +2597,7 @@ fn step_sim(
             // n of the current world with its door confirmed. NEOPETS_NET_DOORAT="T:n[;T:n...]" (not
             // following): player 1 the same, on each tick listed.
             for (key, p2) in [("NEOPETS_NET_P2DOOR", true), ("NEOPETS_NET_DOORAT", false)] {
-                let list = std::env::var(key).unwrap_or_default();
+                let list = crate::envs::var(key).unwrap_or_default();
                 for (t, n) in list.split(';').filter_map(|v| v.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
                     if t == play.play.ticks && !play.play.net_follow {
                         if p2 {
@@ -2618,14 +2622,14 @@ fn step_sim(
                 // (it does not end up against a wall).
                 // NEOPETS_NET_SWITCHAT=T (diagnostic): this side holds L1 and R1 (the hero switch)
                 // for play ticks T to T+5.
-                if let Some(t) = std::env::var("NEOPETS_NET_SWITCHAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+                if let Some(t) = crate::envs::var("NEOPETS_NET_SWITCHAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                     if (t..t + 6).contains(&play.play.ticks) {
                         (input.guard, input.run) = (true, true);
                     }
                 }
                 // NEOPETS_NET_WALK_TICKS=n (diagnostic): the walk only for this side's first n play ticks.
-                let walk_on = std::env::var("NEOPETS_NET_WALK_TICKS").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_none_or(|n| play.play.ticks < n);
-                if let Some(v) = std::env::var_os("NEOPETS_NET_WALK").filter(|_| walk_on) {
+                let walk_on = crate::envs::var("NEOPETS_NET_WALK_TICKS").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_none_or(|n| play.play.ticks < n);
+                if let Some(v) = crate::envs::var_os("NEOPETS_NET_WALK").filter(|_| walk_on) {
                     input.forward = 1.0;
                     // NEOPETS_NET_WALK=round: round in circles with no jumps (the motion trace).
                     if v == "circle" || v == "round" {
@@ -2652,7 +2656,7 @@ fn step_sim(
                 let c = &mut netr.counts;
                 c.0 = c.0.wrapping_add(input.jump as u8);
                 // NEOPETS_TRACE_NETINPUT (diagnostic): each jump press as it leaves this side.
-                if input.jump && std::env::var_os("NEOPETS_TRACE_NETINPUT").is_some() {
+                if input.jump && crate::envs::var_os("NEOPETS_TRACE_NETINPUT").is_some() {
                     info!("net: jump {} pressed", c.0);
                 }
                 c.1 = c.1.wrapping_add(input.attack as u8);
@@ -2666,7 +2670,7 @@ fn step_sim(
                 out.seen = netr.seen_tick;
                 // NEOPETS_NET_ITEMCMD="T:kind:a:b" (diagnostic): an item-screen command from this
                 // side on play tick T (net::cmd_of's numbering).
-                if let Some(v) = std::env::var("NEOPETS_NET_ITEMCMD").ok() {
+                if let Some(v) = crate::envs::var("NEOPETS_NET_ITEMCMD").ok() {
                     let n: Vec<u64> = v.split(':').filter_map(|x| x.trim().parse().ok()).collect();
                     if let [t, k, a, b] = n[..] {
                         if t == play.play.ticks {
@@ -2687,7 +2691,7 @@ fn step_sim(
                 play.play.effects.share.log = None;
                 // NEOPETS_TRACE_NETOWN (diagnostic): what this side's own game changes of the
                 // shared story in its tick (the host's comes with its states).
-                let own = std::env::var_os("NEOPETS_TRACE_NETOWN").is_some().then(|| {
+                let own = crate::envs::var_os("NEOPETS_TRACE_NETOWN").is_some().then(|| {
                     let s = &play.play.state;
                     (s.flags.clone(), s.items.clone(), s.neopoints, s.collected.clone(), s.maps.clone(), play.play.job.is_some(), play.play.world.pack)
                 });
@@ -2714,7 +2718,7 @@ fn step_sim(
                 }
                 // NEOPETS_TRACE_PREDICT (diagnostic): how many ticks from a press of the stick
                 // to this side's own player moving, and from an attack press to its swing.
-                if std::env::var_os("NEOPETS_TRACE_PREDICT").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_PREDICT").is_some() {
                     let now = play.play.ticks;
                     let swinging = play.play.others.first().is_some_and(|o| o.loco.state == neopets_sim::hero::ATTACK);
                     let a = &mut play.play.predict.attack_response;
@@ -2757,7 +2761,7 @@ fn step_sim(
                 }
                 // The joiner hears the host's sounds, not its own game's (net.rs events).
                 // NEOPETS_TRACE_NETEV: the events played so far, every 300 ticks (diagnostic).
-                if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() && play.play.ticks % 300 == 0 {
+                if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() && play.play.ticks % 300 == 0 {
                     let cpu = std::mem::take(&mut netr.cpu_us);
                     let own_stalls = std::mem::take(&mut netr.own_smooth.2);
                     let own_jerks = std::mem::take(&mut netr.own_jerk.1);
@@ -2826,7 +2830,7 @@ fn step_sim(
                         bad_host = true;
                     }
                     // NEOPETS_TRACE_NETCLIP (diagnostic): the host's hero's clip here every 30 ticks.
-                    if std::env::var_os("NEOPETS_TRACE_NETCLIP").is_some() && play.play.ticks % 30 == 0 {
+                    if crate::envs::var_os("NEOPETS_TRACE_NETCLIP").is_some() && play.play.ticks % 30 == 0 {
                         println!("NETCLIP joiner tick {}: host hero state {} clip {:?}", play.play.ticks, play.play.player.loco.state, play.play.player.hero.clip_state());
                     }
                     netr.cpu_us = netr.cpu_us.saturating_add(started.elapsed().as_micros() as u64);
@@ -2856,7 +2860,7 @@ fn step_sim(
                             }
                             // NEOPETS_TRACE_MOTION (diagnostic): each tick's step of both heroes
                             // here, whether this side's is predicted, and the buffer.
-                            if std::env::var_os("NEOPETS_TRACE_MOTION").is_some() {
+                            if crate::envs::var_os("NEOPETS_TRACE_MOTION").is_some() {
                                 println!("MOTION tick {} own {:.4} host {:.4} predict {} starve {} queue {} state {} host state {} from {}", play.play.ticks, step[0].hypot(step[2]), netr.smooth.1, play.play.predict.active as u8, netr.starve, netr.queue.len(), play.play.others[0].loco.state, play.play.player.loco.state, s.tick);
                             }
                             netr.own_jerk.0 = step;
@@ -2879,7 +2883,7 @@ fn step_sim(
                 if bad_host {
                     netr.drop_host();
                 }
-                if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() && play.play.ticks % 300 == 0 {
+                if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() && play.play.ticks % 300 == 0 {
                     let p = &play.play;
                     println!("NETFX joiner tick {} (missing {:?}) (told {:?}): {} particles, {} spawners, {} objects, {} shots, music {:?} bank {:?}, fade {}, bars {:.2}, message {:?}, flags {} items {} NP {}, world items {} broken {} hidden {}, objects {:?}, monster bar {:?}, boss hp {:?}, pet {:?}", p.ticks, netr.world_held.as_ref().map(|h| h.1.chars.iter().filter(|k| !p.characters.iter().any(|c| (c.pack, c.slot, c.ordinal as u32) == **k)).count()), netr.world_held.as_ref().map(|h| (h.0, h.1.items.len(), h.1.items.iter().filter(|e| e.0 == p.world.pack || p.other.as_ref().is_some_and(|o| o.pack == e.0)).count(), h.1.pack)), p.effects.live_particles(), p.effects.live_spawners(), p.effects.objects.iter().flatten().count(), p.shots.slots.iter().flatten().count(), p.music.channels.map(|c| (c.stream, c.volume)), p.bank_music.playing, p.fade.alpha, p.bars.progress, p.message.map(|m| m.0), p.state.flags.len(), p.state.items.len(), p.state.neopoints, p.pools.iter().filter(|(k, _)| **k == p.world.pack || p.other.as_ref().is_some_and(|o| o.pack == **k)).map(|(_, pl)| pl.live()).sum::<usize>(), p.world.breakables.iter().filter(|b| b.state == 2).count(), p.characters.iter().filter(|c| c.inactive).count(), p.world.object_anims.iter().enumerate().filter(|(_, o)| o.state != 3).map(|(i, o)| (i, o.state, o.drawn)).collect::<Vec<_>>(), p.monster_bar.target.map(|_| (p.monster_bar.name.clone(), p.monster_bar.fill)), p.characters.iter().filter(|c| c.boss.is_some() || c.gnarfas.is_some() || c.knight.is_some() || c.gelert.is_some() || c.ixi.is_some() || c.serpent.is_some()).map(|c| c.hp).collect::<Vec<_>>(), p.pet_char.and_then(|id| p.characters.iter().find(|c| c.id == id)).map(|c| (c.pack, c.slot, c.ordinal, c.position.map(|v| (v * 10.0).round() / 10.0))));
                     println!("NETREEDS joiner tick {}: {} reeds down", play.play.ticks, play.play.net_reeds().iter().map(|e| (0..e.2 as usize).filter(|k| e.3[k / 4] >> (2 * (k % 4)) & 3 != 0).count()).sum::<usize>());
@@ -2900,7 +2904,7 @@ fn step_sim(
                 play.play.tick(&input, pad);
                 // NEOPETS_TRACE_SCENE=n in a window too (diagnostic): the scene report on each of the
                 // first 11 ticks, then every n ticks, with the scripted walks' targets.
-                if let Some(n) = std::env::var("NEOPETS_TRACE_SCENE").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+                if let Some(n) = crate::envs::var("NEOPETS_TRACE_SCENE").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
                     if play.play.ticks % n == 0 || play.play.ticks < 12 {
                         println!("SCENE {} | {} | walkers {:?}", play.play.diag_scene_report(), play.play.scene_status(), play.play.diag_walk_targets());
                     }
@@ -2945,7 +2949,7 @@ fn step_sim(
                     play.play.coop_step(&inputs);
                     // NEOPETS_TRACE_FEED (diagnostic, hosting): each tick, whether each joiner's
                     // player was held and player 2's place.
-                    if play.play.coop_remote && std::env::var_os("NEOPETS_TRACE_FEED").is_some() {
+                    if play.play.coop_remote && crate::envs::var_os("NEOPETS_TRACE_FEED").is_some() {
                         println!("FEED tick {} hold {:?} input {:?} p2 {:?}", play.play.ticks, coop.hold, netr.fed_input(), play.play.others.first().map(|o| o.loco.position().map(|v| (v * 100.0).round() / 100.0)));
                     }
                 }
@@ -2963,7 +2967,7 @@ fn step_sim(
                 // period, the hero breaks the nearest intact breakable and drops coins (so the
                 // joiner's copy can be checked).
                 if play.play.coop_remote {
-                    if let Some((a, b)) = std::env::var("NEOPETS_NET_BREAK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
+                    if let Some((a, b)) = crate::envs::var("NEOPETS_NET_BREAK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
                         if play.play.ticks >= a && (play.play.ticks - a) % b.max(1) == 0 {
                             play.play.diag_break_nearest();
                             let n = play.play.dev_drop(160, 6.0);
@@ -2974,7 +2978,7 @@ fn step_sim(
                 // NEOPETS_NET_COINS="first:every" (diagnostic, hosting): from that tick, on each
                 // period, coins dropped ahead of the host's hero (so a joiner beside it sees them).
                 if play.play.coop_remote {
-                    if let Some((a, b)) = std::env::var("NEOPETS_NET_COINS").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
+                    if let Some((a, b)) = crate::envs::var("NEOPETS_NET_COINS").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
                         if play.play.ticks >= a && (play.play.ticks - a) % b.max(1) == 0 {
                             let n = play.play.dev_drop(160, 6.0);
                             info!("net test: dropped coins ahead of the host ({n} world items)");
@@ -3021,12 +3025,12 @@ fn step_sim(
                     // Each joiner's welcome (after a world change), rumble and state.
                     netr.host_tick(&mut play.play, walked);
                     // NEOPETS_TRACE_MOTION (diagnostic): the host's own hero's step each tick.
-                    if std::env::var_os("NEOPETS_TRACE_MOTION").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_MOTION").is_some() {
                         let at = play.play.player.loco.position();
                         let b = std::mem::replace(&mut netr.own_smooth.0, Some(at)).unwrap_or(at);
                         println!("HOSTMOTION tick {} step {:.4} state {}", play.play.ticks, (at[0] - b[0]).hypot(at[2] - b[2]), play.play.player.loco.state);
                     }
-                    if std::env::var_os("NEOPETS_TRACE_NETEV").is_some() && play.play.ticks % 300 == 0 {
+                    if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() && play.play.ticks % 300 == 0 {
                         let p = &play.play;
                         if let Some(o) = p.others.first() {
                             println!("NETP2 host tick {}: p2 quick open {} mote open {} selection {}", p.ticks, o.quick.open, o.mote_panel.open, o.mote_panel.selection);
@@ -3074,12 +3078,12 @@ fn step_sim(
                 }
             }
             // NEOPETS_TRACE_QUICK=n: an Up press edge on play tick n (the quick-item panel opens).
-            if std::env::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+            if crate::envs::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
                 play.play.panel_latch.up = true;
             }
             // NEOPETS_TRACE_BOOK="value@n": the book cursor set to a station value on play tick n
             // (diagnostic: the reader opens on the next pass).
-            if let Some((v, k)) = std::env::var("NEOPETS_TRACE_BOOK").ok().and_then(|v| v.split_once('@').and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<u64>().ok()?)))) {
+            if let Some((v, k)) = crate::envs::var("NEOPETS_TRACE_BOOK").ok().and_then(|v| v.split_once('@').and_then(|(a, b)| Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<u64>().ok()?)))) {
                 if k == play.play.ticks {
                     play.play.books.cursor = v;
                 }
@@ -3087,7 +3091,7 @@ fn step_sim(
             // NEOPETS_TRACE_PAGE="map@n", "journal@n", "options@n" or "sound@n": View Map, View Quests,
             // the Options page or the Sound page on play tick n
             // (diagnostic, for a screenshot).
-            if let Some((page, k)) = std::env::var("NEOPETS_TRACE_PAGE").ok().and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.trim().parse::<u64>().ok()))) {
+            if let Some((page, k)) = crate::envs::var("NEOPETS_TRACE_PAGE").ok().and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.trim().parse::<u64>().ok()))) {
                 if k == Some(play.play.ticks) {
                     // "save@n": the save screen, as a save point's Square press opens it.
                     if page == "save" {
@@ -3101,7 +3105,7 @@ fn step_sim(
                 }
             }
             // NEOPETS_COOP_START=tick (diagnostic): player 2's Start on that play tick.
-            if std::env::var("NEOPETS_COOP_START").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+            if crate::envs::var("NEOPETS_COOP_START").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
                 coop.pause = Some(0);
             }
             // Co-op on one PC: another player's Start opens its item screen, as player 1's Start
@@ -3121,7 +3125,7 @@ fn step_sim(
             }
             // NEOPETS_TRACE_QUITBOX=n: the pause page with its quit box open on play tick n
             // (diagnostic, for a screenshot).
-            if std::env::var("NEOPETS_TRACE_QUITBOX").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+            if crate::envs::var("NEOPETS_TRACE_QUITBOX").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
                 if let (Some(m), Some(a)) = (menu.as_deref_mut(), art.as_deref()) {
                     m.flow.set(&a.f, menus::PAUSE);
                     m.flow.open_quit_box();
@@ -3129,7 +3133,7 @@ fn step_sim(
             }
             // NEOPETS_TRACE_QUIT=n also works in the window: Quit's teardown on play tick n of
             // the first game, then play again at once (the front end's pages are skipped).
-            if play.play.generation == 0 && std::env::var("NEOPETS_TRACE_QUIT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+            if play.play.generation == 0 && crate::envs::var("NEOPETS_TRACE_QUIT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
                 quit = true;
                 if netr.role != net::Role::Off {
                     netr.request = Some(net::Request::Leave);
@@ -3156,7 +3160,7 @@ fn step_sim(
             // 504 to 511): every texture saved as private/shots/outfit_R_K.png with its fur
             // verdict, and the fur ones recoloured blue as outfit_R_K_blue.png (hero_colour.rs).
             static OUTFITS: std::sync::Once = std::sync::Once::new();
-            if std::env::var_os("NEOPETS_TRACE_OUTFITS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_OUTFITS").is_some() {
                 OUTFITS.call_once(|| {
                     for r in 504..=519u32 {
                         let Ok(Some(m)) = archive_view::model(&mut archive.disc, &archive.index, r) else { continue };
@@ -3188,7 +3192,7 @@ fn step_sim(
             }
             // NEOPETS_OUTFIT=k (diagnostic, 0 to 7): Tor wears body item 119 + k (outfit 504 + k)
             // once play runs, to picture each outfit.
-            if let Some(k) = std::env::var("NEOPETS_OUTFIT").ok().and_then(|v| v.trim().parse::<u16>().ok()).filter(|&k| k < 8 && play.play.ticks > 30) {
+            if let Some(k) = crate::envs::var("NEOPETS_OUTFIT").ok().and_then(|v| v.trim().parse::<u16>().ok()).filter(|&k| k < 8 && play.play.ticks > 30) {
                 play.play.equipment.entries[2][0] = Some(119 + k);
             }
             let h = play.play.hero_index.min(1);
@@ -3318,7 +3322,7 @@ fn step_sim(
         // god mode with NEOPETS_TRACE_GOD, so a traced moment can be pictured.
         static SHOT_BOSS: std::sync::Once = std::sync::Once::new();
         SHOT_BOSS.call_once(|| {
-            if let Some(n) = std::env::var("NEOPETS_SHOT_BOSS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n < play::BOSSES.len()) {
+            if let Some(n) = crate::envs::var("NEOPETS_SHOT_BOSS").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&n| n < play::BOSSES.len()) {
                 dev.boss = Some(n);
             }
         });
@@ -3508,7 +3512,7 @@ fn orbit_camera(
 /// of the hero, then the player's name for it, then the date. NEOPETS_STATES_DIR moves it
 /// (diagnostic, so a trace never touches the player's states).
 fn states_dir() -> String {
-    std::env::var("NEOPETS_STATES_DIR").unwrap_or_else(|_| "private/saves/states".to_string())
+    crate::envs::var("NEOPETS_STATES_DIR").unwrap_or_else(|_| "private/saves/states".to_string())
 }
 
 /// A save state under a new id, named `name`; returns its id.
@@ -3569,7 +3573,7 @@ fn press_keys(time: Res<Time<bevy::time::Real>>, mut keys: ResMut<ButtonInput<Ke
     const LETTERS: [KeyCode; 26] = [KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ];
     const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
     let plan = plan.get_or_insert_with(|| {
-        std::env::var("NEOPETS_PRESS")
+        crate::envs::var("NEOPETS_PRESS")
             .unwrap_or_default()
             .split(',')
             .filter_map(|w| {
@@ -3619,7 +3623,7 @@ struct TestPad;
 /// RightTrigger, LeftTrigger2, RightTrigger2, Start, Select.
 fn press_pad(mut commands: Commands, time: Res<Time<bevy::time::Real>>, mut pads: Query<&mut Gamepad, With<TestPad>>, mut plan: Local<Option<Vec<(GamepadButton, f32, u8)>>>) {
     let plan = plan.get_or_insert_with(|| {
-        std::env::var("NEOPETS_PAD_PRESS")
+        crate::envs::var("NEOPETS_PAD_PRESS")
             .unwrap_or_default()
             .split(',')
             .filter_map(|w| {
@@ -3677,7 +3681,7 @@ fn toggle_autopilot(keys: Res<ButtonInput<KeyCode>>, play: Option<ResMut<PlaySta
         info!("Autopilot off (Dev mode off)");
     }
     // NEOPETS_AUTO_HELPERS (diagnostic): --autoplay starts with players 2 to 4 only.
-    let helpers = start.0 && std::env::var_os("NEOPETS_AUTO_HELPERS").is_some();
+    let helpers = start.0 && crate::envs::var_os("NEOPETS_AUTO_HELPERS").is_some();
     if (settings.dev_mode && keys.just_pressed(KeyCode::F7)) || std::mem::take(&mut start.0) {
         play.play.toggle_autopilot();
         if helpers && play.play.autopilot.is_some() {
@@ -4001,7 +4005,7 @@ fn toggle_view(
 /// passes without the texture.
 fn mask_never_cuts(t: &neopets_data::model::ModelTexture, part: &neopets_data::model::MeshPart) -> bool {
     // NEOPETS_NO_OPAQUE_TWIN: every textured part keeps Mask(0.5) (diagnostic).
-    if std::env::var_os("NEOPETS_NO_OPAQUE_TWIN").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_OPAQUE_TWIN").is_some() {
         return false;
     }
     let tex = t.image.rgba.chunks_exact(4).map(|p| p[3]).min().unwrap_or(255) as f32 / 255.0;
@@ -4017,7 +4021,7 @@ fn mask_never_cuts(t: &neopets_data::model::ModelTexture, part: &neopets_data::m
 fn drawn_indices(part: &neopets_data::model::MeshPart) -> Vec<u32> {
     // Only a textured part draws Mask(0.5); an untextured one draws solid whatever its vertex
     // alpha, so it keeps every triangle.
-    if part.colors.is_empty() || part.texture.is_none() || std::env::var_os("NEOPETS_KEEP_CUT").is_some() {
+    if part.colors.is_empty() || part.texture.is_none() || crate::envs::var_os("NEOPETS_KEEP_CUT").is_some() {
         return part.indices.clone();
     }
     let cut = |i: u32| part.colors.get(i as usize).is_none_or(|c| c[3].min(1.0) < 0.5);
@@ -4032,7 +4036,7 @@ fn drawn_indices(part: &neopets_data::model::MeshPart) -> Vec<u32> {
 /// 1230). Such a part is drawn blended with its vertex alpha instead (`blend_twin`), outside
 /// the prepass.
 fn vertex_fades(part: &neopets_data::model::MeshPart) -> bool {
-    std::env::var_os("NEOPETS_NO_FADE_BLEND").is_none()
+    crate::envs::var_os("NEOPETS_NO_FADE_BLEND").is_none()
         && part.texture.is_some()
         && part.colors.iter().any(|c| c[3] < 0.5)
         && part.colors.iter().any(|c| c[3] >= 0.5)
@@ -4054,7 +4058,7 @@ fn only_blended(m: &neopets_data::model::ModelData, p: &neopets_data::model::Mes
 /// are drawn so. NEOPETS_NO_LAYER_BLEND turns the rule off (diagnostic).
 pub(crate) fn fails_alpha_test(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart) -> bool {
     let Some(t) = p.texture.and_then(|t| m.textures.get(t)) else { return false };
-    if pass1::blend_of(p.alpha).0 < 2 || pass1::dest_alpha(p.alpha) || std::env::var_os("NEOPETS_NO_LAYER_BLEND").is_some() {
+    if pass1::blend_of(p.alpha).0 < 2 || pass1::dest_alpha(p.alpha) || crate::envs::var_os("NEOPETS_NO_LAYER_BLEND").is_some() {
         return false;
     }
     let texture = t.image.rgba.chunks_exact(4).map(|q| q[3]).max().unwrap_or(255) as f32 / 255.0;
@@ -4363,7 +4367,7 @@ struct ObjFade {
 /// NEOPETS_NO_OBJ_FADE: no fades drawn (diagnostic).
 fn sync_object_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut ObjFade, &mut MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(state) = state else { return };
-    if std::env::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
         return;
     }
     for (mut f, mut mat) in &mut parts {
@@ -4402,7 +4406,7 @@ struct LayerFade {
 /// Each frame: a layer part takes its object's opacity (`sync_object_fades`). NEOPETS_NO_OBJ_FADE: none (diagnostic).
 fn sync_layer_fades(state: Option<Res<PlayState>>, mut parts: Query<(&mut LayerFade, &MeshMaterial3d<pass1::Pass1Material>)>, mut materials: ResMut<Assets<pass1::Pass1Material>>) {
     let Some(state) = state else { return };
-    if std::env::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_OBJ_FADE").is_some() {
         return;
     }
     for (mut f, mat) in &mut parts {
@@ -4457,14 +4461,14 @@ fn sync_worlds(
     let p = &state.play;
     let mask = |pack: u32| p.display_mask.get(&pack).copied().unwrap_or(0);
     // NEOPETS_SCENE_MASK=n: the world layer mask forced (diagnostic).
-    let forced = std::env::var("NEOPETS_SCENE_MASK").ok().and_then(|v| v.parse::<u32>().ok());
+    let forced = crate::envs::var("NEOPETS_SCENE_MASK").ok().and_then(|v| v.parse::<u32>().ok());
     let layers = |pack: u32| forced.unwrap_or(mask(pack) | p.story_layers());
-    if std::env::var_os("NEOPETS_SCENE_MASK_LOG").is_some() {
+    if crate::envs::var_os("NEOPETS_SCENE_MASK_LOG").is_some() {
         info!("scene layers of {}: display {} story {:#x}", p.world.pack, mask(p.world.pack), p.story_layers());
     }
     let mut want = vec![WorldPart::Scene(p.world.pack, layers(p.world.pack)), WorldPart::Objects(p.world.pack, mask(p.world.pack))];
     // NEOPETS_PERF_NOFOLIAGE: no foliage drawn (diagnostic, to measure its cost).
-    let no_foliage = std::env::var_os("NEOPETS_PERF_NOFOLIAGE").is_some();
+    let no_foliage = crate::envs::var_os("NEOPETS_PERF_NOFOLIAGE").is_some();
     let merge_foliage = !settings.original_foliage && foliage_view::merge_enabled();
     let plants_gen = |pack: u32| p.plants_built.get(&pack).copied().unwrap_or(0);
     if p.foliage.contains_key(&p.world.pack) && !no_foliage {
@@ -4485,7 +4489,7 @@ fn sync_worlds(
     // on a land too.
     let user_sky = p.user_sky().map(|(_, dome, _)| dome);
     // NEOPETS_PERF_NODOME: no sky dome (diagnostic, to measure its cost).
-    if std::env::var_os("NEOPETS_PERF_NODOME").is_none() {
+    if crate::envs::var_os("NEOPETS_PERF_NODOME").is_none() {
         want.push(WorldPart::Dome(user_sky.unwrap_or(neopets_data::area::dome_for_slot(slot))));
     }
     // The test stage has no disc scene: its own floor under the default sky dome.
@@ -4513,16 +4517,16 @@ fn sync_worlds(
         want.clear();
     }
     // NEOPETS_NO_OBJECTS / NEOPETS_NO_MASKTREE: those world parts left out (diagnostic).
-    if std::env::var_os("NEOPETS_NO_OBJECTS").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_OBJECTS").is_some() {
         want.retain(|w| !matches!(w, WorldPart::Objects(..)));
     }
-    if std::env::var_os("NEOPETS_NO_MASKTREE").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_MASKTREE").is_some() {
         want.retain(|w| !matches!(w, WorldPart::MaskTree(..)));
     }
     // Readable signs (sign_text.rs) switched on or off: the scenes are built again.
     let readable = mods.as_deref().is_some_and(|m| m.readable_signs_on()) && art.is_some();
     if signs_were.replace(readable).is_some_and(|was| was != readable) {
-        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_SIGNS").is_some() {
             println!("SIGNS readable now {readable}: the scenes are built again");
         }
         for (e, part) in &parts {
@@ -4629,7 +4633,7 @@ fn sync_worlds(
                     let Some(tree) = tree.clone() else { continue };
                     if let Ok(m) = neopets_data::model::build_tree(&bytes, &chain.chunks, tree, layers) {
                         if !m.parts.is_empty() {
-                            if std::env::var_os("NEOPETS_TRACE_BLOCK").is_some() {
+                            if crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() {
                                 let pts = m.parts.iter().flat_map(|p| p.positions.iter());
                                 let (lo, hi) = pts.fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), q| (std::array::from_fn(|k| lo[k].min(q[k])), std::array::from_fn(|k| hi[k].max(q[k]))));
                                 println!("      block {i} of {pack} mesh bounds {lo:?} to {hi:?}");
@@ -4702,7 +4706,7 @@ fn sync_worlds(
                     }
                     for (i, m) in list {
                         // NEOPETS_TRACE_OBJPART=PACK: each placed object part's material facts (diagnostic).
-                        if std::env::var("NEOPETS_TRACE_OBJPART").ok().and_then(|v| v.trim().parse::<u32>().ok()) == Some(pack) {
+                        if crate::envs::var("NEOPETS_TRACE_OBJPART").ok().and_then(|v| v.trim().parse::<u32>().ok()) == Some(pack) {
                             for (k, p) in m.parts.iter().enumerate() {
                                 let ta = p.texture.and_then(|t| m.textures.get(t)).map(|t| {
                                     let px: Vec<&[u8]> = t.image.rgba.chunks_exact(4).collect();
@@ -4777,7 +4781,7 @@ fn sync_worlds(
                             }
                         }
                         // NEOPETS_TRACE_DST_ALPHA: each part's rank and blend in an object with a 0x58 part (diagnostic).
-                        if !dst.is_empty() && std::env::var_os("NEOPETS_TRACE_DST_ALPHA").is_some() {
+                        if !dst.is_empty() && crate::envs::var_os("NEOPETS_TRACE_DST_ALPHA").is_some() {
                             for (k, _, material, _) in &parts {
                                 println!("object {i} part {k}: rank {:?} mode {:?} dst {} pass1 {}", ranks.get(*k), materials.get(material).map(|m| m.alpha_mode), dst.contains_key(k), m.parts[*k].pass1.is_some());
                             }
@@ -4849,7 +4853,7 @@ fn sync_worlds(
         // purple zone such as pack 1230's showed no haze (user's report 71).
         if let WorldPart::Dome(d) = *part {
             let haze = archive_view::dome_haze(disc, index, d);
-            if std::env::var_os("NEOPETS_TRACE_ATMOS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_ATMOS").is_some() {
                 eprintln!("ATMOS dome {d} role-10 layer: {:?}", haze.as_ref().map(|m| m.as_ref().map(|m| (m.parts.len(), m.min, m.max))));
             }
             if let Ok(Some(mut m)) = haze {
@@ -4892,7 +4896,7 @@ fn sync_worlds(
                 let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
                 let data = neopets_data::model::build_masked(&bytes, &chain.chunks, None, Some(&[401]), Some(m))?;
                 // NEOPETS_TRACE_MASKTREE: the parts the mask keeps and their bounds (diagnostic).
-                if std::env::var_os("NEOPETS_TRACE_MASKTREE").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_MASKTREE").is_some() {
                     let (lo, hi) = data.parts.iter().flat_map(|p| p.positions.iter()).fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), q| (std::array::from_fn(|k| lo[k].min(q[k])), std::array::from_fn(|k| hi[k].max(q[k]))));
                     println!("MASKTREE {pack} mask {m:#x}: {} parts, box {lo:?}..{hi:?}", data.parts.len());
                 }
@@ -4929,7 +4933,7 @@ fn sync_worlds(
                         let report = sign_text::apply(&mut m, &signs, &sign_text::Font { f: parts.f, mem: parts.mem });
                         // NEOPETS_TRACE_SIGNS: each world's Examine signs and the boards given their
                         // words (diagnostic).
-                        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+                        if crate::envs::var_os("NEOPETS_TRACE_SIGNS").is_some() {
                             for sg in signs.iter().filter(|s| s.pack == pack) {
                                 println!("SIGN {pack} trigger {} at {:.1},{:.1},{:.1}: {:?}", sg.trigger, sg.middle[0], sg.middle[1], sg.middle[2], String::from_utf8_lossy(&sg.text));
                             }
@@ -4962,10 +4966,10 @@ fn sync_worlds(
                 let mut env_textures: std::collections::HashMap<usize, Handle<Image>> = std::collections::HashMap::new();
                 let ranks = draw_order::ranks(&m);
                 for (i, mesh, material) in part_assets(&m, &mut meshes, &mut materials, &mut images) {
-                    let env = m.parts[i].texture.filter(|_| m.parts[i].env_map && std::env::var_os("NEOPETS_NO_PASS1").is_none());
+                    let env = m.parts[i].texture.filter(|_| m.parts[i].env_map && crate::envs::var_os("NEOPETS_NO_PASS1").is_none());
                     let mut e = match env {
                         Some(t) => {
-                            if std::env::var_os("NEOPETS_TRACE_PASS1").is_some() {
+                            if crate::envs::var_os("NEOPETS_TRACE_PASS1").is_some() {
                                 let q = &m.parts[i].positions;
                                 let n = q.len().max(1) as f32;
                                 let c = q.iter().fold([0.0f32; 3], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]);
@@ -4999,7 +5003,7 @@ fn sync_worlds(
                     }
                     // A variant-1 flipbook steps its own copy of the material through the cells.
                     if let (Some(fb), None) = (m.parts[i].flipbook, env) {
-                        if std::env::var_os("NEOPETS_TRACE_PASS1").is_some() {
+                        if crate::envs::var_os("NEOPETS_TRACE_PASS1").is_some() {
                             let q = &m.parts[i].positions;
                             let n = q.len().max(1) as f32;
                             let c = q.iter().fold([0.0f32; 3], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n, a[2] + p[2] / n]);
@@ -5073,11 +5077,11 @@ fn sync_worlds(
         let _load = crate::perf::span("load:scene_spawn");
         let started = std::time::Instant::now();
         let n = scene_merge::spawn(&mut commands, k, pack, b, &mut meshes, &mut materials, &mut pass1_materials, &mut images, &mut overlays, &mut ext_materials);
-        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_SIGNS").is_some() {
             println!("SIGNS scene {k:?} spawned (fresh {is_fresh}, readable {readable}), {} parts", b.model.parts.len());
         }
         // NEOPETS_TRACE_LAYER: also the time each scene took to spawn (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_LAYER").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() {
             println!("SPAWN {pack} {:.1} ms", started.elapsed().as_secs_f64() * 1000.0);
         }
         sigs.0.insert(pack, b.sigs.clone());
@@ -5137,14 +5141,14 @@ fn sync_uv_flip(
     mut cells: Local<std::collections::HashMap<(AssetId<Image>, i32, i32), Vec<Handle<Image>>>>,
 ) {
     let _span = crate::perf::span("sync_uv_flip");
-    if std::env::var_os("NEOPETS_PERF_NOSCROLL").is_some() {
+    if crate::envs::var_os("NEOPETS_PERF_NOSCROLL").is_some() {
         return;
     }
     let Some(state) = state else { return };
     let n = state.play.ticks as u16;
-    let offset_only = std::env::var_os("NEOPETS_FLIP_OFFSET").is_some();
+    let offset_only = crate::envs::var_os("NEOPETS_FLIP_OFFSET").is_some();
     // NEOPETS_TRACE_FLIP: the flipbook parts and their cells every 60 ticks (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_FLIP").is_some() && n % 60 == 0 {
+    if crate::envs::var_os("NEOPETS_TRACE_FLIP").is_some() && n % 60 == 0 {
         println!("flipbooks on tick {n}: {} parts, cells {:?}", parts.iter().count(), parts.iter().map(|(f, _)| f.0.cell(n)).collect::<Vec<_>>());
     }
     // Performance: only a changed cell is written (a get_mut marks the material changed, which
@@ -5212,7 +5216,7 @@ pub(crate) struct UvScroll([f32; 2]);
 /// pause or a cutscene and does not slow with a time scale (SPEC-0003, Speed per second).
 fn sync_uv_scroll(state: Option<Res<PlayState>>, time: Res<Time<bevy::time::Real>>, parts: Query<(&UvScroll, &MeshMaterial3d<StandardMaterial>)>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let _span = crate::perf::span("sync_uv_scroll");
-    if std::env::var_os("NEOPETS_PERF_NOSCROLL").is_some() {
+    if crate::envs::var_os("NEOPETS_PERF_NOSCROLL").is_some() {
         return;
     }
     if state.is_none() {
@@ -5246,7 +5250,7 @@ pub fn dup_level() -> u8 {
     // Read once: the part comparisons call this for every pair, hundreds of thousands of times
     // when a world loads beside another.
     static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *LEVEL.get_or_init(|| std::env::var("NEOPETS_DUP_LEVEL").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
+    *LEVEL.get_or_init(|| crate::envs::var("NEOPETS_DUP_LEVEL").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
 }
 
 /// Every built scene's part signatures by pack, merged parts included (the duplicate rule of
@@ -5360,10 +5364,11 @@ fn sync_zones(
     }
     // NEOPETS_TRACE_VIS: parts whose visibility changes, counted and printed every 300 frames
     // (diagnostic, for flicker).
-    let trace = std::env::var_os("NEOPETS_TRACE_VIS").is_some();
-    let no_zones = std::env::var_os("NEOPETS_NO_ZONES").is_some();
+    let trace = crate::envs::var_os("NEOPETS_TRACE_VIS").is_some();
+    let no_zones = crate::envs::var_os("NEOPETS_NO_ZONES").is_some();
     // NEOPETS_NO_CULL: no part skipped at its draw distance (diagnostic).
-    let no_cull = std::env::var_os("NEOPETS_NO_CULL").is_some();
+    let no_cull = crate::envs::var_os("NEOPETS_NO_CULL").is_some();
+    let gate_frame = crate::envs::var("NEOPETS_TRACE_ZONEGATE").ok().and_then(|v| v.parse::<u32>().ok());
     // With Neighbour world Original: the current world's parts its zone gates hide this frame. A neighbour's copy of
     // one of those still shows (R-0289: 880's gated-off sides show from 702's copy); a copy of a part that shows is
     // hidden as with Full, or the two fight over the same depth far off (user reports 393 and 394: a mountain behind
@@ -5393,7 +5398,7 @@ fn sync_zones(
         let want = if zone_ok && !dup && near { Visibility::Inherited } else { Visibility::Hidden };
         // NEOPETS_TRACE_ZONEGATE=n: once, on frame n, every zone-gated part of the current world
         // with its zone column, the row's answer and its box (diagnostic).
-        if std::env::var("NEOPETS_TRACE_ZONEGATE").ok().and_then(|v| v.parse::<u32>().ok()) == Some(*frame_no) {
+        if gate_frame == Some(*frame_no) {
             if let (Some(g), Some(s)) = (g, s) {
                 if g.0 == current {
                     println!("ZONEGATE part zone {} ok {zone_ok} verts {} lo {:?} hi {:?}", g.1, s.count, s.lo, s.hi);
@@ -5728,7 +5733,7 @@ fn sync_shots(
             None if state.play.pool_slot_has_fx(m.0) => None,
             // SPEC-0029 Visual update: a null part pointer draws nothing, so a shot with no effect and no part is unseen (the
             // Plant Gunner's: user's report of yellow dots; R-0240). NEOPETS_SHOT_MARKERS shows them (diagnostic).
-            None if std::env::var_os("NEOPETS_SHOT_MARKERS").is_none() => None,
+            None if crate::envs::var_os("NEOPETS_SHOT_MARKERS").is_none() => None,
             None => state.play.shots.slots.get(m.0).copied().flatten().filter(|s| s.s.visual < 5).map(|s| s.position),
         };
         match at {
@@ -6136,7 +6141,7 @@ fn sync_items(
                     // model draws nothing. Item 148 (no name), which 990's skeletons drop, is one:
                     // its slot load registers potion 50's model under 50, never under 148. This
                     // build drew a plain green marker for it (user's report 325).
-                    if std::env::var_os("NEOPETS_ITEM_MARKERS").is_some() {
+                    if crate::envs::var_os("NEOPETS_ITEM_MARKERS").is_some() {
                         let k = if neopets_sim::items::is_coin(it.id) {
                             0
                         } else if it.charm {
@@ -6243,7 +6248,7 @@ fn sync_hero_items(
             };
             let bounds = built.as_ref().map(|m| (m.min, m.max));
             if let Some(m) = built {
-                if std::env::var_os("NEOPETS_TRACE_PASS1").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_PASS1").is_some() {
                     println!("hero item model {res}: bounds {:?} to {:?}, {} parts, {} two-pass, {} env pass 0, {} flipbook", m.min, m.max, m.parts.len(), m.parts.iter().filter(|p| p.pass1.is_some()).count(), m.parts.iter().filter(|p| p.env_map).count(), m.parts.iter().filter(|p| p.flipbook.is_some()).count());
                 }
                 lit.insert(*res, (m, Vec::new()));
@@ -6323,7 +6328,7 @@ fn sync_hero_glows(
     let _span = crate::perf::span("sync_hero_glows");
     let Some(state) = state else { return };
     // NEOPETS_NO_GLOW: the glow off (diagnostic).
-    let glows = if std::env::var_os("NEOPETS_NO_GLOW").is_some() { Vec::new() } else { state.play.hero_glows() };
+    let glows = if crate::envs::var_os("NEOPETS_NO_GLOW").is_some() { Vec::new() } else { state.play.hero_glows() };
     let mut archive = archive;
     if !glows.is_empty() {
         phase.0 = (phase.0 + 0.06).rem_euclid(1.0);
@@ -6337,7 +6342,7 @@ fn sync_hero_glows(
                 let b = index.read(disc, neopets_data::effect::RESOURCE).ok()?;
                 let c = neopets_data::resource::walk_chunks(&b, None).ok()?.chunks;
                 let m = neopets_data::model::build_roles(&b, &c, None, Some(&[(*id - 283) as u16]));
-                if std::env::var_os("NEOPETS_TRACE_GLOW").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_GLOW").is_some() {
                     match &m {
                         Ok(m) => println!("glow model {id}: {} parts, {} trees, skipped {:?}, bounds {:?} to {:?}, first {:?}", m.parts.len(), m.trees, m.skipped_leaves, m.min, m.max, m.parts.first().map(|p| p.positions.iter().take(4).collect::<Vec<_>>())),
                         Err(e) => println!("glow model {id}: {e}"),
@@ -6455,7 +6460,7 @@ fn sync_effect_models(
         *slot += 1;
     }
     // NEOPETS_TRACE_FXMODELS: the live model particles, by model, with their colours, every 120 ticks (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_FXMODELS").is_some() && play.ticks % 120 == 0 && !shown.is_empty() {
+    if crate::envs::var_os("NEOPETS_TRACE_FXMODELS").is_some() && play.ticks % 120 == 0 && !shown.is_empty() {
         let mut list: Vec<String> = shown.iter().map(|(k, v)| format!("{}:{} {:.2?} at {:.1?} size {:.2} {:.2} {:.2}", k.0, k.1, v.1, v.0.w_axis.truncate().to_array(), v.0.x_axis.length(), v.0.y_axis.length(), v.0.z_axis.length())).collect();
         list.sort();
         println!("fx models on tick {}: {} live: {}", play.ticks, list.len(), list.join("; "));
@@ -6480,7 +6485,7 @@ fn sync_effect_models(
             })
         });
         made.insert((model, slot));
-        if std::env::var_os("NEOPETS_TRACE_FX").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_FX").is_some() {
             println!("effect model {model} slot {slot}: {:?} parts", data.as_ref().map(|m| m.parts.len()));
             // Each part: its bounds, vertex colour range, program, ALPHA register and blend, and texture alpha range.
             for (i, p) in data.iter().flat_map(|m| m.parts.iter().enumerate()) {
@@ -6555,7 +6560,7 @@ fn sync_effect_models(
     }
     for (root, mut t, mut vis) in &mut roots {
         // NEOPETS_HIDE_FXMODEL="a,b": those effect models are never shown (diagnostic).
-        let hidden = std::env::var("NEOPETS_HIDE_FXMODEL").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<usize>().ok() == Some(root.0 as usize)));
+        let hidden = crate::envs::var("NEOPETS_HIDE_FXMODEL").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<usize>().ok() == Some(root.0 as usize)));
         let Some(&(m, c)) = shown.get(&(root.0, root.1)).filter(|_| !hidden) else {
             set_if(&mut vis, Visibility::Hidden);
             continue;
@@ -6775,14 +6780,14 @@ fn sync_characters(
     for c in &p.characters {
         let rotation = Quat::from_rotation_y(c.facing[0].atan2(c.facing[2]));
         if !skinned.contains_key(&c.id) {
-            if std::env::var_os("NEOPETS_TRACE_CUT").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_CUT").is_some() {
                 if let Some(e) = &c.enemy {
                     println!("spawn {}: default state {}, words {:?}", c.name, e.spawn.default_state, e.spawn.words);
                 }
             }
             // NEOPETS_TRACE_CUT: each new character's triangles whose three vertex alphas are below
             // 0.5, textured and untextured (diagnostic).
-            if std::env::var_os("NEOPETS_TRACE_CUT").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_CUT").is_some() {
                 let (mut tex, mut plain, mut all) = (0, 0, 0);
                 for part in &c.model.parts {
                     let cut = |i: u32| part.colors.get(i as usize).is_some_and(|q| q[3] < 0.5);
@@ -6800,7 +6805,7 @@ fn sync_characters(
             // pass 0 (its mesh shares the part's vertices, so the skinning loop writes both), and
             // an environment-mapped pass 0 drawn by the pass-1 shader as on the scenes.
             let second = pass1_assets(&c.model, &mut meshes, &mut pass1_materials, &mut images);
-            let no_pass1 = std::env::var_os("NEOPETS_NO_PASS1").is_some();
+            let no_pass1 = crate::envs::var_os("NEOPETS_NO_PASS1").is_some();
             let mut env_textures: std::collections::HashMap<usize, Handle<Image>> = std::collections::HashMap::new();
             let env: std::collections::HashMap<usize, Handle<pass1::Pass1Material>> = c
                 .model
@@ -6943,7 +6948,7 @@ fn sync_characters(
         let on_screen = children.iter().any(|&k| seen.get(k).is_ok_and(|v| v.get()));
         // NEOPETS_PERF_NOSKIP: skin every character every frame, as before (diagnostic).
         static NOSKIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let noskip = *NOSKIP.get_or_init(|| std::env::var_os("NEOPETS_PERF_NOSKIP").is_some());
+        let noskip = *NOSKIP.get_or_init(|| crate::envs::var_os("NEOPETS_PERF_NOSKIP").is_some());
         // A far character re-skins less often: every tick within 25 units of the camera, every
         // second tick within 60, every fourth beyond (staggered by character); a flash change
         // re-skins at once.
@@ -6952,7 +6957,7 @@ fn sync_characters(
         let due = stamp.is_none_or(|(t, f, _)| f != now.1 || (now.0 >= t + every && (now.0 + c.id) % every == 0) || now.0 >= t + 2 * every);
         // NEOPETS_PERF_FREEZE: characters skinned once only (diagnostic, to measure uploads).
         static FREEZE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let freeze = *FREEZE.get_or_init(|| std::env::var_os("NEOPETS_PERF_FREEZE").is_some());
+        let freeze = *FREEZE.get_or_init(|| crate::envs::var_os("NEOPETS_PERF_FREEZE").is_some());
         // GPU skinning: the joints are written on every tick (or flash change) of a drawn
         // character, near or far, on screen or not; only the matrices go to the GPU.
         if let Some(js) = gpu_joints.get(&c.id) {
@@ -6977,7 +6982,7 @@ fn sync_characters(
             // NEOPETS_REST_POSE="name" (diagnostic): characters of that name drawn in their rest
             // pose (identity skin matrices), to tell a mesh fault from a pose fault.
             let mut skin = c.anim.skin_matrices();
-            if std::env::var("NEOPETS_REST_POSE").is_ok_and(|n| n == c.name) {
+            if crate::envs::var("NEOPETS_REST_POSE").is_ok_and(|n| n == c.name) {
                 skin.iter_mut().for_each(|m| *m = neopets_data::anim::Affine::IDENTITY);
             }
             let mut wrote = false;
@@ -7112,7 +7117,7 @@ pub(crate) fn part_assets(
                 .map(|c| [((c[0] * g).min(cap) * fix).powf(2.2), ((c[1] * g).min(cap) * fix).powf(2.2), ((c[2] * g).min(cap) * fix).powf(2.2), c[3].min(1.0)])
                 .collect();
             // NEOPETS_TRACE_ADDITIVE: each additive part's blend register and colour range (diagnostic).
-            if cap == 1.0 && std::env::var_os("NEOPETS_TRACE_ADDITIVE").is_some() {
+            if cap == 1.0 && crate::envs::var_os("NEOPETS_TRACE_ADDITIVE").is_some() {
                 let (lo, hi) = part.colors.iter().fold((f32::MAX, 0.0f32), |(l, h), c| (l.min(c[3]), h.max(c[0].max(c[1]).max(c[2]))));
                 println!("additive part {i}: alpha {:#x} fix {fix} vertex alpha min {lo:.2} colour max {hi:.2} vertices {}", part.alpha.unwrap_or(0), part.positions.len());
             }
@@ -7158,7 +7163,7 @@ pub(crate) fn pass1_assets(
     let mut textures: std::collections::HashMap<usize, Handle<Image>> = std::collections::HashMap::new();
     let mut out = Vec::new();
     // NEOPETS_NO_PASS1: pass 1 is not drawn (diagnostic, for before-and-after comparisons).
-    if std::env::var_os("NEOPETS_NO_PASS1").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_PASS1").is_some() {
         return out;
     }
     for (i, part) in m.parts.iter().enumerate() {
@@ -7185,7 +7190,7 @@ pub(crate) fn pass1_assets(
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         mesh.insert_indices(Indices::U32(part.indices.clone()));
         // NEOPETS_TRACE_PASS1: each pass-1 part's middle, UV mode and blend (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_PASS1").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_PASS1").is_some() {
             let n = part.positions.len().max(1) as f32;
             let c = part.positions.iter().fold([0.0f32; 3], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n, a[2] + q[2] / n]);
             let ta: Vec<u8> = t.image.rgba.chunks_exact(4).map(|q| q[3]).collect();
@@ -7247,11 +7252,11 @@ pub(crate) fn highlight_materials(m: &neopets_data::model::ModelData, images: &m
 /// do not.
 pub(crate) fn dest_alpha_materials(m: &neopets_data::model::ModelData, images: &mut Assets<Image>, pass1_materials: &mut Assets<pass1::Pass1Material>) -> std::collections::HashMap<usize, (Handle<pass1::Pass1Material>, Option<[f32; 2]>)> {
     let mut textures: std::collections::HashMap<usize, Handle<Image>> = std::collections::HashMap::new();
-    if std::env::var_os("NEOPETS_NO_PASS1").is_some() {
+    if crate::envs::var_os("NEOPETS_NO_PASS1").is_some() {
         return Default::default();
     }
     // NEOPETS_TRACE_DST_ALPHA: each 0x58 pass-0 part and whether it takes this material (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_DST_ALPHA").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_DST_ALPHA").is_some() {
         for (i, q) in m.parts.iter().enumerate().filter(|(_, q)| pass1::dest_alpha(q.alpha)) {
             println!("dst alpha part {i}: texture {:?} env {} flipbook {:?} scroll {:?} pass {}", q.texture, q.env_map, q.flipbook.is_some(), q.scroll, q.pass);
         }
@@ -7376,7 +7381,7 @@ fn play_trace(
     let Archive { disc, index } = &mut *archive;
     // NEOPETS_TRACE_REGIONS="a-b": the character names of regions a to b, and the actions of each
     // whose effect list starts a swing trail (diagnostic).
-    if let Some((a, b)) = std::env::var("NEOPETS_TRACE_REGIONS").ok().and_then(|v| {
+    if let Some((a, b)) = crate::envs::var("NEOPETS_TRACE_REGIONS").ok().and_then(|v| {
         let (a, b) = v.split_once('-')?;
         Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?))
     }) {
@@ -7405,7 +7410,7 @@ fn play_trace(
     };
     // NEOPETS_LOAD_SLOT=k: the trace starts from slot k (1 to 4) of the save file, as the
     // Load page would load it (diagnostic, for a player's save).
-    if let Some(k) = std::env::var("NEOPETS_LOAD_SLOT").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+    if let Some(k) = crate::envs::var("NEOPETS_LOAD_SLOT").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
         match read_save(&save_file()).and_then(|f| f.slot(k.saturating_sub(1)).cloned()) {
             Some(slot) => match load_game_from(disc, index, &play, &slot) {
                 Ok(p) => {
@@ -7421,18 +7426,18 @@ fn play_trace(
     }
     // NEOPETS_TRACE_OTHER=pack: that pack is loaded into the other buffer at the start, as a
     // slot load restores its saved T (diagnostic; 990 with 705 after the Black Knight).
-    if let Some(t) = std::env::var("NEOPETS_TRACE_OTHER").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
+    if let Some(t) = crate::envs::var("NEOPETS_TRACE_OTHER").ok().and_then(|v| v.trim().parse::<u32>().ok()) {
         if let Err(e) = play.load_other(disc, index, t) {
             eprintln!("NEOPETS_TRACE_OTHER: {t} could not load: {e}");
         }
     }
     // NEOPETS_TRACE_PAIRS: the area pairs, and the packs the start world's cells name (the door
     // rule for keeping a transition T; reports 326 and 327).
-    if std::env::var_os("NEOPETS_TRACE_PAIRS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_PAIRS").is_some() {
         println!("      PAIRS area pairs {:?}; cells of {} name {:?}", play.boot.area_pairs, play.world.pack, play.cell_packs(&play.world));
     }
     // NEOPETS_TRACE_GOD: the developer menu's god mode from the start (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_GOD").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_GOD").is_some() {
         play.cheats.god = true;
     }
     // `--campaign [FILE]` (docs/EDITOR-ROADMAP.md part 51): the trace starts as the campaign's new game starts, from
@@ -7447,30 +7452,30 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_AUTO: the autopilot plays the trace (its line every 300 ticks).
-    if std::env::var_os("NEOPETS_TRACE_AUTO").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_AUTO").is_some() {
         play.toggle_autopilot();
     }
     // NEOPETS_TRACE_DUEL="limit": the duel trace, each enemy given at most `limit` ticks
     // (default 2400); its report is printed at the end.
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_DUEL") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_DUEL") {
         play.fight_duel = Some(play::Duel { limit: v.trim().parse().unwrap_or(2400), ..Default::default() });
     }
     // NEOPETS_TRACE_BOSS=n: the trace starts as the developer menu's boss fight n does (its
     // world, start flags, stage grants, gear and placement; `play::BOSSES`), so a boss's own
     // timeline can be traced headlessly (diagnostic).
-    if let Some(b) = std::env::var("NEOPETS_TRACE_BOSS").ok().and_then(|v| v.trim().parse::<usize>().ok()).and_then(|n| play::BOSSES.get(n).copied()) {
+    if let Some(b) = crate::envs::var("NEOPETS_TRACE_BOSS").ok().and_then(|v| v.trim().parse::<usize>().ok()).and_then(|n| play::BOSSES.get(n).copied()) {
         match boss_fight(disc, index, &play, &b) {
             Ok(p) => {
                 play = p;
                 println!("      boss fight {} in {} (start index {})", b.name, b.pack, b.start);
-                play.cheats.god |= std::env::var_os("NEOPETS_TRACE_GOD").is_some();
+                play.cheats.god |= crate::envs::var_os("NEOPETS_TRACE_GOD").is_some();
             }
             Err(e) => eprintln!("Boss fight {} could not start: {e}", b.name),
         }
     }
     // NEOPETS_TRACE_QUADS="x,z,r": the world scene's mesh parts of at most 8 vertices whose
     // centre is within r of (x, z), with their texture, zone and vertices.
-    if let Some((x, z, r)) = std::env::var("NEOPETS_TRACE_QUADS").ok().and_then(|v| {
+    if let Some((x, z, r)) = crate::envs::var("NEOPETS_TRACE_QUADS").ok().and_then(|v| {
         let n: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
         (n.len() == 3).then(|| (n[0], n[1], n[2]))
     }) {
@@ -7491,15 +7496,15 @@ fn play_trace(
     }
     // NEOPETS_TRACE_CELLS="x0,z0,x1,z1,step": the current world's cell exit values over that box
     // and the packs they name (diagnostic, user report 314).
-    if let Some(n) = std::env::var("NEOPETS_TRACE_CELLS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|n| n.len() == 5) {
+    if let Some(n) = crate::envs::var("NEOPETS_TRACE_CELLS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|n| n.len() == 5) {
         println!("      CELLS of {}:\n{}", play.world.pack, play.diag_cells(n[0], n[1], n[2], n[3], n[4]));
     }
     // NEOPETS_TRACE_NP=n: the wallet starts at n Neopoints (diagnostic).
-    if let Some(n) = std::env::var("NEOPETS_TRACE_NP").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
+    if let Some(n) = crate::envs::var("NEOPETS_TRACE_NP").ok().and_then(|v| v.trim().parse::<i32>().ok()) {
         play.state.neopoints = n;
     }
     // NEOPETS_TRACE_BOSS=n: start as the developer menu's boss fight n instead (trace only).
-    if let Some(b) = std::env::var("NEOPETS_TRACE_BOSS").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|i| play::BOSSES.get(i)) {
+    if let Some(b) = crate::envs::var("NEOPETS_TRACE_BOSS").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|i| play::BOSSES.get(i)) {
         match boss_fight(disc, index, &play, b) {
             Ok(p) => play = p,
             Err(e) => eprintln!("Boss fight {} failed: {e}", b.name),
@@ -7507,7 +7512,7 @@ fn play_trace(
     }
     // NEOPETS_TRACE_AUTO with NEOPETS_TRACE_BOSS: the boss start builds the game afresh, so the
     // autopilot is turned on again here (it was lost, and the boss trace ran without it).
-    if std::env::var_os("NEOPETS_TRACE_AUTO").is_some() && play.autopilot.is_none() {
+    if crate::envs::var_os("NEOPETS_TRACE_AUTO").is_some() && play.autopilot.is_none() {
         play.toggle_autopilot();
     }
     // `--seed N`: a fixed seed for the random stream (SPEC-0008 developer option).
@@ -7517,12 +7522,12 @@ fn play_trace(
     // NEOPETS_TRACE_ENTRY=k: start at the pack's entry record k (diagnostic, for sweeps from
     // the places a player arrives); the count is printed either way.
     println!("Start points: {}", play.dev_start_points());
-    if let Some(k) = std::env::var("NEOPETS_TRACE_ENTRY").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+    if let Some(k) = crate::envs::var("NEOPETS_TRACE_ENTRY").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
         play.dev_go_start(k);
     }
     // NEOPETS_LIST_WORLDS: print the world packs of the save's world-key list and stop
     // (diagnostic, for sweeps over every area).
-    if std::env::var_os("NEOPETS_LIST_WORLDS").is_some() {
+    if crate::envs::var_os("NEOPETS_LIST_WORLDS").is_some() {
         let mut v: Vec<i32> = play.world_keys.0.iter().copied().filter(|&k| k > 0).map(|k| k as i32).collect();
         v.sort_unstable();
         v.dedup();
@@ -7535,23 +7540,23 @@ fn play_trace(
         play.give(id);
     }
     // NEOPETS_TRACE_QUICK=id: that item is the selected quick item (trace only).
-    if let Some(id) = std::env::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.parse::<i32>().ok()) {
+    if let Some(id) = crate::envs::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.parse::<i32>().ok()) {
         play.quick.marker = id;
     }
     // NEOPETS_TRACE_CLOAK: the active hero starts wearing the Tattered Cloak (trace only).
-    if std::env::var_os("NEOPETS_TRACE_CLOAK").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_CLOAK").is_some() {
         play.cloak_worn[play.hero_index.min(1)] = true;
         play.state.cloak_worn = true;
     }
     // NEOPETS_TRACE_ROOTS="a,b,...": each hero clip's key count and summed root records.
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_ROOTS") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_ROOTS") {
         for id in v.split(',').filter_map(|t| t.trim().parse::<u32>().ok()) {
             println!("      hero clip {id}: {:?}", play.player.hero.root_sum(id));
         }
     }
     // NEOPETS_TRACE_MOTES="w0,w1,w2": diagnostic Mote ids set into Tor's equipment words 0 to
     // 2 (each must be held; "-" leaves a word empty).
-    if let Ok(m) = std::env::var("NEOPETS_TRACE_MOTES") {
+    if let Ok(m) = crate::envs::var("NEOPETS_TRACE_MOTES") {
         for (word, id) in m.split(',').enumerate().filter_map(|(k, t)| Some((k, t.trim().parse::<u16>().ok()?))) {
             play.item_command(&menus::Command::EquipMote { word, id });
         }
@@ -7560,34 +7565,34 @@ fn play_trace(
         play.place_at(x, z, y);
     }
     // NEOPETS_TRACE_MAPS="n,...": diagnostic treasure maps held from the start (SPEC-0051).
-    for n in std::env::var("NEOPETS_TRACE_MAPS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u32>().ok()) {
+    for n in crate::envs::var("NEOPETS_TRACE_MAPS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u32>().ok()) {
         play.map_held(n);
     }
     // NEOPETS_TRACE_QUESTS=1: the quest rows (SPEC-0049 table 1) with their flags and texts.
-    if std::env::var_os("NEOPETS_TRACE_QUESTS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_QUESTS").is_some() {
         for (i, q) in play.map_tables().0.iter().enumerate() {
             println!("      quest {i}: kind {} start {} done {} stage {} at ({:.0}, {:.0}) {:?}: {:?}", q.kind, q.start, q.done, q.stage, q.x, q.z, String::from_utf8_lossy(&q.title), String::from_utf8_lossy(&q.objective));
         }
     }
     // NEOPETS_TRACE_REGION="slot,region": a diagnostic region load into a slot at the start.
-    if let Some((sl, r)) = std::env::var("NEOPETS_TRACE_REGION").ok().and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<u8>().ok()?, b.trim().parse::<u32>().ok()?)) }) {
+    if let Some((sl, r)) = crate::envs::var("NEOPETS_TRACE_REGION").ok().and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<u8>().ok()?, b.trim().parse::<u32>().ok()?)) }) {
         play.diag_load_region(sl, r);
     }
     // NEOPETS_TRACE_CEILINGS: the world's ceiling panels with their middle points and links (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_CEILINGS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_CEILINGS").is_some() {
         for (k, r) in play.world.panels.iter().enumerate().filter(|(_, r)| r.normal[1] < -0.99) {
             let mid: [f32; 3] = std::array::from_fn(|j| -r.normal[3] * r.normal[j] + (0.5 * r.lu - r.u[3]) * r.u[j] + (0.5 * r.lv - r.v[3]) * r.v[j]);
             println!("      ceiling {k}: middle {mid:?} U {:?} LU {} LV {} links {:?}", r.u, r.lu, r.lv, r.links);
         }
     }
     // NEOPETS_TRACE_ITEMLIST=1: every item of the item table with its type and label (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_ITEMLIST").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_ITEMLIST").is_some() {
         for i in &play.items.items {
             println!("ITEM {} kind {} {}", i.id, i.kind, play.item_label(i.id));
         }
     }
     // NEOPETS_TRACE_OBJAUDIT=1: objects still in their disc state 3 or 4 that this build treats as drawn, with their wall counts (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_OBJAUDIT").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_OBJAUDIT").is_some() {
         println!("OBJAUDIT {} {:?}", play.world.pack, play.undrawn_but_shown());
         println!("RAILOWNERS {} {:?}", play.world.pack, play.rail_owners());
         println!("PANELOWNERS {} {:?} rails {}", play.world.pack, play.panel_owners(), play.world.rails.len());
@@ -7599,7 +7604,7 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_CUE_RECORDS=1: the type-4 and type-5 records of all sound blocks, against SPEC-0031's counts (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_CUE_RECORDS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_CUE_RECORDS").is_some() {
         if let Ok(mut second) = disc.reopen() {
             let (mut four, mut five, mut targets, mut shapes) = (0, 0, [0; 7], [0; 6]);
             for number in 347..=490 {
@@ -7617,7 +7622,7 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_CUE="block:cue": that cue's record and its commands (diagnostic).
-    if let Some((number, cue)) = std::env::var("NEOPETS_TRACE_CUE").ok().and_then(|v| {
+    if let Some((number, cue)) = crate::envs::var("NEOPETS_TRACE_CUE").ok().and_then(|v| {
         let (a, b) = v.split_once(':')?;
         Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<usize>().ok()?))
     }) {
@@ -7633,7 +7638,7 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_DOORS=1: this world's doors with their script context, or none where a scripted door has no rule (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_DOORS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_DOORS").is_some() {
         let doors: Vec<Option<u16>> = (0..play.world.planes.len()).map(|n| neopets_sim::level::teleport_context(play.world.pack, n)).collect();
         println!("DOORS {} scripted {} {:?}", play.world.pack, play.world.scripted_doors, doors);
         for (n, d) in play.world.planes.iter().enumerate() {
@@ -7643,7 +7648,7 @@ fn play_trace(
         println!("DOORS hero at {h:?} touches {:?}", play.world.touched_door(h));
     }
     // NEOPETS_TRACE_CATALOG=1: the developer menu's character list, one line each (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_CATALOG").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_CATALOG").is_some() {
         if let Ok(mut second) = disc.reopen() {
             dev_spawn::scan(&mut second, index, |list| {
                 for e in list {
@@ -7653,50 +7658,50 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_GROUP=region: the developer menu's cut group loaded in the trace's world (diagnostic).
-    if let Some(r) = std::env::var("NEOPETS_TRACE_GROUP").ok().and_then(|v| v.parse::<u32>().ok()) {
+    if let Some(r) = crate::envs::var("NEOPETS_TRACE_GROUP").ok().and_then(|v| v.parse::<u32>().ok()) {
         play.dev_load_group(r);
     }
     // NEOPETS_TRACE_ROBERTA=1: the trace starts as Roberta (diagnostic; her attack fires shots).
-    if std::env::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
+    if crate::envs::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
         play.trace_select_hero(1);
     }
     // NEOPETS_REED_FIELD=1: the trace starts on the reed field, as a window does (diagnostic).
-    if std::env::var_os("NEOPETS_REED_FIELD").is_some() {
+    if crate::envs::var_os("NEOPETS_REED_FIELD").is_some() {
         println!("{}", play.enter_reed_field());
     }
     // NEOPETS_ATTACK_TURN=original (diagnostic): the trace's attack turn as the original's.
-    play.steady_turn = std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
-    play.camera_waits = std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
-    play.coop_bump = std::env::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
+    play.steady_turn = crate::envs::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
+    play.camera_waits = crate::envs::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
+    play.coop_bump = crate::envs::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
     // NEOPETS_DIFFICULTY (diagnostic): the optional co-op difficulty's level for the trace
     // (normal, 2 players, 3 players, 4 players or auto).
-    play.difficulty = std::env::var("NEOPETS_DIFFICULTY").ok().and_then(|v| neopets_sim::difficulty::parse(&v)).unwrap_or(neopets_sim::difficulty::NORMAL);
+    play.difficulty = crate::envs::var("NEOPETS_DIFFICULTY").ok().and_then(|v| neopets_sim::difficulty::parse(&v)).unwrap_or(neopets_sim::difficulty::NORMAL);
     // NEOPETS_TRACE_TARGET=<name>: the fight trace fights only characters with that name.
-    play.fight_target = std::env::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
+    play.fight_target = crate::envs::var("NEOPETS_TRACE_TARGET").ok().filter(|n| !n.is_empty());
     // NEOPETS_TRACE_CHEATS="god,magic,charge": the developer menu's cheats from the start ("fly": the play-test's fly).
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_CHEATS") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_CHEATS") {
         play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: 0, swarm: v.contains("swarm"), spin: v.contains("spin") };
     }
     // NEOPETS_TRACE_HASTE=k: the developer menu's Hero Haste slider at step k (17 is 10x; diagnostic).
-    if let Some(k) = std::env::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
+    if let Some(k) = crate::envs::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
         play.cheats.haste = k;
     }
     // NEOPETS_TRACE_ITEMSTATS="a,b,...": those items' kind and stats (diagnostic).
-    for id in std::env::var("NEOPETS_TRACE_ITEMSTATS").unwrap_or_default().split(',').filter_map(|v| v.trim().parse::<u16>().ok()) {
+    for id in crate::envs::var("NEOPETS_TRACE_ITEMSTATS").unwrap_or_default().split(',').filter_map(|v| v.trim().parse::<u16>().ok()) {
         println!("ITEMSTATS {id}: {:?}", play.items.get(id).map(|it| (it.kind, it.stats)));
     }
     // NEOPETS_TRACE_HP=n: the hero's starting hit points (diagnostic); a value above the
     // maximum raises the maximum too, so the boss-fight refills keep it.
-    if let Some(hp) = std::env::var("NEOPETS_TRACE_HP").ok().and_then(|v| v.parse::<i32>().ok()) {
+    if let Some(hp) = crate::envs::var("NEOPETS_TRACE_HP").ok().and_then(|v| v.parse::<i32>().ok()) {
         play.player.hero_hp = hp;
         play.player.hero_max = play.player.hero_max.max(hp);
     }
     // NEOPETS_TRACE_MP=n: the hero's starting magic (diagnostic, for a magic item's use, report 401), up to its maximum.
-    if let Some(mp) = std::env::var("NEOPETS_TRACE_MP").ok().and_then(|v| v.parse::<i32>().ok()) {
+    if let Some(mp) = crate::envs::var("NEOPETS_TRACE_MP").ok().and_then(|v| v.parse::<i32>().ok()) {
         play.player.hero_mp = mp.clamp(0, play.player.hero_mp_max);
     }
     // NEOPETS_TRACE_PET="type,T": a diagnostic petpet activated by type at the start (F = T).
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_PET") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_PET") {
         let mut it = v.split(',').filter_map(|t| t.trim().parse::<i32>().ok());
         if let (Some(ty), Some(t)) = (it.next(), it.next()) {
             play.activate_pet(ty, t, t);
@@ -7705,7 +7710,7 @@ fn play_trace(
     // `--level-playtest` (docs/EDITOR-ROADMAP.md part 75): the player bot plays one of the user's worlds toward its
     // goals (NEOPETS_PLAYTEST, set by the tool's run of this program), from a new game's kit; its answer is the
     // `PLAYTEST` lines at the end.
-    let playtest = std::env::var("NEOPETS_PLAYTEST").ok();
+    let playtest = crate::envs::var("NEOPETS_PLAYTEST").ok();
     if let Some(spec) = &playtest {
         let world = match play.playtest_start(spec) {
             Ok(w) => w,
@@ -7766,33 +7771,33 @@ fn play_trace(
     }
     println!("Save points of {}: {:?}", play.world.pack, play.world.save_points);
     // NEOPETS_TRACE_BREAKABLES: each breakable's position, state and drop (placement ordinal).
-    if std::env::var_os("NEOPETS_TRACE_BREAKABLES").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_BREAKABLES").is_some() {
         for (i, b) in play.world.breakables.iter().enumerate() {
             let p = b.position();
             println!("      breakable {i}: at ({:.1}, {:.1}, {:.1}) state {} drop {} script {}", p[0], p[1], p[2], b.state, b.drop, b.script);
         }
     }
     // NEOPETS_TRACE_PATCHES: the world's foliage patches (key, family, box) (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_PATCHES").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_PATCHES").is_some() {
         for (i, p) in play.world.patches.iter().enumerate() {
             println!("      patch {i}: key {} {:?} box {:?}", p.key, neopets_sim::foliage::kind(p.key).map(|k| k.family), p.area);
         }
     }
     // NEOPETS_TRACE_LIMITS: each named item's text category and carry limit (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_LIMITS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_LIMITS").is_some() {
         for line in play.item_limits() {
             println!("      {line}");
         }
     }
     println!("Book stations of {} (value, trigger index): {:?}", play.world.pack, play.book_stations());
     println!("Script triggers of {} (index, kind, middle): {:?}", play.world.pack, play.trigger_points());
-    if std::env::var_os("NEOPETS_TRACE_LOCATORS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_LOCATORS").is_some() {
         for (k, e) in play.world.entries.iter().enumerate() {
             println!("      locator {k}: tag {:?} at {:?} facing {:?}", play.world.tags.get(k), e.0.map(|x| (x * 100.0).round() / 100.0), e.1.map(|x| (x * 100.0).round() / 100.0));
         }
     }
     // NEOPETS_TRACE_NEAR="x,z,r": the placed objects whose rest origin is within r of (x, z).
-    if let Some((x, z, r)) = std::env::var("NEOPETS_TRACE_NEAR").ok().and_then(|v| {
+    if let Some((x, z, r)) = crate::envs::var("NEOPETS_TRACE_NEAR").ok().and_then(|v| {
         let n: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
         (n.len() == 3).then(|| (n[0], n[1], n[2]))
     }) {
@@ -7806,7 +7811,7 @@ fn play_trace(
     }
     // NEOPETS_TRACE_SIGNS: this world's Examine signs and their words, as Readable signs finds
     // them (sign_text.rs; diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_SIGNS").is_some() {
         let pack = play.world.pack;
         if let Ok(bytes) = archive.index.read(&mut archive.disc, pack) {
             if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
@@ -7816,7 +7821,7 @@ fn play_trace(
             }
         }
     }
-    if std::env::var_os("NEOPETS_TRACE_TRIGGERS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_TRIGGERS").is_some() {
         for v in &play.world.all_volumes {
             println!("      trigger {} kind {} flags {:#x} mask {:#x} {:?}", v.index, v.kind, v.flags, v.mask, v.shape);
         }
@@ -7824,14 +7829,14 @@ fn play_trace(
     println!("Entity table of {} (entity: region j or 255 embedded, ordinal): {:?}", play.world.pack, play.world.entity_table());
     let placed: Vec<String> = play.world.placed_effects.iter().take(40).enumerate().map(|(k, p)| format!("{k}: id {} at {:.1},{:.1},{:.1}", p.id, p.position[0], p.position[1], p.position[2])).collect();
     println!("Placed effects of {} ({} records): {}", play.world.pack, play.world.placed_effects.len(), placed.join("; "));
-    if std::env::var_os("NEOPETS_TRACE_PATCHES").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_PATCHES").is_some() {
         for p in &play.world.patches {
             println!("      PATCH key {} area {:?} height {} ground {:?}", p.key, p.area, p.height, play.world.ground_at((p.area[0] + p.area[1]) / 2.0, (p.area[2] + p.area[3]) / 2.0, 1.0e4));
         }
     }
     // NEOPETS_TRACE_ITEM_MODELS=1: the item ids 1 to 190 with no model for a world item spawned
     // in this pack (drawn as a plain marker; diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
         let mut boot = None;
         let missing: Vec<String> = (1..=190u32)
             .filter(|&id| !matches!(item_model(&mut archive.disc, &archive.index, &mut boot, id, play.world.pack), Ok(Some(_))))
@@ -7853,7 +7858,7 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_ATMOS=1: the type-41 atmosphere zones of the pack (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_ATMOS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_ATMOS").is_some() {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
             if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
                 for (k, z) in neopets_data::atmosphere::zones(&bytes, &chain.chunks).iter().enumerate() {
@@ -7873,7 +7878,7 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_INSTANCES=1: the type-20 instances of this world: tree, translation, axis lengths, zone, D1, the ground under it (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_INSTANCES").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_INSTANCES").is_some() {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
             if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
                 for t in neopets_data::world::scene(&bytes, &chain.chunks).trees.iter().filter(|t| t.source == neopets_data::world::INSTANCES) {
@@ -7886,7 +7891,7 @@ fn play_trace(
     }
     // NEOPETS_TRACE_CORES="pack,pack,...": each world's flat fading parts: their triangles, the ones solid at all three
     // corners, and the ones drawn as solid ground (diagnostic; `scene_merge::flat_core`, user report 233).
-    for k in std::env::var("NEOPETS_TRACE_CORES").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u32>().ok()) {
+    for k in crate::envs::var("NEOPETS_TRACE_CORES").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u32>().ok()) {
         let Ok(bytes) = archive.index.read(&mut archive.disc, k) else { continue };
         let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
         let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) else { continue };
@@ -7899,7 +7904,7 @@ fn play_trace(
     }
     // NEOPETS_TRACE_NEAR_PARTS="x,y,z,r": the scene parts with a corner within r of a point, their texture and
     // bounds, and the triangles (corners and UVs) of the small ones (diagnostic; for finding what a sign's board is).
-    for v in std::env::var("NEOPETS_TRACE_NEAR_PARTS").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 4) {
+    for v in crate::envs::var("NEOPETS_TRACE_NEAR_PARTS").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 4) {
         let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) else { continue };
         let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
         let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) else { continue };
@@ -7925,7 +7930,7 @@ fn play_trace(
     }
     // NEOPETS_TRACE_RAY="ex,ey,ez,dx,dy,dz": every scene triangle of this world that the ray meets, nearest first, for
     // finding what a report's picture shows at a pixel (diagnostic; run it with --pack for each world in sight).
-    for v in std::env::var("NEOPETS_TRACE_RAY").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6) {
+    for v in crate::envs::var("NEOPETS_TRACE_RAY").unwrap_or_default().split(';').map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6) {
         let (e, d) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
         let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) else { continue };
         let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) else { continue };
@@ -7958,7 +7963,7 @@ fn play_trace(
                 // The second layer, when the part has one: its texture group and where the ray meets it.
                 let layer = q.pass1.as_ref().filter(|p| p.uvs.len() == q.uvs.len()).map(|p| (p.texture, [mix(&|k| p.uvs[k][0]), mix(&|k| p.uvs[k][1])], p.uv_mode, p.alpha));
                 // NEOPETS_TRACE_RAY_TEXTURES: also write the textures the ray meets to private/ray-textures/.
-                if std::env::var_os("NEOPETS_TRACE_RAY_TEXTURES").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_RAY_TEXTURES").is_some() {
                     for t in q.texture.into_iter().chain(q.pass1.as_ref().map(|p| p.texture)) {
                         let image = &m.textures[t].image;
                         let path = std::path::Path::new("private/ray-textures").join(format!("r{}_t{t}.png", play.world.pack));
@@ -7990,13 +7995,13 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_PARTS="x0,z0,x1,z1": the scene parts of this world inside that box (diagnostic).
-    if let Some(v) = std::env::var("NEOPETS_TRACE_PARTS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 4) {
+    if let Some(v) = crate::envs::var("NEOPETS_TRACE_PARTS").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 4) {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
             if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
                 if let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) {
                     for (i, q) in m.parts.iter().enumerate() {
                         let (lo, hi) = q.positions.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| (std::array::from_fn(|k| lo[k].min(p[k])), std::array::from_fn(|k| hi[k].max(p[k]))));
-                        if hi[0] >= v[0] && lo[0] <= v[2] && hi[2] >= v[1] && lo[2] <= v[3] && (std::env::var_os("NEOPETS_TRACE_PARTS_ALL").is_some() || (hi[0] - lo[0] < 150.0 && hi[2] - lo[2] < 150.0)) {
+                        if hi[0] >= v[0] && lo[0] <= v[2] && hi[2] >= v[1] && lo[2] <= v[3] && (crate::envs::var_os("NEOPETS_TRACE_PARTS_ALL").is_some() || (hi[0] - lo[0] < 150.0 && hi[2] - lo[2] < 150.0)) {
                             let g = play.world.ground_at(0.5 * (lo[0] + hi[0]), 0.5 * (lo[2] + hi[2]), hi[1] + 8.0);
                             let placed = neopets_data::world::scene(&bytes, &chain.chunks).trees.get(q.tree).map(|t| (t.source, t.matrix.map(|m| [m[12], m[13], m[14]])));
                             let shown = q.zone.is_none_or(|z| play.zone_visible(play.world.pack, z));
@@ -8009,7 +8014,7 @@ fn play_trace(
     }
     // NEOPETS_TRACE_DRAWN="x0,z0,x1,z1,step,top": the highest drawn surface under `top` at each point
     // of that grid less the ground probed there, then the ground entries at the first point (diagnostic).
-    if let Some(v) = std::env::var("NEOPETS_TRACE_DRAWN").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6 && v[4] > 0.0) {
+    if let Some(v) = crate::envs::var("NEOPETS_TRACE_DRAWN").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 6 && v[4] > 0.0) {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
             if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
                 if let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) {
@@ -8037,7 +8042,7 @@ fn play_trace(
                     };
                     for e in play.ground_entries(v[0], v[1]) {
                         println!("      ENTRY {e:.2?}");
-                        if std::env::var_os("NEOPETS_TRACE_OUTLINES").is_some() {
+                        if crate::envs::var_os("NEOPETS_TRACE_OUTLINES").is_some() {
                             for (k, r) in play.ground_outline(e.0, v[0], v[1]).iter().enumerate() {
                                 println!("        OUTLINE {} {k} {r:.2?}", e.0);
                             }
@@ -8063,7 +8068,7 @@ fn play_trace(
         }
     }
     // NEOPETS_TRACE_PART_VERTS=n: the scene parts of this world with n vertices: their vertex alpha, in tenths, and material (diagnostic).
-    if let Some(n) = std::env::var("NEOPETS_TRACE_PART_VERTS").ok().and_then(|v| v.parse::<usize>().ok()) {
+    if let Some(n) = crate::envs::var("NEOPETS_TRACE_PART_VERTS").ok().and_then(|v| v.parse::<usize>().ok()) {
         if let Ok(bytes) = archive.index.read(&mut archive.disc, play.world.pack) {
             if let Ok(chain) = neopets_data::resource::walk_chunks(&bytes, None) {
                 if let Ok(m) = neopets_data::model::build_world(&bytes, &chain.chunks, u32::MAX) {
@@ -8106,7 +8111,7 @@ fn play_trace(
             Vec::new()
         } else if goal == play::Goal::Door {
             // NEOPETS_TRACE_DOOR=k: the first door walked through is door k (default 0).
-            let k = std::env::var("NEOPETS_TRACE_DOOR").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+            let k = crate::envs::var("NEOPETS_TRACE_DOOR").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
             println!("      doors of {}: {}", play.world.pack, play.world.planes.len());
             play.stand_before_door(k).map(|m| vec![m]).unwrap_or_default()
         } else {
@@ -8117,7 +8122,7 @@ fn play_trace(
     // NEOPETS_TRACE_PATH="x,z;x,z;...": waypoints walked in turn along searched routes; each is
     // left once the hero has stood within 2 units of it for 30 ticks with no dialogue box up.
     // A leg may carry a third value, the height of its floor (stacked floors).
-    let leg_list: Vec<([f32; 2], Option<f32>)> = std::env::var("NEOPETS_TRACE_PATH")
+    let leg_list: Vec<([f32; 2], Option<f32>)> = crate::envs::var("NEOPETS_TRACE_PATH")
         .ok()
         .map(|v| {
             v.split(';')
@@ -8132,7 +8137,7 @@ fn play_trace(
     let mut leg_y: Vec<Option<f32>> = leg_list.iter().map(|l| l.1).collect();
     let walk_path = !legs.is_empty();
     // NEOPETS_NEOPOINTS=n: a diagnostic starting wallet.
-    if let Some(n) = std::env::var("NEOPETS_NEOPOINTS").ok().and_then(|v| v.parse().ok()) {
+    if let Some(n) = crate::envs::var("NEOPETS_NEOPOINTS").ok().and_then(|v| v.parse().ok()) {
         play.state.neopoints = n;
     }
     let mut dwell = 0;
@@ -8148,26 +8153,26 @@ fn play_trace(
     let mut last_fx = String::new();
     let mut last_block = String::new();
     let mut moving_before: Vec<bool> = Vec::new();
-    let cross_at: Vec<u64> = std::env::var("NEOPETS_TRACE_CROSS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
+    let cross_at: Vec<u64> = crate::envs::var("NEOPETS_TRACE_CROSS").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
     let mut replay = debug_tools::Replay::from_env();
     let mut last_sun = String::new();
     // NEOPETS_TRACE_SPEEDRUN: the speedrun timer over the trace (speedrun.rs), with its best
     // times kept in memory only (never written): each split as it is taken.
     let mut speedrun = speedrun::Speedrun::default();
-    let switch_at: Vec<u64> = std::env::var("NEOPETS_TRACE_SWITCH").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
+    let switch_at: Vec<u64> = crate::envs::var("NEOPETS_TRACE_SWITCH").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
     let mut flags_seen = play.state.flags.clone();
     // NEOPETS_TRACE_HOLD=n: the fight trace holds the attack n ticks (default 10; 50 or more
     // releases a power attack).
-    let hold: u64 = std::env::var("NEOPETS_TRACE_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(10).min(240);
-    let mice = std::env::var_os("NEOPETS_TRACE_MICE").is_some();
+    let hold: u64 = crate::envs::var("NEOPETS_TRACE_HOLD").ok().and_then(|v| v.parse().ok()).unwrap_or(10).min(240);
+    let mice = crate::envs::var_os("NEOPETS_TRACE_MICE").is_some();
     let mut faerie_code = 0u8;
     // NEOPETS_TRACE_FIGHT: the boss fights begun so far, and the ticks into the one running (part 55).
     let (mut fight_no, mut fighting) = (0u32, None::<u32>);
     // NEOPETS_TRACE_PRESSES="a,b,...": attack press edges at these offsets of every 120 ticks
     // (the first held 10 ticks), for combos.
-    let presses: Vec<u64> = std::env::var("NEOPETS_TRACE_PRESSES").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
+    let presses: Vec<u64> = crate::envs::var("NEOPETS_TRACE_PRESSES").unwrap_or_default().split(',').filter_map(|t| t.trim().parse().ok()).collect();
     // NEOPETS_TRACE_LEVEL="flag@tick,...": diagnostic level flags set on given ticks.
-    let level_at: Vec<(u16, u64)> = std::env::var("NEOPETS_TRACE_LEVEL")
+    let level_at: Vec<(u16, u64)> = crate::envs::var("NEOPETS_TRACE_LEVEL")
         .unwrap_or_default()
         .split(',')
         .filter_map(|t| {
@@ -8176,19 +8181,19 @@ fn play_trace(
         })
         .collect();
     // NEOPETS_TRACE_ACT="stage@tick": a diagnostic TriggerActStart(stage) on the given tick.
-    let act_at: Option<(i32, u64)> = std::env::var("NEOPETS_TRACE_ACT").ok().and_then(|v| {
+    let act_at: Option<(i32, u64)> = crate::envs::var("NEOPETS_TRACE_ACT").ok().and_then(|v| {
         let (st, k) = v.trim().split_once('@')?;
         Some((st.parse().ok()?, k.parse().ok()?))
     });
     let mut last_pickup = String::new();
     let mut statuses_shown: Vec<usize> = Vec::new();
     // NEOPETS_TRACE_STORY=path: the story checker's goal file, run through in order (scripts/story_check.py).
-    let mut story = std::env::var("NEOPETS_TRACE_STORY").ok().and_then(|p| story_run::StoryRun::from_file(&p));
+    let mut story = crate::envs::var("NEOPETS_TRACE_STORY").ok().and_then(|p| story_run::StoryRun::from_file(&p));
     let mut story_order = story_run::Order::default();
     // NEOPETS_TRACE_QUIT=n: Quit's world teardown on tick n (diagnostic; the pause page's Quit).
-    let mut quit_at: Option<u64> = std::env::var("NEOPETS_TRACE_QUIT").ok().and_then(|v| v.trim().parse().ok());
+    let mut quit_at: Option<u64> = crate::envs::var("NEOPETS_TRACE_QUIT").ok().and_then(|v| v.trim().parse().ok());
     // NEOPETS_TRACE_VOICES: the sound blocks' driver runs in the trace too (silent), and its running cues are printed.
-    let mut voices = std::env::var_os("NEOPETS_TRACE_VOICES").map(|_| audio_view::EffectsLink::default());
+    let mut voices = crate::envs::var_os("NEOPETS_TRACE_VOICES").map(|_| audio_view::EffectsLink::default());
     // NEOPETS_TRACE_SPREAD: (ticks, sum of helper distances to player 1, sum between helpers, pairs, ticks on the same target).
     let mut spread: (u64, f64, f64, u64, u64) = (0, 0.0, 0.0, 0, 0);
     // The added things' models and scenery copies read so far (`read_added_solids`).
@@ -8206,13 +8211,13 @@ fn play_trace(
         // Once: the new game's tick count starts again. A game-over exit with nothing pending
         // tears the world down the same way.
         // NEOPETS_TRACE_CEILING="tick:k": the hero grabs ceiling panel k on that tick (diagnostic).
-        if let Some((t, k)) = std::env::var("NEOPETS_TRACE_CEILING").ok().and_then(|v| Some((v.split(':').next()?.parse::<u64>().ok()?, v.split(':').nth(1)?.parse::<usize>().ok()?))) {
+        if let Some((t, k)) = crate::envs::var("NEOPETS_TRACE_CEILING").ok().and_then(|v| Some((v.split(':').next()?.parse::<u64>().ok()?, v.split(':').nth(1)?.parse::<usize>().ok()?))) {
             if t == play.ticks {
                 play.diag_ceiling(k);
             }
         }
         // NEOPETS_TRACE_CHEST="tick:group": chest group pays out with the hero at its locator; its drops every 30 ticks.
-        if let Some((k, g)) = std::env::var("NEOPETS_TRACE_CHEST").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
+        if let Some((k, g)) = crate::envs::var("NEOPETS_TRACE_CHEST").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
             if play.ticks == k {
                 play.diag_chest(g);
             }
@@ -8221,13 +8226,13 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_WORDS="pack:a,b,...": those module words of the pack, every 30 ticks (diagnostic).
-        if let Some((pk, ws)) = std::env::var("NEOPETS_TRACE_WORDS").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u32>().unwrap_or(0), b.split(',').filter_map(|w| w.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
-            if play.ticks % if std::env::var_os("NEOPETS_TRACE_WORDS_EVERY").is_some() { 1 } else { 30 } == 0 {
+        if let Some((pk, ws)) = crate::envs::var("NEOPETS_TRACE_WORDS").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u32>().unwrap_or(0), b.split(',').filter_map(|w| w.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
+            if play.ticks % if crate::envs::var_os("NEOPETS_TRACE_WORDS_EVERY").is_some() { 1 } else { 30 } == 0 {
                 println!("WORDS tick {} pack {pk}: {:?} shots {} at {:?}", play.ticks, ws.iter().map(|&w| play.state.words.get(&(pk, w as u8)).copied().unwrap_or(0)).collect::<Vec<_>>(), play.shots.slots.iter().flatten().count(), play.shots.slots.iter().flatten().map(|s| s.position.map(|v| v.round() as i32)).collect::<Vec<_>>());
             }
         }
         // NEOPETS_TRACE_PLACED="pack:a-b": how many of those placed effects are active, every 100 ticks.
-        if let Some((pack, range)) = std::env::var("NEOPETS_TRACE_PLACED").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
+        if let Some((pack, range)) = crate::envs::var("NEOPETS_TRACE_PLACED").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
             if let (Ok(pack), Some((a, b))) = (pack.parse::<u32>(), range.split_once('-')) {
                 if play.ticks % 100 == 0 {
                     let (a, b) = (a.parse().unwrap_or(0), b.parse().unwrap_or(0));
@@ -8237,7 +8242,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_LOCMESH="tick:a-b": which walking maps hold locators a to b of the current world.
-        if let Some((k, range)) = std::env::var("NEOPETS_TRACE_LOCMESH").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
+        if let Some((k, range)) = crate::envs::var("NEOPETS_TRACE_LOCMESH").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.to_string(), b.to_string())) {
             if k.parse::<u64>().ok() == Some(play.ticks) {
                 if let Some((a, b)) = range.split_once('-') {
                     play.diag_locator_meshes(a.parse().unwrap_or(0), b.parse().unwrap_or(0));
@@ -8245,7 +8250,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_WILD=tick: the hero placed beside the first wild petpet on that tick; the petpets every 60 ticks.
-        if let Some(k) = std::env::var("NEOPETS_TRACE_WILD").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+        if let Some(k) = crate::envs::var("NEOPETS_TRACE_WILD").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
             if play.ticks == k || play.ticks % 60 == 0 {
                 let tick = play.ticks;
                 println!("WILD {}: {}", tick, play.diag_wild(tick == k));
@@ -8253,12 +8258,12 @@ fn play_trace(
         }
         // NEOPETS_TRACE_PETGONE="tick[,tick...]" (part 54): the live petpet removed on those ticks, as an act start
         // removes it (SPEC-0047 Acquisition).
-        if std::env::var("NEOPETS_TRACE_PETGONE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
+        if crate::envs::var("NEOPETS_TRACE_PETGONE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
             println!("PETGONE on tick {}: the live petpet removed", play.ticks);
             play.deactivate_pet();
         }
         // NEOPETS_TRACE_CHESTDROP="tick:group": the hero dropped onto the chest's body; its state every 30 ticks.
-        if let Some((k, g)) = std::env::var("NEOPETS_TRACE_CHESTDROP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
+        if let Some((k, g)) = crate::envs::var("NEOPETS_TRACE_CHESTDROP").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
             if play.ticks % 30 == 0 || play.ticks == k {
                 let tick = play.ticks;
                 println!("CHESTBODY {tick}: {:?}", play.diag_chest_body(g, tick == k));
@@ -8267,7 +8272,7 @@ fn play_trace(
         // NEOPETS_TRACE_CHARPARTS="name@tick" (diagnostic): on that tick, the model parts of the
         // first character of that name: vertices, program, pass, vertex alpha in tenths, the
         // texture's size and alpha range, and its pass-1 and blend words.
-        if let Some((name, k)) = std::env::var("NEOPETS_TRACE_CHARPARTS").ok().and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.trim().parse::<u64>().ok()))) {
+        if let Some((name, k)) = crate::envs::var("NEOPETS_TRACE_CHARPARTS").ok().and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.trim().parse::<u64>().ok()))) {
             if k == Some(play.ticks) {
                 if let Some(c) = play.characters.iter().find(|c| c.name == name) {
                     let m = &c.model;
@@ -8374,7 +8379,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_MODELS=tick: on that tick the live items with no model, and each named character's model parts.
-        if std::env::var("NEOPETS_TRACE_MODELS").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_MODELS").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             let mut boot = None;
             let mut ids: Vec<(u32, u16)> = play.pools.iter().flat_map(|(&pk, pool)| pool.slots.iter().flatten().map(move |it| (pk, it.id))).collect();
             ids.extend([151u16, 154, 174].map(|id| (play.world.pack, id)));
@@ -8393,7 +8398,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_TEXDUMP=tick: on that tick each current-world character model's decoded textures as PNGs in
         // private/shots/texdump (diagnostic: a character drawn in the wrong colours, user report 416).
-        if std::env::var("NEOPETS_TRACE_TEXDUMP").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_TEXDUMP").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             let dir = std::path::Path::new("private/shots/texdump");
             let _ = std::fs::create_dir_all(dir);
             let mut seen = std::collections::HashSet::new();
@@ -8410,24 +8415,24 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_OWNED="tick:x,z,r,top": the object-owned ground patches near (x, z) (diagnostic).
-        if let Some((k, n)) = std::env::var("NEOPETS_TRACE_OWNED").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect::<Vec<_>>())) {
+        if let Some((k, n)) = crate::envs::var("NEOPETS_TRACE_OWNED").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect::<Vec<_>>())) {
             if k == play.ticks && n.len() == 4 {
                 play.diag_owned(n[0], n[1], n[2], n[3]);
             }
         }
         // NEOPETS_TRACE_RAILS=x,y,z: every ladder's grab distances from that point, on tick 10.
         if play.ticks == 10 {
-            if let Some(at) = std::env::var("NEOPETS_TRACE_RAILS").ok().and_then(|v| { let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect(); (n.len() == 3).then(|| [n[0], n[1], n[2]]) }) {
+            if let Some(at) = crate::envs::var("NEOPETS_TRACE_RAILS").ok().and_then(|v| { let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect(); (n.len() == 3).then(|| [n[0], n[1], n[2]]) }) {
                 play.diag_rails(at);
             }
         }
         // NEOPETS_TRACE_HEROCLIP=n: the hero's state, clip and its progress every n ticks.
-        if std::env::var("NEOPETS_TRACE_HEROCLIP").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > 0 && play.ticks % n == 0) {
+        if crate::envs::var("NEOPETS_TRACE_HEROCLIP").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| n > 0 && play.ticks % n == 0) {
             let c = play.player.hero.clip_state();
             println!("HEROCLIP {} state {} action {} progress {:.3} drawn {}", play.ticks, play.player.loco.state, c.action, c.progress, play.player.weapon_drawn);
         }
         // NEOPETS_TRACE_EYE=n: the camera every n ticks.
-        if std::env::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {
+        if crate::envs::var("NEOPETS_TRACE_EYE").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks % n == 0) {
             let h = play.player.loco.position();
             println!("EYE {} pack {} hero {:.2},{:.2},{:.2} state {} facing {:.2},{:.2} eye {:.2},{:.2},{:.2} focus {:.2},{:.2},{:.2} polar {:?} recentre {:?} stuck {} scene {}", play.ticks, play.world.pack, h[0], h[1], h[2], play.player.loco.state, play.player.loco.facing[0], play.player.loco.facing[2], play.player.camera.eye[0], play.player.camera.eye[1], play.player.camera.eye[2], play.player.camera.focus[0], play.player.camera.focus[1], play.player.camera.focus[2], play.player.camera.current, play.player.camera.last_recentre, play.player.camera.eye_state.stuck, play.scene_camera());
             // A scripted camera's own view: its eye and where it looks (report 246).
@@ -8438,30 +8443,30 @@ fn play_trace(
             if play.ticks % 500 == 0 {
                 println!("FRONTPICKS {} {}", play.ticks, play.player.camera.front_picks);
             }
-            if std::env::var_os("NEOPETS_TRACE_EYE_LINE").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EYE_LINE").is_some() {
                 println!("EYELINE {} {}", play.ticks, play.debug_eye_line());
             }
         }
         // NEOPETS_DEV_OBJEND="tick:a,b": as in the window, in the trace (diagnostic).
-        if let Some((k, objs)) = std::env::var("NEOPETS_DEV_OBJEND").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
+        if let Some((k, objs)) = crate::envs::var("NEOPETS_DEV_OBJEND").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
             if k == play.ticks {
                 let acts: Vec<neopets_sim::level::Action> = objs.into_iter().map(|obj| neopets_sim::level::Action::InitObjOn { obj, end: true }).collect();
                 play.apply(&acts);
             }
         }
         // NEOPETS_TRACE_OBJS="tick:a-b": placed objects a to b on that tick.
-        if let Some((k, a, b)) = std::env::var("NEOPETS_TRACE_OBJS").ok().and_then(|v| { let (k, r) = v.split_once(':')?; let (a, b) = r.split_once('-')?; Some((k.trim().parse::<u64>().ok()?, a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?)) }) {
+        if let Some((k, a, b)) = crate::envs::var("NEOPETS_TRACE_OBJS").ok().and_then(|v| { let (k, r) = v.split_once(':')?; let (a, b) = r.split_once('-')?; Some((k.trim().parse::<u64>().ok()?, a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?)) }) {
             if play.ticks == k {
                 play.diag_objects(a, b);
                 println!("OBJECT SOLIDS {}", play.debug_object_solids());
             }
         }
         // NEOPETS_TRACE_BREAKLIST=tick: every breakable's state on that tick.
-        if std::env::var("NEOPETS_TRACE_BREAKLIST").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_BREAKLIST").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             play.diag_breakables();
         }
         // NEOPETS_TRACE_CATCH=tick: the hero stood beside the first Miamouse on that tick; its carry state every 60 ticks.
-        if let Some(k) = std::env::var("NEOPETS_TRACE_CATCH").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+        if let Some(k) = crate::envs::var("NEOPETS_TRACE_CATCH").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
             if play.ticks == k {
                 play.diag_catch();
             }
@@ -8470,19 +8475,19 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_SUN: the sun's direction whenever it or the world changes.
-        if std::env::var_os("NEOPETS_TRACE_SUN").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_SUN").is_some() {
             let now = format!("world {} lights {} sun {:?}", play.world.pack, play.world.lights.len(), play.sun_direction());
             if last_sun != now {
                 println!("SUN tick {}: {now}", play.ticks);
                 last_sun = now;
             }
         }
-        if std::env::var_os("NEOPETS_TRACE_SPEEDRUN").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_SPEEDRUN").is_some() {
             let before = speedrun.run.as_ref().map_or(0, |r| r.splits.len());
             let started = speedrun.run.is_some();
             speedrun::advance(&mut speedrun, &play, true, true, false, 0.0, true);
             if !started && speedrun.run.is_some() {
-                let rows: Vec<String> = speedrun.quest_rows().iter().take(std::env::var("NEOPETS_TRACE_SPEEDRUN").ok().and_then(|v| v.parse().ok()).unwrap_or(8)).map(|(t, f)| format!("{t} {f:?}")).collect();
+                let rows: Vec<String> = speedrun.quest_rows().iter().take(crate::envs::var("NEOPETS_TRACE_SPEEDRUN").ok().and_then(|v| v.parse().ok()).unwrap_or(8)).map(|(t, f)| format!("{t} {f:?}")).collect();
                 println!("SPEEDRUN tick {}: run started, {} quests, first {}", play.ticks, speedrun.quest_rows().len(), rows.join(" | "));
             }
             if let Some(r) = speedrun.run.as_ref() {
@@ -8495,7 +8500,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_SETFLAG="tick:flag[,tick:flag...]": a story flag set on those ticks.
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_SETFLAG") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_SETFLAG") {
             for g in v.split(',') {
                 let n: Vec<u64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
                 if let [t, flag] = n[..] {
@@ -8506,7 +8511,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_GIVE="tick:id:n[,tick:id:n...]": the party add on those ticks.
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_GIVE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_GIVE") {
             for g in v.split(',') {
                 let n: Vec<i64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
                 if let [t, id, count] = n[..] {
@@ -8517,7 +8522,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_USE="tick:id[,tick:id...]": the item use step on those ticks.
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_USE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_USE") {
             for g in v.split(',') {
                 let n: Vec<u64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
                 if let [t, id] = n[..] {
@@ -8528,11 +8533,11 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_CASTERS: the characters casting a shadow on tick 1000.
-        if std::env::var_os("NEOPETS_TRACE_CASTERS").is_some() && play.ticks == 1000 {
+        if crate::envs::var_os("NEOPETS_TRACE_CASTERS").is_some() && play.ticks == 1000 {
             println!("CASTERS {:?}", play.diag_casters());
         }
         // NEOPETS_TRACE_ROUTINES: every pack and entity with a talk routine (for a check against the specs).
-        if std::env::var_os("NEOPETS_TRACE_ROUTINES").is_some() && play.ticks == 1 {
+        if crate::envs::var_os("NEOPETS_TRACE_ROUTINES").is_some() && play.ticks == 1 {
             for pack in 600..1500u32 {
                 let v: Vec<usize> = (0..256).filter(|&e| neopets_sim::level::proximity_routine(pack, e).is_some()).collect();
                 if !v.is_empty() {
@@ -8541,7 +8546,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_INITS: the triggers each pack's Init registers, with no flags and with all set.
-        if std::env::var_os("NEOPETS_TRACE_INITS").is_some() && play.ticks == 1 {
+        if crate::envs::var_os("NEOPETS_TRACE_INITS").is_some() && play.ticks == 1 {
             for pack in 600..1500u32 {
                 let mut got = std::collections::BTreeSet::new();
                 for all in [false, true] {
@@ -8561,15 +8566,15 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_STATUPS: the items the stat-up rule accepts.
-        if std::env::var_os("NEOPETS_TRACE_STATUPS").is_some() && play.ticks == 1 {
+        if crate::envs::var_os("NEOPETS_TRACE_STATUPS").is_some() && play.ticks == 1 {
             println!("STATUPS {:?}", play.stat_up_list());
         }
         // NEOPETS_TRACE_NPCWALK="n": the townsfolk walking audit's report on tick n.
-        if std::env::var("NEOPETS_TRACE_NPCWALK").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_NPCWALK").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             play.npc_audit_report();
         }
         // NEOPETS_TRACE_SPAWN="tick:region:ordinal;...": the developer menu's character spawn on those ticks.
-        for e in std::env::var("NEOPETS_TRACE_SPAWN").unwrap_or_default().split(';') {
+        for e in crate::envs::var("NEOPETS_TRACE_SPAWN").unwrap_or_default().split(';') {
             let mut it = e.split(':').filter_map(|v| v.trim().parse::<u64>().ok());
             if let (Some(t), Some(r), Some(o)) = (it.next(), it.next(), it.next()) {
                 if t == play.ticks {
@@ -8579,13 +8584,13 @@ fn play_trace(
         }
         // NEOPETS_TRACE_KILL="n[,n...]": the developer menu's enemy defeat on those ticks.
         // NEOPETS_DEV_KILL_ENTITY="tick:e,e,...": those entities of the current world killed on that tick (diagnostic).
-        if let Some((k, list)) = std::env::var("NEOPETS_DEV_KILL_ENTITY").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
+        if let Some((k, list)) = crate::envs::var("NEOPETS_DEV_KILL_ENTITY").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
             if k == play.ticks {
                 let (tick, n) = (play.ticks, play.dev_kill_entities(&list));
                 println!("      developer kill of entities {list:?} on tick {tick}: {n} hit");
             }
         }
-        if std::env::var("NEOPETS_TRACE_KILL").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
+        if crate::envs::var("NEOPETS_TRACE_KILL").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
             let pk = play.world.pack;
             let alive: Vec<(String, bool)> = play.characters.iter().filter(|c| c.pack == pk && c.enemy.as_ref().is_some_and(|e| !e.dead)).map(|c| (c.name.clone(), c.inactive)).collect();
             println!("      enemies before (name, inactive): {alive:?}");
@@ -8594,7 +8599,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_RIG=Name: that character's main joint translations on tick 30.
         if play.ticks == 30 {
-            if let Ok(name) = std::env::var("NEOPETS_TRACE_RIG") {
+            if let Ok(name) = crate::envs::var("NEOPETS_TRACE_RIG") {
                 if let Some(c) = play.characters.iter().find(|c| c.name == name) {
                     for (i, p, t, r) in c.anim.main_translations() {
                         println!("      {name} joint {i} parent {p:?}: sampled {t:?} rest {r:?}");
@@ -8604,7 +8609,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_BEND: every 20 ticks, the current world's most tilted bush (its up y and
         // position) and how many are tilted; on tick 1 the first bush positions.
-        if std::env::var_os("NEOPETS_TRACE_BEND").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_BEND").is_some() {
             let bushes: Vec<([f32; 3], [f32; 3])> = play.foliage.get(&play.world.pack).into_iter().flatten().flat_map(|p| p.plants.iter().zip(&p.bushes).map(|(q, b)| (q.position, b.up))).collect();
             if play.ticks == 1 {
                 let hero = play.player.loco.position();
@@ -8620,7 +8625,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_DEFENCE: on tick 60, each enemy's defence words (SPEC-0038 0xE0 to 0x10C).
-        if play.ticks == 60 && std::env::var_os("NEOPETS_TRACE_DEFENCE").is_some() {
+        if play.ticks == 60 && crate::envs::var_os("NEOPETS_TRACE_DEFENCE").is_some() {
             for c in play.characters.iter().filter(|c| c.enemy.is_some()) {
                 let d = c.enemy.as_ref().unwrap().p.defence;
                 println!("      defence {} (pack {}): {d:?}", c.name, c.pack);
@@ -8629,13 +8634,13 @@ fn play_trace(
         // NEOPETS_TRACE_BREAK: on tick 60 the current world's breakables (count, kinds of
         // volume, the nearest three) and its switch groups.
         // NEOPETS_TRACE_NPCBLOCK=n: on tick n block 0 is moved onto the first walking character.
-        if std::env::var("NEOPETS_TRACE_NPCBLOCK").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_NPCBLOCK").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             println!("      block 0 moved onto character {:?} on tick {}", play.block_onto_npc(), play.ticks);
         }
         // NEOPETS_TRACE_BLOCK on tick 5: the current world's blocks and the volumes blocks fire.
         // NEOPETS_TRACE_LEDGES: on tick 5 the jump-to-ledge candidates of the world, and each
         // ledge-state tick (diagnostic).
-        if play.ticks == 5 && std::env::var_os("NEOPETS_TRACE_LEDGES").is_some() {
+        if play.ticks == 5 && crate::envs::var_os("NEOPETS_TRACE_LEDGES").is_some() {
             for line in play.ledge_survey() {
                 println!("      {line}");
             }
@@ -8653,13 +8658,13 @@ fn play_trace(
                 println!("      rail {k}: normal {:?} u {:?} v {:?} lu {} lv {}", r.normal, r.u, r.v, r.lu, r.lv);
             }
         }
-        if play.ticks == 5 && std::env::var_os("NEOPETS_TRACE_BLOCK").is_some() {
+        if play.ticks == 5 && crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() {
             for line in play.block_survey() {
                 println!("      {line}");
             }
         }
         // NEOPETS_TRACE_BLOCK: each block's centre when a move ends, at full precision.
-        if std::env::var_os("NEOPETS_TRACE_BLOCK").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() {
             let now: Vec<bool> = play.world.blocks.iter().map(|b| b.moving).collect();
             for (k, b) in play.world.blocks.iter().enumerate() {
                 if moving_before.get(k) == Some(&true) && !b.moving {
@@ -8669,14 +8674,14 @@ fn play_trace(
             moving_before = now;
         }
         // NEOPETS_TRACE_BLOCK: the hero's block state and the held block whenever they change.
-        if std::env::var_os("NEOPETS_TRACE_BLOCK").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() {
             let now = play.block_trace();
             if now != last_block {
                 println!("      tick {}: {now}", play.ticks);
                 last_block = now;
             }
         }
-        if play.ticks == 60 && std::env::var_os("NEOPETS_TRACE_BREAK").is_some() {
+        if play.ticks == 60 && crate::envs::var_os("NEOPETS_TRACE_BREAK").is_some() {
             let hero = play.player.loco.position();
             let mut near: Vec<(f32, usize, [f32; 3], Option<u8>, i32)> = play.world.breakables.iter().enumerate().map(|(i, b)| { let p = b.position(); (((p[0] - hero[0]).powi(2) + (p[2] - hero[2]).powi(2)).sqrt(), i, p, b.volume.map(|v| v.kind), b.state) }).collect();
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -8693,15 +8698,15 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_DROP=n: the developer menu's coin drop (with item 160) on tick n.
-        if std::env::var_os("NEOPETS_TRACE_POOL").is_some() && play.ticks % 20 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_POOL").is_some() && play.ticks % 20 == 0 {
             let live: Vec<String> = play.pools.get(&play.world.pack).map(|p| p.slots.iter().flatten().map(|it| format!("{}:{:.1}/{:.1}", it.id, it.age, it.lifetime)).collect()).unwrap_or_default();
             println!("      pool on tick {} (hero state {} dialogue {}): {}", play.ticks, play.player.loco.state, play.dialogue_open, live.join(" "));
         }
         // NEOPETS_TRACE_DROP_ITEM=id picks the item; NEOPETS_TRACE_DROP takes a list of ticks.
-        if std::env::var("NEOPETS_TRACE_DROP").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.ticks) {
-            let id = std::env::var("NEOPETS_TRACE_DROP_ITEM").ok().and_then(|v| v.parse().ok()).unwrap_or(160);
+        if crate::envs::var("NEOPETS_TRACE_DROP").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.ticks) {
+            let id = crate::envs::var("NEOPETS_TRACE_DROP_ITEM").ok().and_then(|v| v.parse().ok()).unwrap_or(160);
             // NEOPETS_TRACE_DROP_AHEAD=d: that far ahead of the hero (default 6).
-            let ahead = std::env::var("NEOPETS_TRACE_DROP_AHEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
+            let ahead = crate::envs::var("NEOPETS_TRACE_DROP_AHEAD").ok().and_then(|v| v.parse().ok()).unwrap_or(6.0);
             let n = play.dev_drop(id, ahead);
             println!("      developer drop on tick {}: {n} world items", play.ticks);
         }
@@ -8749,7 +8754,7 @@ fn play_trace(
         }
         // `--trace-to x,z` steers the stick toward a point through the camera's rows; without
         // one the stick is held forward at 0.7, or left centred with NEOPETS_TRACE_STAND.
-        let (mut forward, mut side) = (if std::env::var_os("NEOPETS_TRACE_STAND").is_some() && !story_order.walk { 0.0 } else { 0.7 }, 0.0);
+        let (mut forward, mut side) = (if crate::envs::var_os("NEOPETS_TRACE_STAND").is_some() && !story_order.walk { 0.0 } else { 0.7 }, 0.0);
         // After a swap along a `swap` route, go on to a cell that names a new neighbour.
         if play.swaps > 0 && to.is_some_and(|t| t[1].is_nan()) && route.len() <= 1 && !rerouted {
             rerouted = true;
@@ -8803,7 +8808,7 @@ fn play_trace(
             route.remove(0);
         }
         // NEOPETS_TRACE_FOLLOW=<name>: keep within 4.5 units of the character with that name.
-        if let Ok(name) = std::env::var("NEOPETS_TRACE_FOLLOW") {
+        if let Ok(name) = crate::envs::var("NEOPETS_TRACE_FOLLOW") {
             // The name "wild" follows the first wild petpet, to within 3 units.
             let wild = name == "wild";
             if let Some(c) = play.characters.iter().find(|c| (c.name == name || wild && c.wild.is_some()) && c.pack == play.world.pack) {
@@ -8814,7 +8819,7 @@ fn play_trace(
                 } else if route.last().is_none_or(|r| (r[0] - t[0]).hypot(r[1] - t[1]) > 4.0) {
                     // A searched route to the character, refreshed when it has moved on.
                     // NEOPETS_TRACE_Y=y: the target is on the floor near that height.
-                    let goal = match std::env::var("NEOPETS_TRACE_Y").ok().and_then(|v| v.parse::<f32>().ok()) {
+                    let goal = match crate::envs::var("NEOPETS_TRACE_Y").ok().and_then(|v| v.parse::<f32>().ok()) {
                         Some(y) => play::Goal::PointAt([t[0], t[1], y]),
                         None => play::Goal::Point(t),
                     };
@@ -8840,7 +8845,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_WARP="tick:x,z,y": the hero placed on the ground found below y at (x, z)
         // on that tick, facing kept (diagnostic: reaching ground that is drawn only later).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_WARP") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_WARP") {
             if let Some((t, p)) = v.split_once(':') {
                 let n: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                 if t.trim().parse::<u64>().ok() == Some(play.ticks) && n.len() == 3 {
@@ -8853,7 +8858,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_WALKTO="tick:x,z" (diagnostic): on that tick the hero starts the scripted
         // stick walk toward (x, z), so a wall in the way is met head on (the user's report 279).
-        if let Some((k, p)) = std::env::var("NEOPETS_TRACE_WALKTO").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(k, p)| Some((k.trim().parse::<u64>().ok()?, p.split_once(',')?))) {
+        if let Some((k, p)) = crate::envs::var("NEOPETS_TRACE_WALKTO").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(k, p)| Some((k.trim().parse::<u64>().ok()?, p.split_once(',')?))) {
             if let (true, Ok(x), Ok(z)) = (k == play.ticks, p.0.trim().parse::<f32>(), p.1.trim().parse::<f32>()) {
                 let y = play.player.loco.position()[1];
                 play.hero_walk = Some(([x, y, z], None, f32::MAX));
@@ -8862,7 +8867,7 @@ fn play_trace(
         // NEOPETS_TRACE_NEARBOSS=d (diagnostic): every tick the hero's x and z are put d units from
         // the primary Gelert Assassin along the line between them, facing it; the hero's state is
         // kept, so swings run on (the user's report 281: swings in its slip).
-        if let Some(d) = std::env::var("NEOPETS_TRACE_NEARBOSS").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+        if let Some(d) = crate::envs::var("NEOPETS_TRACE_NEARBOSS").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
             let h = play.player.loco.position();
             let pack = play.world.pack;
             if let Some(b) = play.characters.iter().find(|c| c.pack == pack && !c.inactive && c.gelert.as_ref().is_some_and(|g| !g.clone)).map(|c| c.position) {
@@ -8876,7 +8881,7 @@ fn play_trace(
         }
         // NEOPETS_BOSS_HP="tick:hp;tick:hp": every boss of the current world set to that health on
         // that tick (diagnostic: reaching the health stages of a fight).
-        if let Ok(v) = std::env::var("NEOPETS_BOSS_HP") {
+        if let Ok(v) = crate::envs::var("NEOPETS_BOSS_HP") {
             for e in v.split(';') {
                 let Some((t, h)) = e.split_once(':') else { continue };
                 if let (Ok(t), Ok(h)) = (t.trim().parse::<u64>(), h.trim().parse::<i32>()) {
@@ -8894,7 +8899,7 @@ fn play_trace(
         // developer menu's defeat of every enemy and boss on that tick; from then on, and with
         // NEOPETS_TRACE_SCENE=n every n ticks from the start, a line of what could hold the
         // player (diagnostic: soft locks after a fight).
-        if let Ok(v) = std::env::var("NEOPETS_BOSS_DEFEAT") {
+        if let Ok(v) = crate::envs::var("NEOPETS_BOSS_DEFEAT") {
             let mut it = v.split(',');
             if let Some(k) = it.next().and_then(|t| t.trim().parse::<u64>().ok()) {
                 let every = it.next().is_some_and(|t| t.trim() == "every");
@@ -8918,7 +8923,7 @@ fn play_trace(
             println!("      FIGHT {fight_no} begins on tick {}: {}", play.ticks, play.fight_report());
         }
         fighting = ft;
-        if let (Some(t), Ok(v)) = (ft, std::env::var("NEOPETS_TRACE_FIGHT")) {
+        if let (Some(t), Ok(v)) = (ft, crate::envs::var("NEOPETS_TRACE_FIGHT")) {
             for e in v.split(';') {
                 let Some((n, rest)) = e.split_once(':') else { continue };
                 let Some((what, at)) = rest.rsplit_once('@') else { continue };
@@ -8960,12 +8965,12 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_FACING: each character's heading (atan2(x, z), degrees) on ticks 1 and 120.
-        if (play.ticks == 1 || play.ticks == 120) && std::env::var_os("NEOPETS_TRACE_FACING").is_some() {
+        if (play.ticks == 1 || play.ticks == 120) && crate::envs::var_os("NEOPETS_TRACE_FACING").is_some() {
             let h: Vec<String> = play.characters.iter().filter(|c| c.pack == play.world.pack).map(|c| format!("{} {:.0}", c.name, c.facing[0].atan2(c.facing[2]).to_degrees())).collect();
             println!("      FACING tick {}: {}", play.ticks, h.join(", "));
         }
         // NEOPETS_TRACE_BOX=n: the F6 boss box's lines every n ticks.
-        if let Some(n) = std::env::var("NEOPETS_TRACE_BOX").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+        if let Some(n) = crate::envs::var("NEOPETS_TRACE_BOX").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
             if play.ticks % n == 0 {
                 let lines = play.boss_lines();
                 if !lines.is_empty() {
@@ -8973,13 +8978,13 @@ fn play_trace(
                 }
             }
         }
-        if let Some(n) = std::env::var("NEOPETS_TRACE_SCENE").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+        if let Some(n) = crate::envs::var("NEOPETS_TRACE_SCENE").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
             if play.ticks % n == 0 {
                 println!("      SCENE {}", play.diag_scene_report());
             }
         }
         // NEOPETS_TRACE_DUEL="limit": the duel trace's plan replaces the fight goal and buttons.
-        let duel_plan = play.duel_step().filter(|_| std::env::var_os("NEOPETS_TRACE_DUEL_PASSIVE").is_none());
+        let duel_plan = play.duel_step().filter(|_| crate::envs::var_os("NEOPETS_TRACE_DUEL_PASSIVE").is_none());
         let fight = if play.fight_duel.is_some() { duel_plan.map(|p| (p.goal, p.close)) } else { to.is_some_and(|t| t[1] == 3.0).then(|| play.fight_goal()).flatten() };
         // NEOPETS_TRACE_MICE: while carrying a Miamouse, walk to the cage's middle; otherwise
         // sneak (Square held) up behind the nearest catchable one.
@@ -9016,8 +9021,8 @@ fn play_trace(
         // NEOPETS_TRACE_PUSH="x,z": the stick points straight at the point (no route search),
         // except while climbing onto a block (centred) and on a ladder (pushed up).
         // NEOPETS_TRACE_PUSH_PACK=p: the push only while the hero is in pack p.
-        let push_here = std::env::var("NEOPETS_TRACE_PUSH_PACK").ok().and_then(|v| v.trim().parse::<u32>().ok()).is_none_or(|k| k == play.world.pack);
-        if let Some((x, z)) = std::env::var("NEOPETS_TRACE_PUSH").ok().filter(|_| push_here).and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?)) }) {
+        let push_here = crate::envs::var("NEOPETS_TRACE_PUSH_PACK").ok().and_then(|v| v.trim().parse::<u32>().ok()).is_none_or(|k| k == play.world.pack);
+        if let Some((x, z)) = crate::envs::var("NEOPETS_TRACE_PUSH").ok().filter(|_| push_here).and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?)) }) {
             (forward, side) = match play.player.loco.state {
                 58 => (0.0, 0.0),
                 41 => (1.0, 0.0),
@@ -9026,12 +9031,12 @@ fn play_trace(
         }
         // NEOPETS_TRACE_BLOCK: in the block state the stick points into the held face (centred
         // during the approach), so the hero pushes; the Square prompts are pressed as usual.
-        if std::env::var_os("NEOPETS_TRACE_BLOCK").is_some() && play.player.loco.state == neopets_sim::hero::BLOCK {
+        if crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() && play.player.loco.state == neopets_sim::hero::BLOCK {
             // NEOPETS_TRACE_BLOCK_MOVE="tick:t;tick:t": from each tick on the stick turns t
             // quarter turns from the held face (0 push, 2 pull, 1 and 3 the side moves; "-"
             // centred).
             let mut turn = Some(0);
-            if let Ok(v) = std::env::var("NEOPETS_TRACE_BLOCK_MOVE") {
+            if let Ok(v) = crate::envs::var("NEOPETS_TRACE_BLOCK_MOVE") {
                 for e in v.split(';') {
                     let Some((k, t)) = e.trim().split_once(':') else { continue };
                     if k.parse::<u64>().is_ok_and(|k| k <= play.ticks) {
@@ -9042,7 +9047,7 @@ fn play_trace(
             (forward, side) = turn.and_then(|t| play.block_trace_stick_toward(t)).unwrap_or((0.0, 0.0));
         }
         // NEOPETS_TRACE_BLOCK_AT="tick:x,z": block 0 moved to (x, z) (diagnostic).
-        if let Some((k, x, z)) = std::env::var("NEOPETS_TRACE_BLOCK_AT").ok().and_then(|v| {
+        if let Some((k, x, z)) = crate::envs::var("NEOPETS_TRACE_BLOCK_AT").ok().and_then(|v| {
             let (k, r) = v.split_once(':')?;
             let (x, z) = r.split_once(',')?;
             Some((k.parse::<u64>().ok()?, x.parse::<f32>().ok()?, z.parse::<f32>().ok()?))
@@ -9051,13 +9056,13 @@ fn play_trace(
                 println!("      block 0 moved to ({x}, {z}), top {:?}", play.diag_block_at(x, z));
             }
         }
-        if play.ticks == 2 && std::env::var_os("NEOPETS_TRACE_GATED").is_some() {
+        if play.ticks == 2 && crate::envs::var_os("NEOPETS_TRACE_GATED").is_some() {
             for line in play.gated_walls() {
                 println!("      gated wall: {line}");
             }
         }
         // NEOPETS_TRACE_SHOWCASE="tick:id": the item showcase started (diagnostic).
-        if let Some((k, id)) = std::env::var("NEOPETS_TRACE_SHOWCASE").ok().and_then(|v| {
+        if let Some((k, id)) = crate::envs::var("NEOPETS_TRACE_SHOWCASE").ok().and_then(|v| {
             let (k, id) = v.split_once(':')?;
             Some((k.parse::<u64>().ok()?, id.parse::<u16>().ok()?))
         }) {
@@ -9067,14 +9072,14 @@ fn play_trace(
         }
         // NEOPETS_TRACE_REPLACE="tick,slot": the exterior replacement load to eW slot on that
         // tick, as the arena master's yes asks for it (diagnostic).
-        if let Some((t, sl)) = std::env::var("NEOPETS_TRACE_REPLACE").ok().and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?)) }) {
+        if let Some((t, sl)) = crate::envs::var("NEOPETS_TRACE_REPLACE").ok().and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?)) }) {
             if t == play.ticks {
                 play.diag_replace_exterior(sl, 0);
             }
         }
         // NEOPETS_TRACE_LOS="tick,name": the world scene parts that cross the line from the
         // drawn camera's eye to the named character's chest on that tick (diagnostic).
-        if let Some((t, name)) = std::env::var("NEOPETS_TRACE_LOS").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string()))) {
+        if let Some((t, name)) = crate::envs::var("NEOPETS_TRACE_LOS").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string()))) {
             if t == Some(play.ticks) {
                 let (mut eye, fwd, up, focal) = play.view();
                 // "@x,y,z,x,y,z": an explicit segment instead of the camera and a character.
@@ -9149,20 +9154,20 @@ fn play_trace(
         // NEOPETS_TRACE_UNDERFOOT=1: every 30 ticks, the ground entry under the hero: its patch
         // (owner 0 the pack's own, else a placed object), ground kind, surface word and height
         // (diagnostic, for ground that is solid but not drawn).
-        if play.ticks % 30 == 0 && std::env::var_os("NEOPETS_TRACE_UNDERFOOT").is_some() {
+        if play.ticks % 30 == 0 && crate::envs::var_os("NEOPETS_TRACE_UNDERFOOT").is_some() {
             let h = play.player.loco.position();
             let g = play.world.probe(h[0], h[2], h[1] + neopets_sim::motion::PROBE_CEILING);
             println!("      UNDERFOOT tick {} at ({:.2}, {:.2}, {:.2}): patch {:?} kind {:?} surface {:?} height {:.2}", play.ticks, h[0], h[1], h[2], g.patch, g.kind, g.surface, g.height);
         }
         // NEOPETS_TRACE_OBJON="tick,obj": InitObjOn for that object on that tick (diagnostic).
-        if let Some((t, o)) = std::env::var("NEOPETS_TRACE_OBJON").ok().and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?)) }) {
+        if let Some((t, o)) = crate::envs::var("NEOPETS_TRACE_OBJON").ok().and_then(|v| { let (a, b) = v.split_once(',')?; Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?)) }) {
             if t == play.ticks {
                 play.diag_object_on(o);
             }
         }
         // NEOPETS_TRACE_OBJS="tick,a-b": objects a to b of the current world on that tick: drawn
         // matrix origin, animation state, and the probed ground from 10 above (diagnostic).
-        if let Some((t, a, b)) = std::env::var("NEOPETS_TRACE_OBJS").ok().and_then(|v| {
+        if let Some((t, a, b)) = crate::envs::var("NEOPETS_TRACE_OBJS").ok().and_then(|v| {
             let (t, r) = v.split_once(',')?;
             let (a, b) = r.split_once('-')?;
             Some((t.trim().parse::<u64>().ok()?, a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?))
@@ -9186,7 +9191,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_OBJLOC="a-b:n": every n ticks, objects a to b of the current world: script
         // state, clip time, length and speed, and locator 0 (diagnostic).
-        if let Some((a, b, n)) = std::env::var("NEOPETS_TRACE_OBJLOC").ok().and_then(|v| {
+        if let Some((a, b, n)) = crate::envs::var("NEOPETS_TRACE_OBJLOC").ok().and_then(|v| {
             let (r, n) = v.split_once(':').unwrap_or((v.as_str(), "1"));
             let (a, b) = r.split_once('-')?;
             Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?, n.trim().parse::<u64>().ok()?.max(1)))
@@ -9200,7 +9205,7 @@ fn play_trace(
         // NEOPETS_TRACE_OBJPATH="a-b:n": on tick 0, objects a to b's clip root translation at n + 1
         // even times over the clip (diagnostic).
         if play.ticks == 0 {
-            if let Some((a, b, n)) = std::env::var("NEOPETS_TRACE_OBJPATH").ok().and_then(|v| {
+            if let Some((a, b, n)) = crate::envs::var("NEOPETS_TRACE_OBJPATH").ok().and_then(|v| {
                 let (r, n) = v.split_once(':')?;
                 let (a, b) = r.split_once('-')?;
                 Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<usize>().ok()?, n.trim().parse::<usize>().ok()?.max(1)))
@@ -9212,7 +9217,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_PROBE="tick,x0,z0,x1,z1,step,ceiling": the ground probe on a grid of the
         // current world on that tick: each point's height (or "-" for none) (diagnostic).
-        if let Some(v) = std::env::var("NEOPETS_TRACE_PROBE").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
+        if let Some(v) = crate::envs::var("NEOPETS_TRACE_PROBE").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
             if v[0] as u64 == play.ticks {
                 println!("      probe at ({}, {}) ceiling {}: {:?}; mask {:?}; posed {:?}", v[1], v[2], v[6], play.world.probe(v[1], v[2], v[6]), play.world.collis_mask, play.world.owner_poses.keys().collect::<Vec<_>>());
                 for line in play.world.probe_steps(v[1], v[2]) {
@@ -9234,7 +9239,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_ZONEMAP="tick,x0,z0,x1,z1,step,y": the zone of the current world's ground
         // entry at each point of a grid on that tick ("." for none, "-" for no entry) (diagnostic).
-        if let Some(v) = std::env::var("NEOPETS_TRACE_ZONEMAP").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
+        if let Some(v) = crate::envs::var("NEOPETS_TRACE_ZONEMAP").ok().map(|v| v.split(',').filter_map(|t| t.trim().parse::<f32>().ok()).collect::<Vec<f32>>()).filter(|v| v.len() == 7) {
             if v[0] as u64 == play.ticks {
                 let mut z = v[2];
                 while z <= v[4] {
@@ -9252,7 +9257,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_BONES="tick,name": that character's posed bones (model space) and its
         // bind pose, on that tick (diagnostic).
-        if let Some((t, name)) = std::env::var("NEOPETS_TRACE_BONES").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.trim().parse::<u64>().ok(), b.trim().to_string()))) {
+        if let Some((t, name)) = crate::envs::var("NEOPETS_TRACE_BONES").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.trim().parse::<u64>().ok(), b.trim().to_string()))) {
             if t == Some(play.ticks) {
                 if let Some(c) = play.characters.iter().find(|c| c.name == name) {
                     let st = c.anim.clip_state();
@@ -9265,7 +9270,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_FACING=name: that character's position, facing angle and clip on every tick (diagnostic).
-        if let Ok(name) = std::env::var("NEOPETS_TRACE_FACING") {
+        if let Ok(name) = crate::envs::var("NEOPETS_TRACE_FACING") {
             for c in play.characters.iter().filter(|c| c.name.contains(&name)) {
                 let clip = c.anim.clip_state();
                 println!("      FACING {} {:.2} {:.2} {:.1} clip {} world {} current {}", play.ticks, c.position[0], c.position[2], c.facing[2].atan2(c.facing[0]).to_degrees(), clip.action, c.pack, play.world.pack);
@@ -9280,8 +9285,8 @@ fn play_trace(
         }
         // NEOPETS_TRACE_CHARS=tick: each character's name, position and activity (diagnostic).
         // NEOPETS_TRACE_CHARS=every:n: the same every n ticks.
-        let every = std::env::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.strip_prefix("every:").and_then(|n| n.parse::<u64>().ok())).filter(|&n| n > 0);
-        if std::env::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) || every.is_some_and(|n| play.ticks % n == 0) {
+        let every = crate::envs::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.strip_prefix("every:").and_then(|n| n.parse::<u64>().ok())).filter(|&n| n > 0);
+        if crate::envs::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) || every.is_some_and(|n| play.ticks % n == 0) {
             if every.is_some() {
                 println!("CHARS tick {} world {}", play.ticks, play.world.pack);
             }
@@ -9293,7 +9298,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_REPORT=n (diagnostic): every n ticks, the text a bug report writes (not its
         // shadow part), built and dropped, so a panic in it shows in a trace.
-        if let Some(n) = std::env::var("NEOPETS_TRACE_REPORT").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0) {
+        if let Some(n) = crate::envs::var("NEOPETS_TRACE_REPORT").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0) {
             if play.ticks % n == 0 {
                 let mut len = 0;
                 for part in [play.debug_inspect(), play.scene_status(), play.status(), play.objects_near(), play.placed_summary(), play.debug_nearby(100.0)] {
@@ -9305,14 +9310,14 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_BLOCKERS=tick: what pushes the hero on that tick (diagnostic).
-        if std::env::var("NEOPETS_TRACE_BLOCKERS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_BLOCKERS").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) {
             for line in play.blockers() {
                 println!("      blocker: {line}");
             }
         }
         // NEOPETS_TRACE_LADDER="tick:k:up": the hero put on ladder k, `up` above its base
         // (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_LADDER") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_LADDER") {
             let f: Vec<&str> = v.split(':').collect();
             if f.len() == 3 && f[0].parse::<u64>().ok() == Some(play.ticks) {
                 play.diag_ladder(f[1].parse().unwrap_or(0), f[2].parse().unwrap_or(0.0));
@@ -9320,7 +9325,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_FOLIAGE_AT="x,z": on tick 2, the foliage patches whose box holds the point.
         if play.ticks == 2 {
-            if let Some((x, z)) = std::env::var("NEOPETS_TRACE_FOLIAGE_AT").ok().as_deref().and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
+            if let Some((x, z)) = crate::envs::var("NEOPETS_TRACE_FOLIAGE_AT").ok().as_deref().and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
                 for line in play.diag_foliage_at(x, z) {
                     println!("{line}");
                 }
@@ -9328,7 +9333,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_HURT="tick:damage[,...]": an unblocked hit on the hero on those ticks
         // (diagnostic).
-        for g in std::env::var("NEOPETS_TRACE_HURT").unwrap_or_default().split(',') {
+        for g in crate::envs::var("NEOPETS_TRACE_HURT").unwrap_or_default().split(',') {
             if let Some((t, d)) = g.split_once(':') {
                 if t.trim().parse::<u64>().ok() == Some(play.ticks) {
                     play.diag_hurt(d.trim().parse().unwrap_or(1.0));
@@ -9336,31 +9341,31 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_WALKERS=1: the characters on a scripted walk with their clips, every 15 ticks (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_WALKERS").is_some() && play.ticks % 15 == 0 && !play.walkers().is_empty() {
+        if crate::envs::var_os("NEOPETS_TRACE_WALKERS").is_some() && play.ticks % 15 == 0 && !play.walkers().is_empty() {
             println!("      WALKERS tick {}: {:?}", play.ticks, play.walkers());
         }
         // NEOPETS_TRACE_SPRITES=tick: the live sprite particles of the effects on that tick (diagnostic).
-        if std::env::var("NEOPETS_TRACE_SPRITES").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_TRACE_SPRITES").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) {
             for (p, group) in play.effects.sprites(&play.effect_table).take(24) {
                 println!("      SPRITE group {group} at {:?} spin {:.3} half {:?} node {}", p.position, p.spin, p.half, p.node);
             }
         }
         // NEOPETS_TRACE_LINES="a,b": those lines of the current world's table with their control bytes (diagnostic).
         if play.ticks == 2 {
-            if let Ok(v) = std::env::var("NEOPETS_TRACE_LINES") {
+            if let Ok(v) = crate::envs::var("NEOPETS_TRACE_LINES") {
                 for n in v.split(',').filter_map(|t| t.trim().parse::<usize>().ok()) {
                     println!("      LINE {n}: {:?} gives {}", play.world.lines.line(n).map(|l| l.text.clone()), play.world.lines.line(n).is_some_and(|l| l.raw.windows(4).any(|w| w[0] == 1 && w[3] == 0x13)));
                 }
             }
         }
         // NEOPETS_TRACE_SAY="tick:line": that line of the current world opens on that tick (diagnostic).
-        if let Some((k, n)) = std::env::var("NEOPETS_TRACE_SAY").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u16>().ok()?))) {
+        if let Some((k, n)) = crate::envs::var("NEOPETS_TRACE_SAY").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u16>().ok()?))) {
             if k == play.ticks {
                 play.diag_say(n);
             }
         }
         // NEOPETS_TRACE_HELD=id: each change in how many of that item the hero holds (diagnostic).
-        if let Some(id) = std::env::var("NEOPETS_TRACE_HELD").ok().and_then(|v| v.trim().parse::<u16>().ok()) {
+        if let Some(id) = crate::envs::var("NEOPETS_TRACE_HELD").ok().and_then(|v| v.trim().parse::<u16>().ok()) {
             static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let now = play.state.items.get(&id).copied().unwrap_or(0);
             if LAST.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
@@ -9369,7 +9374,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_PLACE="tick:x,z[,probe[,y]];...": the hero placed there on that tick
         // (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_PLACE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_PLACE") {
             for e in v.split(';') {
                 let Some((k, r)) = e.trim().split_once(':') else { continue };
                 let n: Vec<f32> = r.split(',').filter_map(|t| t.trim().parse().ok()).collect();
@@ -9384,7 +9389,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_BOSSHP="tick:hp;...": the Gelert Assassin's HP set on that tick.
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_BOSSHP") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_BOSSHP") {
             for e in v.split(';') {
                 if let Some((k, h)) = e.trim().split_once(':') {
                     if k.parse::<u64>().ok() == Some(play.ticks) {
@@ -9397,7 +9402,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_FACE_NAME="name@n": from tick n the hero is turned each tick to face the
         // nearest character of that name in the current world (diagnostic).
-        if let Some(name) = std::env::var("NEOPETS_TRACE_FACE_NAME").ok().and_then(|v| {
+        if let Some(name) = crate::envs::var("NEOPETS_TRACE_FACE_NAME").ok().and_then(|v| {
             let (name, from) = v.rsplit_once('@').unwrap_or((v.as_str(), "0"));
             (from.trim().parse::<u64>().ok()? <= play.ticks).then(|| name.to_string())
         }) {
@@ -9415,7 +9420,7 @@ fn play_trace(
         // NEOPETS_TRACE_FAERIE_DRIVE: when the Darkest Faerie's absorb window starts (code 7) the
         // hero is put 10 units west of her, and when she has landed (code 10) on her spot
         // (diagnostic; once per entry of each code).
-        if std::env::var_os("NEOPETS_TRACE_FAERIE_DRIVE").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_FAERIE_DRIVE").is_some() {
             let pack = play.world.pack;
             let f = play.characters.iter().find(|c| c.pack == pack && c.faerie.is_some()).map(|c| (c.position, c.faerie.as_ref().map_or(0, |f| f.code)));
             if let Some((at, code)) = f {
@@ -9430,12 +9435,12 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_SISTERS: the Faerie Sisters' places every 150 ticks (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_SISTERS").is_some() && play.ticks % 150 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_SISTERS").is_some() && play.ticks % 150 == 0 {
             println!("      SISTERS tick {}: {}", play.ticks, play.sister_places());
         }
         // NEOPETS_TRACE_FRAMES="tick:x,z,r": the frame records of the cell at (x, z) within r of it, with
         // their type, gate, start, face, top, length and height (diagnostic).
-        if let Some((k, v)) = std::env::var("NEOPETS_TRACE_FRAMES").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect::<Vec<_>>())) {
+        if let Some((k, v)) = crate::envs::var("NEOPETS_TRACE_FRAMES").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect::<Vec<_>>())) {
             if k == play.ticks && v.len() == 3 {
                 for line in play.frames_near(v[0], v[1], v[2]) {
                     println!("      {line}");
@@ -9443,7 +9448,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_COLLIS="tick:mask": SetWorldCollisMask(mask) on that tick (diagnostic).
-        if let Some((k, m)) = std::env::var("NEOPETS_TRACE_COLLIS").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
+        if let Some((k, m)) = crate::envs::var("NEOPETS_TRACE_COLLIS").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
             if play.ticks == k {
                 play.world.set_collis_mask(m);
             }
@@ -9452,7 +9457,7 @@ fn play_trace(
         // state `id`, on those ticks (diagnostic; use NEOPETS_STATES_DIR to keep the player's).
         // "card:name>k" also puts the new state (or the old one with that id) on the emulator's card
         // (NEOPETS_CARD_FILE) as its save k (1 with none).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_STATE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_STATE") {
             for e in v.split(',') {
                 let Some((what, k)) = e.trim().split_once('@') else { continue };
                 if k.trim().parse::<u64>().ok() != Some(play.ticks) {
@@ -9477,13 +9482,13 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_ATMOS: the atmosphere zone output every 120 ticks (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_ATMOS").is_some() && play.ticks % 120 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_ATMOS").is_some() && play.ticks % 120 == 0 {
             let drawn = play.atmos_out.b[3].round() > 0.0 && !warm_gold(&play.atmos_out);
             println!("      ATMOS out tick {}: {:?} ({} zones) overlay {drawn}", play.ticks, play.atmos_out, play.world.atmos.len());
         }
         // NEOPETS_TRACE_FACE="tick:x,z;...": the hero turned to face (x, z) on that tick
         // (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_FACE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_FACE") {
             for e in v.split(';') {
                 let Some((t, p)) = e.split_once(':') else { continue };
                 let n: Vec<f32> = p.split(',').filter_map(|t| t.trim().parse().ok()).collect();
@@ -9497,7 +9502,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_MOTE_AT="tick:word:id;...": a held Mote equipped into Tor's equipment
         // word on that tick (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_MOTE_AT") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_MOTE_AT") {
             for e in v.split(';') {
                 let n: Vec<u64> = e.split(':').filter_map(|t| t.trim().parse().ok()).collect();
                 if let [t, word, id] = n[..] {
@@ -9509,7 +9514,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_SMASH="tick:k;...": breakable k of the current world broken on that tick
         // (its drop runs; diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_SMASH") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_SMASH") {
             for (t, k) in v.split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<usize>().ok()?))) {
                 if t == play.ticks {
                     play.diag_break(k);
@@ -9518,7 +9523,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_SLIDE="tick:k:x,z;...": from that tick, block k slides to (x, z) at 0.2
         // units a tick, firing the volumes it touches (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_SLIDE") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_SLIDE") {
             for e in v.split(';') {
                 let parts: Vec<&str> = e.trim().split(':').collect();
                 if let [t, k, xz] = parts[..] {
@@ -9535,7 +9540,7 @@ fn play_trace(
         // NEOPETS_TRACE_TOWARD="tick:x,z[;tick:x,z...]": from that tick (until the next one's) the stick points at
         // (x, z), through the camera (diagnostic).
         let now = play.ticks;
-        if let Some((k, x, z)) = std::env::var("NEOPETS_TRACE_TOWARD").ok().as_deref().and_then(|v| {
+        if let Some((k, x, z)) = crate::envs::var("NEOPETS_TRACE_TOWARD").ok().as_deref().and_then(|v| {
             v.split(';')
                 .filter_map(|e| {
                     let (k, p) = e.split_once(':')?;
@@ -9559,7 +9564,7 @@ fn play_trace(
         // NEOPETS_TRACE_STICK="tick:f,s;tick:f,s;...": from each tick on, the raw stick values
         // (forward, side) replace the route's, until the next entry; "tick:-" returns to the
         // route. NEOPETS_TRACE_SQUARE="a,b,...": Square press edges on these ticks.
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_STICK") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_STICK") {
             let mut set: Option<(f32, f32)> = None;
             for e in v.split(';') {
                 let Some((k, fs)) = e.trim().split_once(':') else { continue };
@@ -9572,11 +9577,11 @@ fn play_trace(
             }
         }
         // NEOPETS_DEV_WHINNY=tick: the hero put beside the nearest roaming Whinny (Whinny riding).
-        if std::env::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
+        if crate::envs::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.ticks) {
             play.diag_beside_whinny();
         }
         // NEOPETS_DEV_SPAWN_WHINNY="t1,t2,...": the developer menu's Spawn a Whinny on those ticks.
-        if std::env::var("NEOPETS_DEV_SPAWN_WHINNY").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(play.ticks))) {
+        if crate::envs::var("NEOPETS_DEV_SPAWN_WHINNY").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(play.ticks))) {
             println!("      {}", play.dev_spawn_whinny());
         }
         // Around a diagnostic switch the stick rests (the chord needs a standing hero).
@@ -9595,7 +9600,7 @@ fn play_trace(
                 WAS.store(false, std::sync::atomic::Ordering::Relaxed);
             }
             let n = ASKED.load(std::sync::atomic::Ordering::Relaxed);
-            asking && std::env::var("NEOPETS_TRACE_NO").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u32>().ok() == Some(n)))
+            asking && crate::envs::var("NEOPETS_TRACE_NO").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u32>().ok() == Some(n)))
         };
         if say_no && play.ticks % 10 == 5 {
             play.panel_latch.triangle = true;
@@ -9604,7 +9609,7 @@ fn play_trace(
             forward,
             side,
             // NEOPETS_TRACE_L2=n: L2 held from tick n (diagnostic).
-            l2: std::env::var("NEOPETS_TRACE_L2").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks >= n),
+            l2: crate::envs::var("NEOPETS_TRACE_L2").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks >= n),
             // An open dialogue box gets a Square press every 10 ticks (skip, Next, Finish).
             // With NEOPETS_TRACE_MICE the drop prompt is pressed only inside the cage, and a
             // stalk starts the sneak with one press.
@@ -9613,19 +9618,19 @@ fn play_trace(
             // walking into the block.
             // NEOPETS_TRACE_NOAUTO: prompts are not pressed (only NEOPETS_TRACE_SQUARE presses).
             // NEOPETS_TRACE_NOTALK: a talk prompt is not pressed (a swing at a townsfolk stays a swing).
-            square: (std::env::var_os("NEOPETS_TRACE_NOAUTO").is_none() && !story_order.quiet && play.prompt_shown.is_some() && !(story_order.no_doors && matches!(play.prompt_shown, Some(13 | 26))) && !(mice && play.prompt_shown == Some(28) && !play.hero_in_cage()) && !(matches!(play.prompt_shown, Some(10 | 18)) && std::env::var_os("NEOPETS_TRACE_CLIMB").is_some()) && !(play.player.loco.state == neopets_sim::hero::BLOCK && std::env::var_os("NEOPETS_TRACE_BLOCK").is_some()))
+            square: (crate::envs::var_os("NEOPETS_TRACE_NOAUTO").is_none() && !story_order.quiet && play.prompt_shown.is_some() && !(story_order.no_doors && matches!(play.prompt_shown, Some(13 | 26))) && !(mice && play.prompt_shown == Some(28) && !play.hero_in_cage()) && !(matches!(play.prompt_shown, Some(10 | 18)) && crate::envs::var_os("NEOPETS_TRACE_CLIMB").is_some()) && !(play.player.loco.state == neopets_sim::hero::BLOCK && crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some()))
                 || (stalk.is_some() && !matches!(play.player.loco.state, 22 | 40))
-                || (play.talk_prompt && std::env::var_os("NEOPETS_TRACE_NOTALK").is_none()) || (play.buyable.is_some() && play.ticks % 30 == 0 && std::env::var_os("NEOPETS_TRACE_NOAUTO").is_none()) || (play.save_prompt && play.ticks % 10 == 0) || (play.dialogue_open && play.ticks % 10 == 0 && std::env::var_os("NEOPETS_COOP_BOX").is_none() && std::env::var_os("NEOPETS_TRACE_NOBOX").is_none()),
+                || (play.talk_prompt && crate::envs::var_os("NEOPETS_TRACE_NOTALK").is_none()) || (play.buyable.is_some() && play.ticks % 30 == 0 && crate::envs::var_os("NEOPETS_TRACE_NOAUTO").is_none()) || (play.save_prompt && play.ticks % 10 == 0) || (play.dialogue_open && play.ticks % 10 == 0 && crate::envs::var_os("NEOPETS_COOP_BOX").is_none() && crate::envs::var_os("NEOPETS_TRACE_NOBOX").is_none()),
             // NEOPETS_TRACE_GUARD=n (or "n-m"): the guard is held on every tick from tick n (up to
             // tick m) (diagnostic).
             // NEOPETS_TRACE_GUARD_ORB: the guard is held while one of the Darkest Faerie's
             // projectiles is within 30 units of the hero.
             guard: (guard && fight.is_some_and(|f| f.1))
-                || std::env::var("NEOPETS_TRACE_GUARD").ok().is_some_and(|v| {
+                || crate::envs::var("NEOPETS_TRACE_GUARD").ok().is_some_and(|v| {
                     let (a, b) = v.split_once('-').unwrap_or((v.as_str(), ""));
                     a.trim().parse::<u64>().is_ok_and(|n| play.ticks >= n) && b.trim().parse::<u64>().map_or(true, |m| play.ticks <= m)
                 })
-                || (std::env::var_os("NEOPETS_TRACE_GUARD_ORB").is_some() && {
+                || (crate::envs::var_os("NEOPETS_TRACE_GUARD_ORB").is_some() && {
                     let h = play.player.loco.position();
                     play.characters.iter().filter_map(|c| c.faerie.as_ref()).flat_map(|f| f.slots.iter().flatten()).any(|s| (0..3).map(|k| (s.position[k] - h[k]).powi(2)).sum::<f32>() < 900.0)
                 }),
@@ -9635,7 +9640,7 @@ fn play_trace(
             // A question box gets Circle (yes) every 10 ticks; NEOPETS_TRACE_PRESSES adds press
             // edges at its tick offsets in every 120 (a combo). NEOPETS_TRACE_NOBOX: boxes are read on and questions
             // answered only by NEOPETS_TRACE_SQUARE and NEOPETS_TRACE_ATTACK presses.
-            attack: ((jump || fight.is_some_and(|f| f.1)) && play.ticks % 120 == 30) || (play.textbox.asking() && !say_no && play.ticks % 10 == 5 && std::env::var_os("NEOPETS_TRACE_NOBOX").is_none()) || (!say_no && presses.contains(&(play.ticks % 120))),
+            attack: ((jump || fight.is_some_and(|f| f.1)) && play.ticks % 120 == 30) || (play.textbox.asking() && !say_no && play.ticks % 10 == 5 && crate::envs::var_os("NEOPETS_TRACE_NOBOX").is_none()) || (!say_no && presses.contains(&(play.ticks % 120))),
             // On the game-over page the trace taps Cross every 60 ticks.
             // NEOPETS_TRACE_CROSS="a,b,...": Cross press edges on these ticks.
             jump: (jump && play.ticks % 240 == 0 && play.ticks > 0) || (play.death.page.is_some() && play.ticks % 60 == 0) || cross_at.contains(&play.ticks),
@@ -9663,16 +9668,16 @@ fn play_trace(
             input.jump = p.jump || input.jump;
             input.run = p.run;
         }
-        if std::env::var("NEOPETS_TRACE_SQUARE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
+        if crate::envs::var("NEOPETS_TRACE_SQUARE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
             input.square = true;
         }
         // NEOPETS_TRACE_ATTACK=t,t,...: the attack pressed on those ticks (diagnostic).
-        if std::env::var("NEOPETS_TRACE_ATTACK").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
+        if crate::envs::var("NEOPETS_TRACE_ATTACK").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
             input.attack = true;
         }
         // NEOPETS_TRACE_ATTACK_HOLD="n-m": the attack pressed on tick n and held through tick m
         // (the hold and power sub-states; diagnostic).
-        if let Some((a, b)) = std::env::var("NEOPETS_TRACE_ATTACK_HOLD").ok().and_then(|v| {
+        if let Some((a, b)) = crate::envs::var("NEOPETS_TRACE_ATTACK_HOLD").ok().and_then(|v| {
             let (a, b) = v.split_once('-')?;
             Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))
         }) {
@@ -9709,7 +9714,7 @@ fn play_trace(
         rope_script(&mut play, &mut input, &mut pad);
         // NEOPETS_TRACE_MOUSE="tick:yaw,elevation;...": a mouse look turn (radians) on those ticks
         // (diagnostic).
-        for (k, yaw, elevation) in std::env::var("NEOPETS_TRACE_MOUSE").unwrap_or_default().split(';').filter_map(|e| {
+        for (k, yaw, elevation) in crate::envs::var("NEOPETS_TRACE_MOUSE").unwrap_or_default().split(';').filter_map(|e| {
             let (t, v) = e.split_once(':')?;
             let (a, b) = v.split_once(',')?;
             Some((t.trim().parse::<u64>().ok()?, a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))
@@ -9720,7 +9725,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_CAMSTICK="tick:x,y;tick:x,y;...": from each tick on, the right stick's
         // bytes (0 to 255, 128 centred; x 255 right, y 0 up) until the next entry (diagnostic).
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_CAMSTICK") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_CAMSTICK") {
             let mut set: Option<(u8, u8)> = None;
             for e in v.split(';') {
                 let Some((t, xy)) = e.split_once(':') else { continue };
@@ -9809,7 +9814,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_MOVIES: a trace has no movie player; with this switch the queued movies
         // count as played at once and the hand-off runs (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_MOVIES").is_some() && !play.state.movie_queue.is_empty() {
+        if crate::envs::var_os("NEOPETS_TRACE_MOVIES").is_some() && !play.state.movie_queue.is_empty() {
             for m in std::mem::take(&mut play.state.movie_queue) {
                 play.state.movies.insert(m);
                 println!("      movie {m} played (trace) on tick {}", play.ticks);
@@ -9818,34 +9823,34 @@ fn play_trace(
         }
         // NEOPETS_COOP=1 (diagnostic): player 2 joins on tick 1 and walks ahead, jumping every 90
         // ticks; its position is printed every 30 ticks (docs/MULTIPLAYER.md step 2).
-        if std::env::var_os("NEOPETS_COOP").is_some() {
+        if crate::envs::var_os("NEOPETS_COOP").is_some() {
             if play.ticks == 1 {
                 // NEOPETS_COOP_APART: the Multiplayer page's Stay together off (diagnostic).
-                if std::env::var_os("NEOPETS_COOP_APART").is_some() {
+                if crate::envs::var_os("NEOPETS_COOP_APART").is_some() {
                     play.coop_together = false;
                 }
                 // NEOPETS_COOP_RANGE: the Teleport distance (diagnostic).
-                if let Some(r) = std::env::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
+                if let Some(r) = crate::envs::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()) {
                     play.coop_range = r;
                 }
                 // NEOPETS_COOP_NOREVIVE: the Multiplayer page's "Game over" (diagnostic).
-                play.coop_revive = std::env::var_os("NEOPETS_COOP_NOREVIVE").is_none();
+                play.coop_revive = crate::envs::var_os("NEOPETS_COOP_NOREVIVE").is_none();
                 // NEOPETS_COOP_TOR: player 2 is a second Tor (the Multiplayer page's choice).
-                if std::env::var_os("NEOPETS_COOP_TOR").is_some() {
+                if crate::envs::var_os("NEOPETS_COOP_TOR").is_some() {
                     play.coop_partner = false;
                 }
                 println!("COOP player 2 joined: {}", play.add_player());
                 // NEOPETS_COOP_PLAYERS=n (3 or 4): more players join (no input of their own; the
                 // autopilot plays them with NEOPETS_TRACE_AUTO).
-                for k in 3..=std::env::var("NEOPETS_COOP_PLAYERS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(2).min(4) {
+                for k in 3..=crate::envs::var("NEOPETS_COOP_PLAYERS").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(2).min(4) {
                     println!("COOP player {k} joined: {}", play.add_player());
                 }
                 // NEOPETS_COOP_P1HP=n: player 1 starts with that much health (diagnostic).
-                if let Some(h) = std::env::var("NEOPETS_COOP_P1HP").ok().and_then(|v| v.parse::<i32>().ok()) {
+                if let Some(h) = crate::envs::var("NEOPETS_COOP_P1HP").ok().and_then(|v| v.parse::<i32>().ok()) {
                     play.player.hero_hp = h;
                 }
                 // NEOPETS_COOP_HP=n: player 2 starts with that much health (diagnostic).
-                if let (Some(h), Some(o)) = (std::env::var("NEOPETS_COOP_HP").ok().and_then(|v| v.parse::<i32>().ok()), play.others.first_mut()) {
+                if let (Some(h), Some(o)) = (crate::envs::var("NEOPETS_COOP_HP").ok().and_then(|v| v.parse::<i32>().ok()), play.others.first_mut()) {
                     o.hero_hp = h;
                     // 0: player 2 starts down.
                     if h <= 0 {
@@ -9857,14 +9862,14 @@ fn play_trace(
             // NEOPETS_COOP_ATTACK: player 2 stands and attacks every 40 ticks instead (with
             // NEOPETS_TRACE_GOD player 1 is not hit).
             // NEOPETS_COOP_TALK="tick:name": player 2 put in front of that character pressing Square.
-            if let Some((t, name)) = std::env::var("NEOPETS_COOP_TALK").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string())) {
+            if let Some((t, name)) = crate::envs::var("NEOPETS_COOP_TALK").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().ok(), b.to_string())) {
                 if t == Some(play.ticks) {
                     let found = play.diag_p2_talk(&name);
                     println!("COOP talk: player 2 at {name} on tick {}: {found}", play.ticks);
                 }
             }
             // NEOPETS_COOP_DROP=tick: the developer coin drop 6 units ahead of player 2 on that tick.
-            if std::env::var("NEOPETS_COOP_DROP").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) && !play.others.is_empty() {
+            if crate::envs::var("NEOPETS_COOP_DROP").ok().and_then(|v| v.parse::<u64>().ok()) == Some(play.ticks) && !play.others.is_empty() {
                 play.swap_player(0);
                 let n = play.dev_drop(160, 6.0);
                 play.swap_player(0);
@@ -9872,10 +9877,10 @@ fn play_trace(
             }
             // NEOPETS_COOP_STILL: player 2 stands still.
             // NEOPETS_COOP_WALKFROM=n: player 2 stands until tick n, then walks.
-            let wait = std::env::var("NEOPETS_COOP_WALKFROM").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| play.ticks < n);
-            let p2 = if wait || std::env::var_os("NEOPETS_COOP_STILL").is_some() {
+            let wait = crate::envs::var("NEOPETS_COOP_WALKFROM").ok().and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| play.ticks < n);
+            let p2 = if wait || crate::envs::var_os("NEOPETS_COOP_STILL").is_some() {
                 neopets_sim::hero::HeroInput::default()
-            } else if std::env::var_os("NEOPETS_COOP_HERD").is_some() && !play.others.is_empty() {
+            } else if crate::envs::var_os("NEOPETS_COOP_HERD").is_some() && !play.others.is_empty() {
                 // NEOPETS_COOP_HERD: player 2 herds as `--trace-to herd` does player 1 (keeps
                 // behind the nearest loose Whinny); with NEOPETS_TRACE_STAND player 1 stands. Each
                 // Whinny's mode and the penned count every 60 ticks.
@@ -9900,7 +9905,7 @@ fn play_trace(
                     }
                     None => neopets_sim::hero::HeroInput::default(),
                 }
-            } else if let Some(t) = std::env::var("NEOPETS_COOP_POWER").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            } else if let Some(t) = crate::envs::var("NEOPETS_COOP_POWER").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 // NEOPETS_COOP_POWER=t: player 2 presses attack on tick t and holds it 80 ticks
                 // (a power attack with a Mote in word 2).
                 let held = play.ticks >= t && play.ticks < t + 80;
@@ -9908,16 +9913,16 @@ fn play_trace(
                     println!("COOP {} power: p2 attack {:?} mp {:?} | {}", play.ticks, play.others.first().and_then(|o| o.attack.as_ref().map(|a| (a.sub, a.f))), play.others.first().map(|o| o.hero_mp), play.last_mote);
                 }
                 neopets_sim::hero::HeroInput { attack: play.ticks == t, attack_held: held, ..Default::default() }
-            } else if std::env::var("NEOPETS_COOP_CLIMB").is_ok_and(|v| v.trim().parse::<u64>().map_or(true, |n| n <= 1 || play.ticks < n)) {
+            } else if crate::envs::var("NEOPETS_COOP_CLIMB").is_ok_and(|v| v.trim().parse::<u64>().map_or(true, |n| n <= 1 || play.ticks < n)) {
                 // NEOPETS_COOP_CLIMB: player 2 pushes the stick forward (no jumps); "=n" (above 1)
                 // lets go from tick n.
                 neopets_sim::hero::HeroInput { forward: 1.0, ..Default::default() }
-            } else if std::env::var_os("NEOPETS_COOP_GUARD").is_some() {
+            } else if crate::envs::var_os("NEOPETS_COOP_GUARD").is_some() {
                 // NEOPETS_COOP_GUARD: player 2 holds the guard button.
                 neopets_sim::hero::HeroInput { guard: true, ..Default::default() }
-            } else if std::env::var_os("NEOPETS_COOP_ATTACK").is_some() {
+            } else if crate::envs::var_os("NEOPETS_COOP_ATTACK").is_some() {
                 // NEOPETS_COOP_TURN=n: first n ticks pushing the stick back (turning player 2 round).
-                let turn = std::env::var("NEOPETS_COOP_TURN").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                let turn = crate::envs::var("NEOPETS_COOP_TURN").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
                 if play.ticks <= turn {
                     neopets_sim::hero::HeroInput { forward: -1.0, ..Default::default() }
                 } else {
@@ -9929,7 +9934,7 @@ fn play_trace(
             let mut p2 = p2;
             // NEOPETS_COOP_SWITCH=t: on tick t the story switches player 1 to the other hero; the
             // heroes of both players are printed every 30 ticks after.
-            if let Some(t) = std::env::var("NEOPETS_COOP_SWITCH").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            if let Some(t) = crate::envs::var("NEOPETS_COOP_SWITCH").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 if play.ticks == t {
                     play.diag_story_switch();
                     println!("COOP switch requested on tick {t}: {}", play.last_swap);
@@ -9940,7 +9945,7 @@ fn play_trace(
             }
             // NEOPETS_COOP_AT="x,z,y@t": player 2 put there on tick t, facing as player 1, and its
             // state printed every 10 ticks after.
-            if let Some((at, t)) = std::env::var("NEOPETS_COOP_AT").ok().and_then(|v| {
+            if let Some((at, t)) = crate::envs::var("NEOPETS_COOP_AT").ok().and_then(|v| {
                 let (a, t) = v.split_once('@')?;
                 let n: Vec<f32> = a.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                 Some(([*n.first()?, *n.get(2)?, *n.get(1)?], t.trim().parse::<u64>().ok()?))
@@ -9958,7 +9963,7 @@ fn play_trace(
             }
             // NEOPETS_TRACE_COOPGUARD: player 2's state, guard timer and clip every 10 ticks while
             // its guard timer runs (user reports 353 and 354).
-            if std::env::var_os("NEOPETS_TRACE_COOPGUARD").is_some() && play.ticks % 10 == 0 {
+            if crate::envs::var_os("NEOPETS_TRACE_COOPGUARD").is_some() && play.ticks % 10 == 0 {
                 if let Some(o) = play.others.first().filter(|o| o.guard_timer > 0) {
                     println!("COOPGUARD {} p2 state {} guard timer {} clip {} weapon drawn {}", play.ticks, o.loco.state, o.guard_timer, o.hero.clip_state().action, o.weapon_drawn);
                 }
@@ -9966,7 +9971,7 @@ fn play_trace(
             // NEOPETS_COOP_CHEST="g@t": on tick t player 2 is put at script group g's locator 0
             // (a chest's) with player 1 twenty units back, and presses Square every 20 ticks
             // after; held items and the group's state every 20 ticks.
-            if let Some((g, t)) = std::env::var("NEOPETS_COOP_CHEST").ok().as_deref().and_then(|v| v.split_once('@')).and_then(|(a, b)| Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<u64>().ok()?))) {
+            if let Some((g, t)) = crate::envs::var("NEOPETS_COOP_CHEST").ok().as_deref().and_then(|v| v.split_once('@')).and_then(|(a, b)| Some((a.trim().parse::<usize>().ok()?, b.trim().parse::<u64>().ok()?))) {
                 if play.ticks == t {
                     if let Some((at, d)) = play.diag_group_spot(g) {
                         play.player.loco.teleport([at[0] - d[0] * 20.0, at[1] + 1.0, at[2] - d[2] * 20.0], d);
@@ -9985,7 +9990,7 @@ fn play_trace(
             }
             // NEOPETS_COOP_MENUUSE="t:id": on tick t player 2's item screen uses item id (the
             // item screen's command, run as the menu's player 2), and both players' health then.
-            if let Some((t, id)) = std::env::var("NEOPETS_COOP_MENUUSE").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
+            if let Some((t, id)) = crate::envs::var("NEOPETS_COOP_MENUUSE").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
                 if play.ticks == t {
                     play.menu_player = 1;
                     play.as_menu_player(|p| p.item_command(&menus::Command::UseItem(id)));
@@ -9995,7 +10000,7 @@ fn play_trace(
             }
             // NEOPETS_COOP_DEADLY=t: on tick t player 2 is dropped onto the deadly ground nearest
             // player 1 (within 300), and its place and health every 10 ticks after.
-            if let Some(t) = std::env::var("NEOPETS_COOP_DEADLY").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            if let Some(t) = crate::envs::var("NEOPETS_COOP_DEADLY").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 if play.ticks == t {
                     let a = play.player.loco.position();
                     let spot = play.diag_deadly_near(a[0], a[2], 300.0);
@@ -10014,7 +10019,7 @@ fn play_trace(
             }
             // NEOPETS_COOP_HURT1=t: player 1 takes a hit of 9,999 on tick t; both players' downs,
             // player 1's state and the game-over page every 20 ticks after.
-            if let Some(t) = std::env::var("NEOPETS_COOP_HURT1").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            if let Some(t) = crate::envs::var("NEOPETS_COOP_HURT1").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 if play.ticks == t {
                     play.diag_hurt(9999.0);
                 }
@@ -10024,20 +10029,20 @@ fn play_trace(
             }
             // NEOPETS_COOP_SQUARE="t[,t...]": player 2 presses Square on those ticks, and its
             // caption is printed then.
-            if std::env::var("NEOPETS_COOP_SQUARE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
+            if crate::envs::var("NEOPETS_COOP_SQUARE").is_ok_and(|v| v.split(',').any(|t| t.trim().parse::<u64>().ok() == Some(play.ticks))) {
                 p2.square = true;
                 println!("COOP {} square: p2 caption {:?}", play.ticks, play.others.first().map(|o| o.captions.0));
             }
             // NEOPETS_COOP_BOX: player 2 presses Square in talk boxes every 10 ticks instead of
             // player 1 (player 2 moves the boxes on).
-            if std::env::var_os("NEOPETS_COOP_BOX").is_some() && play.dialogue_open && play.ticks % 10 == 5 {
+            if crate::envs::var_os("NEOPETS_COOP_BOX").is_some() && play.dialogue_open && play.ticks % 10 == 5 {
                 p2.square = true;
             }
             // NEOPETS_COOP_DOOR="n@t[;n@t...]": on tick t player 2 is put in door plane n of the
             // world then current (player 1 fifteen units back; the planes are listed then) and
             // presses Square every 20 ticks after the first; player 2's caption, the door line and
             // the world every 10 ticks.
-            if let Ok(v) = std::env::var("NEOPETS_COOP_DOOR") {
+            if let Ok(v) = crate::envs::var("NEOPETS_COOP_DOOR") {
                 let doors: Vec<(usize, u64)> = v.split(';').filter_map(|e| {
                     let (n, t) = e.split_once('@')?;
                     Some((n.trim().parse().ok()?, t.trim().parse().ok()?))
@@ -10071,7 +10076,7 @@ fn play_trace(
             }
             // NEOPETS_COOP_DRINK: below half health player 2 opens its own quick panel, moves to
             // the first entry it owns and presses Cross (as the trace's own drink above).
-            if std::env::var_os("NEOPETS_COOP_DRINK").is_some() {
+            if crate::envs::var_os("NEOPETS_COOP_DRINK").is_some() {
                 if let Some(o) = play.others.first_mut() {
                     if o.hero_hp > 0 && o.hero_hp < o.hero_max / 2 {
                         let owned = (0..4).find(|&k| {
@@ -10104,7 +10109,7 @@ fn play_trace(
             // NEOPETS_TRACE_SPREAD (diagnostic): how the autoplay players spread out: each tick,
             // every player's distance to player 1 and between the others, and the ticks two of
             // them went for the same enemy or item; printed every minute and at the end.
-            if std::env::var_os("NEOPETS_TRACE_SPREAD").is_some() && !play.others.is_empty() {
+            if crate::envs::var_os("NEOPETS_TRACE_SPREAD").is_some() && !play.others.is_empty() {
                 let a = play.player.loco.position();
                 let flat = |p: [f32; 3], q: [f32; 3]| (p[0] - q[0]).hypot(p[2] - q[2]);
                 let pos: Vec<[f32; 3]> = play.others.iter().map(|o| o.loco.position()).collect();
@@ -10137,7 +10142,7 @@ fn play_trace(
             }
         }
         // NEOPETS_TRACE_CHECKSUM: the state checksum after each tick (docs/MULTIPLAYER.md step 1).
-        if std::env::var_os("NEOPETS_TRACE_CHECKSUM").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_CHECKSUM").is_some() {
             println!("CHECKSUM {} {:016x}", play.ticks, play.checksum());
         }
         // Loads go through the same background loader as the window; the trace does not wait.
@@ -10161,13 +10166,13 @@ fn play_trace(
             statuses_shown = now;
         }
         // NEOPETS_TRACE_BARS (co-op): every 30 ticks each player's monster bar (target, timer).
-        if std::env::var_os("NEOPETS_TRACE_BARS").is_some() && play.ticks % 30 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_BARS").is_some() && play.ticks % 30 == 0 {
             let bar = |m: &neopets_sim::hud::MonsterBar| (m.target, m.name.clone(), m.t);
             println!("      BARS tick {}: player 1 {:?} | others {:?}", play.ticks, bar(&play.monster_bar), play.others.iter().map(|o| bar(&o.monster_bar)).collect::<Vec<_>>());
         }
         // NEOPETS_TRACE_CLIPS (co-op): every 10 ticks each player's clip and its progress, with
         // whether a box is open.
-        if std::env::var_os("NEOPETS_TRACE_CLIPS").is_some() && play.ticks % 10 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_CLIPS").is_some() && play.ticks % 10 == 0 {
             let clip = |c: neopets_sim::hero::ClipState| (c.action, (c.progress * 100.0).round() / 100.0);
             let others: Vec<_> = play.others.iter().map(|o| (o.loco.state, clip(o.hero.clip_state()), o.loco.rate)).collect();
             println!("      CLIPS tick {} box {}: player 1 {:?} | others {:?}", play.ticks, play.dialogue_open, (play.player.loco.state, clip(play.player.hero.clip_state()), play.player.loco.rate), others);
@@ -10177,7 +10182,7 @@ fn play_trace(
             println!("      {last_pickup}");
             // NEOPETS_TRACE_COOPPICK in co-op: whose pickup displays are showing (the popup,
             // the gain line, the full showcase's owner).
-            if std::env::var_os("NEOPETS_TRACE_COOPPICK").is_some() && !play.others.is_empty() {
+            if crate::envs::var_os("NEOPETS_TRACE_COOPPICK").is_some() && !play.others.is_empty() {
                 let show = |c: Option<play::Corner>| c.map(|c| (c.id, c.mode));
                 let others: Vec<_> = play.others.iter().map(|o| (show(o.corner), o.coin_line)).collect();
                 println!("      COOPSHOW tick {}: player 1 popup {:?} line {:?} | others {:?} | showcase owner {:?}", play.ticks, show(play.corner), play.price_lines[0], others, play.showcase.as_ref().map(|s| s.seat));
@@ -10236,7 +10241,7 @@ fn play_trace(
         }
         // NEOPETS_TRACE_STATUS="code,seconds": the status on the hero at tick 60, and the hero's
         // colour-slot vector every 15 ticks while it is not white.
-        if let Some((code, secs)) = std::env::var("NEOPETS_TRACE_STATUS").ok().and_then(|v| {
+        if let Some((code, secs)) = crate::envs::var("NEOPETS_TRACE_STATUS").ok().and_then(|v| {
             let (a, b) = v.split_once(',')?;
             Some((a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?))
         }) {
@@ -10253,7 +10258,7 @@ fn play_trace(
             play.r1_latch = true;
         }
         // NEOPETS_TRACE_SWITCHKEY="tick,...": this build's Switch hero input on those ticks.
-        if std::env::var("NEOPETS_TRACE_SWITCHKEY").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.ticks + 1) {
+        if crate::envs::var("NEOPETS_TRACE_SWITCHKEY").unwrap_or_default().split(',').filter_map(|t| t.trim().parse::<u64>().ok()).any(|k| k == play.ticks + 1) {
             play.switch_latch = true;
         }
         if !play.last_summon.is_empty() && play.last_summon != last_summon {
@@ -10287,7 +10292,7 @@ fn play_trace(
             println!("      rope phase {:?} prompt {:?} held {:?}{line}", play.player.rope_hero.map(|h| h.phase), play.prompt_shown, play.hero_items().iter().map(|i| i.0).collect::<Vec<_>>());
         }
         // NEOPETS_TRACE_FACING: the facing, the stick target and the body velocity too.
-        if std::env::var_os("NEOPETS_TRACE_FACING").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_FACING").is_some() {
             println!("      facing {:?} target {:?} velocity {:?} root {:?} camera rows {:?}", play.player.loco.facing, play.player.loco.target, b.velocity, play.player.root_step, play.player.camera.rows()); println!("      eye {:?} focus {:?}", play.player.camera.eye, play.player.camera.focus);
         }
         if play.ticks % 60 == 0 {
@@ -10357,7 +10362,7 @@ fn play_trace(
     }
     println!("Held items at the end: {held:?}; {} NP; weapon {:?}, shield {:?}, entries {:?}; weapon drawn {}, shield raised {}, cloak {}", play.state.neopoints, play.weapon, play.shield, play.equipment.entries, play.player.weapon_drawn, play.player.shield_raised, play.wears_cloak(play.hero_index));
     // NEOPETS_TRACE_ITEM_MODELS: the world items left in each pool, and whether each has a model.
-    if std::env::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_ITEM_MODELS").is_some() {
         let mut boot = None;
         for (pack, pool) in &play.pools {
             for it in pool.slots.iter().flatten() {
@@ -10370,7 +10375,7 @@ fn play_trace(
         let path = "private/saves/trace.bin";
         let mut file = read_save(path).unwrap_or_default();
         // NEOPETS_TRACE_SAVE_SLOT=k: write slot k of the trace file instead of slot 0.
-        let k = std::env::var("NEOPETS_TRACE_SAVE_SLOT").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(neopets_sim::save::SLOTS - 1);
+        let k = crate::envs::var("NEOPETS_TRACE_SAVE_SLOT").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0).min(neopets_sim::save::SLOTS - 1);
         play.write_slot(&mut file.slots[k], &save_date());
         file.slots.swap(0, k);
         let s = &file.slots[0];
@@ -10429,7 +10434,7 @@ fn setup_movies(mut commands: Commands, archive: Option<ResMut<Archive>>) {
 /// command recording on the render thread (performance pass of 2026-11-12). The CPU path has
 /// nothing to cluster. NEOPETS_GPU_CLUSTERING keeps the GPU path (diagnostic).
 fn no_gpu_clustering(settings: Option<ResMut<bevy::light::cluster::GlobalClusterSettings>>) {
-    if std::env::var_os("NEOPETS_GPU_CLUSTERING").is_some() {
+    if crate::envs::var_os("NEOPETS_GPU_CLUSTERING").is_some() {
         return;
     }
     if let Some(mut s) = settings {
@@ -10462,27 +10467,27 @@ fn setup_play(mut commands: Commands, request: Option<Res<PlayRequest>>, archive
                 play.give(id);
             }
             // NEOPETS_TRACE_MOTES="w0,w1,w2" as in the trace: held Motes equipped (diagnostic).
-            if let Ok(m) = std::env::var("NEOPETS_TRACE_MOTES") {
+            if let Ok(m) = crate::envs::var("NEOPETS_TRACE_MOTES") {
                 for (word, id) in m.split(',').enumerate().filter_map(|(k, t)| Some((k, t.trim().parse::<u16>().ok()?))) {
                     play.item_command(&menus::Command::EquipMote { word, id });
                 }
             }
             // NEOPETS_TRACE_PET="type,T" and NEOPETS_TRACE_QUICK=id as in the trace (diagnostic).
-            if let Ok(v) = std::env::var("NEOPETS_TRACE_PET") {
+            if let Ok(v) = crate::envs::var("NEOPETS_TRACE_PET") {
                 let mut it = v.split(',').filter_map(|t| t.trim().parse::<i32>().ok());
                 if let (Some(ty), Some(t)) = (it.next(), it.next()) {
                     play.activate_pet(ty, t, t);
                 }
             }
-            if let Some(id) = std::env::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.parse::<i32>().ok()) {
+            if let Some(id) = crate::envs::var("NEOPETS_TRACE_QUICK").ok().and_then(|v| v.parse::<i32>().ok()) {
                 play.quick.marker = id;
             }
             // NEOPETS_TRACE_ROBERTA=1: start as Roberta (diagnostic).
-            if std::env::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
+            if crate::envs::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
                 play.trace_select_hero(1);
             }
             // NEOPETS_REED_FIELD=1: start on the reed field (the developer menu's test world).
-            if std::env::var_os("NEOPETS_REED_FIELD").is_some() {
+            if crate::envs::var_os("NEOPETS_REED_FIELD").is_some() {
                 let line = play.enter_reed_field();
                 info!("{line}");
             }
@@ -10625,7 +10630,7 @@ fn play_frame(
     // the play reaches that tick (the Play as mod's pictures beside the character as its own world draws it).
     {
         static SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let wanted = std::env::var("NEOPETS_DEV_SPAWN").ok().and_then(|v| {
+        let wanted = crate::envs::var("NEOPETS_DEV_SPAWN").ok().and_then(|v| {
             let (tick, rest) = v.split_once(':')?;
             let (r, o) = rest.split_once(',')?;
             Some((tick.trim().parse::<u64>().ok()?, r.trim().parse::<u32>().ok()?, o.trim().parse::<usize>().ok()?))
@@ -10688,7 +10693,7 @@ fn play_frame(
         }
         // NEOPETS_TRACE_HEROTEX (diagnostic): each texture of the hero's model saved as
         // private/shots/herotex_k.png, with its size, its parts and its share of yellow texels.
-        if std::env::var_os("NEOPETS_TRACE_HEROTEX").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_HEROTEX").is_some() {
             let m = &state.play.player.model;
             for (k, t) in m.textures.iter().enumerate() {
                 let parts = m.parts.iter().filter(|p| p.texture == Some(k)).count();
@@ -10905,7 +10910,7 @@ fn sync_fade(
 /// R2 is held from t + 5 to t + 15, with the attack press and hold that come with it (R2 is the
 /// attack button; report 278).
 fn rope_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput, pad: &mut neopets_sim::camera::CameraPad) {
-    let Some((k, t)) = std::env::var("NEOPETS_TRACE_ROPE").ok().and_then(|v| {
+    let Some((k, t)) = crate::envs::var("NEOPETS_TRACE_ROPE").ok().and_then(|v| {
         let (k, t) = v.split_once('@')?;
         Some((k.trim().parse::<usize>().ok()?, t.trim().parse::<u64>().ok()?))
     }) else {
@@ -10930,7 +10935,7 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     let t = play.ticks;
     // NEOPETS_DEV_MASK="tick:word;...": the current world's display word set on those ticks, as
     // the prize wheel's mask writes do (diagnostic, user report 176).
-    for (k, word) in std::env::var("NEOPETS_DEV_MASK").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u32>().ok()?))) {
+    for (k, word) in crate::envs::var("NEOPETS_DEV_MASK").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u32>().ok()?))) {
         if k == t {
             let pack = play.world.pack;
             play.display_mask.insert(pack, word);
@@ -10938,26 +10943,26 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     }
     // NEOPETS_DEV_WHINNY=tick: the hero put beside the nearest roaming Whinny, facing it, for
     // Whinny riding's pictures (with NEOPETS_WHINNY_RIDING and NEOPETS_TRACE_SQUARE).
-    if std::env::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
+    if crate::envs::var("NEOPETS_DEV_WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
         play.diag_beside_whinny();
     }
     // NEOPETS_DEV_SPAWN_WHINNY="t1,t2,...": the developer menu's Spawn a Whinny on those ticks.
-    if std::env::var("NEOPETS_DEV_SPAWN_WHINNY").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
+    if crate::envs::var("NEOPETS_DEV_SPAWN_WHINNY").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
         info!("{}", play.dev_spawn_whinny());
     }
     // NEOPETS_DEV_CARRY=tick: the hero picks up the first Miamouse, for a picture.
-    if std::env::var("NEOPETS_DEV_CARRY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
+    if crate::envs::var("NEOPETS_DEV_CARRY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(t) {
         play.diag_pick_up();
     }
     // NEOPETS_DEV_OBJEND="tick:a,b,...": those objects of the current world put at the end of their animation (diagnostic).
-    if let Some((k, objs)) = std::env::var("NEOPETS_DEV_OBJEND").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
+    if let Some((k, objs)) = crate::envs::var("NEOPETS_DEV_OBJEND").ok().as_deref().and_then(|v| v.split_once(':')).map(|(a, b)| (a.trim().parse::<u64>().unwrap_or(0), b.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).collect::<Vec<_>>())) {
         if k == t {
             let acts: Vec<neopets_sim::level::Action> = objs.into_iter().map(|obj| neopets_sim::level::Action::InitObjOn { obj, end: true }).collect();
             play.apply(&acts);
         }
     }
     // NEOPETS_DEV_HP="tick:hp:max": the hero's health and maximum on that tick, for a picture of the bar.
-    if let Some(v) = std::env::var("NEOPETS_DEV_HP").ok() {
+    if let Some(v) = crate::envs::var("NEOPETS_DEV_HP").ok() {
         let n: Vec<i32> = v.split(':').filter_map(|s| s.trim().parse().ok()).collect();
         if n.len() == 3 && n[0] as u64 == t {
             play.player.hero_max = n[2];
@@ -10965,14 +10970,14 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
         }
     }
     // NEOPETS_DEV_ITEM="tick:id": that item placed ahead of the hero, for a picture.
-    if let Some((k, id)) = std::env::var("NEOPETS_DEV_ITEM").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
+    if let Some((k, id)) = crate::envs::var("NEOPETS_DEV_ITEM").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u16>().ok()?))) {
         if k == t {
             play.diag_place_item(id);
         }
     }
     // NEOPETS_TRACE_PLACE="tick:x,z[,probe[,y]][;...]": the hero placed there, as in the trace
     // (a fourth value: that height itself, in the air).
-    for e in std::env::var("NEOPETS_TRACE_PLACE").unwrap_or_default().split(';') {
+    for e in crate::envs::var("NEOPETS_TRACE_PLACE").unwrap_or_default().split(';') {
         let Some((k, r)) = e.trim().split_once(':') else { continue };
         let n: Vec<f32> = r.split(',').filter_map(|v| v.trim().parse().ok()).collect();
         if k.parse::<u64>().ok() == Some(t) && n.len() >= 4 {
@@ -10983,22 +10988,22 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     }
     // NEOPETS_DEV_ATTACK="from:to": the attack pressed on that tick and held to the other, with _CHEATS, _GIVE,
     // _MOTE_AT, _ROBERTA and _CEILING as in the trace, so a move can be pictured (diagnostic).
-    if let Some((a, b)) = std::env::var("NEOPETS_DEV_ATTACK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?))) {
+    if let Some((a, b)) = crate::envs::var("NEOPETS_DEV_ATTACK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?))) {
         input.attack = t == a;
         input.attack_held = (a..=b).contains(&t);
     }
     if t == 5 {
-        if let Ok(v) = std::env::var("NEOPETS_TRACE_CHEATS") {
+        if let Ok(v) = crate::envs::var("NEOPETS_TRACE_CHEATS") {
             play.cheats = play::Cheats { god: v.contains("god"), magic: v.contains("magic"), charge: v.contains("charge"), noclip: v.contains("noclip"), fly: v.contains("fly"), haste: play.cheats.haste, swarm: v.contains("swarm"), spin: v.contains("spin") };
         }
-        if let Some(k) = std::env::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
+        if let Some(k) = crate::envs::var("NEOPETS_TRACE_HASTE").ok().and_then(|v| v.parse::<u8>().ok()) {
             play.cheats.haste = k;
         }
-        if std::env::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
+        if crate::envs::var("NEOPETS_TRACE_ROBERTA").is_ok_and(|v| v == "1") {
             play.trace_select_hero(1);
         }
     }
-    for g in std::env::var("NEOPETS_TRACE_GIVE").unwrap_or_default().split(',') {
+    for g in crate::envs::var("NEOPETS_TRACE_GIVE").unwrap_or_default().split(',') {
         let n: Vec<i64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
         if let [k, id, count] = n[..] {
             if k as u64 == t {
@@ -11006,7 +11011,7 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             }
         }
     }
-    for e in std::env::var("NEOPETS_TRACE_MOTE_AT").unwrap_or_default().split(';') {
+    for e in crate::envs::var("NEOPETS_TRACE_MOTE_AT").unwrap_or_default().split(';') {
         let n: Vec<u64> = e.split(':').filter_map(|x| x.trim().parse().ok()).collect();
         if let [k, word, id] = n[..] {
             if k == t {
@@ -11015,7 +11020,7 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
         }
     }
     // NEOPETS_TRACE_USE="tick:id[,...]": the item use step on those ticks, as in the trace (to equip a weapon).
-    for g in std::env::var("NEOPETS_TRACE_USE").unwrap_or_default().split(',') {
+    for g in crate::envs::var("NEOPETS_TRACE_USE").unwrap_or_default().split(',') {
         let n: Vec<u64> = g.split(':').filter_map(|x| x.trim().parse().ok()).collect();
         if let [k, id] = n[..] {
             if k == t {
@@ -11023,12 +11028,12 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             }
         }
     }
-    if let Some((k, c)) = std::env::var("NEOPETS_TRACE_CEILING").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<usize>().ok()?))) {
+    if let Some((k, c)) = crate::envs::var("NEOPETS_TRACE_CEILING").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| Some((a.parse::<u64>().ok()?, b.parse::<usize>().ok()?))) {
         if k == t {
             play.diag_ceiling(c);
         }
     }
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_STICK") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_STICK") {
         let mut set = None;
         for e in v.split(';') {
             let Some((k, fs)) = e.trim().split_once(':') else { continue };
@@ -11041,7 +11046,7 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             input.side = s / 87.5;
         }
     }
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_FACE") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_FACE") {
         for e in v.split(';') {
             let Some((k, p)) = e.split_once(':') else { continue };
             let n: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -11053,10 +11058,10 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
             }
         }
     }
-    if std::env::var("NEOPETS_TRACE_CROSS").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
+    if crate::envs::var("NEOPETS_TRACE_CROSS").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
         input.jump = true;
     }
-    if std::env::var("NEOPETS_TRACE_SQUARE").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
+    if crate::envs::var("NEOPETS_TRACE_SQUARE").is_ok_and(|v| v.split(',').any(|x| x.trim().parse::<u64>().ok() == Some(t))) {
         input.square = true;
     }
 }

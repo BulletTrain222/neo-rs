@@ -258,7 +258,7 @@ pub(crate) fn script_lines(ask: &Ask) -> Vec<String> {
 /// Where the setting is kept: the editor's settings file; in a script's run the one beside its test levels
 /// (NEOPETS_LEVELS_DIR), or none (the user's settings are left alone, as the grid's and the favourites' are).
 fn setting_file() -> Option<PathBuf> {
-    match (scripted(), std::env::var_os("NEOPETS_LEVELS_DIR")) {
+    match (scripted(), crate::envs::var_os("NEOPETS_LEVELS_DIR")) {
         (false, _) => Some(PathBuf::from(crate::level_add::SETTINGS_FILE)),
         (true, Some(d)) => Some(PathBuf::from(d).join("level-editor.txt")),
         (true, None) => None,

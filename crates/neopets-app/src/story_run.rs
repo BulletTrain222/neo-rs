@@ -423,7 +423,7 @@ impl GoalWalk {
     /// The walk from goal `first`, or the first goal after it in the file.
     pub fn open(first: u32) -> Self {
         // NEOPETS_GOAL_FILE: another goal file (diagnostic, to picture a spot).
-        let file = std::env::var("NEOPETS_GOAL_FILE").unwrap_or_else(|_| GOAL_FILE.to_string());
+        let file = crate::envs::var("NEOPETS_GOAL_FILE").unwrap_or_else(|_| GOAL_FILE.to_string());
         let goals: Vec<Goal> = std::fs::read_to_string(file).unwrap_or_default().lines().filter_map(parse_goal).collect();
         if goals.is_empty() {
             eprintln!("--goal: no goals in {GOAL_FILE}; run python scripts/story_check.py . first");
@@ -526,7 +526,7 @@ impl GoalWalk {
             if let Some(&(x, z, y)) = g.spots.first() {
                 p.place_at(x, z, y.map_or(1.0e4, |y| y + 8.0));
                 // NEOPETS_SHOT_LOOK="x,z": the hero turned toward that point (diagnostic).
-                if let Some((a, b)) = std::env::var("NEOPETS_SHOT_LOOK").ok().as_deref().and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
+                if let Some((a, b)) = crate::envs::var("NEOPETS_SHOT_LOOK").ok().as_deref().and_then(|v| v.split_once(',')).and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
                     p.face_point(a, b);
                 }
             } else if let Some(v) = inside {

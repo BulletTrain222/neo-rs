@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/neopets-data", "crates/neopets-sim", "crates/neopets-app"]
 default-members = ["crates/neopets-data", "crates/neopets-sim"]
-exclude = ["third_party/ps2-float"]
+exclude = ["third_party/ps2-float", "third_party/gilrs-core"]
 
 [workspace.package]
 version = "0.4.0"
@@ -20,3 +20,8 @@ debug = 0
 [profile.test]
 opt-level = 1
 debug = 0
+
+# Bevy's controller library with a shorter wait between its reads of the controllers
+# (third_party/gilrs-core; docs/PROVENANCE.md).
+[patch.crates-io]
+gilrs-core = { path = "third_party/gilrs-core" }

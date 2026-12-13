@@ -53,7 +53,7 @@ pub struct DepthHaze {
 /// The haze of the selected atmosphere (SPEC-0028 section 11: vector A and the depth range
 /// maximum B): k = 10560 (B - 1) / 10559 and c = (10560 - B) / 10559 (SPEC-0046 step 10).
 pub fn haze_of(o: &neopets_sim::atmosphere::Output) -> DepthHaze {
-    let weight = if std::env::var_os("NEOPETS_NO_ATMOS").is_some() { 0.0 } else { (o.a[3].round() / 128.0).clamp(0.0, 1.0) };
+    let weight = if crate::envs::var_os("NEOPETS_NO_ATMOS").is_some() { 0.0 } else { (o.a[3].round() / 128.0).clamp(0.0, 1.0) };
     let b = if o.depth > 0.0 { o.depth as f64 } else { DEFAULT_DEPTH };
     let k = FAR * (b - 1.0) / (FAR - 1.0);
     let c = (FAR - b) / (FAR - 1.0);
@@ -63,7 +63,7 @@ pub fn haze_of(o: &neopets_sim::atmosphere::Output) -> DepthHaze {
 
 /// A haze with the sky's colour and weight from another world's vector A (`sky PACK`, part 52).
 pub fn with_sky(mut h: DepthHaze, a: [f32; 4]) -> DepthHaze {
-    let weight = if std::env::var_os("NEOPETS_NO_ATMOS").is_some() { 0.0 } else { (a[3].round() / 128.0).clamp(0.0, 1.0) };
+    let weight = if crate::envs::var_os("NEOPETS_NO_ATMOS").is_some() { 0.0 } else { (a[3].round() / 128.0).clamp(0.0, 1.0) };
     h.sky = (Vec3::new(a[0], a[1], a[2]).clamp(Vec3::ZERO, Vec3::splat(255.0)) / 255.0).extend(weight);
     h
 }
@@ -225,7 +225,7 @@ fn depth_haze(view: ViewQuery<(&ViewTarget, &ViewDepthTexture, &ExtractedView, &
     ctx.command_encoder().copy_texture_to_texture(main.as_image_copy(), copy.as_image_copy(), size);
     let mut words: Vec<f32> = extracted.clip_from_view.inverse().to_cols_array().to_vec();
     // NEOPETS_HAZE_WEIGHTS: the copy weight drawn as grey (white 1) instead of the haze (diagnostic).
-    let show = if std::env::var_os("NEOPETS_HAZE_WEIGHTS").is_some() { 1.0 } else { 0.0 };
+    let show = if crate::envs::var_os("NEOPETS_HAZE_WEIGHTS").is_some() { 1.0 } else { 0.0 };
     words.extend([haze.colour.x, haze.colour.y, haze.colour.z, haze.weight, haze.k, haze.c, show, 0.0, haze.sky.x, haze.sky.y, haze.sky.z, haze.sky.w]);
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     let buffer = device.create_buffer_with_data(&BufferInitDescriptor { label: Some("depth_haze"), contents: &bytes, usage: BufferUsages::UNIFORM });

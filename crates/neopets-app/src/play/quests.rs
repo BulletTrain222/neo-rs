@@ -342,7 +342,7 @@ impl Play {
     /// Joiner (part 57): a level action the host's events ran (`Event::Level`), done here to the world everyone sees;
     /// one for another world than this side's is let go.
     pub fn net_level_in(&mut self, pack: u32, line: &str) {
-        let trace = std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_LEVELNET").is_some();
         if pack != self.edit_pack() {
             if trace {
                 println!("NETLEVELS joiner tick {}: let go of `{line}` for world {pack} (here {})", self.ticks, self.edit_pack());
@@ -605,7 +605,7 @@ impl Play {
         self.world.visit_tick += 1;
         // Part 50: the level's HUD (its prompts, message and monster bar).
         self.story_step();
-        if std::env::var_os("NEOPETS_TRACE_LEVELNET").is_some() && self.ticks % 60 == 0 && !self.world.user_events.is_empty() {
+        if crate::envs::var_os("NEOPETS_TRACE_LEVELNET").is_some() && self.ticks % 60 == 0 && !self.world.user_events.is_empty() {
             self.level_net_trace();
         }
         // Online (part 57), a joiner in the host's world runs no events of the level: the host runs them once and sends
@@ -659,7 +659,7 @@ impl Play {
                     self.world.held_hits.clone()
                 } else {
                     let hits = std::mem::take(&mut self.world.user_hits);
-                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() && !hits.is_empty() {
+                    if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() && !hits.is_empty() {
                         println!("      HIT areas {hits:?} on tick {}", self.ticks);
                     }
                     self.world.held_hits = hits.clone();
@@ -701,7 +701,7 @@ impl Play {
                     // a touch's or hit's piece means the thing that touched or was hit).
                     let actions = self.named_as(id, &e.trigger, le::closed(&e.actions));
                     self.event_queue.extend(actions);
-                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         // (Who walked in or out, for the walk's triggers: part 57.)
                         let who = if matches!(e.trigger, Trigger::Area | Trigger::Leave) { format!(" by player {}", by + 1) } else { String::new() };
                         println!("      EVENT {id} of {} ran on tick {} at {:?}{who}: {:?}", self.edit_pack(), self.ticks, all_feet[by], e.actions);
@@ -813,7 +813,7 @@ impl Play {
                 self.event_anim = None;
             }
             let Some(a) = self.event_queue.pop_front() else { break };
-            let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+            let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
             // Part 35's blocks: an if keeps the branch that runs, a repeat copies its block out, a meanwhile starts a
             // lane of its own.
             match &a {
@@ -877,7 +877,7 @@ impl Play {
         self.cut_look = None;
         self.held = true;
         self.user_shot = true;
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      SHOT on tick {}: track {k} {:?}", self.ticks, self.world.tracks[k]);
         }
     }
@@ -958,7 +958,7 @@ impl Play {
         // Part 88: where a lost life puts him back.
         self.world.mode_feet = (self.player.loco.position(), [f[0], 0.0, f[2]]);
         self.world.lives_grace = 0;
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      MODE {id} on on tick {}: {:?}", self.ticks, self.world.user_modes.get(&id));
         }
         self.test_note(format!("mode {id} on"));
@@ -968,7 +968,7 @@ impl Play {
     /// his again, as they were.
     pub(crate) fn mode_end(&mut self, why: &str) {
         let Some((id, _)) = self.world.mode_on.take() else { return };
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      MODE {id} off on tick {} ({why})", self.ticks);
         }
         self.test_note(format!("mode {id} off ({why})"));
@@ -1018,7 +1018,7 @@ impl Play {
             if new_best { " (a new best)" } else { "" },
             if words.is_empty() { "none".to_string() } else { words.join(", ") }
         );
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      END {line} on tick {}; stinger {sting} {}", self.ticks, if asked { "asked for" } else { "refused (one playing, or no Jingles volume)" });
         }
         self.test_note(line);
@@ -1134,14 +1134,14 @@ impl Play {
         match a {
             Do::Text(t) => {
                 let t = fill(self, &t);
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      TEXT on tick {}: {t}", self.ticks);
                 }
                 self.open_text(b"", &box_bytes(&t));
             }
             Do::Say { who, text } => {
                 let t = fill(self, &text);
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      TEXT on tick {}: {who}: {t}", self.ticks);
                 }
                 self.open_text(&box_bytes(&who), &box_bytes(&t));
@@ -1214,7 +1214,7 @@ impl Play {
             // the campaign's lines when the game is a campaign's.
             Do::Credits => {
                 self.credits_wanted = true;
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_CREDITS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() || crate::envs::var_os("NEOPETS_TRACE_CREDITS").is_some() {
                     println!("      CREDITS rolled by an event on tick {} (a campaign's game: {})", self.ticks, self.progress.campaign);
                 }
             }
@@ -1403,7 +1403,7 @@ impl Play {
             Do::Swap(mode) => {
                 self.swap_mode = mode;
                 self.last_swap = format!("level: swap mode {mode} on tick {}", self.ticks);
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      PARTY swap mode {mode} on tick {}", self.ticks);
                 }
             }
@@ -1650,7 +1650,7 @@ impl Play {
                 // Part 41: from another bank's slot (held while the level's world is up), else the main one.
                 let slot = self.bank_slot(bank, neopets_sim::sound::MAIN);
                 let started = slot.is_some_and(|s| self.sound.play(s, cue as i32, neopets_sim::sound::Play { emitter, ..Default::default() }));
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() || crate::envs::var_os("NEOPETS_TRACE_MUSIC").is_some() {
                     let why = if slot.is_none() { "not started (its bank isn't in a sound slot)" } else { "not started (its bank not loaded yet, its emitter out of hearing, or a hidden window, which has no sound)" };
                     println!("      SOUND {cue}{} from {emitter:?} on tick {}: {}", bank.map_or(String::new(), |b| format!(" of bank {b}")), self.ticks, if started { "started" } else { why });
                 }
@@ -1690,7 +1690,7 @@ impl Play {
                         format!("loop {cue}{} from {emitter:?} stopped", bank.map_or(String::new(), |b| format!(" of bank {b}")))
                     }
                 };
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() || crate::envs::var_os("NEOPETS_TRACE_MUSIC").is_some() {
                     println!("      SOUND tick {}: {what} ({} voices)", self.ticks, self.sound.voices());
                 }
             }
@@ -1698,14 +1698,14 @@ impl Play {
             // game's rules (`stinger`).
             Do::Music(t) => {
                 self.world.event_music = t;
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() || crate::envs::var_os("NEOPETS_TRACE_MUSIC").is_some() {
                     println!("      MUSIC tick {}: an event chose {}", self.ticks, t.map_or("the level's own".to_string(), |t| format!("music {}", le::tune_text(t))));
                 }
             }
             Do::Sting(n) => {
                 let before = self.stinger_requests.len();
                 self.stinger(n as i32);
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() || std::env::var_os("NEOPETS_TRACE_MUSIC").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() || crate::envs::var_os("NEOPETS_TRACE_MUSIC").is_some() {
                     let asked = self.stinger_requests.len() > before;
                     println!("      STING {n} on tick {}: {}", self.ticks, if asked { "asked for" } else { "refused (one playing, its 40 s rule, or no Jingles volume)" });
                 }
@@ -1945,7 +1945,7 @@ impl Play {
         self.talk_prompt = true;
         if self.square_now {
             self.square_now = false;
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      TALK {happening:?} on tick {} by player {}", self.ticks, self.stepping() + 1);
             }
             // The conversation the character has now, if any (the lowest id), and its talk events.
@@ -2002,7 +2002,7 @@ impl Play {
                 self.progress.ran.insert((self.edit_pack(), id));
             }
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      TALK {id} starts on tick {}", self.ticks);
         }
         self.talk_run = Some(TalkRun { talk: id, node: first, partner: Some(partner), shown: false, pick: None, marks: Vec::new(), stick: 0, answer: None });
@@ -2060,7 +2060,7 @@ impl Play {
                     self.textbox.emotes.push((neopets_sim::emote::HERO_BODY, e as i32));
                 }
             }
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      TALK {} node {} on tick {}: {:?}", run.talk, run.node, self.ticks, node.text);
             }
             self.event_queue.extend(le::closed(&node.actions));
@@ -2078,7 +2078,7 @@ impl Play {
                 None => usize::from(self.textbox.result != 1),
             });
             self.choice_labels = None;
-            if matches!(node.next, le::NodeNext::Ask(_)) && std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if matches!(node.next, le::NodeNext::Ask(_)) && crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      TALK {} node {} answered {:?} on tick {}", run.talk, run.node, run.answer, self.ticks);
             }
         }
@@ -2099,7 +2099,7 @@ impl Play {
                 self.talk_run = Some(run);
             }
             None => {
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      TALK {} ends on tick {}", run.talk, self.ticks);
                 }
             }
@@ -2288,7 +2288,7 @@ impl Play {
         let words: Vec<String> = prizes.iter().map(|p| le::prizes_text(std::slice::from_ref(p)).trim_start().trim_start_matches("reward ").to_string()).collect();
         let line = format!("quest \"{name}\" step {from} to {to}{}{}", if done { " (done)" } else { "" }, if words.is_empty() { String::new() } else { format!(", given {}", words.join(", ")) });
         self.test_note(format!("  {line}"));
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      QUEST {line} on tick {}", self.ticks);
         }
         for p in prizes {
@@ -2881,7 +2881,7 @@ impl Play {
 
     /// What a hazard's run does to the hero.
     fn hazard_hit(&mut self, id: u32, h: &le::Hazard, tick: u64, hit: le::HazardHit) {
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      HAZARD {id} on tick {} (visit tick {tick}): {hit:?}, hp {}", self.ticks, self.player.hero_hp);
         }
         // `kill POINT`'s move (module 1091's kill branch): standing at the point, control back, his health as it was.
@@ -2915,7 +2915,7 @@ impl Play {
             return;
         }
         self.player.loco.state = hero_states::STANCE;
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      STOOD UP at {:?} on tick {}, hp {}", self.player.loco.position(), self.ticks, self.player.hero_hp);
         }
         self.death.mode = 0;
@@ -2987,7 +2987,7 @@ impl Play {
                 self.progress.ran.insert((self.edit_pack(), *id));
             }
             self.event_queue.extend(le::closed(&e.actions));
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      EVENT {id} of {} ran on tick {} (the hero died; spare {spare}): {:?}", self.edit_pack(), self.ticks, e.actions);
             }
         }
@@ -3152,7 +3152,7 @@ impl Play {
     /// Whether a trip started.
     pub(super) fn land_door(&mut self, n: usize) -> bool {
         let pack = self.world.pack;
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         if self.world.land_of.is_none() || n >= self.world.planes.len() {
             self.last_door = format!("land door {n}: world {pack} isn't one of the user's worlds on a land with that door");
             if trace {
@@ -3243,7 +3243,7 @@ impl Play {
         };
         self.fade.out([0; 3], LOAD_FADE_OUT);
         self.load_trip = Some(LoadTrip { pack, to, passes: 0, loading: false });
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      TRIP to {pack} asked on tick {}", self.ticks);
         }
     }
@@ -3261,7 +3261,7 @@ impl Play {
         let pack = trip.pack;
         self.job = Some(Job::Replace(pack, -1, true));
         self.last_door = format!("the user's trip: replacing the exterior with {pack}");
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      TRIP to {pack}: loading from tick {}", self.ticks);
         }
     }
@@ -3293,7 +3293,7 @@ impl Play {
                 self.job = Some(Job::ReloadTransition(e));
             }
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      TRIP to {} arrived on tick {} at {:?} ({:?})", trip.pack, self.ticks, self.player.loco.position(), self.world.kind);
         }
     }
@@ -3387,7 +3387,7 @@ impl Play {
             w.added_solids = boxes;
         }
         // NEOPETS_TRACE_MOVERS (part 45): the hero, what he rides, the movers and the animated models, every 20 ticks.
-        if std::env::var_os("NEOPETS_TRACE_MOVERS").is_some() && self.ticks % 20 == 0 {
+        if crate::envs::var_os("NEOPETS_TRACE_MOVERS").is_some() && self.ticks % 20 == 0 {
             println!("      MOVERS tick {}: {}", self.ticks, self.mover_report().join("; "));
         }
     }
@@ -3593,7 +3593,7 @@ impl Play {
                 None => false,
             }
         });
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             for n in &ended {
                 println!("      TIMER {n} ran out on tick {}", self.ticks);
             }
@@ -4074,7 +4074,7 @@ impl Play {
         // No crossfade from the world before: the game's ends only when the eye moves 50 away, and a user's world
         // often starts where the last one's eye was, so the haze would stay faded.
         self.atmos_sel.reset();
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      LOOK world {}: {} light sets, haze {:?}", self.world.pack, self.world.lights.len(), self.world.atmos.first().map(|z| (z.a, z.b, z.depth)));
         }
     }
@@ -4139,7 +4139,7 @@ impl Play {
         v.extend(shot1.map(|track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }));
         v.extend([Action::HeroAnim { anim: 186, wait: false }, Action::UserChestReward, secs(2.0), Action::ReturnCamera { preset: -1, release: true }]);
         self.apply(&v);
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      CHEST {id} of {pack} unsealed on tick {}: reward {:?}", self.ticks, c.reward);
         }
     }
@@ -4215,7 +4215,7 @@ impl Play {
                         let name = self.item_label(key);
                         self.event_action(le::Action::Text(format!("It's locked. It opens with the {name}.")));
                     }
-                    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         println!("      CHEST {id} of {pack} locked on tick {}: key {key} not carried", self.ticks);
                     }
                     continue;
@@ -4254,7 +4254,7 @@ impl Play {
             v.extend(shot1.map(camera));
             v.extend([Action::Sleep { ticks: 90 }, Action::WaitDialog, Action::ReturnCamera { preset: -1, release: true }]);
             self.apply(&v);
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      CHEST {id} of {pack} opened on tick {}: hero at {x:?} facing {d:?}, reward {:?}", self.ticks, c.reward);
             }
         }
@@ -4367,7 +4367,7 @@ impl Play {
                 }
             }
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      BREAKABLE {id} of {pack} broken on tick {} at {at:?}, reward {:?}", self.ticks, p.reward);
         }
     }
@@ -4931,7 +4931,7 @@ impl Play {
         }
         self.stinger(4);
         self.last_boss = format!("level editor: boss fight {id} ({}) here in {}", boss_name(BOSS_CLOUD), self.edit_pack());
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      {} on tick {}", self.last_boss, self.ticks);
         }
     }
@@ -4957,7 +4957,7 @@ impl Play {
         let Some((id, b)) = piece else { return false };
         let began = (self.player.loco.position(), self.player.loco.facing, self.player.hero_hp);
         let mut u = *self.user_cloud.get_or_insert(UserCloud { piece: id, pack, fighting: false, ticks: 0, won: None, began });
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         let bodies = |s: &mut Self, held: bool| {
             for c in s.characters.iter_mut().filter(|c| c.pack == pack && c.slot == CLOUD_SLOT) {
                 c.held = held;
@@ -5072,7 +5072,7 @@ impl Play {
         self.arrive((at, facing));
         self.happened.push(Happening::Lost(u.piece));
         self.last_boss = format!("level editor: boss fight {} ({}) lost after {} ticks (the hero died)", u.piece, boss_name(BOSS_CLOUD), u.ticks);
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      {} on tick {}; the hero back at {:?} with hp {}", self.last_boss, self.ticks, at, self.player.hero_hp);
         }
         true
@@ -5238,7 +5238,7 @@ impl Play {
             };
             home.last_boss = format!("level editor: boss fight {} ({}) left after {} ticks, {how}", t.piece, boss_name(t.fight), t.ticks);
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      {}", home.last_boss);
         }
         Some(home)
@@ -5270,7 +5270,7 @@ impl Play {
     fn user_switch(&mut self, hero: u32, effects: bool, fade: bool) {
         let (was, running) = (self.hero_index, self.swap.is_some());
         self.switch_hero(hero as i32, effects, fade);
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             let outcome = if hero as usize == was {
                 "no request (that hero is played)".to_string()
             } else if running {
@@ -5328,7 +5328,7 @@ impl Play {
                 }
             }
         };
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      PARTY equip {:?} in hero {h}'s {} word on tick {}: {outcome}; words {:?}", mote, le::MOTE_WORDS[k], self.ticks, self.equipment.motes);
         }
     }
@@ -5343,7 +5343,7 @@ impl Play {
             Some(m) => u16::try_from(m).ok(),
             None => self.equipment.motes[h][k],
         };
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         let Some(id) = id else {
             if trace {
                 println!("      PARTY charge {n} on tick {}: the {} word is empty", self.ticks, le::MOTE_WORDS[k]);

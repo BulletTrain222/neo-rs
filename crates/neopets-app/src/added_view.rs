@@ -606,7 +606,7 @@ fn read_water_look(archive: &mut crate::Archive, pack: u32) -> Option<crate::pla
     }
     let per_unit = if len > 0.0 && uv > 0.0 { (uv / len).clamp(0.002, 4.0) } else { 0.125 };
     let additive = p.alpha.is_some() && crate::pass1::blend_of(p.alpha).0 < 2;
-    if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
         println!("      WATER LOOK {pack}: colour {colour:?}, scroll {:?}, {per_unit:.3} repeats a unit, additive {additive}", p.scroll);
     }
     Some(crate::play::quests::WaterLook { texture, colour, scroll: p.scroll, per_unit, additive })
@@ -854,7 +854,7 @@ pub fn read_added_solids(archive: &mut crate::Archive, play: &mut crate::play::P
     for key in models {
         if !play.model_solids.contains_key(&key) {
             let s = read_model_solid(archive, key.0, key.1);
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 let (boxes, cyls, floor, size) = s.as_ref().map_or((0, 0, false, [0.0; 3]), |s| {
                     let v = s.header.as_ref().map_or(&[][..], |h| &h.volumes[..]);
                     (v.iter().filter(|v| matches!(v.kind, 1 | 4 | 7)).count(), v.iter().filter(|v| v.kind == 3).count(), s.floor.is_some(), s.size)

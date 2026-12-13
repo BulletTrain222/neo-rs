@@ -328,13 +328,13 @@ pub fn window_name() -> Option<String> {
 /// The player's home folder (Linux).
 #[cfg_attr(windows, allow(dead_code))]
 fn home() -> Result<PathBuf, String> {
-    std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or_else(|| "HOME is not set".to_string())
+    crate::envs::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or_else(|| "HOME is not set".to_string())
 }
 
 /// An XDG base folder from its variable, when set to a full path.
 #[cfg_attr(windows, allow(dead_code))]
 fn xdg_dir(var: &str) -> Option<PathBuf> {
-    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
+    crate::envs::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
 /// Where programs keep the user's data ($XDG_DATA_HOME, else ~/.local/share).

@@ -231,7 +231,7 @@ impl crate::play::Play {
                     self.predict.cooldowns += 1;
                     o.loco.body.position = h1.position;
                 }
-                if std::env::var_os("NEOPETS_TRACE_PREDICT").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_PREDICT").is_some() {
                     let here = o.loco.position();
                     println!("PREDICT tick {} input {} off by {:.3} (host {:?} state {}, here then {:?}, here now {:?} state {})", self.ticks, s.input_seq, d, h1.position.map(|v| (v * 100.0).round() / 100.0), h1.state, at.map(|v| (v * 100.0).round() / 100.0), here.map(|v| (v * 100.0).round() / 100.0), o.loco.state);
                 }

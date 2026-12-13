@@ -52,7 +52,7 @@ pub const FOLDER: &str = "private/levels";
 
 /// The folder in use: NEOPETS_LEVELS_DIR names another (the scenario checks' own test levels).
 pub fn folder() -> PathBuf {
-    std::env::var_os("NEOPETS_LEVELS_DIR").map_or_else(|| PathBuf::from(FOLDER), PathBuf::from)
+    crate::envs::var_os("NEOPETS_LEVELS_DIR").map_or_else(|| PathBuf::from(FOLDER), PathBuf::from)
 }
 
 /// Whether edits are read at all: not with `--no-edits` or NEOPETS_NO_EDITS, and not in a `--play-trace` run (the
@@ -61,9 +61,9 @@ pub fn edits_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let args: Vec<String> = std::env::args().collect();
-        let off = std::env::var_os("NEOPETS_NO_EDITS").is_some() || args.iter().any(|a| a == "--no-edits");
+        let off = crate::envs::var_os("NEOPETS_NO_EDITS").is_some() || args.iter().any(|a| a == "--no-edits");
         let trace = args.iter().any(|a| a == "--play-trace");
-        !off && (!trace || std::env::var_os("NEOPETS_LEVELS_DIR").is_some())
+        !off && (!trace || crate::envs::var_os("NEOPETS_LEVELS_DIR").is_some())
     })
 }
 
@@ -510,7 +510,7 @@ impl GridSet {
 /// Whether this run is a test's (a level script or NEOPETS_EDITOR_TEST): the user's settings are neither read nor
 /// written.
 pub(crate) fn scripted() -> bool {
-    std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() || std::env::var_os("NEOPETS_EDITOR_TEST").is_some()
+    crate::envs::var_os("NEOPETS_EDITOR_SCRIPT").is_some() || crate::envs::var_os("NEOPETS_EDITOR_TEST").is_some()
 }
 
 /// The grid's settings written to the settings file (a button of the scene bar changed them).
@@ -2089,7 +2089,7 @@ pub fn editor_keys(
             }
             if steps != (0, 0) {
                 info!("World {pack}: {} undo and {} redo steps kept from before{}", steps.0, steps.1, if changed { "; its file changed while the editor was shut (one undo step)" } else { "" });
-                if std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() {
+                if crate::envs::var_os("NEOPETS_EDITOR_SCRIPT").is_some() {
                     println!("script: kept steps of {pack}: undo {} redo {}{}", steps.0, steps.1, if changed { " (the file changed while the editor was shut: one of them)" } else { "" });
                 }
             }
@@ -2195,7 +2195,7 @@ pub fn editor_keys(
         load_sound_names(&mut ed);
     }
     if let Some(said) = play.sound_preview_step() {
-        if std::env::var_os("NEOPETS_EDITOR_SCRIPT").is_some() {
+        if crate::envs::var_os("NEOPETS_EDITOR_SCRIPT").is_some() {
             println!("script: {said}");
         }
         ed.say(said);
@@ -3356,7 +3356,7 @@ pub(crate) fn history_folder(pack: u32) -> PathBuf {
 /// Whether the steps are kept in the levels folder as well as for the run: not in a host's game (its levels are the
 /// host's), and not in a test's run (a script's) unless NEOPETS_EDITOR_HISTORY asks for it.
 fn history_on_disc() -> bool {
-    edits_on() && received().is_none() && (!scripted() || std::env::var_os("NEOPETS_EDITOR_HISTORY").is_some())
+    edits_on() && received().is_none() && (!scripted() || crate::envs::var_os("NEOPETS_EDITOR_HISTORY").is_some())
 }
 
 /// A state's file name: 64-bit FNV-1a of its text and land, in hex.
@@ -10449,8 +10449,8 @@ pub fn editor_script(
     (mut shots, mut menu, art, mut ai): (ResMut<crate::map_shot::MapShot>, Option<ResMut<crate::menu_view::Menu>>, Option<Res<crate::hud_view::HudArt>>, ResMut<crate::ai_pics::AiShot>),
 ) {
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-    let run = run.get_or_insert_with(|| match std::env::var("NEOPETS_EDITOR_SCRIPT") {
-        Ok(text) => ScriptRun { lines: text.lines().map(|l| l.trim().to_string()).collect(), steps: std::env::var_os("NEOPETS_SCRIPT_STEPS").is_some(), ..default() },
+    let run = run.get_or_insert_with(|| match crate::envs::var("NEOPETS_EDITOR_SCRIPT") {
+        Ok(text) => ScriptRun { lines: text.lines().map(|l| l.trim().to_string()).collect(), steps: crate::envs::var_os("NEOPETS_SCRIPT_STEPS").is_some(), ..default() },
         Err(_) => ScriptRun { over: true, ..default() },
     });
     if run.over {
@@ -11187,7 +11187,7 @@ pub fn editor_script(
         ["end"] => println!("script: {}", play.end_report()),
         // Part 91: the game saved into slot N of the test save file (NEOPETS_SAVE_FILE; never the player's own saves) as
         // the save screen saves it: the slot, and beside it the quests, values and bests.
-        ["save", n] => match (n.parse::<usize>(), std::env::var("NEOPETS_SAVE_FILE")) {
+        ["save", n] => match (n.parse::<usize>(), crate::envs::var("NEOPETS_SAVE_FILE")) {
             (Ok(k @ 1..=4), Ok(path)) => {
                 let mut file = crate::read_save(&path).unwrap_or_default();
                 play.write_slot(file.slot_mut(k - 1), &crate::save_date());
@@ -11202,7 +11202,7 @@ pub fn editor_script(
         },
         // Part 91: slot N of the test save file loaded as the Load page loads it (its quests, values and bests with it,
         // and back into the user's world it was saved in), on the next play frame.
-        ["load", n] => match (n.parse::<usize>(), std::env::var_os("NEOPETS_SAVE_FILE")) {
+        ["load", n] => match (n.parse::<usize>(), crate::envs::var_os("NEOPETS_SAVE_FILE")) {
             (Ok(k @ 1..=4), Some(_)) => {
                 if let Ok(mut l) = crate::SCRIPT_LOAD.lock() {
                     *l = Some(k);
@@ -11465,7 +11465,7 @@ pub fn editor_script(
 /// Project's (`add ...`) `level_add::add_input`'s.
 pub fn editor_test(time: Res<Time<bevy::time::Real>>, mut mouse: ResMut<ButtonInput<MouseButton>>, mut ed: ResMut<Editor>, mut plan: Local<Option<Vec<(f32, String, bool)>>>) {
     let plan = plan.get_or_insert_with(|| {
-        std::env::var("NEOPETS_EDITOR_TEST")
+        crate::envs::var("NEOPETS_EDITOR_TEST")
             .unwrap_or_default()
             .split(';')
             .filter_map(|w| {

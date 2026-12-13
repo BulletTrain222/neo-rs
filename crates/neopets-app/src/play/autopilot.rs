@@ -427,14 +427,14 @@ impl Play {
             a.no_onward.remove(&pack);
             a.backoff = None;
             a.doing = "no progress for 3 minutes: starting afresh here".into();
-            if std::env::var_os("NEOPETS_TRACE_AUTO").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_AUTO").is_some() {
                 println!("      AUTO watchdog on tick {t} in {pack} at {:?}", hero.map(|v| v.round()));
             }
             return;
         }
         // NEOPETS_TRACE_BOSSPLAN: every boss character every 5 s (id, pack, active, held, dying,
         // hp) (diagnostic).
-        if a.seat.is_none() && std::env::var("NEOPETS_TRACE_BOSSPLAN").is_ok_and(|v| t % if v == "fine" { 10 } else { 300 } == 0) {
+        if a.seat.is_none() && crate::envs::var("NEOPETS_TRACE_BOSSPLAN").is_ok_and(|v| t % if v == "fine" { 10 } else { 300 } == 0) {
             let all: Vec<String> = self.characters.iter().filter(|c| Self::is_boss(c)).map(|c| format!("{} id {} pack {} inactive {} held {} dying {} hp {}", c.name, c.id, c.pack, c.inactive, c.held, c.dying.is_some(), c.hp)).collect();
             println!("      BOSSES tick {t} in {pack}: {}", all.join(" | "));
         }
@@ -643,7 +643,7 @@ impl Play {
             let next = if valid && !better && matches!(a.target, Target::Place(_) | Target::Spot(_) | Target::Door(_) | Target::Onward) { a.target } else { next };
             if next != a.target {
                 // NEOPETS_TRACE_AUTO=2: each change of target.
-                if std::env::var("NEOPETS_TRACE_AUTO").is_ok_and(|v| v == "2") {
+                if crate::envs::var("NEOPETS_TRACE_AUTO").is_ok_and(|v| v == "2") {
                     println!("      AUTO target on tick {t}: {:?} -> {:?} ({})", a.target, next, self.autopilot_describe(next, 0.0));
                 }
                 a.target = next;
@@ -675,7 +675,7 @@ impl Play {
             } else {
                 a.doing = "nothing left to do here".into();
             }
-            if t % 600 == 0 && std::env::var("NEOPETS_TRACE_AUTO").is_ok_and(|v| v == "2") {
+            if t % 600 == 0 && crate::envs::var("NEOPETS_TRACE_AUTO").is_ok_and(|v| v == "2") {
                 let doors: Vec<_> = a.doors.iter().filter(|((p, _), _)| *p == pack).collect();
                 let skips: Vec<_> = a.skip.iter().filter(|((p, _), _)| *p == pack).collect();
                 println!("      AUTO idle on tick {t} in {pack}: doors used {doors:?}, given up {skips:?}, planes {}, held {} job {:?} cut {}", self.world.planes.len(), self.held, self.job_pack(), self.cut.is_some());
@@ -713,7 +713,7 @@ impl Play {
                     a.doing = format!("boss: {} ({} HP): {words}", c.name, c.hp.max(0));
                     // NEOPETS_TRACE_BOSSPLAN (diagnostic): the boss's state line and the plan
                     // once a second.
-                    if t % 60 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+                    if t % 60 == 0 && crate::envs::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
                         let hp = self.player.hero_hp;
                         let gd = (plan.goal[0] - hero[0]).hypot(plan.goal[1] - hero[2]);
                         println!("      BOSSPLAN tick {t}: {} d {d:.1} goal {gd:.1} away held {} | {:?} | hero hp {hp} state {} y {:.1} | {words} {plan:?}", c.name, c.held, self.boss_lines().get(1), self.player.loco.state, hero[1]);
@@ -1083,7 +1083,7 @@ impl Play {
         if let Some(b) = &c.boss {
             use neopets_sim::juppie::Top;
             let w = &self.juppie_words;
-            if t % 600 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+            if t % 600 == 0 && crate::envs::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
                 println!("      JUPPIE words: slam {}..{} impact {} locator distance {} cone {}", w.slam_min, w.slam_max, w.impact, w.locator_distance, w.cone);
             }
             let place = placement(c.position, c.facing);
@@ -1095,7 +1095,7 @@ impl Play {
                 a.juppie_reach = a.juppie_reach.max((head[0] - at[0]).hypot(head[2] - at[1]));
             }
             let reach = if a.juppie_reach > 10.0 { a.juppie_reach } else { 35.0 };
-            if matches!(b.top, Top::Slam(1)) && t % 5 == 0 && std::env::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
+            if matches!(b.top, Top::Slam(1)) && t % 5 == 0 && crate::envs::var_os("NEOPETS_TRACE_BOSSPLAN").is_some() {
                 println!("      JUPPIE slam tick {t}: head {:.1} from its root, {dh:.1} from the hero, hero {d:.1} from its root", (head[0] - at[0]).hypot(head[2] - at[1]));
             }
             return match b.top {

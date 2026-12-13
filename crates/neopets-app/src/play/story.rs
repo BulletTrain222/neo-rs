@@ -57,7 +57,7 @@ impl Play {
             }
             le::Action::Message { text: Some(t), seconds } => {
                 let words = fill(self, &t);
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      MESSAGE on tick {} for {seconds} s: {}", self.ticks, String::from_utf8_lossy(&words));
                 }
                 self.story.message = Some((pack, words, ticks(seconds)));
@@ -69,7 +69,7 @@ impl Play {
                     return;
                 }
                 let words = text.map(|t| fill(self, &t));
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      PROMPT {} on tick {}: {:?}", le::PROMPT_BUTTONS[k], self.ticks, words.as_deref().map(String::from_utf8_lossy));
                 }
                 self.story.prompts[k] = words.map(|w| (pack, w, seconds.map(ticks)));
@@ -153,7 +153,7 @@ impl Play {
             self.story.caption = Some(quests::box_bytes(&words));
             if self.square_now {
                 self.square_now = false;
-                if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                     println!("      PRESS {id} on tick {}", self.ticks);
                 }
                 self.happened.push(Happening::Press(id));
@@ -177,7 +177,7 @@ impl Play {
         if self.square_now {
             self.square_now = false;
             let text = self.world.user_signs.get(&id).map(|s| quests::box_bytes(&le::fill(&s.text, |n| self.text_value(n)))).unwrap_or_default();
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      SIGN {id} read on tick {}: {}", self.ticks, String::from_utf8_lossy(&text));
             }
             self.open_text(b"", &text);

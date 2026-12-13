@@ -12,7 +12,7 @@ const ROWS: usize = 4;
 /// original reads only card slot 1, SPEC-0025, so it has to be put there). NEOPETS_CARD_FILE moves
 /// it (diagnostic, so a test never touches the player's).
 fn card_file() -> String {
-    std::env::var("NEOPETS_CARD_FILE").unwrap_or_else(|_| "private/emulator/Mcd002.ps2".to_string())
+    crate::envs::var("NEOPETS_CARD_FILE").unwrap_or_else(|_| "private/emulator/Mcd002.ps2".to_string())
 }
 
 /// The slot as the original can load it (the export's rule, export_save.rs).
@@ -111,7 +111,7 @@ pub fn made() -> Option<String> {
 
 /// The card shown in the file manager, unless a test moved it.
 pub fn show(path: &str) {
-    if std::env::var_os("NEOPETS_CARD_FILE").is_none() {
+    if crate::envs::var_os("NEOPETS_CARD_FILE").is_none() {
         crate::report_send::reveal(std::path::Path::new(path));
     }
 }

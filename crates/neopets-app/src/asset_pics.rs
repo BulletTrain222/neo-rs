@@ -582,7 +582,7 @@ fn drawing(disc: &mut Disc, index: &ArchiveIndex, cache: &mut Cache, key: PicKey
                 m.parts.iter().map(|p| stored_colours(p, [1.0; 3])).collect::<Vec<_>>()
             };
             let d = Drawing { model: m, positions, colours, blend: grass, size: [1.0; 3] };
-            if std::env::var_os("NEOPETS_TRACE_PICS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_PICS").is_some() {
                 let ps = d.paints();
                 let alpha = ps.iter().filter_map(|p| p.texture).map(|(t, _, _)| t.rgba.chunks_exact(4).map(|c| c[3]).max().unwrap_or(0)).collect::<Vec<_>>();
                 eprintln!("PIC plant {pack} {id}: {} parts, points {:?}, texture alpha max {alpha:?}, box {:?} to {:?}", ps.len(), ps.iter().map(|p| p.positions.len()).collect::<Vec<_>>(), d.model.min, d.model.max);

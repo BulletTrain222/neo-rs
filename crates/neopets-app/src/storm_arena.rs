@@ -1580,7 +1580,7 @@ pub fn animate(
         }
         st.next = t + (2.0 + 5.0 * hash(n, 10)) / (1.0 + 0.35 * s);
         // NEOPETS_STORM_STRIKES=seconds: a strike that often instead (diagnostic, for screenshots).
-        if let Some(every) = std::env::var("NEOPETS_STORM_STRIKES").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|e| *e > 0.05) {
+        if let Some(every) = crate::envs::var("NEOPETS_STORM_STRIKES").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|e| *e > 0.05) {
             st.next = t + every;
         }
     }

@@ -68,7 +68,7 @@ impl Play {
         let pack = self.world.pack;
         let memory = self.memory_pack(pack);
         let feet = self.player.loco.position();
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         let ids: Vec<u32> = self.world.user_spawners.keys().copied().collect();
         for id in ids {
             let Some(x) = self.world.user_spawners.get(&id).cloned() else { continue };
@@ -245,7 +245,7 @@ impl Play {
                 self.spawn_item(pack, spawn(id));
             }
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      FALL at {:.1},{:.1},{:.1} on tick {}: items {dropped:?}, {} NP", at[0], at[1], at[2], self.ticks, fight.money);
         }
     }

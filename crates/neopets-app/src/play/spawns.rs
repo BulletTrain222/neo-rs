@@ -75,7 +75,7 @@ impl Play {
     /// Part 89: a `spawn PIECE ...` (or a bare `spawn` of an added thing or effect): a copy of the piece comes, where
     /// the spawn puts it (else where the piece stands), for its time, moved by its rule, joining its list.
     pub(super) fn spawn_copy(&mut self, x: SpawnCopy) {
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         // A copy of a copy is a copy of the piece it copies.
         let source = self.world.spawned.source_of(x.id).unwrap_or(x.id);
         let added = self.world.added.get(&x.id).cloned();
@@ -197,7 +197,7 @@ impl Play {
         if !out.is_empty() {
             self.test_note(format!("despawned {}", out.iter().map(|s| s.id.to_string()).collect::<Vec<_>>().join(" ")));
         }
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      DESPAWN {} on tick {}: {} went", what.map_or("all".to_string(), |t| t.to_string()), self.ticks, out.len());
         }
     }
@@ -276,7 +276,7 @@ impl Play {
             return;
         }
         let pack = self.world.pack;
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         // Gone from play: picked up, defeated and fallen, or not to be had (an item the hero can't carry more of).
         let out: Vec<u32> = self
             .world

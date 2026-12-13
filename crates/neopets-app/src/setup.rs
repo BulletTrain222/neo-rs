@@ -175,7 +175,7 @@ impl Setup {
     /// Open the export panel on PCSX2's card in slot 1 (NEOPETS_SETUP_CARD, diagnostic: that card,
     /// so a test never touches the player's).
     fn open_export(&mut self) {
-        let card = match std::env::var_os("NEOPETS_SETUP_CARD") {
+        let card = match crate::envs::var_os("NEOPETS_SETUP_CARD") {
             Some(p) => Some((PathBuf::from(p), "the test card".into())),
             None => export_save::pcsx2_slot1(),
         };
@@ -618,7 +618,7 @@ fn buttons(mut presses: Query<(&Interaction, &SetupButton), Changed<Interaction>
 /// Enter plays (once the disc checks out), Esc quits. NEOPETS_SETUP_PLAY=1 (diagnostic) plays as
 /// soon as the disc checks out, once.
 fn keys(keys: Res<ButtonInput<KeyCode>>, mut setup: ResMut<Setup>, mut exit: MessageWriter<AppExit>, mut auto: Local<bool>) {
-    let auto_play = !*auto && setup.ready() && std::env::var_os("NEOPETS_SETUP_PLAY").is_some();
+    let auto_play = !*auto && setup.ready() && crate::envs::var_os("NEOPETS_SETUP_PLAY").is_some();
     if auto_play {
         *auto = true;
     }
@@ -664,7 +664,7 @@ fn play(setup: &mut Setup, exit: &mut MessageWriter<AppExit>) {
     let mut problems = Vec::new();
     // NEOPETS_SETUP_SHORTCUTS=folder (diagnostic): the shortcuts go in its Desktop and Start Menu
     // folders instead of the real ones (for tests that must not touch the player's desktop).
-    let folders = match std::env::var_os("NEOPETS_SETUP_SHORTCUTS").map(PathBuf::from) {
+    let folders = match crate::envs::var_os("NEOPETS_SETUP_SHORTCUTS").map(PathBuf::from) {
         Some(d) => ["Desktop", "Start Menu"].map(|n| {
             let at = d.join(n);
             std::fs::create_dir_all(&at).map(|()| at).map_err(|e| e.to_string())
@@ -697,20 +697,20 @@ fn play(setup: &mut Setup, exit: &mut MessageWriter<AppExit>) {
 /// `mine>card` pairs (`9>3,2>4`, 1-based) are clicked; a `!` at the end clicks Write to card.
 fn shot(mut commands: Commands, time: Res<Time<Real>>, mut setup: ResMut<Setup>, mut step: Local<u8>, mut exit: MessageWriter<AppExit>) {
     use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-    let Some(path) = std::env::var_os("NEOPETS_SETUP_SHOT") else { return };
+    let Some(path) = crate::envs::var_os("NEOPETS_SETUP_SHOT") else { return };
     let t = time.elapsed_secs();
     if *step == 0 {
         *step = 1;
-        if let Some(from) = std::env::var_os("NEOPETS_SETUP_IMPORT") {
+        if let Some(from) = crate::envs::var_os("NEOPETS_SETUP_IMPORT") {
             setup.import((!from.is_empty()).then(|| PathBuf::from(from)));
         }
-        if std::env::var_os("NEOPETS_SETUP_EXPORT").is_none() {
+        if crate::envs::var_os("NEOPETS_SETUP_EXPORT").is_none() {
             *step = 10;
         }
     } else if *step == 1 && (setup.ready() || t >= 2.5) {
         *step = 10;
         setup.open_export();
-        let want = std::env::var("NEOPETS_SETUP_EXPORT").unwrap_or_default();
+        let want = crate::envs::var("NEOPETS_SETUP_EXPORT").unwrap_or_default();
         if let Some(e) = setup.export.as_mut() {
             for pair in want.trim_end_matches('!').split(',').filter_map(|p| p.split_once('>')) {
                 let (Ok(mine), Ok(card)) = (pair.0.trim().parse::<usize>(), pair.1.trim().parse::<usize>()) else { continue };

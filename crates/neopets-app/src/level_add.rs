@@ -242,7 +242,7 @@ pub(crate) fn recent_text(old: &str, recent: &[Used]) -> String {
 /// (a level script) a file beside the test's own levels (NEOPETS_LEVELS_DIR, a scenario's folder), or nowhere without
 /// one (the user's settings are left alone, as the grid's are).
 fn recent_path() -> Option<std::path::PathBuf> {
-    match (crate::level_editor::scripted(), std::env::var_os("NEOPETS_LEVELS_DIR")) {
+    match (crate::level_editor::scripted(), crate::envs::var_os("NEOPETS_LEVELS_DIR")) {
         (false, _) => Some(std::path::PathBuf::from(SETTINGS_FILE)),
         (true, Some(d)) => Some(std::path::PathBuf::from(d).join("level-editor.txt")),
         (true, None) => None,

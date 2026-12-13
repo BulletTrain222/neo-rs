@@ -87,11 +87,11 @@ fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
 /// that are there, in that order.
 pub fn pcsx2_data_folders() -> Vec<PathBuf> {
     let places: Vec<PathBuf> = if cfg!(windows) {
-        let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
+        let Some(home) = crate::envs::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
         [home.join("Documents"), home.join("OneDrive").join("Documents")].into_iter().map(|d| d.join("PCSX2")).collect()
     } else {
-        let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
-        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
+        let Some(home) = crate::envs::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+        let config = crate::envs::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"));
         vec![config.join("PCSX2"), home.join(".var").join("app").join("net.pcsx2.PCSX2").join("config").join("PCSX2")]
     };
     places.into_iter().filter(|d| d.is_dir()).collect()

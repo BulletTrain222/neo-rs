@@ -121,7 +121,7 @@ pub fn sync_user_signs(
                         warn!("level editor: sign {} of world {} found no board with made-up script on its model", key.1, key.0);
                     }
                     // NEOPETS_TRACE_SIGNS (diagnostic): the boards given a user's sign's words.
-                    if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+                    if crate::envs::var_os("NEOPETS_TRACE_SIGNS").is_some() {
                         println!("USER SIGN {} of world {} on {look:?}: {report:?}", key.1, key.0);
                     }
                     crate::added_view::spawn_model(&mut commands, (t, vis, SignRoot(key.0, key.1)), &m, &mut meshes, &mut materials, &mut pass1_materials, &mut images);

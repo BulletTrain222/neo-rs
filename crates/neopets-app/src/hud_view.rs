@@ -454,7 +454,7 @@ fn hud_pass<const VIEW: u8>(
     // NEOPETS_TRACE_HUDNODES=1: once, the equipment Mote icon nodes (keys 164, 166, 162) and the
     // Mote panel cells under node 392 with their subtrees (diagnostic).
     static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if std::env::var_os("NEOPETS_TRACE_HUDNODES").is_some() && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    if crate::envs::var_os("NEOPETS_TRACE_HUDNODES").is_some() && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         let show = |n: usize| { let d = f.nodes[n]; format!("node {n} key {} kind {} handler {} mode {} arg {} data {} at ({},{}) {}x{} sprite {:?}", d.key, d.kind, d.handler, d.mode, d.arg, d.data, d.x, d.y, d.width, d.height, f.sprite(n).map(|s| (s.asset, s.frames, s.frame, s.columns, s.rows))) };
         // (The UI animation tracks and slots, and every node with a slot, with its ancestors.)
         for (k, t) in f.tracks.iter().enumerate() {
@@ -620,7 +620,7 @@ fn hud_pass<const VIEW: u8>(
     if let Some(g) = pet_panel {
         subtree(f, g, &mut nodes);
     }
-    if std::env::var_os("NEOPETS_TRACE_HUD_HANDLERS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_HUD_HANDLERS").is_some() {
         let mut all = Vec::new();
         subtree(f, 322, &mut all);
         let mut hs: Vec<(i16, u8, u32)> = all.iter().map(|&n| (f.nodes[n].handler, f.nodes[n].mode, f.nodes[n].key as u32)).filter(|h| h.0 >= 0).collect();
@@ -895,7 +895,7 @@ fn hud_pass<const VIEW: u8>(
         .iter()
         .filter_map(|(&n, &(t0, _))| Some((n, f.slot_scale(f.nodes[n].slot?, (clock - t0) as f32).unwrap_or(1.0))))
         .collect();
-    if std::env::var_os("NEOPETS_TRACE_HUDNODES").is_some() && p.ticks % 15 == 0 {
+    if crate::envs::var_os("NEOPETS_TRACE_HUDNODES").is_some() && p.ticks % 15 == 0 {
         for (n, k) in anim.iter().filter(|e| *e.1 != 1.0) {
             println!("HUDANIM tick {} node {n} scale {k:.3}", p.ticks);
         }
@@ -971,7 +971,7 @@ fn hud_pass<const VIEW: u8>(
     });
     let mut wanted: Vec<(usize, u32, u32)> = Vec::new();
     // NEOPETS_TRACE_HUDVIEW: per view, about once a second, the sprites and how many are shown (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_HUDVIEW").is_some() && p.ticks % 60 == 0 {
+    if crate::envs::var_os("NEOPETS_TRACE_HUDVIEW").is_some() && p.ticks % 60 == 0 {
         println!("HUDVIEW {VIEW} tick {}: {} sprites, {} shown, c {} g0 {} hero {}", p.ticks, sprites.iter().count(), sprites.iter().filter(|(_, _, _, _, v)| **v != Visibility::Hidden).count(), hud.c, hud.g0, p.hero_index);
     }
     // The stacked bars' pieces, placed after the current bar's (user report 399), and where the current bar's drawn

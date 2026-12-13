@@ -219,7 +219,7 @@ pub fn collect(mut movies: Option<ResMut<Movies>>, mut play: Option<ResMut<crate
     let _span = crate::perf::span("collect");
     let Some(mv) = movies.as_deref_mut() else { return };
     // NEOPETS_NO_MOVIES (diagnostic): movies are skipped, as with the Display page's option off.
-    mv.off = !settings.movies || std::env::var_os("NEOPETS_NO_MOVIES").is_some();
+    mv.off = !settings.movies || crate::envs::var_os("NEOPETS_NO_MOVIES").is_some();
     if let Some(m) = menu.as_deref_mut() {
         mv.queue.extend(m.flow.movies.drain(..));
     }

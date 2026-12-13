@@ -247,7 +247,7 @@ pub fn cloud_beast() -> ModelData {
 /// coloured lavender with the stand-in's key-light shading from smooth vertex normals.
 fn custom_cloud_beast() -> Option<ModelData> {
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("assets/models/cloud_beast.obj")));
-    let candidates: Vec<std::path::PathBuf> = match std::env::var("NEOPETS_CLOUD_MODEL") {
+    let candidates: Vec<std::path::PathBuf> = match crate::envs::var("NEOPETS_CLOUD_MODEL") {
         Ok(p) => vec![p.into()],
         Err(_) => beside.into_iter().chain(["assets/models/cloud_beast.obj".into(), "private/models/cloud_beast.obj".into()]).collect(),
     };
@@ -290,7 +290,7 @@ fn custom_cloud_beast() -> Option<ModelData> {
     }
     let top = COMPANION_RIDE - 0.3;
     let s = top / (hi[1] - lo[1]).max(1e-3);
-    let yaw = std::env::var("NEOPETS_CLOUD_MODEL_YAW").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0).to_radians();
+    let yaw = crate::envs::var("NEOPETS_CLOUD_MODEL_YAW").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0).to_radians();
     let (sy, cy) = yaw.sin_cos();
     let mid = [(lo[0] + hi[0]) / 2.0, lo[1], (lo[2] + hi[2]) / 2.0];
     let place = |q: V| {

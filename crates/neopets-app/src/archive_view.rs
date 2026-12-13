@@ -179,7 +179,7 @@ pub fn world_scene(
 ) -> Result<Option<ModelData>, String> {
     let mut world = model::build_world_parts(bytes, chunks, layers, false)?;
     // NEOPETS_TRACE_PARTS: each scene part's bounds, layout, program, group and texture.
-    if std::env::var_os("NEOPETS_TRACE_PARTS").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_PARTS").is_some() {
         for (i, part) in world.parts.iter().enumerate() {
             let (lo, hi) = part.positions.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), q| (std::array::from_fn(|k| lo[k].min(q[k])), std::array::from_fn(|k| hi[k].max(q[k]))));
             println!("part {n} {i} tree {} leaf {:#x} {:?} program {:?} group {:?} tex {:?} lit {} verts {} box {:?}..{:?}", part.tree, part.leaf_offset, part.layout, part.program, part.group, part.texture, part.lit, part.positions.len(), lo.map(|v| v.round()), hi.map(|v| v.round()));
@@ -295,7 +295,7 @@ pub fn region_character(
     }
     // NEOPETS_TRACE_RIG: each region character's families (role, skeleton, joints) and its bone
     // table size (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_RIG").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_RIG").is_some() {
         let f: Vec<(u8, i16, usize)> = families.iter().map(|(r, d)| (*r, placement.skeletons[*r as usize], d.def.len())).collect();
         println!("      rig {}: scale set {}, bones {}, families (role, skeleton, joints) {f:?}, tree roles {roles:?}, body parts {}, attachments {:?}", placement.name, placement.scale_set, bones.len(), model.parts.len(), model.attachments.iter().map(|(k, m)| (*k, m.parts.len())).collect::<Vec<_>>());
         println!(

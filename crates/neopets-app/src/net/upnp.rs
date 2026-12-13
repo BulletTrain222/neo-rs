@@ -33,7 +33,7 @@ pub enum Outcome {
 
 /// Find the router (a 2-second search).
 pub fn discover() -> Result<Gateway, String> {
-    let to: SocketAddr = std::env::var("NEOPETS_UPNP_SSDP").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| "239.255.255.250:1900".parse().unwrap());
+    let to: SocketAddr = crate::envs::var("NEOPETS_UPNP_SSDP").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| "239.255.255.250:1900".parse().unwrap());
     let s = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(2))).map_err(|e| e.to_string())?;
     let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: {SEARCH_TARGET}\r\n\r\n");

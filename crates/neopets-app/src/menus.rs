@@ -920,7 +920,7 @@ impl Flow {
                 self.display_focus = rows.get(1).copied().unwrap_or(crate::display::TAB_FOCUS);
             }
             // NEOPETS_TRACE_LISTEN=k (diagnostic): the page waits for a controller for player k+1.
-            if let Some(k) = std::env::var("NEOPETS_TRACE_LISTEN").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&k| k < 4) {
+            if let Some(k) = crate::envs::var("NEOPETS_TRACE_LISTEN").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|&k| k < 4) {
                 self.display_focus = crate::display::PAD_ROWS[k];
                 self.display_listen = Some(k);
             }
@@ -2280,7 +2280,7 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
         draw_group(&mut out);
     }
     // NEOPETS_TRACE_BE: element 0xBE's subtree (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_BE").is_some() && flow.pass % 120 == 1 {
+    if crate::envs::var_os("NEOPETS_TRACE_BE").is_some() && flow.pass % 120 == 1 {
         fn dump(fe: &Frontend, n: usize, depth: usize) {
             let d = fe.nodes[n];
             println!("{:indent$}node {n}: kind {} handler {} arg {} mode {} at {},{} size {}x{} data {}", "", d.kind, d.handler, d.arg, d.mode, d.x, d.y, d.width, d.height, d.data, indent = depth * 2);
@@ -2295,7 +2295,7 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
     // NEOPETS_TRACE_NODES=n,m: the subtrees of nodes n and m (or kXX, of section C key XX), once
     // (diagnostic).
     static NODES_DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_NODES") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_NODES") {
         if !NODES_DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             fn dump(fe: &Frontend, n: usize, depth: usize) {
                 let d = fe.nodes[n];
@@ -2439,7 +2439,7 @@ pub fn item_draws(fe: &Frontend, flow: &Flow, lines: &[Vec<u8>; 2]) -> Vec<Draw>
                 match id {
                     None => Some(Draw::Sprite { node, x, y, w, h, colour, texels }),
                     Some(id) => art_of(id).map(|a| {
-                        if std::env::var_os("NEOPETS_TRACE_BE").is_some() {
+                        if crate::envs::var_os("NEOPETS_TRACE_BE").is_some() {
                             println!("swap {node} -> art {a}: quad {w}x{h} texels {texels:?}, art node {}x{}", fe.nodes[a].width, fe.nodes[a].height);
                         }
                         Draw::Sprite { node: a, x, y, w, h, colour, texels }

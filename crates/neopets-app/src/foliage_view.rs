@@ -97,7 +97,7 @@ pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32, cac
         } else {
             neopets_data::model::build_roles(bytes, chunks, None, Some(&[id]))?
         };
-        if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
             println!("foliage model {id} of {src}: {} parts, bounds {:?} to {:?}, first part {} vertices", model.parts.len(), model.min, model.max, model.parts.first().map_or(0, |p| p.positions.len()));
         }
         let model = (!model.parts.is_empty()).then_some(model);
@@ -113,7 +113,7 @@ pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32, cac
 /// part, as before; diagnostic).
 pub fn merge_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("NEOPETS_FOLIAGE_NOMERGE").is_none())
+    *ON.get_or_init(|| crate::envs::var_os("NEOPETS_FOLIAGE_NOMERGE").is_none())
 }
 
 /// One mesh holding a copy of `src` for each transform, its positions moved and its normals
@@ -179,12 +179,12 @@ pub fn spawn<C: Component + Copy>(
     // the pass-1 shader. Far sprites keep one pass.
     type Second = (Vec<(usize, Handle<Mesh>, Handle<crate::pass1::Pass1Material>, Option<[f32; 2]>)>, HashMap<usize, Handle<crate::pass1::Pass1Material>>);
     let mut seconds: HashMap<(u32, u16), Second> = HashMap::new();
-    let no_pass1 = std::env::var_os("NEOPETS_NO_PASS1").is_some();
+    let no_pass1 = crate::envs::var_os("NEOPETS_NO_PASS1").is_some();
     let mut tinted: HashMap<(AssetId<StandardMaterial>, [u8; 4]), Handle<StandardMaterial>> = HashMap::new();
     let mut count = 0;
     for (pi, p) in patches.iter().enumerate() {
         // NEOPETS_HIDE_MODEL=id: patches of that near model are not built (diagnostic).
-        if std::env::var("NEOPETS_HIDE_MODEL").ok().and_then(|v| v.parse::<u16>().ok()) == Some(p.model) {
+        if crate::envs::var("NEOPETS_HIDE_MODEL").ok().and_then(|v| v.parse::<u16>().ok()) == Some(p.model) {
             continue;
         }
         let bush = !p.bushes.is_empty() || !p.reeds.is_empty();
@@ -199,7 +199,7 @@ pub fn spawn<C: Component + Copy>(
         // distance-cull node.
         let lod_of = |id: Option<u16>| id.and_then(|i| models.get(&(src, i))).and_then(|m| m.lod);
         let distances = neopets_sim::foliage::Distances::of(p.overrides, lod_of(p.kind.near), p.kind.far.is_some());
-        if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
             println!("foliage patch {pi}: models {:?}/{:?}, overrides {:?}, near lod {:?}, distances {:?}", p.kind.near, p.kind.far, p.overrides, lod_of(p.kind.near), distances);
             let colours: std::collections::BTreeSet<[u8; 4]> = p.plants.iter().map(|q| q.colour).collect();
             let scales = p.plants.iter().fold((f32::MAX, f32::MIN), |(l, h), q| (l.min(q.scale), h.max(q.scale)));
@@ -259,7 +259,7 @@ pub fn spawn<C: Component + Copy>(
                                 Some((i, pass1_materials.add(crate::pass1::env_base_for(image, q.alpha))))
                             })
                             .collect();
-                        if std::env::var_os("NEOPETS_TRACE_PASS1").is_some() && (!second.is_empty() || !env.is_empty()) {
+                        if crate::envs::var_os("NEOPETS_TRACE_PASS1").is_some() && (!second.is_empty() || !env.is_empty()) {
                             println!("foliage model {id}: {} pass-1 parts, {} environment-mapped parts", second.len(), env.len());
                         }
                         (second, env)
@@ -306,7 +306,7 @@ pub fn spawn<C: Component + Copy>(
                             if far_only {
                                 let k = q.colour.map(|b| (b as f32 / 128.0).min(2.0));
                                 let f = gamma_blend_factor(model, *i, q.colour);
-                                if std::env::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
+                                if crate::envs::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
                                     println!("  far sprite colour {:?}: opacity factor {f:.3}, sprite shape {shape:?}", q.colour);
                                 }
                                 base.base_color = Color::srgba(k[0].min(1.0), k[1].min(1.0), k[2].min(1.0), (k[3].min(1.0) * f).min(1.0));
@@ -345,7 +345,7 @@ pub fn spawn<C: Component + Copy>(
             }
         }
     }
-    if std::env::var_os("NEOPETS_TRACE_FOLIAGE_COUNT").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_FOLIAGE_COUNT").is_some() {
         let mut kinds: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
         for p in patches {
             let parts = |id: Option<u16>| id.and_then(|i| models.get(&(p.source.unwrap_or(pack), i))).map_or(0, |m| m.parts.len());
@@ -411,13 +411,13 @@ pub fn sync_bushes(
     let eye = cameras.iter().next().map(|c| c.translation());
     let original = settings.original_foliage;
     // NEOPETS_TRACE_FOLIAGE_LOD: the shown near and far plant parts every 60 ticks (diagnostic).
-    let trace = std::env::var_os("NEOPETS_TRACE_FOLIAGE_LOD").is_some() && state.play.ticks % 60 == 0;
+    let trace = crate::envs::var_os("NEOPETS_TRACE_FOLIAGE_LOD").is_some() && state.play.ticks % 60 == 0;
     let (mut near_shown, mut far_shown) = (0, 0);
     // SPEC-0060 section 5: the patch time t gains 1/60 on each logic step; here the play ticks
     // (the original's t starts at 0 with each patch's build and runs only while its logic runs,
     // so the phase can differ; the swing itself is the same). NEOPETS_NO_SWAY: none (diagnostic).
     let sway_t = (state.play.ticks % 720) as f32 / 60.0;
-    let no_sway = std::env::var_os("NEOPETS_NO_SWAY").is_some();
+    let no_sway = crate::envs::var_os("NEOPETS_NO_SWAY").is_some();
     for (p, b, lod, sway, mut t, mut vis) in &mut parts {
         let mut on = state.play.patch_on(p.pack, p.patch);
         // Performance: a transform is written only when it changes (a write marks the entity
@@ -534,7 +534,7 @@ fn sprite_shape(m: &neopets_data::model::ModelData, plane_x: bool) -> Vec3 {
 /// 51, the low end of the mid-tones. NEOPETS_SPRITE_FLOOR=byte sets another and "linear" draws
 /// the GS weight unchanged in linear light (diagnostics).
 pub(crate) fn sprite_floor() -> Option<f32> {
-    match std::env::var("NEOPETS_SPRITE_FLOOR").ok().as_deref().map(str::trim) {
+    match crate::envs::var("NEOPETS_SPRITE_FLOOR").ok().as_deref().map(str::trim) {
         Some("linear") => None,
         Some(v) => Some(v.parse::<f32>().map_or(0.2, |b| (b / 255.0).clamp(0.0, 1.0))),
         None => Some(0.2),

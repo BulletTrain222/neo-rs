@@ -71,7 +71,7 @@ pub fn menu_mouse(
     // canvas point (x, y) of the 512 x 448 frame, there with a left click, a right click or Esc,
     // each once at s seconds.
     let mut fake: Option<(Option<Vec2>, bool, bool, bool)> = None;
-    if let Ok(v) = std::env::var("NEOPETS_TRACE_MOUSE") {
+    if let Ok(v) = crate::envs::var("NEOPETS_TRACE_MOUSE") {
         let steps: Vec<&str> = v.split(';').collect();
         if let Some((what, at)) = steps.get(*fired).and_then(|t| t.rsplit_once('@')) {
             if at.trim().parse::<f32>().is_ok_and(|t| time.elapsed_secs() >= t) {
@@ -382,7 +382,7 @@ pub fn sync_menu(
     }
     tagged.extend(menus::hits(&art.f, flow, &draws));
     // NEOPETS_TRACE_DRAWS: every menu draw with its node's ancestor chain (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_DRAWS").is_some() && flow.pass % 120 == 1 {
+    if crate::envs::var_os("NEOPETS_TRACE_DRAWS").is_some() && flow.pass % 120 == 1 {
         for d in &draws {
             let (kind, node, x, y) = match d {
                 menus::Draw::Sprite { node, x, y, .. } => ("sprite", *node, *x, *y),
@@ -586,7 +586,7 @@ pub fn sync_menu(
         }
     }
     // NEOPETS_TRACE_HITS (diagnostic): the mouse's targets, every 120 passes.
-    if std::env::var_os("NEOPETS_TRACE_HITS").is_some() && flow.pass % 120 == 1 {
+    if crate::envs::var_os("NEOPETS_TRACE_HITS").is_some() && flow.pass % 120 == 1 {
         for (r, h) in &hits_out.0 {
             println!("hit {h:?} at {:.0},{:.0} to {:.0},{:.0}", r.min.x, r.min.y, r.max.x, r.max.y);
         }

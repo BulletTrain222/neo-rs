@@ -334,7 +334,7 @@ fn pieces(m: &ModelData, signs: &[Sign]) -> Vec<Piece> {
             let key = (t, [lo[0], lo[1], hi[0], hi[1]].map(|x| (x * 512.0).round() as i32));
             // NEOPETS_TRACE_SIGN_TRIS (diagnostic): every textured triangle near a sign, with its UV
             // area and the decal test's counts.
-            if std::env::var_os("NEOPETS_TRACE_SIGN_TRIS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_SIGN_TRIS").is_some() {
                 let near = mids.iter().map(|&m| apart(m, middle)).fold(f32::MAX, f32::min);
                 let stats = m.textures.get(t).map(|x| script_stats(&x.image, lo, hi)).unwrap_or_default();
                 eprintln!("SIGN TRI part {i} tri {k} texture {t} {near:.2} from a sign at {middle:.2}: uv {lo:.3?} to {hi:.3?}, {stats}");
@@ -706,7 +706,7 @@ pub fn apply(m: &mut ModelData, signs: &[Sign], font: &Font) -> Vec<String> {
         let drop: std::collections::HashSet<usize> = firsts.into_iter().collect();
         let before = q.indices.len() / 3;
         q.indices = q.indices.chunks_exact(3).enumerate().filter(|(k, _)| !drop.contains(&(3 * k))).flat_map(|(_, t)| t.iter().copied()).collect();
-        if std::env::var_os("NEOPETS_TRACE_SIGNS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_SIGNS").is_some() {
             println!("SIGNS decal part {part}: {before} triangles, {} left", q.indices.len() / 3);
         }
     }

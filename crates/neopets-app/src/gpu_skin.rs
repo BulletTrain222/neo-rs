@@ -41,7 +41,7 @@ const MAX_JOINTS: usize = 256;
 /// Whether characters are skinned on the GPU (NEOPETS_CPU_SKIN: the CPU path).
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("NEOPETS_CPU_SKIN").is_none())
+    *ON.get_or_init(|| crate::envs::var_os("NEOPETS_CPU_SKIN").is_none())
 }
 
 /// Whether a character with this many bones fits Bevy's joint limit with its data joints.
@@ -101,7 +101,7 @@ fn flags(slot: u8, lit: bool, textured: bool) -> f32 {
 /// none (diagnostic; the parts draw solid with no highlight, as before).
 pub fn highlighted(part: &neopets_data::model::MeshPart) -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    part.specular.is_some() && part.texture.is_some() && part.lit && !part.weights.is_empty() && !*OFF.get_or_init(|| std::env::var_os("NEOPETS_NO_HIGHLIGHT").is_some())
+    part.specular.is_some() && part.texture.is_some() && part.lit && !part.weights.is_empty() && !*OFF.get_or_init(|| crate::envs::var_os("NEOPETS_NO_HIGHLIGHT").is_some())
 }
 
 /// After `prepare_mesh`, for a highlighted part: flag bit 6 and its p and z in the tangent

@@ -192,7 +192,7 @@ pub fn sync_sun(mut commands: Commands, state: Option<Res<crate::PlayState>>, se
         return;
     }
     // NEOPETS_SUN_DIR="x,y,z": the sun's direction instead of the world's (diagnostic).
-    let forced = std::env::var("NEOPETS_SUN_DIR").ok().and_then(|v| {
+    let forced = crate::envs::var("NEOPETS_SUN_DIR").ok().and_then(|v| {
         let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         (n.len() == 3).then(|| [n[0], n[1], n[2]])
     });
@@ -203,7 +203,7 @@ pub fn sync_sun(mut commands: Commands, state: Option<Res<crate::PlayState>>, se
         commands.spawn((
             // Smaller biases than Bevy's (0.02 depth, 1.8 normal texels) keep a character's
             // shadow at its feet with the finer map.
-            DirectionalLight { illuminance: crate::graphics::sun_illuminance(), shadow_maps_enabled: std::env::var_os("NEOPETS_SUN_NOSHADOW").is_none(), shadow_depth_bias: 0.01, shadow_normal_bias: 0.9, ..default() },
+            DirectionalLight { illuminance: crate::graphics::sun_illuminance(), shadow_maps_enabled: crate::envs::var_os("NEOPETS_SUN_NOSHADOW").is_none(), shadow_depth_bias: 0.01, shadow_normal_bias: 0.9, ..default() },
             bevy::light::CascadeShadowConfigBuilder { num_cascades: 3, maximum_distance: 200.0, first_cascade_far_bound: 20.0, ..default() }.build(),
             target,
             Visibility::Visible,
@@ -223,7 +223,7 @@ pub fn sync_sun(mut commands: Commands, state: Option<Res<crate::PlayState>>, se
 /// y -0.99) laid every upright thing's shadow at its own foot, so flag poles and trunks cast
 /// none to see (user report 133; the user chose a lower sun). NEOPETS_SUN_DIR is taken as given.
 fn tilted(d: Vec3, as_given: bool) -> Vec3 {
-    if as_given || std::env::var_os("NEOPETS_SUN_OVERHEAD").is_some() {
+    if as_given || crate::envs::var_os("NEOPETS_SUN_OVERHEAD").is_some() {
         return d;
     }
     let flat = Vec2::new(d.x, d.z);
@@ -248,7 +248,7 @@ const CASTER_REACH: f32 = 500.0;
 fn sun_override() -> Option<(f32, f32, f32, f32)> {
     static T: std::sync::OnceLock<Option<(f32, f32, f32, f32)>> = std::sync::OnceLock::new();
     *T.get_or_init(|| {
-        let v = std::env::var("NEOPETS_SUN").ok()?;
+        let v = crate::envs::var("NEOPETS_SUN").ok()?;
         let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         match n[..] {
             [a, b, c, d] => Some((a, b, c, d)),
@@ -311,7 +311,7 @@ fn apply_quality(
     // surfaces such as cliffs, whatever the bias (user's F8 views 8 and 9 in pack 934).
     // With only the characters casting, no surface shadows itself, so the stripes cannot form
     // and the cheaper hardware 2x2 filter is used.
-    if std::env::var_os("NEOPETS_SHADOW_FILTER").is_none() {
+    if crate::envs::var_os("NEOPETS_SHADOW_FILTER").is_none() {
         let method = if chars { bevy::light::ShadowFilteringMethod::Hardware2x2 } else { bevy::light::ShadowFilteringMethod::Gaussian };
         for mut f in &mut filters {
             if *f != method {

@@ -42,7 +42,7 @@ pub fn sync_trails(
     let _span = crate::perf::span("sync_trails");
     // NEOPETS_PERF_NOFX: the effect and trail meshes are not updated (diagnostic, to measure
     // their uploads).
-    if std::env::var_os("NEOPETS_PERF_NOFX").is_some() {
+    if crate::envs::var_os("NEOPETS_PERF_NOFX").is_some() {
         return;
     }
     let Some(state) = state else { return };
@@ -161,7 +161,7 @@ pub fn sync_effects(
     }
     // NEOPETS_PERF_NOFX: the effect and trail meshes are not updated (diagnostic, to measure
     // their uploads).
-    if std::env::var_os("NEOPETS_PERF_NOFX").is_some() {
+    if crate::envs::var_os("NEOPETS_PERF_NOFX").is_some() {
         return;
     }
     let Some(state) = state else { return };

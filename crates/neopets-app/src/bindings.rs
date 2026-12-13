@@ -445,7 +445,7 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
     // that virtual-pad button (CROSS, CIRCLE, SQUARE, TRIANGLE, START, SELECT, UP, DOWN, LEFT,
     // RIGHT, L1, R1, L2, R2) on the first frame at or past that many milliseconds from the
     // first read.
-    if let Ok(v) = std::env::var("NEOPETS_DEV_KEYS") {
+    if let Ok(v) = crate::envs::var("NEOPETS_DEV_KEYS") {
         static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         static DONE: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
         let ms = T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64;

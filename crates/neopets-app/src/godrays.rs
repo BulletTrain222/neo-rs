@@ -25,7 +25,7 @@ pub struct Settings {
 pub fn tuning() -> (Settings, bool) {
     static S: std::sync::OnceLock<(Settings, bool)> = std::sync::OnceLock::new();
     *S.get_or_init(|| {
-        let v = std::env::var("NEOPETS_GODRAYS").ok();
+        let v = crate::envs::var("NEOPETS_GODRAYS").ok();
         let n: Vec<f32> = v.as_deref().unwrap_or("").split(',').filter_map(|t| t.trim().parse().ok()).collect();
         let at = |i: usize, d: f32| n.get(i).copied().unwrap_or(d);
         (Settings { density: at(0, 0.006), light: at(1, 15.0), ambient: at(2, 0.05), absorption: at(3, 0.01), steps: at(4, 16.0) as u32 }, v.is_some())

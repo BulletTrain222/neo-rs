@@ -36,7 +36,7 @@ pub struct Tuning {
 pub fn tuning() -> (Tuning, bool) {
     static S: std::sync::OnceLock<(Tuning, bool)> = std::sync::OnceLock::new();
     *S.get_or_init(|| {
-        let v = std::env::var("NEOPETS_WATER_REFLECT").ok();
+        let v = crate::envs::var("NEOPETS_WATER_REFLECT").ok();
         let n: Vec<f32> = v.as_deref().unwrap_or("").split(',').filter_map(|t| t.trim().parse().ok()).collect();
         let at = |i: usize, d: f32| n.get(i).copied().unwrap_or(d);
         (Tuning { strength: at(0, 1.2), divisor: (at(1, 2.0) as u32).max(1), every: (at(2, 1.0) as u32).max(1), far: at(3, 0.0) }, v.is_some())
@@ -229,7 +229,7 @@ fn find_water(
     for (e, mesh, material, at, rank) in &parts {
         let Some(m) = meshes.get(&mesh.0) else { continue };
         commands.entity(e).insert(Checked);
-        let trace = std::env::var_os("NEOPETS_TRACE_WATER").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_WATER").is_some();
         if !materials.get(&material.0).is_some_and(|x| matches!(x.alpha_mode, AlphaMode::Blend)) {
             if trace {
                 println!("water skip: not blended ({:?})", materials.get(&material.0).map(|x| x.alpha_mode));
@@ -261,7 +261,7 @@ fn find_water(
         let mat = mirror.material.get_or_insert_with(|| reflect.add(ReflectMaterial { params: Vec4::new(tuning().0.strength, 0.0, 0.0, 0.0), image, plane: Vec4::Y })).clone();
         let centre = (lo + hi) / 2.0;
         // NEOPETS_TRACE_WATER: each water surface found (diagnostic).
-        if std::env::var_os("NEOPETS_TRACE_WATER").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_WATER").is_some() {
             println!("water surface at ({:.0}, {:.1}, {:.0}), {:.0} x {:.0}, {} vertices", centre.x, centre.y, centre.z, hi.x - lo.x, hi.z - lo.z, world.len());
         }
         // The water's height is the median of its vertices' heights, so a lip up the bank does not
@@ -404,7 +404,7 @@ fn place_mirror(
     // camera (a grid 5 apart): how many fit with each Gaussian and how many are level, and the fitted planes' heights
     // at the surface's farthest vertex from the camera, as with a 25-unit Gaussian alone (before reports 391 and 392)
     // and now (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_WATER_FIT").is_some() {
+    if crate::envs::var_os("NEOPETS_TRACE_WATER_FIT").is_some() {
         static SEEN: std::sync::Mutex<Vec<(i32, i32)>> = std::sync::Mutex::new(Vec::new());
         let key = (s.centre.x as i32, s.centre.y as i32);
         if SEEN.lock().is_ok_and(|mut v| !v.contains(&key) && {
@@ -437,7 +437,7 @@ fn place_mirror(
                 eye.x, eye.z, s.centre.x, s.centre.y, s.points.len(), counts[0], counts[1], counts[2], counts[3], counts[4], far.x, far.y, far.z, new_h.0, new_h.1, old_h.0, old_h.1);
         }
     }
-    let (p0, n) = if std::env::var_os("NEOPETS_WATER_ONE_HEIGHT").is_some() {
+    let (p0, n) = if crate::envs::var_os("NEOPETS_WATER_ONE_HEIGHT").is_some() {
         (Vec3::new(eye.x, s.height, eye.z), Vec3::Y)
     } else {
         let (q, m) = s.plane_near(Vec2::new(eye.x, eye.z));
@@ -468,7 +468,7 @@ fn place_mirror(
         }
     }
     // NEOPETS_TRACE_WATER: the mirror's surface and size about once a second (diagnostic).
-    if std::env::var_os("NEOPETS_TRACE_WATER").is_some() && (eye.x * 7.0 + eye.z).fract().abs() < 1.0 {
+    if crate::envs::var_os("NEOPETS_TRACE_WATER").is_some() && (eye.x * 7.0 + eye.z).fract().abs() < 1.0 {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 60 == 0 {
             println!("mirror: water at {h:.1} normal {n:.3?} centre {:?}, eye {eye:?}, target {:?}, active {}", s.centre, mirror.size, mc.is_active);

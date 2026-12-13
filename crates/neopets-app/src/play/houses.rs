@@ -84,7 +84,7 @@ impl Play {
         if pack == here || !quests::is_user_world(pack) || pack == race::RACE_WORLD || !crate::level_editor::has_level(pack) {
             return false;
         }
-        let trace = std::env::var_os("NEOPETS_TRACE_EVENTS").is_some();
+        let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         let inside = self.world.user_interior();
         if is_interior(pack) {
             // In: the door he took and the side of it he stood on, for the way back out.
@@ -134,7 +134,7 @@ impl Play {
             let (to, land) = (t.to, t.land);
             self.arrive_next = land;
             self.edit_go = Some(to);
-            if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      HOUSE trip to {} made on tick {}", to.0, self.ticks);
             }
             return;
@@ -183,7 +183,7 @@ impl Play {
         }
         self.crossing = Some(edge);
         self.edit_go = Some((next, 0));
-        if std::env::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      JOIN across the {} edge of {} into {next} on tick {}", edge.word(), self.world.pack, self.ticks);
         }
     }

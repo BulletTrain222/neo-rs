@@ -148,7 +148,7 @@ pub const ENV_LAYER_FLOOR: f32 = 0.6;
 /// destination alpha (`additive`). NEOPETS_ENV_BASE_OPAQUE keeps every one opaque (diagnostic).
 pub fn env_base_for(texture: Handle<Image>, alpha: Option<u64>) -> Pass1Material {
     let (kind, _) = blend_of(alpha);
-    if alpha.is_none() || kind >= 2 || std::env::var_os("NEOPETS_ENV_BASE_OPAQUE").is_some() {
+    if alpha.is_none() || kind >= 2 || crate::envs::var_os("NEOPETS_ENV_BASE_OPAQUE").is_some() {
         return env_base(texture);
     }
     additive(texture, true, alpha)
@@ -162,7 +162,7 @@ pub fn additive(texture: Handle<Image>, env: bool, alpha: Option<u64>) -> Pass1M
     let dst_alpha = dest_alpha(alpha);
     // NEOPETS_DEBUG_DST_ALPHA: such a pass adds pure red times the stored alpha, so the red
     // channel shows what it reads (diagnostic).
-    let w = match (dst_alpha, std::env::var_os("NEOPETS_DEBUG_DST_ALPHA").is_some()) {
+    let w = match (dst_alpha, crate::envs::var_os("NEOPETS_DEBUG_DST_ALPHA").is_some()) {
         (true, true) => 2.0,
         (true, false) => 1.0,
         _ => 0.0,
@@ -213,7 +213,7 @@ const EFFECT_ADD_REF: f32 = 0.30;
 
 /// `EFFECT_ADD_REF`, or NEOPETS_FX_ADD_REF (diagnostic, to compare by eye).
 pub fn effect_add_ref() -> f32 {
-    std::env::var("NEOPETS_FX_ADD_REF").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| (0.0..=1.0).contains(v)).unwrap_or(EFFECT_ADD_REF)
+    crate::envs::var("NEOPETS_FX_ADD_REF").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| (0.0..=1.0).contains(v)).unwrap_or(EFFECT_ADD_REF)
 }
 
 /// Whether an effect model part draws with `effect_add`: textured, with the add by source alpha
@@ -258,7 +258,7 @@ pub fn blend_of(alpha: Option<u64>) -> (u32, f32) {
 /// NEOPETS_NO_DST_ALPHA adds by the source alpha instead, as before (diagnostic).
 pub fn dest_alpha(alpha: Option<u64>) -> bool {
     let Some(a) = alpha else { return false };
-    (a & 3, (a >> 2) & 3, (a >> 4) & 3, (a >> 6) & 3) == (0, 2, 1, 1) && std::env::var_os("NEOPETS_NO_DST_ALPHA").is_none()
+    (a & 3, (a >> 2) & 3, (a >> 4) & 3, (a >> 6) & 3) == (0, 2, 1, 1) && crate::envs::var_os("NEOPETS_NO_DST_ALPHA").is_none()
 }
 
 /// SPEC-0003 Effect model particles: an effect model part that is textured and carries the

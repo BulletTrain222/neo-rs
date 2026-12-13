@@ -172,7 +172,7 @@ pub fn read_coop(
     let mut connected: Vec<Entity> = gamepads.iter().map(|(e, _)| e).collect();
     connected.sort();
     // NEOPETS_COOP=n (diagnostic, 2 to 4): that many players, whatever the Players row says.
-    let players = std::env::var("NEOPETS_COOP").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (2..=MAX_PLAYERS).contains(n)).unwrap_or(settings.coop_players).clamp(2, MAX_PLAYERS);
+    let players = crate::envs::var("NEOPETS_COOP").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (2..=MAX_PLAYERS).contains(n)).unwrap_or(settings.coop_players).clamp(2, MAX_PLAYERS);
     let pads = assign(&connected, settings.coop_pads, players);
     let online = net.role != crate::net::Role::Off;
     if let Some(on) = coop.request.take() {
@@ -187,7 +187,7 @@ pub fn read_coop(
     // NEOPETS_COOP=1 (diagnostic): local co-op on when play starts.
     if !coop.started && play.as_ref().is_some_and(|p| p.play.ticks > 0) {
         coop.started = true;
-        if std::env::var_os("NEOPETS_COOP").is_some() {
+        if crate::envs::var_os("NEOPETS_COOP").is_some() {
             coop.wanted = true;
             info!("co-op: local co-op started (NEOPETS_COOP), {players} players, {} controllers", connected.len());
         }
@@ -207,20 +207,20 @@ pub fn read_coop(
         play.play.player_colours = settings.coop_colours;
     }
     // The Gameplay page's Attack turn (NEOPETS_ATTACK_TURN=original, diagnostic, for traces too).
-    play.play.steady_turn = settings.steady_turn && std::env::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
+    play.play.steady_turn = settings.steady_turn && crate::envs::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
     // The Multiplayer page's Cutscenes (NEOPETS_COOP_CUTSCENES=player1, diagnostic).
-    play.play.coop_scene_full = settings.coop_scene_full && std::env::var("NEOPETS_COOP_CUTSCENES").as_deref() != Ok("player1");
+    play.play.coop_scene_full = settings.coop_scene_full && crate::envs::var("NEOPETS_COOP_CUTSCENES").as_deref() != Ok("player1");
     // The Multiplayer page's Players bump (NEOPETS_COOP_BUMP=1, diagnostic, for traces too).
-    play.play.coop_bump = settings.coop_bump || std::env::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
+    play.play.coop_bump = settings.coop_bump || crate::envs::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
     // The Gameplay page's Camera turning (NEOPETS_CAMERA_TURN=original, diagnostic, for traces too).
-    play.play.camera_waits = settings.camera_waits && std::env::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
+    play.play.camera_waits = settings.camera_waits && crate::envs::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     // The Display page's Field of view (NEOPETS_FOV=degrees, diagnostic, in DisplaySettings::load).
     play.play.follow_focal = crate::display::focal_for(settings.fov);
-    let alone = std::env::var("NEOPETS_NET_ALONE").ok().map_or(settings.coop_doors_alone, |v| v.trim() != "0");
+    let alone = crate::envs::var("NEOPETS_NET_ALONE").ok().map_or(settings.coop_doors_alone, |v| v.trim() != "0");
     // NEOPETS_COOP_RANGE (diagnostic): Stay together's distance, whatever the row says.
-    play.play.coop_range = std::env::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);
+    play.play.coop_range = crate::envs::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);
     // NEOPETS_COOP_KEEP (diagnostic): Item screens set to Keep playing.
-    play.play.coop_keep_playing = settings.coop_keep_playing || std::env::var_os("NEOPETS_COOP_KEEP").is_some();
+    play.play.coop_keep_playing = settings.coop_keep_playing || crate::envs::var_os("NEOPETS_COOP_KEEP").is_some();
     if (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) != (settings.coop_revive, settings.coop_partner, settings.coop_together, alone) {
         (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) = (settings.coop_revive, settings.coop_partner, settings.coop_together, alone);
     }
@@ -253,7 +253,7 @@ pub fn read_coop(
     // and the level scales for fewer players than are in the game (the host's; a joiner uses its
     // host's level).
     use neopets_sim::difficulty as dif;
-    play.play.difficulty = std::env::var("NEOPETS_DIFFICULTY").ok().and_then(|v| dif::parse(&v)).unwrap_or(settings.difficulty);
+    play.play.difficulty = crate::envs::var("NEOPETS_DIFFICULTY").ok().and_then(|v| dif::parse(&v)).unwrap_or(settings.difficulty);
     let party = 1 + play.play.others.len();
     if party != coop.party_seen {
         if party > coop.party_seen.max(1) && !play.play.net_follow && dif::below(play.play.difficulty, party) {
@@ -283,7 +283,7 @@ pub fn read_coop(
         bindings::PadExclude::default()
     };
     let invert = play.play.options.invert;
-    let walk = std::env::var_os("NEOPETS_COOP_WALK").is_some();
+    let walk = crate::envs::var_os("NEOPETS_COOP_WALK").is_some();
     let ticks = play.play.ticks;
     for i in 0..coop.seats.len() {
         // A muted controller (the bindings page, or the window in the background) moves no one.
@@ -302,7 +302,7 @@ pub fn read_coop(
             }
             // NEOPETS_COOP_SWITCHAT=T (diagnostic): a player with no controller presses L1 and
             // R1 (the hero switch) for ticks T to T+5.
-            if let Some(t) = std::env::var("NEOPETS_COOP_SWITCHAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            if let Some(t) = crate::envs::var("NEOPETS_COOP_SWITCHAT").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
                 if i < local && (t..t + 6).contains(&ticks) {
                     (s.input.guard, s.input.run) = (true, true);
                 }
