@@ -6557,6 +6557,19 @@ SCENARIOS.append(("bug report 416: the Mortogs of the Mortog shrine (1363) keep 
                             has(r'SKIN "" of pack 1363 slot 255: selector Some\(10\), override false')),
                        has(r'SKIN "Minion \w+" of pack 1363 slot 0: selector Some\(10\), override true'))))
 
+# Bug report 422 (the user, in the Mortog shrine 1363: "This isn't bouncy. I should be able to bounce on this to jump
+# higher"): the red awning under the hero is a ground patch of kind 17, the game's bounce pad, which this build had not
+# built. Tor stands on it (208.07, 331.78, height 7.52) and jumps on tick 60: an ordinary jump (top about 10.7) lands
+# back on it in state 56, dips and rises, and the bounce throws him to about 15.1, 7.6 over the pad.
+SCENARIOS.append(("bug report 422: the awnings of the Mortog shrine (1363) are bounce pads: a jump onto one dips the hero and "
+                  "throws him about 7.7 high",
+                  "SPEC-0033 Behaviors 10 and 50 (state 56, ground kind 17); user report 422",
+                  200, 1363, ['--start', '208.07,331.78,7.53'],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_CROSS': '60'},
+                  both(both(has(r'pos \(\s+208\.\d+\s+7\.\d+\s+331\.\d+\) state 56 '),
+                            has(r'pos \(\s+208\.\d+\s+1[45]\.\d+\s+331\.\d+\) state  7 ')),
+                       lacks(r'pos \(\s+208\.\d+\s+1[6-9]\.\d+\s+331\.\d+\)'))))
+
 # Part 69 (pictures for AIs): in world 91000 of the user's, a picture from straight above with a grid, piece 1 (Lucy)
 # from four sides, a before-and-after pair (a box added to the file between them), contact sheets of region 914's
 # characters and of the items' first page, and a script's gridshot and pair. Each picture's size and its JSON line

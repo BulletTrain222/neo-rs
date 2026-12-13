@@ -86,6 +86,16 @@ pub const RESPAWN: u8 = 60;
 /// Jump states (Behavior 50): 7 standing, 8 slow, 9 walking, 10 running.
 pub const JUMP: u8 = 7;
 pub const JUMP_RUN: u8 = 10;
+/// The bounce pad (SPEC-0033 Behavior 10): entered from air phase 5 over a ground patch of kind 17
+/// or 18 (the area packs hold 46 of kind 17, none of 18; user report 422: the awnings of 1363).
+pub const BOUNCE: u8 = 56;
+/// Behavior 10's words: the lift added to the vertical velocity at the launch (0x2DD830), the
+/// counter value that ends the dip (0x2DD834), the numerator of each dip and rise step (0x2DD838)
+/// and the scale of the stick's push at the launch (0x2DD83C).
+const BOUNCE_LIFT: f32 = 5.0;
+const BOUNCE_PHASES: u32 = 5;
+const BOUNCE_STEP: f32 = 0.2;
+const BOUNCE_STEER: f32 = 5.0;
 
 /// SPEC-0033 busy predicate, the state list: 7 to 19, 21, 23 to 30, 35, 37, 38, 41, 43 to 49,
 /// 53, 54 and 56 to 60 are busy. The two sub-predicates and the global input lock are not
@@ -318,6 +328,12 @@ pub struct Locomotion {
     pub p1: bool,
     /// The ground patch under the hero has kind word 1 or 6 (SPEC-0033 Behavior 4A.1): the slow walk.
     pub slow_patch: bool,
+    /// The ground patch under the hero has kind word 17 or 18 (SPEC-0033 Behaviors 10 and 50): a
+    /// bounce pad. The host sets it each pass, as `slow_patch`.
+    pub bounce_patch: bool,
+    /// State 56's phase word (0 waiting to touch, 1 dip, 2 rise, 3 launch) and its counter.
+    bounce_phase: u8,
+    bounce_count: u32,
     /// The standing hero's idle id this pass, from the host's `IdlePicker` (SPEC-0033 Hero idle
     /// picker; 0, the base idle, until the host sets it).
     pub idle: u32,
@@ -469,6 +485,9 @@ impl Locomotion {
             shield: false,
             status_scale: 1.0,
             slow_patch: false,
+            bounce_patch: false,
+            bounce_phase: 0,
+            bounce_count: 0,
             idle: 0,
             carry: 0,
             one_shot_control: true,
@@ -878,7 +897,7 @@ impl Locomotion {
             43..=46 => self.request,
             // The get-up state 54 plays its clip 137 too (report 159: left out, the hero stood in
             // idle 0 for good, waiting for a clip that was never asked for).
-            JUMP..=JUMP_RUN | ATTACK | DEAD | HURT | LONG_FALL | GUARD | CARRY | ONE_SHOT | HERO_LOOP | FEED | BLOCK | HANG | CLIMB | LADDER | PANEL | LEDGE | LEDGE_UP | LEDGE_RISE | LEDGE_DROP | LINE | ROPE | GET_UP => self.request,
+            JUMP..=JUMP_RUN | BOUNCE | ATTACK | DEAD | HURT | LONG_FALL | GUARD | CARRY | ONE_SHOT | HERO_LOOP | FEED | BLOCK | HANG | CLIMB | LADDER | PANEL | LEDGE | LEDGE_UP | LEDGE_RISE | LEDGE_DROP | LINE | ROPE | GET_UP => self.request,
             ARRIVAL => 175,
             HELD => 143,
             SNEAK if self.slow_patch => 0,
@@ -980,6 +999,7 @@ impl Locomotion {
             // State 18: the block hold decides the clip and the facing (after this update).
             BLOCK | HANG | CLIMB | LADDER | PANEL | LEDGE | LEDGE_UP | LEDGE_RISE | LEDGE_DROP | LINE | ROPE => return,
             GUARD => return self.guard(input, v > 0.0, clip),
+            BOUNCE => return self.bounce(input, camera_forward, camera_left),
             ARRIVAL | RESPAWN => {
                 // At progress 0.99 of the state's clip: state 1.
                 if clip.action == self.action() && clip.progress >= 0.99 {
@@ -1166,6 +1186,58 @@ impl Locomotion {
         }
     }
 
+    /// SPEC-0033 Behavior 10, the bounce pad (state 56). Phase 0 waits until the hero is within
+    /// 0.1 of the ground (he falls on as he was), puts him on it and stops him; phase 1 dips him
+    /// 0.2 / 1 + 0.2 / 2 + 0.2 / 3 + 0.2 / 4 and phase 2 lifts him 0.2 / 5 + ... + 0.2 / 2 (clip 68,
+    /// no gravity, no snap); phase 3 adds 5.0 to the vertical velocity and the stick's push (the
+    /// camera's forward as it is, not flattened, and its left row, times the stick, times 5.0) and
+    /// goes to state 7, whose launch keeps that velocity on the pad and adds the jump's 8.75: about
+    /// 7.7 high, a normal jump 3.2. The kind-18 form (the ground normal times 5.0, and its push in
+    /// the air) is not built: no patch of kind 18 is on the disc.
+    fn bounce(&mut self, input: &HeroInput, camera_forward: Vec3, camera_left: Vec3) {
+        match self.bounce_phase {
+            0 => {
+                let gap = if self.body.floor { 0.0 } else { self.body.gap };
+                if gap <= 0.1 {
+                    self.body.position[1] -= gap;
+                    self.body.velocity = [0.0; 3];
+                    (self.bounce_phase, self.bounce_count) = (1, 1);
+                }
+            }
+            1 | 2 => {
+                self.request = ANIM_SOFT_LAND;
+                self.body.no_gravity = true;
+                self.body.no_snap = true;
+                let step = BOUNCE_STEP / self.bounce_count.max(1) as f32;
+                if self.bounce_phase == 1 {
+                    self.body.position[1] -= step;
+                    self.bounce_count += 1;
+                    if self.bounce_count >= BOUNCE_PHASES {
+                        self.bounce_phase = 2;
+                    }
+                } else {
+                    self.body.position[1] += step;
+                    self.bounce_count -= 1;
+                    if self.bounce_count <= 1 {
+                        self.bounce_phase = 3;
+                    }
+                }
+            }
+            _ => {
+                self.body.no_gravity = false;
+                self.body.no_snap = false;
+                self.body.velocity[1] += BOUNCE_LIFT;
+                if input.side != 0.0 || input.forward != 0.0 {
+                    for k in 0..3 {
+                        self.body.velocity[k] += (camera_forward[k] * input.forward + camera_left[k] * input.side) * BOUNCE_STEER;
+                    }
+                }
+                // No request on this tick (step 4); state 7's launch asks for 70.
+                self.enter_air(JUMP);
+            }
+        }
+    }
+
     fn enter_air(&mut self, state: u8) {
         (self.air_used, self.air_armed, self.air_hold, self.air_sub) = (false, false, 0, 0);
         self.state = state;
@@ -1210,7 +1282,15 @@ impl Locomotion {
             }
             let s = jump_speed(self.state);
             let f = self.facing;
-            self.body.velocity = [f[0] * s, LAUNCH + std::mem::take(&mut self.launch_bonus), f[2] * s];
+            let up = LAUNCH + std::mem::take(&mut self.launch_bonus);
+            if self.bounce_patch {
+                // Behavior 50, Launch: on ground of kind 17 or 18 the velocity is kept (the
+                // bounce's lift and push, Behavior 10 step 5) and the launch adds to it.
+                let v = self.body.velocity;
+                self.body.velocity = [v[0] + f[0] * s, v[1] + up, v[2] + f[2] * s];
+            } else {
+                self.body.velocity = [f[0] * s, up, f[2] * s];
+            }
             (self.phase, self.request) = if s > 0.01 { (1, ANIM_JUMP_MOVE) } else { (0, ANIM_JUMP_STILL) };
             return;
         }
@@ -1268,6 +1348,12 @@ impl Locomotion {
                     self.body.gain = 1.0;
                 } else {
                     self.body.gain = GAIN_DESCENT;
+                }
+                // Behavior 50, the order within a phase-5 tick: the landing choice first, then on
+                // every phase-5 tick, landed or not, a bounce pad under the hero gives state 56
+                // (Behavior 10). The plunge (phases 8 and 9) has its own landing.
+                if self.bounce_patch {
+                    (self.state, self.bounce_phase, self.bounce_count) = (BOUNCE, 0, 0);
                 }
             }
             6 => {
@@ -2006,6 +2092,77 @@ mod tests {
             assert!((heights[t] - y).abs() < 2e-3, "tick {t}: {} vs {y}", heights[t]);
         }
         assert_eq!(h.body.velocity[1], 0.0);
+    }
+
+    #[test]
+    fn a_bounce_pad_dips_rises_and_throws_the_hero_high() {
+        // SPEC-0033 Behavior 10's vectors on a flat pad: a standing jump lands on it in phase 5,
+        // which gives state 56; the dip and rise go -0.2, -0.3, -0.3667, -0.4167, -0.3767, -0.3267,
+        // -0.26, -0.16; the launch tick leaves the vertical velocity 4.36 (height about -0.015),
+        // state 7's take-off 12.04 (height about +0.39), the next tick 11.67 (+0.78); the peak is
+        // about 7.7 over the pad, where a normal jump reaches 3.2.
+        let mut h = Locomotion::spawn([0.0; 3], FWD);
+        h.bounce_patch = true;
+        let mut t = 0;
+        while h.state != BOUNCE {
+            let jump = HeroInput { jump: t == 0, ..Default::default() };
+            tick(&mut h, &jump, flat);
+            t += 1;
+            assert!(t < 80, "no bounce");
+        }
+        let idle = HeroInput::default();
+        // Phase 0 waits for the ground, then the eight steps of the dip and rise.
+        while h.bounce_phase == 0 {
+            tick(&mut h, &idle, flat);
+        }
+        assert_eq!((h.position()[1], h.body.velocity), (0.0, [0.0; 3]));
+        let mut heights = Vec::new();
+        for _ in 0..8 {
+            tick(&mut h, &idle, flat);
+            heights.push(h.position()[1]);
+            assert_eq!(h.action(), 68);
+        }
+        for (y, want) in heights.iter().zip([-0.2, -0.3, -0.3667, -0.4167, -0.3767, -0.3267, -0.26, -0.16]) {
+            assert!((y - want).abs() < 1e-3, "{heights:?}");
+        }
+        tick(&mut h, &idle, flat);
+        assert_eq!(h.state, JUMP);
+        assert!((h.body.velocity[1] - 4.36).abs() < 1e-3 && (h.position()[1] + 0.015).abs() < 3e-3, "{:?} {:?}", h.body.velocity, h.position());
+        tick(&mut h, &idle, flat);
+        assert!((h.body.velocity[1] - 12.04).abs() < 1e-2 && (h.position()[1] - 0.39).abs() < 1e-2, "{:?} {:?}", h.body.velocity, h.position());
+        tick(&mut h, &idle, flat);
+        assert!((h.body.velocity[1] - 11.67).abs() < 1e-2 && (h.position()[1] - 0.78).abs() < 1e-2, "{:?} {:?}", h.body.velocity, h.position());
+        let mut peak = 0.0f32;
+        for _ in 0..80 {
+            tick(&mut h, &idle, flat);
+            peak = peak.max(h.position()[1]);
+            if h.state == BOUNCE {
+                break;
+            }
+        }
+        assert!((peak - 7.7).abs() < 0.3, "peak {peak}");
+        assert_eq!(h.state, BOUNCE, "it lands on the pad again and bounces again");
+        // Off the pad, a landing is an ordinary one.
+        let mut h = Locomotion::spawn([0.0; 3], FWD);
+        for t in 0..60 {
+            let jump = HeroInput { jump: t == 0, ..Default::default() };
+            tick(&mut h, &jump, flat);
+            assert_ne!(h.state, BOUNCE);
+        }
+    }
+
+    #[test]
+    fn a_bounce_takes_the_stick_as_a_push() {
+        // Behavior 10 step 4 (test vector 39): a stick of forward 0.4 and side 0.1 adds 5.0 times
+        // its length (2.06) along its direction from the camera's rows.
+        let mut h = Locomotion::spawn([0.0; 3], FWD);
+        h.bounce_patch = true;
+        (h.state, h.bounce_phase, h.bounce_count) = (BOUNCE, 3, 1);
+        h.update(&HeroInput { forward: 0.4, side: 0.1, ..Default::default() }, FWD, LEFT, ClipState::default());
+        let v = h.body.velocity;
+        assert!((v[2] - 2.0).abs() < 1e-5 && (v[0] - 0.5).abs() < 1e-5 && (v[1] - 5.0).abs() < 1e-5, "{v:?}");
+        assert!(((v[0] * v[0] + v[2] * v[2]).sqrt() - 2.06).abs() < 0.01);
+        assert_eq!(h.state, JUMP);
     }
 
     #[test]

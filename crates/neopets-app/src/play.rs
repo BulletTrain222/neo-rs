@@ -16722,7 +16722,10 @@ impl Play {
         let air_before = self.player.loco.air_sub;
         // SPEC-0033 Behavior 4A.1: the kind word of the patch under the feet, not its surface code.
         let feet = self.player.loco.position();
-        self.player.loco.slow_patch = matches!(self.world.probe(feet[0], feet[2], feet[1] + 2.5).kind, Some(1 | 6));
+        let kind = self.world.probe(feet[0], feet[2], feet[1] + 2.5).kind;
+        self.player.loco.slow_patch = matches!(kind, Some(1 | 6));
+        // SPEC-0033 Behaviors 10 and 50: a patch of kind 17 or 18 is a bounce pad (report 422).
+        self.player.loco.bounce_patch = matches!(kind, Some(17 | 18));
         let arriving = self.player.loco.state == hero_states::ARRIVAL;
         self.player.loco.update(&input, forward, left, self.player.hero.clip_state());
         self.plunge_sound();
