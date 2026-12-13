@@ -927,7 +927,9 @@ fn hud_pass<const VIEW: u8>(
             let k = p.equipment.motes[p.hero_index.min(1)][word].and_then(|id| (id as usize).checked_sub(160));
             k.and_then(|k| list.get(k).copied()).filter(|&n| f.sprite(n).is_some())
         };
-        for n in (0..f.nodes.len()).filter(|&n| f.sprite(n).is_some() && !list_root.is_some_and(|r| under_node(f, n, r))) {
+        // The handler is tested first: only handlers 17 to 20 do anything below, and the walk up
+        // the tree for each of the HUD's nodes was most of this pass (2026-12-13, perf_bench.py).
+        for n in (0..f.nodes.len()).filter(|&n| matches!(f.nodes[n].handler, 17..=20) && f.sprite(n).is_some() && !list_root.is_some_and(|r| under_node(f, n, r))) {
             let word = match f.nodes[n].handler {
                 19 => 0,
                 20 => 1,

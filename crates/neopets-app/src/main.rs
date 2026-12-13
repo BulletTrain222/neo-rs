@@ -1391,6 +1391,7 @@ fn main() {
     if perf::perf_enabled() {
         app.init_resource::<perf::PerfLog>().add_systems(First, perf::perf_first).add_systems(Last, (perf::perf_last, perf_kinds, perf::perf_text, perf::perf_materials));
         perf::add_render_timing(&mut app);
+        perf::add_draw_count(&mut app);
     }
     audio_view::register(&mut app);
     if smoke_test {
@@ -2901,7 +2902,10 @@ fn step_sim(
                 } else {
                     play.play.effects.share.log = None;
                 }
-                play.play.tick(&input, pad);
+                {
+                    let _span = crate::perf::span("sim:tick");
+                    play.play.tick(&input, pad);
+                }
                 // NEOPETS_TRACE_SCENE=n in a window too (diagnostic): the scene report on each of the
                 // first 11 ticks, then every n ticks, with the scripted walks' targets.
                 if let Some(n) = crate::envs::var("NEOPETS_TRACE_SCENE").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
@@ -5339,15 +5343,26 @@ impl PartSig {
 /// bounds within half a unit; 696 and 1023 share their castle and mountain parts) is hidden:
 /// drawn twice in one place the two copies fight for depth and flicker (this build's draw
 /// rule, not a spec rule).
+/// What `sync_zones`' answers depend on besides the parts themselves: the current world, its zone
+/// manager and grid, the neighbour world's pack and id, the scene signatures' key and the two
+/// Original settings.
+type ZoneInputs = (u32, neopets_sim::zone::Zones, Option<neopets_sim::zone::Grid>, Option<(u32, i32)>, (u32, usize), (bool, bool));
+
+#[allow(clippy::type_complexity)]
 fn sync_zones(
     state: Option<Res<PlayState>>,
-    mut parts: Query<(Entity, Option<&ZoneGate>, Option<&PartSig>, Option<&DrawCull>, &mut Visibility), Or<(With<ZoneGate>, With<PartSig>, With<DrawCull>)>>,
+    mut parts_set: ParamSet<(
+        Query<(Entity, Option<&ZoneGate>, Option<&PartSig>, Option<&DrawCull>, &mut Visibility), Or<(With<ZoneGate>, With<PartSig>, With<DrawCull>)>>,
+        Query<(), (Changed<Visibility>, Or<(With<ZoneGate>, With<PartSig>, With<DrawCull>)>)>,
+    )>,
+    fresh: Query<(), Or<(Added<ZoneGate>, Added<PartSig>, Added<DrawCull>)>>,
     cameras: Query<&GlobalTransform, (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
     settings: Res<display::DisplaySettings>,
     mut toggles: Local<(std::collections::HashMap<Entity, (u32, String)>, u32)>,
     sigs: Res<SceneSigs>,
     mut dups: Local<(u32, usize, std::collections::HashMap<Entity, bool>)>,
     mut frame_no: Local<u32>,
+    mut last: Local<Option<ZoneInputs>>,
 ) {
     let _span = crate::perf::span("sync_zones");
     *frame_no += 1;
@@ -5369,6 +5384,33 @@ fn sync_zones(
     // NEOPETS_NO_CULL: no part skipped at its draw distance (diagnostic).
     let no_cull = crate::envs::var_os("NEOPETS_NO_CULL").is_some();
     let gate_frame = crate::envs::var("NEOPETS_TRACE_ZONEGATE").ok().and_then(|v| v.parse::<u32>().ok());
+    // Performance (2026-12-13, scripts/perf_bench.py): every part's answer stays as it was while
+    // nothing it depends on changes, so the pass is skipped then: the same inputs as the last
+    // frame, no part added, no part's visibility set by anything else since (this system's own
+    // writes don't count as changes on its next run), no camera distance in play (Original
+    // distant foliage) and no trace. NEOPETS_ZONES_EVERY_FRAME: the pass every frame (diagnostic).
+    // NEOPETS_CHECK_ZONE_SKIP: the pass runs on the frames it would skip too, and the parts whose
+    // answer then differs from what they hold are counted and printed every 600 frames (should be 0).
+    let other = state.play.other.as_ref().map(|o| (o.pack, o.world_id));
+    let flags = (settings.original_neighbour, settings.original_foliage);
+    let same = last.as_ref().is_some_and(|l| l.0 == current && l.1 == state.play.zones && l.2.as_ref() == state.play.world.zones.as_ref() && l.3 == other && l.4 == key && l.5 == flags);
+    if !same {
+        *last = Some((current, state.play.zones, state.play.world.zones.clone(), other, key, flags));
+    }
+    let skip = same && eye.is_none() && !trace && gate_frame.is_none() && !sigs.is_changed() && fresh.is_empty() && parts_set.p1().is_empty() && crate::envs::var_os("NEOPETS_ZONES_EVERY_FRAME").is_none();
+    let check = crate::envs::var_os("NEOPETS_CHECK_ZONE_SKIP").is_some();
+    if skip && !check {
+        return;
+    }
+    static SKIP_CHECK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static INPUT_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if !same {
+        INPUT_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if check && *frame_no % 600 == 0 {
+        println!("zone skip check frame {}: {} parts would have kept a wrong answer; inputs changed on {} frames", *frame_no, SKIP_CHECK.load(std::sync::atomic::Ordering::Relaxed), INPUT_CHANGES.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    let mut parts = parts_set.p0();
     // With Neighbour world Original: the current world's parts its zone gates hide this frame. A neighbour's copy of
     // one of those still shows (R-0289: 880's gated-off sides show from 702's copy); a copy of a part that shows is
     // hidden as with Full, or the two fight over the same depth far off (user reports 393 and 394: a mountain behind
@@ -5406,6 +5448,9 @@ fn sync_zones(
             }
         }
         if *v != want {
+            if skip {
+                SKIP_CHECK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             if trace {
                 let t = (*toggles).0.entry(e).or_insert((0, String::new()));
                 t.0 += 1;

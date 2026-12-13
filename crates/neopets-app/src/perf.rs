@@ -612,3 +612,33 @@ pub fn perf_materials(mut events: MessageReader<AssetEvent<StandardMaterial>>, u
     info!("perf: material changes over 240 frames by owner (changes, materials) {owners:?}; {unused} changed materials no mesh uses");
     by.clear();
 }
+
+/// NEOPETS_PERF: every 240 frames, the draws each view's render phases ask for: per binned phase
+/// the multi-draw batch sets (one draw call each), the batchable bins (one draw each without
+/// multi-draw) and the unbatchable meshes; the sorted (blended) items.
+pub fn add_draw_count(app: &mut App) {
+    use bevy::core_pipeline::core_3d::{AlphaMask3d, Opaque3d, Transparent3d};
+    use bevy::core_pipeline::prepass::{AlphaMask3dPrepass, Opaque3dPrepass};
+    use bevy::render::render_phase::{BinnedPhaseItem, BinnedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases};
+    use bevy::render::{Render, RenderApp, RenderSystems as S};
+    fn sum<B: BinnedPhaseItem>(v: &ViewBinnedRenderPhases<B>) -> (usize, usize, usize, usize, usize) {
+        v.0.values().fold((0, 0, 0, 0, 0), |a, p: &BinnedRenderPhase<B>| (a.0 + 1, a.1 + p.multidrawable_meshes.len(), a.2 + p.batchable_meshes.len(), a.3 + p.unbatchable_meshes.values().map(|u| u.entities.len()).sum::<usize>(), a.4 + p.batchable_meshes.values().map(|b| b.entities().len()).sum::<usize>()))
+    }
+    let Some(r) = app.get_sub_app_mut(RenderApp) else { return };
+    r.add_systems(
+        Render,
+        (|o: Res<ViewBinnedRenderPhases<Opaque3d>>, m: Res<ViewBinnedRenderPhases<AlphaMask3d>>, op: Option<Res<ViewBinnedRenderPhases<Opaque3dPrepass>>>, mp: Option<Res<ViewBinnedRenderPhases<AlphaMask3dPrepass>>>, sh: Res<ViewBinnedRenderPhases<bevy::pbr::Shadow>>, t: Res<ViewSortedRenderPhases<Transparent3d>>, mut n: Local<u32>| {
+            *n += 1;
+            if *n % 240 != 0 {
+                return;
+            }
+            let pre = |x: Option<(usize, usize, usize, usize, usize)>| x.map_or("none".to_string(), |v| format!("{v:?}"));
+            info!(
+                "perf: draws (views, multi-draw sets, bins, unbatchable, entities in bins) opaque {:?}, mask {:?}, prepass opaque {}, prepass mask {}, shadow {:?}; blended items {}",
+                sum(&o), sum(&m), pre(op.as_deref().map(sum)), pre(mp.as_deref().map(sum)), sum(&sh), t.0.values().map(|p| p.items.len()).sum::<usize>()
+            );
+        })
+        .after(S::PhaseSort)
+        .before(S::Render),
+    );
+}

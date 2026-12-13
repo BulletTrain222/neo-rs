@@ -301,8 +301,12 @@ pub const CHAR_SHADOWS: [&str; 3] = ["Off", "Original", "Detailed"];
 pub const SHADOW_QUALITY: [&str; 4] = ["Very Low", "Low", "Medium", "High"];
 /// How far from the camera the sun's shadows reach, in world units (shadow_view.rs).
 pub const SHADOW_DISTANCES: [f32; 5] = [50.0, 100.0, 150.0, 200.0, 300.0];
-/// The frame rate limits, frames per second; 0 is uncapped.
-pub const FPS_LIMITS: [u32; 4] = [30, 60, 120, 0];
+/// The frame rate limits, frames per second; 0 is uncapped. The saved settings hold the index,
+/// so a new limit goes at the end; the row shows them in `FPS_ORDER`.
+pub const FPS_LIMITS: [u32; 5] = [30, 60, 120, 0, 144];
+/// The frame rate row's order of `FPS_LIMITS` indices: 30, 60, 120, 144, Uncapped. 144 (from
+/// 2026-12-13) matches a 144 Hz monitor, a frame 1.4 ms sooner than at 120.
+pub const FPS_ORDER: [usize; 5] = [0, 1, 2, 4, 3];
 
 /// The volume of each kind of sound, in percent (0 is off; this build's Sound page). A kind's
 /// gain is its level times the master level. The original's three sliders (SPEC-0035 Behavior 3,
@@ -943,7 +947,10 @@ impl DisplaySettings {
             13 => self.world_shadows = !self.world_shadows,
             14 => self.shadow_quality = step(self.shadow_quality, SHADOW_QUALITY.len()),
             15 => self.shadow_distance = step(self.shadow_distance, SHADOW_DISTANCES.len()),
-            16 => self.fps = step(self.fps, FPS_LIMITS.len()),
+            16 => {
+                let at = FPS_ORDER.iter().position(|&i| i == self.fps).unwrap_or(0);
+                self.fps = FPS_ORDER[step(at, FPS_ORDER.len())];
+            }
             17 => self.movies = !self.movies,
             18 => self.buttons = step(self.buttons, BUTTON_PICTURES.len()),
             19 => self.dpad_hud = !self.dpad_hud,
@@ -2641,12 +2648,22 @@ mod tests {
         s.change(19, 1, &sizes);
         assert!(!s.dpad_hud && s.rows()[19].1 == "Off", "D-pad HUD off");
         assert!(!DisplaySettings::parse(&s.text()).dpad_hud, "the choice is saved");
-        // The frame rate limit wraps 120, Uncapped, 30; the distance steps down from 150 to 100.
+        // The frame rate limit steps 120, 144, Uncapped, 30 and back (the saved index of 144 is 4);
+        // the distance steps down from 150 to 100.
         assert_eq!(s.rows()[16].1, "120");
+        s.change(16, 1, &sizes);
+        assert_eq!((s.fps, s.rows()[16].1.as_str()), (4, "144"));
+        assert_eq!(DisplaySettings::parse(&s.text()).fps, 4, "144 is saved");
         s.change(16, 1, &sizes);
         assert_eq!(s.rows()[16].1, "Uncapped");
         s.change(16, 1, &sizes);
         assert_eq!(s.rows()[16].1, "30");
+        s.change(16, -1, &sizes);
+        assert_eq!(s.rows()[16].1, "Uncapped", "Left wraps");
+        s.change(16, -1, &sizes);
+        assert_eq!(s.rows()[16].1, "144");
+        s.change(16, 1, &sizes);
+        s.change(16, 1, &sizes);
         assert_eq!(s.rows()[15].1, "150");
         s.change(15, -1, &sizes);
         assert_eq!(s.rows()[15].1, "100");

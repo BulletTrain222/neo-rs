@@ -4,7 +4,6 @@
 //! that doing so makes blended layers swap as the camera moves. Bevy sorts its blended draws by mesh centre each frame,
 //! so the ranked parts have their sort value replaced just before that sort; the sort value is not used by the GPU.
 
-use std::collections::HashMap;
 
 use bevy::core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d};
 use bevy::prelude::*;
@@ -57,9 +56,11 @@ pub fn ranks(m: &ModelData) -> Vec<u32> {
     order(&leaves)
 }
 
-/// The sort value of each ranked entity this frame, and each object part's rank.
+/// The sort value of each ranked entity this frame, and each object part's rank. Entity-keyed
+/// maps: they are refilled in every extract, which the main world waits for, with every ranked
+/// part (some 3,000); std's hasher made that about 0.07 ms a frame (2026-12-13, perf_bench.py).
 #[derive(Resource, Default)]
-struct SortValues(HashMap<Entity, f32>, HashMap<Entity, u32>);
+struct SortValues(bevy::ecs::entity::EntityHashMap<f32>, bevy::ecs::entity::EntityHashMap<u32>);
 
 /// Below every distance a world's draws reach; the worlds' ranges stay apart.
 const FIRST: f32 = -1.0e6;

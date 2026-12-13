@@ -418,20 +418,22 @@ pub fn sync_bushes(
     // so the phase can differ; the swing itself is the same). NEOPETS_NO_SWAY: none (diagnostic).
     let sway_t = (state.play.ticks % 720) as f32 / 60.0;
     let no_sway = crate::envs::var_os("NEOPETS_NO_SWAY").is_some();
+    // Performance (2026-12-13): the parts come world by world, so the world's patch list is looked
+    // up once per run of parts instead of up to three times for each part (std's hash map costs
+    // about 20 ns a look-up, and a world has some 1,700 plant parts).
+    let mut memo = PatchMemo { map: &state.play.foliage, last: None };
     for (p, b, lod, sway, mut t, mut vis) in &mut parts {
-        let mut on = state.play.patch_on(p.pack, p.patch);
+        let mine = memo.get(p.pack);
+        // Whether the patch passed its zone gate this pass (none listed: on).
+        let mut on = mine.and_then(|v| v.get(p.patch)).is_none_or(|q| q.on);
         // Performance: a transform is written only when it changes (a write marks the entity
         // changed, and Bevy then propagates and prepares it again), and a far sprite turns to the
         // camera only while it is drawn.
         let mut facing: Option<Quat> = None;
         if let (Some(l), Some(e)) = (lod, eye) {
             let to = e - t.translation;
-            if l.role == Role::Far {
-                let yaw = to.x.atan2(to.z);
-                facing = Some(Quat::from_rotation_y(if l.plane_x { yaw - std::f32::consts::FRAC_PI_2 } else { yaw }));
-            }
-            let centre = state.play.foliage.get(&p.pack).and_then(|v| v.get(p.patch)).map(|q| Vec3::from(q.centre));
             if original {
+                let centre = mine.and_then(|v| v.get(p.patch)).map(|q| Vec3::from(q.centre));
                 let gate = centre.is_some_and(|c| c.distance_squared(e) < l.distances.far * l.distances.far);
                 let (a, w) = l.distances.weights(to.length(), l.near, l.far);
                 on &= gate && if l.role == Role::Near { a > 0.0 } else { w > 0.0 };
@@ -439,11 +441,16 @@ pub fn sync_bushes(
                 // Full detail: a family with a near model draws only its near model.
                 on = false;
             }
+            // The facing is used only by a part that is on (hidden parts keep their last turn).
+            if l.role == Role::Far && on {
+                let yaw = to.x.atan2(to.z);
+                facing = Some(Quat::from_rotation_y(if l.plane_x { yaw - std::f32::consts::FRAC_PI_2 } else { yaw }));
+            }
         }
         let shown = match b {
             None => on,
             Some(b) => {
-                let Some(patch) = state.play.foliage.get(&b.pack).and_then(|p| p.get(b.patch)) else { continue };
+                let Some(patch) = memo.get(b.pack).and_then(|p| p.get(b.patch)) else { continue };
                 // A reed (SPEC-0060 Behavior 9): drawn along its up axis, its cut piece at the
                 // fall's offset, hidden once gone.
                 if let (Some(r), Some(q)) = (patch.reeds.get(b.plant), patch.plants.get(b.plant)) {
@@ -515,6 +522,25 @@ pub fn sync_bushes(
     }
     if trace {
         println!("foliage on tick {}: {near_shown} near parts, {far_shown} far parts shown (original {original})", state.play.ticks);
+    }
+}
+
+/// One world's patch list remembered between look-ups (`sync_bushes`).
+struct PatchMemo<'a, T> {
+    map: &'a HashMap<u32, Vec<T>>,
+    last: Option<(u32, Option<&'a Vec<T>>)>,
+}
+
+impl<'a, T> PatchMemo<'a, T> {
+    fn get(&mut self, pack: u32) -> Option<&'a Vec<T>> {
+        if let Some((k, v)) = self.last {
+            if k == pack {
+                return v;
+            }
+        }
+        let v = self.map.get(&pack);
+        self.last = Some((pack, v));
+        v
     }
 }
 

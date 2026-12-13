@@ -25766,10 +25766,6 @@ impl Play {
         format!("hero ({:.1}, {:.1}, {:.1}) object walls here {walls}: {}; solids: {}", h[0], h[1], h[2], list.join("; "), solids.join("; "))
     }
 
-    /// Whether patch `i` of world `pack` passed its zone gate this pass.
-    pub fn patch_on(&self, pack: u32, i: usize) -> bool {
-        self.foliage.get(&pack).and_then(|p| p.get(i)).is_none_or(|p| p.on)
-    }
 
     /// The colour-slot vector of the hero (None) or a character (SPEC-0034 5.4 and section 21):
     /// its colour-override slot 0's stored colour, None while it is white.

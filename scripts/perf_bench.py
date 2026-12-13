@@ -4,10 +4,12 @@
     python scripts/perf_bench.py --label "wait first"   a name for this run in the history
     python scripts/perf_bench.py 27 --seconds 30        one view, longer
     python scripts/perf_bench.py --runs 2               each view twice (the medians are printed)
-    python scripts/perf_bench.py --fps 3                the frame rate limit for this run (0 30, 1 60, 2 120, 3 uncapped)
+    python scripts/perf_bench.py --fps 3                the frame rate limit for this run (0 30, 1 60, 2 120, 3 uncapped, 4 144)
     python scripts/perf_bench.py --exe PATH             another build
     python scripts/perf_bench.py --env NAME=VALUE       a switch for the game (more than one may be given)
     python scripts/perf_bench.py --spans                also NEOPETS_PERF, and print its last line per view
+    python scripts/perf_bench.py --walk                 the hero walks forward from the view's hero place with the
+                                                        game's own camera behind (no saved camera), so things move
 
 Each view opens a visible game window at the view's place (private/views.txt), with cutscenes off, and NEOPETS_PERF_LAG
 writes every frame's times. The screen must be on: frame times mean nothing with it off. The first WARM seconds (loading,
@@ -46,7 +48,7 @@ def repo_root():
 
 
 def args_of(argv):
-    a = {'views': [], 'seconds': 20.0, 'warm': 10.0, 'runs': 1, 'label': 'run', 'fps': None, 'exe': None, 'env': {}, 'spans': False}
+    a = {'views': [], 'seconds': 20.0, 'warm': 10.0, 'runs': 1, 'label': 'run', 'fps': None, 'exe': None, 'env': {}, 'spans': False, 'walk': False}
     i = 0
     while i < len(argv):
         x = argv[i]
@@ -62,6 +64,8 @@ def args_of(argv):
             k, v = argv[i + 1].split('=', 1); a['env'][k] = v; i += 1
         elif x == '--spans':
             a['spans'] = True
+        elif x == '--walk':
+            a['walk'] = True
         else:
             sys.exit(f'Unknown argument {x}\n{__doc__}')
         i += 1
@@ -161,13 +165,15 @@ def main():
             lag = os.path.abspath(os.path.join(out_dir, f'lag-{v}.csv'))
             shot = os.path.join(out_dir, f"{a['label'].replace(' ', '_')}-{v}.png")
             env = {k2: x for k2, x in os.environ.items() if not k2.startswith('NEOPETS_')}
-            env.update(NEOPETS_MOVIES='0', NEOPETS_VIEW=v, NEOPETS_PERF_LAG=lag)
+            env.update(NEOPETS_MOVIES='0', NEOPETS_PERF_LAG=lag)
+            if not a['walk']:
+                env['NEOPETS_VIEW'] = v
             if a['fps'] is not None:
                 env['NEOPETS_FPS'] = a['fps']
             if a['spans']:
                 env['NEOPETS_PERF'] = '1'
             env.update(a['env'])
-            cmd = [exe, '--play', '--pack', pack, '--start', hero, '--screenshot', shot, '--screenshot-at', str(a['warm'] + a['seconds'] + 1)]
+            cmd = [exe, '--play', '--pack', pack, '--start', hero, '--screenshot', shot, '--screenshot-at', str(a['warm'] + a['seconds'] + 1)] + (['--autowalk'] if a['walk'] else [])
             try:
                 p = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=a['warm'] + a['seconds'] + 120)
                 log = p.stdout + p.stderr
