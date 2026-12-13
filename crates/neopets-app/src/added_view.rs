@@ -91,7 +91,9 @@ impl AddedModels {
             Look::Near(_, bits) => {
                 let [x, z, r, w, d, yaw] = bits.map(f32::from_bits);
                 let walls = (w > 0.0).then_some([w, d, yaw]);
-                scenery_cut(&scene, &near_cut(&scene, x, z, r, walls), Some([x, z]))
+                let chosen = near_cut(&scene, x, z, r, walls);
+                let clip = near_clip(&scene, &chosen, x, z, walls);
+                scenery_cut(&scene, &chosen, Some([x, z]), clip.as_ref())
             }
             Look::Model(..) => None,
         })
@@ -118,7 +120,7 @@ pub fn read_scene(archive: &mut crate::Archive, pack: u32) -> Option<crate::leve
 pub(crate) fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[SceneryKey], at: Option<[f32; 2]>) -> Option<Source> {
     let (pieces, by_key) = scene.pieces();
     let chosen: Vec<(usize, Vec<u32>)> = keys.iter().filter_map(|k| by_key.get(k).map(|&i| (i, pieces[i].tris.clone()))).collect();
-    scenery_cut(scene, &chosen, at)
+    scenery_cut(scene, &chosen, at, None)
 }
 
 /// How upright a triangle has to be (the share of its normal that points up, at the most) to count as a wall.
@@ -170,9 +172,153 @@ fn upright_on(part: &neopets_data::model::MeshPart, t: u32, foot: &neopets_sim::
     foot.distance(mid.x, mid.z) <= WALL_PAST && n.length() > 1e-6 && n.y.abs() <= WALL_UPRIGHT * n.length()
 }
 
+/// The box a building's copy is cut to: its footprint (width, depth and turn round `x z`), its foot and its top (the
+/// lowest and highest of the pieces of its own it takes whole; None without walls or pieces of its own).
+pub(crate) fn near_clip(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u32>)], x: f32, z: f32, walls: Option<[f32; 3]>) -> Option<Clip> {
+    let [w, d, yaw] = walls?;
+    let (pieces, _) = scene.pieces();
+    let own = || chosen.iter().filter(|(i, t)| t.len() == pieces[*i].tris.len()).map(|(i, _)| &pieces[*i]);
+    let low = own().map(|q| q.lo.y).fold(f32::MAX, f32::min);
+    let high = own().map(|q| q.hi.y).fold(f32::MIN, f32::max);
+    (low < f32::MAX).then(|| Clip { foot: neopets_sim::level_layout::Rect { at: [x, z], half: [0.5 * w, 0.5 * d], yaw }, low, high })
+}
+
+/// A building's box: the triangles a copy takes of bigger pieces are cut to its footprint grown by `WALL_PAST`, and
+/// to between `CLIP_BELOW` under its foot and as far over its top (a terrace's wall reaching down to the street under
+/// it lifted the whole copy as high in the air: the user's report, 2026-12-12; a street's walls joined in long
+/// triangles stood out of the copy as flat panels, and a taller neighbour's wall over its roof).
+pub(crate) struct Clip {
+    pub foot: neopets_sim::level_layout::Rect,
+    pub low: f32,
+    pub high: f32,
+}
+
+/// How far under a building's foot (and over its top) what is cut to its box may reach.
+const CLIP_BELOW: f32 = 0.25;
+
+impl Clip {
+    /// How far inside each of the box's sides (and its floor and top) a point is (negative outside).
+    fn inside(&self, p: [f32; 3]) -> [f32; 6] {
+        let (s, c) = self.foot.yaw.to_radians().sin_cos();
+        let d = [p[0] - self.foot.at[0], p[2] - self.foot.at[1]];
+        let (u, v) = (d[0] * c - d[1] * s, d[0] * s + d[1] * c);
+        let (hx, hz) = (self.foot.half[0] + WALL_PAST, self.foot.half[1] + WALL_PAST);
+        [hx - u, hx + u, hz - v, hz + v, p[1] - (self.low - CLIP_BELOW), self.high + CLIP_BELOW - p[1]]
+    }
+
+    /// A polygon (each corner its place first, then what else it carries) cut to the box: Sutherland and Hodgman's
+    /// clipping, side by side, a corner made by a cut taking its edge's corners' values in between.
+    fn polygon(&self, mut poly: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+        for side in 0..6 {
+            if poly.len() < 3 {
+                return Vec::new();
+            }
+            let dist: Vec<f32> = poly.iter().map(|q| self.inside([q[0], q[1], q[2]])[side]).collect();
+            let mut out = Vec::with_capacity(poly.len() + 2);
+            for k in 0..poly.len() {
+                let (j, (a, b)) = ((k + 1) % poly.len(), (dist[k], dist[(k + 1) % poly.len()]));
+                if a >= 0.0 {
+                    out.push(poly[k].clone());
+                }
+                if (a >= 0.0) != (b >= 0.0) {
+                    let t = a / (a - b);
+                    out.push(poly[k].iter().zip(&poly[j]).map(|(x, y)| x + (y - x) * t).collect());
+                }
+            }
+            poly = out;
+        }
+        if poly.len() < 3 { Vec::new() } else { poly }
+    }
+}
+
+/// The upright triangles (walls) of a copy, by area: those of the pieces of its own it takes whole, and those it takes
+/// of bigger pieces as cut to `clip` (a building's own pieces make most of its walls: round 3's measure).
+pub(crate) fn wall_areas(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u32>)], clip: Option<&Clip>) -> WallAreas {
+    let (pieces, _) = scene.pieces();
+    let (mut own, mut cut) = (0.0, 0.0);
+    for (i, tris) in chosen {
+        let q = &pieces[*i];
+        let Some(part) = scene.model.parts.get(q.part) else { continue };
+        let whole = tris.len() == q.tris.len();
+        for &t in tris {
+            let corner = |k: usize| part.indices.get(t as usize * 3 + k).and_then(|&v| part.positions.get(v as usize)).copied();
+            let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else { continue };
+            let poly = match (whole, clip) {
+                (false, Some(clip)) => clip.polygon(vec![a.to_vec(), b.to_vec(), c.to_vec()]),
+                _ => vec![a.to_vec(), b.to_vec(), c.to_vec()],
+            };
+            let at = |k: usize| Vec3::new(poly[k][0], poly[k][1], poly[k][2]);
+            let mut n = Vec3::ZERO;
+            for k in 1..poly.len().saturating_sub(1) {
+                n += (at(k) - at(0)).cross(at(k + 1) - at(0));
+            }
+            if n.length() > 1e-6 && n.y.abs() <= WALL_UPRIGHT * n.length() {
+                if whole { own += 0.5 * n.length() } else { cut += 0.5 * n.length() }
+            }
+        }
+    }
+    WallAreas { own, cut }
+}
+
+/// A copy's walls by area (`wall_areas`): of the pieces of its own, and what it takes of bigger pieces.
+pub(crate) struct WallAreas {
+    pub own: f32,
+    pub cut: f32,
+}
+
+/// Some of a part's triangles cut to a building's box, as a part of their own moved by `m` (as `moved_part`).
+fn clipped_part(p: &neopets_data::model::MeshPart, tris: &[u32], clip: &Clip, m: Mat4) -> neopets_data::model::MeshPart {
+    let n = p.positions.len();
+    let (normals, uvs, colors, raw) = (p.normals.len() == n, p.uvs.len() == n, p.colors.len() == n, p.raw_colors.len() == n);
+    let (weights, bones) = (p.weights.len() == n, p.bones.len() == n);
+    let pass1 = p.pass1.as_ref().is_some_and(|q| q.uvs.len() == n);
+    // A corner as numbers: its place, then each thing it carries, and last the corner it came from (for its bones).
+    let blob = |v: usize| -> Vec<f32> {
+        let mut b = p.positions[v].to_vec();
+        if normals { b.extend(p.normals[v]); }
+        if uvs { b.extend(p.uvs[v]); }
+        if colors { b.extend(p.colors[v]); }
+        if raw { b.extend(p.raw_colors[v].map(f32::from)); }
+        if pass1 { b.extend(p.pass1.as_ref().map_or([0.0; 2], |q| q.uvs[v])); }
+        if weights { b.extend(p.weights[v]); }
+        b.push(v as f32);
+        b
+    };
+    let mut out = neopets_data::model::MeshPart { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), colors: Vec::new(), raw_colors: Vec::new(), weights: Vec::new(), bones: Vec::new(), indices: Vec::new(), ..p.clone() };
+    let mut p1 = Vec::new();
+    let mut push = |b: &[f32], out: &mut neopets_data::model::MeshPart| {
+        let mut k = 3;
+        let mut take = |w: usize| { let r = &b[k..k + w]; k += w; r.to_vec() };
+        out.positions.push([b[0], b[1], b[2]]);
+        if normals { let v = take(3); out.normals.push((Vec3::new(v[0], v[1], v[2])).normalize_or(Vec3::Y).to_array()); }
+        if uvs { let v = take(2); out.uvs.push([v[0], v[1]]); }
+        if colors { let v = take(4); out.colors.push([v[0], v[1], v[2], v[3]]); }
+        if raw { let v = take(4); out.raw_colors.push([0, 1, 2, 3].map(|i| v[i].round().clamp(0.0, 255.0) as u8)); }
+        if pass1 { let v = take(2); p1.push([v[0], v[1]]); }
+        if weights { let v = take(3); out.weights.push([v[0], v[1], v[2]]); }
+        if bones { out.bones.push(p.bones[(b[b.len() - 1].round() as usize).min(n - 1)]); }
+        out.indices.push(out.positions.len() as u32 - 1);
+    };
+    for &t in tris {
+        let corner = |k: usize| p.indices.get(t as usize * 3 + k).map(|&v| v as usize).filter(|&v| v < n);
+        let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else { continue };
+        let poly = clip.polygon(vec![blob(a), blob(b), blob(c)]);
+        for k in 1..poly.len().saturating_sub(1) {
+            for q in [&poly[0], &poly[k], &poly[k + 1]] {
+                push(q, &mut out);
+            }
+        }
+    }
+    if let Some(q) = out.pass1.as_mut() {
+        q.uvs = if pass1 { p1 } else { Vec::new() };
+    }
+    let all: Vec<u32> = (0..out.indices.len() as u32 / 3).collect();
+    crate::level_editor::moved_part(&out, &all, m)
+}
+
 /// A copy of the pieces `chosen` (each with the triangles of it taken), moved so `at` (or their box's middle) is its
-/// place.
-fn scenery_cut(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u32>)], at: Option<[f32; 2]>) -> Option<Source> {
+/// place; with `clip`, what it takes of bigger pieces cut to the building's box.
+fn scenery_cut(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u32>)], at: Option<[f32; 2]>, clip: Option<&Clip>) -> Option<Source> {
     let (pieces, _) = scene.pieces();
     if chosen.is_empty() {
         return None;
@@ -188,13 +334,20 @@ fn scenery_cut(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u3
         }
         let part = scene.model.parts.get(q.part)?;
         for &t in tris {
-            for k in 0..3 {
-                if let Some(&p) = part.indices.get(t as usize * 3 + k).and_then(|&v| part.positions.get(v as usize)) {
-                    lo = lo.min(Vec3::from(p));
-                    hi = hi.max(Vec3::from(p));
-                }
+            let corner = |k: usize| part.indices.get(t as usize * 3 + k).and_then(|&v| part.positions.get(v as usize)).map(|p| p.to_vec());
+            let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else { continue };
+            let poly = match clip {
+                Some(clip) => clip.polygon(vec![a, b, c]),
+                None => vec![a, b, c],
+            };
+            for p in poly {
+                lo = lo.min(Vec3::new(p[0], p[1], p[2]));
+                hi = hi.max(Vec3::new(p[0], p[1], p[2]));
             }
         }
+    }
+    if lo.x > hi.x {
+        return None;
     }
     let pivot = match at {
         Some([x, z]) => Vec3::new(x, lo.y, z),
@@ -213,7 +366,14 @@ fn scenery_cut(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u3
     let mut parts = Vec::new();
     for (i, tris) in chosen {
         let q = &pieces[*i];
-        let mut part = crate::level_editor::moved_part(scene.model.parts.get(q.part)?, tris, Mat4::from_translation(-pivot));
+        let source = scene.model.parts.get(q.part)?;
+        let mut part = match clip.filter(|_| tris.len() != q.tris.len()) {
+            Some(clip) => clipped_part(source, tris, clip, Mat4::from_translation(-pivot)),
+            None => crate::level_editor::moved_part(source, tris, Mat4::from_translation(-pivot)),
+        };
+        if part.indices.is_empty() {
+            continue;
+        }
         part.texture = match part.texture {
             Some(t) => Some(take(t)?),
             None => None,
@@ -917,4 +1077,33 @@ pub fn line_table(disc: &mut neopets_data::Disc, index: &neopets_data::archive::
             Some(neopets_data::dialogue::LineTable::of(&b, &chain.chunks))
         })
         .filter(|t| t.len() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(yaw: f32) -> Clip {
+        Clip { foot: neopets_sim::level_layout::Rect { at: [0.0, 0.0], half: [4.0, 1.0], yaw }, low: 0.0, high: 5.0 }
+    }
+
+    #[test]
+    fn what_a_copy_takes_of_a_bigger_piece_is_cut_to_the_buildings_box() {
+        // A wall triangle from the foot far past the box's side and far down under it: what is left is in the box
+        // grown by WALL_PAST, from CLIP_BELOW under its foot, and what each corner carries goes along in between.
+        let cut = clip(0.0).polygon(vec![vec![0.0, 0.0, 0.0, 0.0], vec![20.0, 0.0, 0.0, 1.0], vec![0.0, -10.0, 0.0, 2.0]]);
+        assert!(cut.len() >= 3, "{cut:?}");
+        for q in &cut {
+            assert!(q[0] <= 4.0 + WALL_PAST + 1e-4 && q[1] >= -CLIP_BELOW - 1e-4, "{q:?}");
+        }
+        let edge = (4.0 + WALL_PAST) / 20.0;
+        assert!(cut.iter().any(|q| (q[0] - (4.0 + WALL_PAST)).abs() < 1e-4 && q[1].abs() < 1e-4 && (q[3] - edge).abs() < 1e-4), "{cut:?}");
+        // Over its top and wholly beside it: nothing.
+        assert!(clip(0.0).polygon(vec![vec![0.0, 6.0, 0.0], vec![1.0, 7.0, 0.0], vec![0.0, 8.0, 0.0]]).is_empty());
+        assert!(clip(0.0).polygon(vec![vec![0.0, 1.0, 3.0], vec![1.0, 1.0, 3.0], vec![0.0, 2.0, 3.0]]).is_empty());
+        // Turned a quarter, its long side runs along z.
+        let turned = clip(90.0);
+        assert!(turned.inside([0.0, 1.0, 3.5]).iter().all(|&d| d >= 0.0));
+        assert!(turned.inside([3.5, 1.0, 0.0]).iter().any(|&d| d < 0.0));
+    }
 }

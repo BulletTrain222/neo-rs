@@ -56,7 +56,7 @@ fn failure((error, fix): Why) -> J {
 }
 
 /// The first line of a kept style, then the pack and the hash of its bytes.
-const STYLE_HEADER: &str = "neo-rs style 4";
+const STYLE_HEADER: &str = "neo-rs style 5";
 /// The open ground's cells when a world is measured, dressed or looked at.
 const CELL: f32 = 2.0;
 /// A box measured or looked at is cut to this many cells a side at most (the cells grow).
@@ -560,18 +560,43 @@ fn measure(pack: u32) -> Result<Measured, Why> {
     // A copy is of pieces no wider than its reach's circle: those standing in the building must be at least
     // `COPY_PIECES` and reach `COPY_HIGH` above the lowest of them (not a beam, a post, or nothing); fewer than half of
     // them look like rock, and it isn't among the rocks of its foliage.
+    // It stands on the ground: the floor at its middle or just outside a side meets its lowest piece (not the windows
+    // and balconies high on a bigger building's walls, which Meridell Village's big houses have; the user's report,
+    // 2026-12-12: copied, they stood on the street as a few windows under a roof in the air).
+    let grounded = |r: &neopets_sim::level_layout::Rect, low: f32| {
+        let (s, c) = r.yaw.to_radians().sin_cos();
+        let (ax, az) = ([c, -s], [s, c]);
+        let out = |u: f32, v: f32| [r.at[0] + u * ax[0] + v * az[0], r.at[1] + u * ax[1] + v * az[1]];
+        let (hx, hz) = (r.half[0] + 1.0, r.half[1] + 1.0);
+        [out(0.0, 0.0), out(hx, 0.0), out(-hx, 0.0), out(0.0, hz), out(0.0, -hz)]
+            .iter()
+            .any(|p| query::floor_under(w, [p[0], low - 1.0, p[1]]).is_some_and(|f| (f.y - low).abs() <= COPY_GROUND))
+    };
     let tall = |c: &ls::HouseCopy| {
         let mine: Vec<&([f32; 2], f32, f32, f32)> = standing.iter().filter(|(p, _, _, foot)| *foot <= 2.0 * c.reach && ls::signed_distance(&c.rect, *p) <= 0.0).collect();
         let low = mine.iter().map(|m| m.2).fold(f32::MAX, f32::min);
         let high = mine.iter().map(|m| m.1).fold(f32::MIN, f32::max);
         let stones = stony.iter().filter(|p| ls::signed_distance(&c.rect, **p) <= 0.0).count();
-        (mine.len() >= COPY_PIECES && high - low >= COPY_HIGH && 2 * stones < mine.len()).then_some(high - low)
+        (mine.len() >= COPY_PIECES && high - low >= COPY_HIGH && 2 * stones < mine.len() && grounded(&c.rect, low)).then_some(high - low)
+    };
+    // Its own pieces make its walls, by area `COPY_OWN_SHARE` times what it takes of bigger pieces (cut to its box) and
+    // at least `COPY_OWN_WALLS`: not a bay window or a porch against a bigger building's wall, a stair or a post (the
+    // user's report, 2026-12-12).
+    let own_walls = |c: &ls::HouseCopy| {
+        scene_model.as_ref().map_or(true, |sm| {
+            let walls = Some([2.0 * c.rect.half[0], 2.0 * c.rect.half[1], c.rect.yaw]);
+            let chosen = crate::added_view::near_cut(sm, c.rect.at[0], c.rect.at[1], c.reach, walls);
+            let clip = crate::added_view::near_clip(sm, &chosen, c.rect.at[0], c.rect.at[1], walls);
+            let w = crate::added_view::wall_areas(sm, &chosen, clip.as_ref());
+            w.own >= COPY_OWN_WALLS && w.own >= COPY_OWN_SHARE * w.cut
+        })
     };
     let mut copies: Vec<ls::HouseCopy> = buildings
         .iter()
         .filter(|b| !object_roofs.iter().any(|c| in_rect(b, c)) && rocks.iter().filter(|r| ls::signed_distance(&b.rect, **r) <= 0.5).count() < 2)
         .filter_map(|b| ls::HouseCopy::of(b.rect))
         .filter_map(|c| tall(&c).map(|high| ls::HouseCopy { high, ..c }))
+        .filter(|c| own_walls(c))
         .collect();
     copies.sort_by(|a, b| (b.rect.half[0] * b.rect.half[1]).total_cmp(&(a.rect.half[0] * a.rect.half[1])));
     let doors: Vec<[f32; 2]> = w.planes.iter().map(|t| [t.p[0], t.p[2]]).collect();
@@ -891,6 +916,13 @@ const GREY: f32 = 0.12;
 /// A building copied whole has at least this many pieces of its own, reaching this high (round 3).
 const COPY_PIECES: usize = 3;
 const COPY_HIGH: f32 = 4.5;
+/// And its lowest piece stands no more than this from the ground at its middle or beside it (round 3).
+const COPY_GROUND: f32 = 1.5;
+/// And its own walls (its upright triangles) cover at least this many square units (round 3).
+const COPY_OWN_WALLS: f32 = 400.0;
+/// And at least this many times what it takes of bigger pieces: Meridell Village's porches had 1.25 to 1.75 and a
+/// house against a taller neighbour's wall 1.78, its whole houses 2.28 and more (Ellis Farm's barn, 1.64, goes too).
+const COPY_OWN_SHARE: f32 = 2.0;
 const CANOPY_CLEAR: f32 = 2.0;
 
 /// A disc world's buildings by their walls: the ground its walls close in (`level_style::walled_in` on a grid of

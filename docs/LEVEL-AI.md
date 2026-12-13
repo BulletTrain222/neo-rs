@@ -2707,7 +2707,10 @@ with two or more):
   first: a building of its own scene (none under a placed object's roof; not under a hedge's or a tree's leaves; not
   a pile of rocks: fewer than half its pieces look like rock or are grey, and not two of its foliage's rocks in it)
   with at least 3 pieces of its own standing in it that reach at least 4.5 above the lowest of them, at least 3
-  across each way. `at`, `half` and `yaw` are its footprint (its roof's, or the ground its walls close in), `reach`
+  across each way; standing on the ground (within 1.5 of its foot at its middle or just past a side: not a dormer or
+  a window high on a bigger building); and with walls of its own (by area at least 400 and twice what it takes of
+  bigger pieces: not a porch, a bay window, a stair or a post against a bigger building's wall). A copy takes of a
+  bigger piece only what stands in its footprint, from its foot to its top. `at`, `half` and `yaw` are its footprint (its roof's, or the ground its walls close in), `reach`
   its longer half and 2 more (the circle a copy takes of its scene: its walls, roof, the ground patch it stands on,
   its ropes and pegs), `high` how high its pieces reach.
 - What stands round them: `{"groups": {"buildings", "outline", "door", "corner", "wall", "size", "single", "same",
@@ -4870,7 +4873,7 @@ neopets-app --level-check 91003
 ```text
 "copy":"world 1023's building at 127.16 355.8","footprint":[17.0,11.62],"high":11.6,"house":"House 1"
 "counts":{"bare":0,"dark":0,"floating":0,"inside":0,"sunken":0,"too_even":0},"findings":0
-0 errors, 0 warnings. World 91003 "Little Meridell": 6 paints, 3 paths, 19 plants, 6 points, 43 scenerys, 6 walls
+0 errors, 0 warnings. World 91003 "Little Meridell": 6 paints, 3 paths, 12 plants, 6 points, 28 scenerys, 6 walls
 ```
 
 Each copied house is a line like the first (the building it copies, its footprint and height on the plot). The
