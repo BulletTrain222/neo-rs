@@ -1356,7 +1356,7 @@ impl Editor {
                         None => format!("Added item pickup {id}: item {item}"),
                     },
                     Thing::Scenery { pack, tree, leaf, piece } => format!("Added scenery {id}: piece {tree} {leaf} {piece} of world {pack}"),
-                    Thing::SceneryNear { pack, at, radius } => format!("Added scenery {id}: world {pack}'s within {radius} of {} {}", at[0], at[1]),
+                    Thing::SceneryNear { pack, at, radius, .. } => format!("Added scenery {id}: world {pack}'s within {radius} of {} {}", at[0], at[1]),
                 },
                 Some(Piece::Event(e)) => {
                     let what = match e.trigger {
@@ -10848,9 +10848,23 @@ pub fn editor_script(
             _ => println!("script: textfit (no fonts)"),
         },
         // The hero put on a spot, facing +z (for checks at places he can't walk to quickly).
-        ["hero", "to", x, y, z] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) {
-            (Ok(x), Ok(y), Ok(z)) => play.player.loco.teleport([x, y, z], [0.0, 0.0, 1.0]),
-            _ => println!("script: hero to X Y Z"),
+        // `look X Z`: facing that point with the camera behind him (pictures). A conversation left open is closed.
+        ["hero", "to", x, y, z, rest @ ..] => match (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>(), rest) {
+            (Ok(x), Ok(y), Ok(z), []) => {
+                if play.script_hero_to([x, y, z], None) {
+                    println!("script: hero to: an open conversation was closed with no answer (a question of two is answered with pad CIRCLE or pad TRIANGLE)");
+                }
+            }
+            (Ok(x), Ok(y), Ok(z), ["look", lx, lz]) => match (lx.parse::<f32>(), lz.parse::<f32>()) {
+                (Ok(lx), Ok(lz)) if (lx - x).hypot(lz - z) > 0.01 => {
+                    let far = (lx - x).hypot(lz - z);
+                    if play.script_hero_to([x, y, z], Some([(lx - x) / far, 0.0, (lz - z) / far])) {
+                        println!("script: hero to: an open conversation was closed with no answer (a question of two is answered with pad CIRCLE or pad TRIANGLE)");
+                    }
+                }
+                _ => println!("script: hero to X Y Z look X Z: the point to look at must be away from where he stands"),
+            },
+            _ => println!("script: hero to X Y Z [look X Z]"),
         },
         // The level's collision shapes near the hero.
         ["near", r] => {

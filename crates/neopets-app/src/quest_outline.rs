@@ -35,7 +35,7 @@ const GIVER_KEYS: &[&str] = &["world", "who", "needs", "speaker", "say", "ask", 
 const STEP_KEYS: &[&str] = &["world", "n", "text", "marker", "reward", "needs", "speaker", "say", "ask", "do", "after"];
 const NEEDS_KEYS: &[&str] = &["talk", "pickup", "defeat", "cleared", "wave", "reach", "size", "turn", "shape", "on", "if", "bring", "count", "need", "once", "anytime"];
 const LINE_KEYS: &[&str] = &["speaker", "text", "emote", "hero", "do"];
-const CHOICE_KEYS: &[&str] = &["choice", "say", "ask", "accept"];
+const CHOICE_KEYS: &[&str] = &["choice", "say", "ask", "accept", "do"];
 
 /// The ways a giver or a step is set off: one of them in its needs.
 const WAYS: &[&str] = &["talk", "pickup", "defeat", "cleared", "reach", "on"];
@@ -243,6 +243,7 @@ fn choices_from(v: Option<&J>, part: &str) -> Result<Vec<Choice>, Refusal> {
                         say: lines_from(o.get("say"), part)?,
                         ask: choices_from(o.get("ask"), part)?,
                         accept: o.get("accept").filter(|v| !v.is_null()).map(|x| flag(x, part, "accept")).transpose()?.unwrap_or(false),
+                        actions: o.get("do").filter(|v| !v.is_null()).map(|x| strings(x, part, "do")).transpose()?.unwrap_or_default(),
                     })
                 }
                 _ => Err(bad(part, format!("a choice is {c}"), "give a choice as {\"choice\": \"Yes\", \"say\": [...], \"accept\": true}")),
@@ -498,6 +499,9 @@ fn choice_json(c: &Choice) -> J {
     }
     if c.accept {
         m.insert("accept".into(), json!(true));
+    }
+    if !c.actions.is_empty() {
+        m.insert("do".into(), json!(c.actions));
     }
     J::Object(m)
 }

@@ -345,6 +345,20 @@ fn need_id(o: &J, key: &str, what: &str) -> Result<u32, Why> {
     get_id(o, key)?.ok_or_else(|| why(format!("the operation needs \"{key}\": {what}"), format!("give \"{key}\": N")))
 }
 
+/// An add's whole line with the "name" given beside it as its name in the Hierarchy (`name ID "..."` after it, the id
+/// as the line gives it). Before, a name given beside a line was dropped (the user's report, 2026-12-12). A quest's name
+/// is its line's own words, and a line that names its piece itself keeps its own.
+fn line_named(line: &str, name: Option<&str>) -> String {
+    let mut words = line.split_whitespace();
+    let (kind, id) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    match name {
+        Some(n) if kind != "quest" && (id == "_" || id.parse::<u32>().is_ok()) && !line.lines().skip(1).any(|l| l.trim_start().starts_with("name ")) => {
+            format!("{line}\nname {id} {}", ops::quote(n))
+        }
+        _ => line.to_string(),
+    }
+}
+
 fn get_str<'a>(o: &'a J, key: &str) -> Result<Option<&'a str>, Why> {
     match o.get(key) {
         None | Some(J::Null) => Ok(None),
@@ -432,7 +446,7 @@ pub(crate) fn to_op(o: &J) -> Result<(String, Op), Why> {
     let op = match name.as_str() {
         "add" => {
             if let Some(line) = get_str(o, "line")? {
-                Op::AddLine { text: line.to_string(), id: get_id(o, "id")? }
+                Op::AddLine { text: line_named(line, get_str(o, "name")?), id: get_id(o, "id")? }
             } else {
                 let kind = get_str(o, "kind")?.ok_or_else(|| why("an add needs \"kind\" (or the piece's whole \"line\")", "give \"kind\": \"character\" (model, item, scenery, point, solid, event, ...) or \"line\": \"point _ at 1 0 2\""))?.trim().to_string();
                 let k0 = kind.split_whitespace().next().unwrap_or("").to_string();
@@ -878,6 +892,14 @@ mod tests {
             op(json!({"op": "add_node", "id": 8, "speaker": "Lucy", "text": "Help?", "ask": [["Yes", 2], ["No", 0]]})),
             Op::AddNode { id: 8, n: None, text: "\"Lucy\" \"Help?\" ask \"Yes\" 2 \"No\" 0".into() }
         );
+        // A name beside a whole line names the piece (it was dropped: the user's report, 2026-12-12).
+        assert_eq!(
+            op(json!({"op": "add", "line": "add 510 character 926 0 at 1 0 2", "name": "Dad"})),
+            Op::AddLine { text: "add 510 character 926 0 at 1 0 2\nname 510 \"Dad\"".into(), id: None }
+        );
+        assert_eq!(line_named("solid _ box at 0 0 0", Some("Wall")), "solid _ box at 0 0 0\nname _ \"Wall\"");
+        assert_eq!(line_named("quest _ \"Apples\"", Some("Pears")), "quest _ \"Apples\"");
+        assert_eq!(line_named("point 3 at 0 0 0\nname 3 \"Gate\"", Some("Door")), "point 3 at 0 0 0\nname 3 \"Gate\"");
         // Part 79: placed by relation; a move or a turn with a place needs nothing else; place goes with add, move, turn.
         let Op::Place { op: inner, how } = op(json!({"op": "add", "line": "lamp _", "place": {"ring": 8, "round": 1, "radius": 6, "facing": "out"}})) else { panic!() };
         assert_eq!((*inner, how.facing), (Op::AddLine { text: "lamp _".into(), id: None }, Some(neopets_sim::level_place::Facing::Out)));

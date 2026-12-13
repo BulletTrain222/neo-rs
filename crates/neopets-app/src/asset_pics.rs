@@ -1096,6 +1096,6 @@ mod tests {
         assert_eq!(PicKey::of(&Thing::Item { id: 98 }, 934), Some(PicKey::Item(98, 934)));
         // A kit piece (part 56): one piece of a world's scenery; a copy of the pieces near a point has none.
         assert_eq!(PicKey::of(&Thing::Scenery { pack: 909, tree: 0, leaf: 1, piece: 2 }, 1), Some(PicKey::Scenery(909, 0, 1, 2)));
-        assert_eq!(PicKey::of(&Thing::SceneryNear { pack: 909, at: [1.0, 2.0], radius: 3.0 }, 1), None);
+        assert_eq!(PicKey::of(&Thing::SceneryNear { pack: 909, at: [1.0, 2.0], radius: 3.0, walls: None }, 1), None);
     }
 }

@@ -89,17 +89,9 @@ impl AddedModels {
         let source = scene.and_then(|scene| match look {
             Look::Scenery(_, key) => scenery_source(&scene, &[key], None),
             Look::Near(_, bits) => {
-                let [x, z, r] = bits.map(f32::from_bits);
-                let (pieces, _) = scene.pieces();
-                let keys: Vec<SceneryKey> = pieces
-                    .iter()
-                    .filter(|q| {
-                        let at = q.pivot();
-                        (at.x - x).hypot(at.z - z) <= r && (q.hi.x - q.lo.x).max(q.hi.z - q.lo.z) <= 2.0 * r
-                    })
-                    .map(|q| q.key)
-                    .collect();
-                scenery_source(&scene, &keys, Some([x, z]))
+                let [x, z, r, w, d, yaw] = bits.map(f32::from_bits);
+                let walls = (w > 0.0).then_some([w, d, yaw]);
+                scenery_cut(&scene, &near_cut(&scene, x, z, r, walls), Some([x, z]))
             }
             Look::Model(..) => None,
         })
@@ -125,11 +117,85 @@ pub fn read_scene(archive: &mut crate::Archive, pack: u32) -> Option<crate::leve
 /// piece is found.
 pub(crate) fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[SceneryKey], at: Option<[f32; 2]>) -> Option<Source> {
     let (pieces, by_key) = scene.pieces();
-    let chosen: Vec<&crate::level_editor::SceneryPiece> = keys.iter().filter_map(|k| by_key.get(k).map(|&i| &pieces[i])).collect();
+    let chosen: Vec<(usize, Vec<u32>)> = keys.iter().filter_map(|k| by_key.get(k).map(|&i| (i, pieces[i].tris.clone()))).collect();
+    scenery_cut(scene, &chosen, at)
+}
+
+/// How upright a triangle has to be (the share of its normal that points up, at the most) to count as a wall.
+const WALL_UPRIGHT: f32 = 0.5;
+
+/// The scenery near a point, as a copy takes it: each piece standing within reach `r` of `x z` and no wider than the
+/// reach across, whole; and with `walls` (the footprint of the building copied: width, depth and turn in degrees,
+/// round `x z`), of each bigger piece that reaches in (a street's walls joined from house to house in one run of
+/// triangles, or walls joined to the ground), its upright triangles standing on the footprint. Without the second, a
+/// copied house of Meridell Village had its roof, door and stairs but not its walls (the user's report, 2026-12-12).
+/// With the footprint, a whole piece is taken only standing on it or within `WHOLE_PAST` of it (its stairs, porch and
+/// signs), so the window frames and braces of the houses beside it in the reach don't float round the copy.
+pub(crate) fn near_cut(scene: &crate::level_editor::SceneModel, x: f32, z: f32, r: f32, walls: Option<[f32; 3]>) -> Vec<(usize, Vec<u32>)> {
+    let (pieces, _) = scene.pieces();
+    let foot = walls.map(|[w, d, yaw]| neopets_sim::level_layout::Rect { at: [x, z], half: [0.5 * w, 0.5 * d], yaw });
+    let mut out = Vec::new();
+    for (i, q) in pieces.iter().enumerate() {
+        let at = q.pivot();
+        if (at.x - x).hypot(at.z - z) <= r && (q.hi.x - q.lo.x).max(q.hi.z - q.lo.z) <= 2.0 * r {
+            if foot.map_or(true, |f| f.distance(at.x, at.z) <= WHOLE_PAST) {
+                out.push((i, q.tris.clone()));
+            }
+            continue;
+        }
+        let Some(foot) = foot else { continue };
+        if (x.clamp(q.lo.x, q.hi.x) - x).hypot(z.clamp(q.lo.z, q.hi.z) - z) > r {
+            continue;
+        }
+        let Some(part) = scene.model.parts.get(q.part) else { continue };
+        let upright: Vec<u32> = q.tris.iter().copied().filter(|&t| upright_on(part, t, &foot)).collect();
+        if !upright.is_empty() {
+            out.push((i, upright));
+        }
+    }
+    out
+}
+
+/// How far past a footprint's edge a wall's middle may stand and still be the building's (its thickness, and eaves).
+const WALL_PAST: f32 = 0.75;
+/// How far past a footprint's edge a whole piece's middle may stand and still be the building's.
+const WHOLE_PAST: f32 = 2.0;
+
+/// Whether triangle `t` of `part` stands upright (a wall's) with its middle on footprint `foot` (or just past it).
+fn upright_on(part: &neopets_data::model::MeshPart, t: u32, foot: &neopets_sim::level_layout::Rect) -> bool {
+    let corner = |k: usize| part.indices.get(t as usize * 3 + k).and_then(|&v| part.positions.get(v as usize)).map(|&p| Vec3::from(p));
+    let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else { return false };
+    let mid = (a + b + c) / 3.0;
+    let n = (b - a).cross(c - a);
+    foot.distance(mid.x, mid.z) <= WALL_PAST && n.length() > 1e-6 && n.y.abs() <= WALL_UPRIGHT * n.length()
+}
+
+/// A copy of the pieces `chosen` (each with the triangles of it taken), moved so `at` (or their box's middle) is its
+/// place.
+fn scenery_cut(scene: &crate::level_editor::SceneModel, chosen: &[(usize, Vec<u32>)], at: Option<[f32; 2]>) -> Option<Source> {
+    let (pieces, _) = scene.pieces();
     if chosen.is_empty() {
         return None;
     }
-    let (lo, hi) = chosen.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), q| (lo.min(q.lo), hi.max(q.hi)));
+    let mut lo = Vec3::MAX;
+    let mut hi = Vec3::MIN;
+    for (i, tris) in chosen {
+        let q = &pieces[*i];
+        if tris.len() == q.tris.len() {
+            lo = lo.min(q.lo);
+            hi = hi.max(q.hi);
+            continue;
+        }
+        let part = scene.model.parts.get(q.part)?;
+        for &t in tris {
+            for k in 0..3 {
+                if let Some(&p) = part.indices.get(t as usize * 3 + k).and_then(|&v| part.positions.get(v as usize)) {
+                    lo = lo.min(Vec3::from(p));
+                    hi = hi.max(Vec3::from(p));
+                }
+            }
+        }
+    }
     let pivot = match at {
         Some([x, z]) => Vec3::new(x, lo.y, z),
         None => Vec3::new((lo.x + hi.x) / 2.0, lo.y, (lo.z + hi.z) / 2.0),
@@ -145,8 +211,9 @@ pub(crate) fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[Sc
         Some(textures.len() - 1)
     };
     let mut parts = Vec::new();
-    for q in chosen {
-        let mut part = crate::level_editor::moved_part(scene.model.parts.get(q.part)?, &q.tris, Mat4::from_translation(-pivot));
+    for (i, tris) in chosen {
+        let q = &pieces[*i];
+        let mut part = crate::level_editor::moved_part(scene.model.parts.get(q.part)?, tris, Mat4::from_translation(-pivot));
         part.texture = match part.texture {
             Some(t) => Some(take(t)?),
             None => None,
@@ -169,7 +236,7 @@ pub(crate) fn scenery_source(scene: &crate::level_editor::SceneModel, keys: &[Sc
 pub enum Look {
     Model(u32, u32),
     Scenery(u32, SceneryKey),
-    Near(u32, [u32; 3]),
+    Near(u32, [u32; 6]),
 }
 
 impl Look {
@@ -178,7 +245,10 @@ impl Look {
         Some(match *thing {
             Thing::Model { pack, object } => Look::Model(pack, object),
             Thing::Scenery { pack, tree, leaf, piece } => Look::Scenery(pack, SceneryKey { tree, leaf, piece }),
-            Thing::SceneryNear { pack, at, radius } => Look::Near(pack, [at[0].to_bits(), at[1].to_bits(), radius.to_bits()]),
+            Thing::SceneryNear { pack, at, radius, walls } => {
+                let [w, d, yaw] = walls.unwrap_or([0.0; 3]);
+                Look::Near(pack, [at[0], at[1], radius, w, d, yaw].map(f32::to_bits))
+            }
             Thing::Character { .. } | Thing::Item { .. } => return None,
         })
     }

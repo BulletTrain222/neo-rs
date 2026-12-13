@@ -5330,7 +5330,7 @@ pub(super) fn thing_from(win: &crate::level_add::AddWindow, t: &Thing, s: Sel) -
         Thing::Model { pack, object } => format!("{}, object {object}: a copy", win.world_said(pack)),
         Thing::Scenery { pack, tree, leaf, piece } if own => format!("{}, scenery {tree}.{leaf}.{piece}: the level's own", win.world_said(pack)),
         Thing::Scenery { pack, tree, leaf, piece } => format!("{}, scenery {tree}.{leaf}.{piece}: a copy", win.world_said(pack)),
-        Thing::SceneryNear { pack, at, radius } => format!("{}, scenery within {} of {} {}: a copy", win.world_said(pack), number(radius), number(at[0]), number(at[1])),
+        Thing::SceneryNear { pack, at, radius, .. } => format!("{}, scenery within {} of {} {}: a copy", win.world_said(pack), number(radius), number(at[0]), number(at[1])),
         Thing::Character { region, ordinal } => format!("Character region {region}, record {ordinal}"),
         Thing::Item { id } => format!("Item {id}"),
     }
@@ -5794,7 +5794,7 @@ pub fn ui_show(
                                     None => format!("Item pickup added (item {id})"),
                                 },
                                 Thing::Scenery { pack, tree, leaf, piece } => format!("Scenery copied from world {pack} (piece {tree} {leaf} {piece})"),
-                                Thing::SceneryNear { pack, at, radius } => format!("Scenery copied from world {pack} (its pieces within {radius} of {} {})", at[0], at[1]),
+                                Thing::SceneryNear { pack, at, radius, .. } => format!("Scenery copied from world {pack} (its pieces within {radius} of {} {})", at[0], at[1]),
                             },
                             Some(Piece::Solid(s)) if s.invisible => "Invisible solid (walked on and pushed against; not drawn in the game)".to_string(),
                             Some(Piece::Solid(_)) => "Solid (walked on and pushed against)".to_string(),

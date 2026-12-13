@@ -797,7 +797,9 @@ What is said, in the giver and in each step:
   left out, the character's name in the Hierarchy (in a talk) or no one.
 - `ask`: the choices after the last line, each `{"choice": "Yes", "say": [...], "ask": [...], "accept": true}`
   (2 to 4; a plain string is a choice that ends the talk). The choice with `accept` starts the quest (or does the
-  step) once its lines are said; the others end the talk, and it can be talked to again.
+  step) once its lines are said; the others end the talk, and it can be talked to again. A choice's own `do` (a list
+  of actions, as a line's) runs as it is picked, with its first line (or on its own when it says nothing):
+  `{"choice": "Yes", "say": ["Rest well."], "do": ["heal"]}`.
 - `do`: actions run as it starts the quest or does the step, before the quest moves on; `after`: actions run after
   it (each as the file writes it: `"spawn 20"`, `"text \"Thanks!\""`, `"give 12 1"`).
 - Without a talk (`pickup`, `reach`, `on`, ...), `say` is shown first, each line as a `say` action (or `text` with
@@ -2734,7 +2736,7 @@ walls, their doors the points named for them, and part 104's houses) and any pie
 disc model or a scenery piece at least 3 across each way and as high as a storey, by the catalogue's sizes), their
 doors the door pieces near them. Each plot with no building on it gets a house (unless `--no-houses`,
 `"houses": false`): one of the style world's own buildings (its `copy` lines) copied whole, as
-`add ID scenery PACK near X Z R at ... turn YAW 0 0 size S S S` named "House N": the copy used least so far, then the
+`add ID scenery PACK near X Z R walls W D YAW at ... turn YAW 0 0 size S S S` named "House N": the copy used least so far, then the
 one that fills most of the plot, turned square with the plot (its long side along the plot's, or across it when that
 keeps more of it) and shrunk no more than it must to stand at least 1.5 in from the plot's edges, never below 0.7 of
 its size (a plot none fits stays empty, its answer saying so: make the plot bigger; Meridell Village's houses want
@@ -3109,10 +3111,13 @@ go in double quotes; inside them `\"` is a quote, `\n` a new line in a text box 
   size should cover the walls). Put a floor on the ground, not sunk into it (some are trays drawn at their box's
   bottom; the hero steps up onto its box). Leave a gap of 3 or more between two walls for a door. `--level-check`
   warns when a kit piece stops nothing. Market Town (684) has plain walls, floors and tiled roofs.
-- `add ID scenery PACK near X Z RADIUS at ... turn ... size ...`: a copy of every piece of that world's scenery within
+- `add ID scenery PACK near X Z RADIUS [walls W D YAW] at ... turn ... size ...`: a copy of every piece of that world's scenery within
   RADIUS (0.5 to 60) of the point X Z and no wider than twice RADIUS: a whole tree (its trunk, branches and every leaf
   layer), a rock with its moss. `at` puts the bottom of the lowest piece. A piece that fades at its edges (a leaf
-  fringe, the soft shadow under a canopy) is blended as in its own world.
+  fringe, the soft shadow under a canopy) is blended as in its own world. `walls W D YAW`: the footprint of the
+  building it copies (width, depth and turn, round X Z in that world): where a street's walls are one long piece from
+  house to house (Meridell Village's), the upright parts of it standing on the footprint come too, so the copy has its
+  walls. A dressing writes it (`--level-dress`, from the style's measured buildings).
 - `add ID character REGION RECORD at ... turn ... [walks PATH] [emerge D] [own [stay [R]]] [hide]`: a character from the disc with
   the game's own behaviour: townsfolk stand and talk, enemies fight. `walks PATH` walks it along path PATH. `emerge D`
   (an enemy, not with `walks`): it waits hidden under the ground and comes up the game's way as the hero comes
@@ -4358,7 +4363,10 @@ ends a moment after the last command (or at `quit`). Pictures are PNG files; lin
 - `lights`: prints the hero's four light slots (type 1 ambient, 2 directional, 3 a point light such as a lamp;
   each one's weight and colour), and the light zone he takes them from.
 - `hero`: prints where the hero is, as `hero at X Y Z` (to check he stands on something or stopped).
-- `hero to X Y Z`: puts the hero there, facing +z (he lands on what is under him).
+- `hero to X Y Z [look X Z]`: puts the hero there, facing +z (he lands on what is under him); with `look X Z`, facing
+  that point with the camera put behind him (kept out of trunks), which is the way to aim a `shot`. A conversation
+  left open is closed first with no answer, and the script says so: a question of two choices is answered with
+  `pad CIRCLE` (the first) or `pad TRIANGLE` (the second), not Square, so Square presses at one leave it waiting.
 - `np [N]`: sets the hero's Neopoints to N, and prints them (to try things that cost or pay Neopoints).
 - `near R`: prints the level's collision shapes within R of the hero: its push boxes, spheres and primitives, and
   the placed objects' floors and walls (to see what a cut takes).

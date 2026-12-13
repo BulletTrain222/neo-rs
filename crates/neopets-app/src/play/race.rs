@@ -515,7 +515,7 @@ pub(crate) fn bend_points(points: &[[f32; 3]], k: usize, b: Bend) -> Option<Vec<
 /// A copy of the disc's scenery standing at `at` (its point there at the bottom of its lowest piece), turned `yaw`
 /// and sized `s`.
 fn near_at((pack, point, radius): Near, at: [f32; 3], yaw: f32, s: f32) -> Piece {
-    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, own: false, stay: None, fight: Default::default(), sale: None, solid: le::Collide::Own })
+    Piece::Added(le::Added { thing: le::Thing::SceneryNear { pack, at: point, radius, walls: None }, place: Place { at, turn: [yaw, 0.0, 0.0], size: [s; 3] }, hidden: false, walks: None, emerge: None, own: false, stay: None, fight: Default::default(), sale: None, solid: le::Collide::Own })
 }
 
 /// The same on the racetrack's ground at (x, z), sunk `sink` into it.
@@ -1236,7 +1236,7 @@ mod tests {
         let door = |a: &le::Added| matches!(a.thing, le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece } if DOOR_PIECES.iter().any(|d| (d.0, d.1) == (leaf, piece)));
         let added: Vec<&le::Added> = e.pieces.values().filter_map(|p| if let Piece::Added(a) = p { Some(a) } else { None }).collect();
         assert_eq!(added.iter().filter(|a| door(a)).count(), DOOR_PIECES.len());
-        let near = |a: &le::Added| if let le::Thing::SceneryNear { pack, at, radius } = a.thing { Some((pack, at, radius)) } else { None };
+        let near = |a: &le::Added| if let le::Thing::SceneryNear { pack, at, radius, .. } = a.thing { Some((pack, at, radius)) } else { None };
         assert_eq!(added.iter().filter(|a| near(a) == Some(POT)).count(), 2);
         assert!(added.iter().all(|a| door(a) || near(a).is_some_and(|l| [POT, GRASS, SMALL_BOULDER].contains(&l))));
         // The way back goes to that point.
@@ -1323,7 +1323,7 @@ mod tests {
             let Piece::Added(a) = p else { continue };
             let door = matches!(a.thing, le::Thing::Scenery { pack: MERIDELL, tree: 0, leaf, piece } if DOOR_PIECES.iter().any(|d| (d.0, d.1) == (leaf, piece)));
             assert!(door || !matches!(a.thing, le::Thing::Scenery { .. }), "a single piece: {:?}", a.thing);
-            if let le::Thing::SceneryNear { pack, at, radius } = a.thing {
+            if let le::Thing::SceneryNear { pack, at, radius, .. } = a.thing {
                 rocks += usize::from(ROCKS.iter().any(|(l, _)| *l == (pack, at, radius)));
             }
         }

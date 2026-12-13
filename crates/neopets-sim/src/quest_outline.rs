@@ -111,14 +111,16 @@ impl Line {
     }
 }
 
-/// A choice the player can make: its words, the lines said after it, more choices, and whether it accepts (the quest
-/// starts, or the step is done, at its end).
+/// A choice the player can make: its words, the lines said after it, more choices, whether it accepts (the quest
+/// starts, or the step is done, at its end), and the actions picking it runs (`do`; the user's report, 2026-12-12: a
+/// choice couldn't run any, so a healer's "Yes" had to put its heal on a line).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Choice {
     pub label: String,
     pub say: Vec<Line>,
     pub ask: Vec<Choice>,
     pub accept: bool,
+    pub actions: Vec<String>,
 }
 
 /// What is said and done: the lines, the choices after them, and the actions run as the quest starts or the step is
@@ -392,7 +394,27 @@ fn branch(lines: &[Line], ask: &[Choice], accept: bool, finish: &[String], speak
             if c.label.trim().is_empty() {
                 return Err(refuse(part, "a choice with no words", "give each choice its words (\"choice\": \"Yes\")"));
             }
-            let t = branch(&c.say, &c.ask, c.accept, finish, speak, nodes, part)?;
+            let t = if c.actions.is_empty() {
+                branch(&c.say, &c.ask, c.accept, finish, speak, nodes, part)?
+            } else if c.say.is_empty() {
+                if !c.ask.is_empty() {
+                    return Err(refuse(part, "choices with no line before them", "give the line that asks (say) before the choices"));
+                }
+                // Nothing said after it: a node with no box carries what picking it does.
+                let mut actions = c.actions.clone();
+                if c.accept {
+                    actions.extend(finish.iter().cloned());
+                }
+                nodes.push(NodeOut { voice: "none".into(), text: String::new(), emote: None, hero: None, next: NodeNext::End, actions });
+                nodes.len() as u32
+            } else {
+                // What picking it does runs with the first line said after it.
+                let mut say = c.say.clone();
+                let mut first = c.actions.clone();
+                first.append(&mut say[0].actions);
+                say[0].actions = first;
+                branch(&say, &c.ask, c.accept, finish, speak, nodes, part)?
+            };
             to.push((c.label.clone(), t));
         }
         nodes[at].next = NodeNext::Ask(to);
@@ -1180,7 +1202,7 @@ fn choices(b: Vec<(String, Branch)>, finishes: &mut Vec<(Vec<Action>, Vec<Action
         .map(|(label, br)| {
             let accept = br.finish.is_some();
             finishes.extend(br.finish);
-            Choice { label, say: br.lines, ask: choices(br.ask, finishes), accept }
+            Choice { label, say: br.lines, ask: choices(br.ask, finishes), accept, actions: Vec::new() }
         })
         .collect()
 }
@@ -1897,6 +1919,21 @@ name 1 \"Lucy\"
 add 2 item 153 at -10 0 20
 add 3 item 153 at 0 0 35
 ";
+
+    #[test]
+    fn a_choice_runs_what_it_does() {
+        // The user's report, 2026-12-12: a choice couldn't run actions. With lines after it, they run with the first;
+        // with none, a node with no box carries them.
+        let mut o = sample();
+        o.giver.as_mut().unwrap().said.ask = vec![
+            Choice { label: "Yes".into(), say: vec![Line::new(Voice::Default, "Thank you!")], accept: true, actions: vec!["heal".into()], ..Choice::default() },
+            Choice { label: "No".into(), actions: vec!["flag 300 on".into()], ..Choice::default() },
+        ];
+        let c = compile(EMPTY, 91000, true, &o, &none).unwrap();
+        let t = &c.text;
+        assert!(t.contains("node 6 2 \"Lucy\" \"Thank you!\" do heal; step \"Lucy's neggs\" 1"), "{t}");
+        assert!(t.contains("ask \"Yes\" 2 \"No\" 3") && t.contains("node 6 3 none \"\" do flag 300 on"), "{t}");
+    }
 
     #[test]
     fn an_outline_compiles_into_the_lines_a_person_writes() {

@@ -5354,6 +5354,26 @@ impl Play {
         self.arrive((at, facing));
     }
 
+    /// A level script's `hero to X Y Z [look X Z]` (level_editor's script): the hero put at `at`; with a point to
+    /// look at, facing it with the camera behind him (for pictures), else facing south (+z) with the camera left
+    /// where it is, as before. A conversation of the level's left open (a question of two pressed at with Square: the
+    /// game answers those with Circle or Triangle) is closed first with no answer, so its box doesn't hold up the rest
+    /// of the script (the user's report, 2026-12-12). Whether one was closed.
+    pub fn script_hero_to(&mut self, at: [f32; 3], look: Option<[f32; 3]>) -> bool {
+        let closed = self.talk_run.take().is_some();
+        if closed {
+            self.choice_labels = None;
+            self.dialogue_open = false;
+            self.textbox.open = false;
+            self.talk_with = None;
+        }
+        match look {
+            Some(facing) => self.arrive((at, facing)),
+            None => self.player.loco.teleport(at, [0.0, 0.0, 1.0]),
+        }
+        closed
+    }
+
     /// Move the hero to a landing in the current world and put the camera behind it.
     fn arrive(&mut self, pose: ([f32; 3], [f32; 3])) {
         self.place_hero(pose);

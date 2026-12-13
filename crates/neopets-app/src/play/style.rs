@@ -1338,10 +1338,13 @@ fn copy_houses(d: &mut Dressing, e: &Edits, w: &World, style: &ls::Style, like: 
         let name = format!("House {n}");
         n += 1;
         let line = format!(
-            "add _ scenery {like} near {} {} {} at {} {} {} turn {} 0 0 size {s} {s} {s}\nname _ {}",
+            "add _ scenery {like} near {} {} {} walls {} {} {} at {} {} {} turn {} 0 0 size {s} {s} {s}\nname _ {}",
             ll::num(c.rect.at[0]),
             ll::num(c.rect.at[1]),
             ll::num(c.reach),
+            ll::num(2.0 * c.rect.half[0]),
+            ll::num(2.0 * c.rect.half[1]),
+            ll::num(c.rect.yaw),
             ll::num(p.at[0]),
             ll::num(y),
             ll::num(p.at[1]),
@@ -1577,7 +1580,7 @@ fn dress_fences(d: &mut Dressing, e: &Edits, lay: &mut WorldLay<'_>, style: &ls:
 /// The style's groups round each building: by its doors, at its corners and along its walls as the style's buildings
 /// have them (`level_style::group_spots`), each group of the style's kinds round buildings (as many of the group's
 /// first kind as the style's groups have of theirs), side by side against the wall. Whether any went down.
-fn dress_groups(d: &mut Dressing, e: &Edits, lay: &mut WorldLay<'_>, style: &ls::Style, density: f32) -> bool {
+fn dress_groups(d: &mut Dressing, e: &Edits, lay: &mut WorldLay<'_>, style: &ls::Style, density: f32, inside: &dyn Fn(f32, f32) -> bool) -> bool {
     let g = &style.groups;
     if g.buildings == 0 || g.kinds.is_empty() || d.homes.is_empty() {
         return false;
@@ -1594,7 +1597,7 @@ fn dress_groups(d: &mut Dressing, e: &Edits, lay: &mut WorldLay<'_>, style: &ls:
         }
         g.kinds[0].0
     };
-    let homes: Vec<(ls::Building, String, u32)> = d.homes.iter().map(|h| (h.b.clone(), h.name.clone(), h.id)).collect();
+    let homes: Vec<(ls::Building, String, u32)> = d.homes.iter().filter(|h| inside(h.b.rect.at[0], h.b.rect.at[1])).map(|h| (h.b.clone(), h.name.clone(), h.id)).collect();
     let mut any = false;
     for (hi, (b, name, id)) in homes.iter().enumerate() {
         let spots = ls::group_spots(b, g, density, &mut rng);
@@ -1716,7 +1719,10 @@ pub(crate) fn dress(input: &J) -> Vec<J> {
     };
     let cat = crate::level_tools::catalog_lines().unwrap_or_default();
     let homes = houses(e);
-    let plots: Vec<ls::House> = homes.iter().filter(|h| h.name.starts_with("Plot ")).cloned().collect();
+    // With an "area", only the plots and buildings standing in it are dressed (the town's plots aren't a farm's; the
+    // user's report, 2026-12-12: a dressing of a town's area put houses on the farm plots past it too).
+    let inside = |x: f32, z: f32| area.map_or(true, |a| x >= a[0] && x <= a[2] && z >= a[1] && z <= a[3]);
+    let plots: Vec<ls::House> = homes.iter().filter(|h| h.name.starts_with("Plot ") && inside(h.at[0], h.at[1])).cloned().collect();
     let paths = level_paths(e);
     let w = &scene.play.world;
     let mut d = Dressing { ops: Vec::new(), order_of_op: Vec::new(), answers: Vec::new(), placed: Vec::new(), keep_out: homes.iter().map(house_rect).collect(), homes: homes_of(e, &cat), seed };
@@ -1755,7 +1761,7 @@ pub(crate) fn dress(input: &J) -> Vec<J> {
         dress_houses(&mut d, e, w, &style, like, world, &plots, &cat);
     }
     let fenced = dress_fences(&mut d, e, &mut lay, &style, &plots, &paths, basis, density);
-    let grouped = dress_groups(&mut d, e, &mut lay, &style, density);
+    let grouped = dress_groups(&mut d, e, &mut lay, &style, density, &inside);
     if put_belt && area.is_none() {
         dress_belt(&mut d, e, w, &style, bounds, &paths);
     }

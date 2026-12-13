@@ -304,7 +304,7 @@ fn folder_list(f: usize) -> usize {
 fn file_entry(file: &std::path::Path) -> Option<Entry> {
     let name = file.file_stem()?.to_string_lossy().into_owned();
     let text = std::fs::read_to_string(file).ok()?;
-    let none = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 };
+    let none = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None };
     let (detail, thing) = if is_world_file(file) {
         match neopets_sim::prefab::WorldFile::read(&text) {
             Ok(w) => {
@@ -329,7 +329,7 @@ fn file_entry(file: &std::path::Path) -> Option<Entry> {
 /// A template listed (part 80): its name, what it makes and its blanks (their defaults are what the Templates folder
 /// puts in), and a letter's picture.
 fn template_entry(name: &str, file: &std::path::Path) -> Entry {
-    let none = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 };
+    let none = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None };
     let detail = match std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| neopets_sim::template::Template::read(name, &t).map_err(|m| m.error)) {
         Ok(t) => {
             let needed: Vec<&str> = t.blanks.iter().filter(|b| b.needed()).map(|b| b.name.as_str()).collect();
@@ -375,7 +375,7 @@ fn favourite_line(t: &Thing) -> Option<String> {
         Thing::Character { region, ordinal } => Some(format!("favourite character {region} {ordinal}")),
         Thing::Item { id } => Some(format!("favourite item {id}")),
         Thing::Scenery { pack, tree, leaf, piece } => Some(format!("favourite scenery {pack} {tree} {leaf} {piece}")),
-        Thing::SceneryNear { pack, at, radius } => Some(format!("favourite near {pack} {} {} {radius}", at[0], at[1])),
+        Thing::SceneryNear { pack, at, radius, .. } => Some(format!("favourite near {pack} {} {} {radius}", at[0], at[1])),
     }
 }
 
@@ -395,7 +395,7 @@ pub(crate) fn parse_favourites(text: &str) -> Vec<Thing> {
                 _ => continue,
             },
             (Some("favourite"), Some("near"), Some(pack), _, 6) => match (real(3), real(4), real(5)) {
-                (Some(x), Some(z), Some(radius)) => Thing::SceneryNear { pack, at: [x, z], radius },
+                (Some(x), Some(z), Some(radius)) => Thing::SceneryNear { pack, at: [x, z], radius, walls: None },
                 _ => continue,
             },
             _ => continue,
@@ -460,7 +460,7 @@ pub enum WorldTile {
 
 /// Part 64: a tile of the Worlds folders (a letter's picture).
 fn world_entry(name: String, detail: String, world: WorldTile) -> Entry {
-    Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: Some(world) }
+    Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: Some(world) }
 }
 
 /// A tile's picture: its thing's, or a plant's model in its world.
@@ -1400,7 +1400,7 @@ impl AddWindow {
     /// The Recent folder's entries (part 44): each thing as its folder lists it (by its numbers while that is still
     /// being read); a prefab whose file has gone is left out.
     fn recent_entries(&self) -> Vec<Entry> {
-        let blank = |name: String, detail: String| Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None };
+        let blank = |name: String, detail: String| Entry { name, detail, thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None }, group: None, file: None, plant: None, effect: None, ground: None, sound: None, world: None };
         self.recent
             .iter()
             .filter_map(|u| match u {
@@ -1557,7 +1557,7 @@ impl AddWindow {
                 Entry {
                     name: format!("Effect {}", d.id),
                     detail: format!("{} emitter{}, {what}", nodes.len(), if nodes.len() == 1 { "" } else { "s" }),
-                    thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 },
+                    thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None },
                     group: None,
                     file: None,
                     plant: None,
@@ -1630,7 +1630,7 @@ impl AddWindow {
                         self.lists[9].extend((0..n as u32).map(|c| Entry {
                             name: format!("Sound {c}"),
                             detail: format!("bank {b} sound {c}, {family}"),
-                            thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 },
+                            thing: Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None },
                             group: None,
                             file: None,
                             plant: None,
@@ -1724,7 +1724,7 @@ impl AddWindow {
                         self.lists[6].extend(w.plants.iter().map(|&(key, n)| Entry {
                             name: format!("{area}: {}", neopets_sim::foliage::key_name(key)),
                             detail: format!("world {}, key {key}, {n} plants there", w.pack),
-                            thing: Thing::SceneryNear { pack: w.pack, at: [0.0; 2], radius: 0.0 },
+                            thing: Thing::SceneryNear { pack: w.pack, at: [0.0; 2], radius: 0.0, walls: None },
                             group: None,
                             file: None,
                             plant: Some((w.pack, key)),
@@ -1738,7 +1738,7 @@ impl AddWindow {
                         self.lists[8].extend(w.grounds.iter().map(|g| Entry {
                             name: format!("{area}: texture {}", g.group),
                             detail: format!("world {}, {}x{}, about {:.0} square units of ground, one copy every {:.1} units", w.pack, g.width, g.height, g.area, g.repeat),
-                            thing: Thing::SceneryNear { pack: w.pack, at: [0.0; 2], radius: 0.0 },
+                            thing: Thing::SceneryNear { pack: w.pack, at: [0.0; 2], radius: 0.0, walls: None },
                             group: None,
                             file: None,
                             plant: None,
@@ -3279,17 +3279,17 @@ mod tests {
         assert_eq!(tile_text(&other, Some(&long)), "the old stone well");
         // The keys of the tiles: a kit piece's scenery, an effect's, a plant's, a ground texture's; none for an item,
         // a sound or a prefab.
-        let fx = Entry { effect: Some((12, 1)), ..entry("Effect 12", Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }) };
+        let fx = Entry { effect: Some((12, 1)), ..entry("Effect 12", Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None }) };
         assert_eq!(entry_key(&fx).map(|k| k.to_string()).as_deref(), Some("effect 12"));
         assert_eq!(tile_text(&fx, w.named(&fx)), "camp fire\nEffect 12");
-        let plant = Entry { plant: Some((909, 4)), ..entry("Farm: bushes", Thing::SceneryNear { pack: 909, at: [0.0; 2], radius: 0.0 }) };
+        let plant = Entry { plant: Some((909, 4)), ..entry("Farm: bushes", Thing::SceneryNear { pack: 909, at: [0.0; 2], radius: 0.0, walls: None }) };
         assert_eq!(entry_key(&plant).map(|k| k.to_string()).as_deref(), Some("foliage 909 4"));
-        let ground = Entry { ground: Some((909, 5, 8.0)), ..entry("Farm: texture 5", Thing::SceneryNear { pack: 909, at: [0.0; 2], radius: 0.0 }) };
+        let ground = Entry { ground: Some((909, 5, 8.0)), ..entry("Farm: texture 5", Thing::SceneryNear { pack: 909, at: [0.0; 2], radius: 0.0, walls: None }) };
         assert_eq!(entry_key(&ground).map(|k| k.to_string()).as_deref(), Some("texture 909 5"));
         let kit = entry("Farm: wall 1", Thing::Scenery { pack: 909, tree: 0, leaf: 77, piece: 2 });
         assert_eq!(w.named(&kit).map(|n| n.name.as_str()), Some("farm fence"));
         assert_eq!(entry_key(&entry("Apple", Thing::Item { id: 3 })), None);
-        assert_eq!(entry_key(&Entry { sound: Some((347, 1)), ..entry("Sound 1", Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 }) }), None);
+        assert_eq!(entry_key(&Entry { sound: Some((347, 1)), ..entry("Sound 1", Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None }) }), None);
         // The Hierarchy and the Inspector take the user's names.
         w.lists[0] = vec![entry("Whinny", Thing::Character { region: 910, ordinal: 0 })];
         assert_eq!(w.name_of(&Thing::Character { region: 910, ordinal: 0 }), Some("Whinny the bold"));
@@ -3329,7 +3329,7 @@ mod tests {
     fn a_scenery_piece_can_be_a_favourite() {
         // Report 405: a piece of a world's scenery and a copy of what stands round a point are kept as favourites too,
         // with the others, each once; a broken line is left out.
-        let favs = vec![Thing::Scenery { pack: 1023, tree: 0, leaf: 3274560, piece: 2 }, Thing::SceneryNear { pack: 909, at: [12.5, -3.0], radius: 4.0 }, Thing::Item { id: 7 }];
+        let favs = vec![Thing::Scenery { pack: 1023, tree: 0, leaf: 3274560, piece: 2 }, Thing::SceneryNear { pack: 909, at: [12.5, -3.0], radius: 4.0, walls: None }, Thing::Item { id: 7 }];
         let text = favourites_text("", &favs);
         assert!(text.contains("favourite scenery 1023 0 3274560 2\nfavourite near 909 12.5 -3 4\nfavourite item 7\n"), "{text}");
         assert_eq!(parse_favourites(&text), favs);
@@ -3358,7 +3358,7 @@ mod tests {
         assert_eq!((w.at, w.top), (Some(1), 0));
     }
 
-    const NONE: Thing = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0 };
+    const NONE: Thing = Thing::SceneryNear { pack: 0, at: [0.0; 2], radius: 0.0, walls: None };
 
     #[test]
     fn a_search_looks_in_every_folder_and_the_filters_keep_solid_things_and_a_world() {

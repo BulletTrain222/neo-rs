@@ -134,8 +134,11 @@ pub enum Thing {
     Scenery { pack: u32, tree: u32, leaf: u32, piece: u32 },
     /// A copy of every piece of world pack `pack`'s scenery standing within `radius` of (x, z) there and no wider
     /// than the circle (a tree with its trunk and each layer of its leaves, a bed of flowers, a boulder), its look
-    /// only. Its place puts that point at the bottom of the lowest piece.
-    SceneryNear { pack: u32, at: [f32; 2], radius: f32 },
+    /// only. Its place puts that point at the bottom of the lowest piece. `walls` (`walls W D YAW`): the footprint of
+    /// the building it copies (its width, depth and turn in that world, round the point): of a bigger piece that
+    /// reaches in (a street's walls joined from house to house), the upright triangles standing on it are taken too,
+    /// so a copied house has its walls (the user's report, 2026-12-12: roofs, doors and stairs but no walls).
+    SceneryNear { pack: u32, at: [f32; 2], radius: f32, walls: Option<[f32; 3]> },
 }
 
 /// How far round its point a `SceneryNear` copy reaches.
@@ -6230,8 +6233,11 @@ impl Edits {
                         Thing::Scenery { pack, tree, leaf, piece } => {
                             let _ = write!(s, "scenery {pack} {tree} {leaf} {piece}");
                         }
-                        Thing::SceneryNear { pack, at, radius } => {
+                        Thing::SceneryNear { pack, at, radius, walls } => {
                             let _ = write!(s, "scenery {pack} near {} {} {radius}", at[0], at[1]);
+                            if let Some([w, d, yaw]) = walls {
+                                let _ = write!(s, " walls {w} {d} {yaw}");
+                            }
                         }
                     }
                     s.push_str(&place_text(&a.place, false));
@@ -7476,7 +7482,17 @@ pub(crate) fn read_line(edits: &mut Edits, line: &str) -> Result<(), String> {
                                 if !(SCENERY_NEAR.0..=SCENERY_NEAR.1).contains(&radius) {
                                     return Err(format!("scenery near a point reaches {} to {} round it", SCENERY_NEAR.0, SCENERY_NEAR.1));
                                 }
-                                Thing::SceneryNear { pack, at, radius }
+                                let walls = if c.peek_bare() == Some("walls") {
+                                    c.at += 1;
+                                    let w = [c.float("the footprint's width")?, c.float("its depth")?, c.float("its turn")?];
+                                    if !(w[0] > 0.0 && w[1] > 0.0 && w[0].max(w[1]) <= 2.0 * SCENERY_NEAR.1) {
+                                        return Err(format!("a copy's walls are a footprint 0 to {} across", 2.0 * SCENERY_NEAR.1));
+                                    }
+                                    Some(w)
+                                } else {
+                                    None
+                                };
+                                Thing::SceneryNear { pack, at, radius, walls }
                             } else {
                                 Thing::Scenery { pack, tree: c.number("the tree")?, leaf: c.number("the leaf")?, piece: c.number("the piece")? }
                             }
@@ -11083,7 +11099,7 @@ script character 1023 4 off", "the land's character isn't brought in (a characte
     // Pieces.
     fm("add model", "piece", "add ID model PACK OBJECT at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("OBJECT", "whole", "the model's object in world PACK (--level-catalog model)")], "add 1 model 1023 5 at 0 0 10 turn 90 0 0", "a copy of a model of a disc world; solid box stops the hero at a box round it, solid off lets him through"),
     fm("add scenery", "piece", "add ID scenery PACK TREE LEAF PIECE at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("TREE", "whole", "its tree (--level-scenery PACK)"), fd("LEAF", "whole", "its leaf"), fd("PIECE", "whole", "its piece")], "add 2 scenery 1023 0 3 2 at 5 0 5", "a copy of one piece of a disc world's scenery, its look only"),
-    fm("add scenery near", "piece", "add ID scenery PACK near X Z RADIUS at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("RADIUS", "number", "how far round X Z").range(SCENERY_NEAR.0 as f64, SCENERY_NEAR.1 as f64)], "add 3 scenery 1023 near 10 20 6 at 0 0 0", "a copy of every piece of a disc world's scenery within RADIUS of X Z"),
+    fm("add scenery near", "piece", "add ID scenery PACK near X Z RADIUS [walls W D YAW] at X Y Z [turn YAW PITCH ROLL] [size W H D] [solid own|box|off] [hide]", &[fd("RADIUS", "number", "how far round X Z").range(SCENERY_NEAR.0 as f64, SCENERY_NEAR.1 as f64)], "add 3 scenery 1023 near 10 20 6 at 0 0 0", "a copy of every piece of a disc world's scenery within RADIUS of X Z"),
     fm("add character", "piece", "add ID character REGION RECORD at X Y Z [turn YAW PITCH ROLL] [size W H D] [walks PATH] [emerge E] [own [stay [RADIUS]]] [FIGHT] [hide]", &[fd("REGION", "whole", "its region (--level-catalog character)"), fd("RECORD", "whole", "its record in the region"), fd("E", "number", "how near the hero comes before it comes up from the ground").range(EMERGE_DISTANCE.0 as f64, EMERGE_DISTANCE.1 as f64), fd("RADIUS", "number", "how far from its place it goes (own stay)").range(0.0, STAY_RADIUS as f64)], "add 4 character 754 0 at 9 0 -6 turn 180 0 0 drop 52 money 5 stays", "a character of the disc: own acts as the game placed it, walks follows a path"),
     fm("add item", "piece", "add ID item ITEM at X Y Z [turn YAW PITCH ROLL] [size W H D] [price P|never [stock STOCK]] [hide]", &[fd("P", "whole", "its price in NeoPoints (a shop's item)").range(SALE_PRICES.0 as f64, SALE_PRICES.1 as f64), fd("STOCK", "whole", "how many can be bought").range(SALE_STOCK.0 as f64, SALE_STOCK.1 as f64)], "add 5 item 98 at -5 0 5", "an item lying on the ground; picked up once in the saved game"),
     fm("solid", "piece", "solid ID box|ramp|cylinder|steps at X Y Z [turn YAW PITCH ROLL] [size W H D] [invisible]", &[], "solid 6 box at 0 0 0 size 4 1 4", "something to stand on and walk into"),
@@ -14107,8 +14123,15 @@ bogus 13
         let (e, errors) = Edits::parse("neo-rs level 1\nadd 2 scenery 934 near -1264.9 1146.5 7.5 at 4 0 5\n");
         assert_eq!(errors, vec![]);
         let Some(Piece::Added(a)) = e.pieces.get(&2) else { panic!("{:?}", e.pieces) };
-        assert_eq!(a.thing, Thing::SceneryNear { pack: 934, at: [-1264.9, 1146.5], radius: 7.5 });
+        assert_eq!(a.thing, Thing::SceneryNear { pack: 934, at: [-1264.9, 1146.5], radius: 7.5, walls: None });
         assert_eq!(Edits::parse(&e.write()).0.pieces, e.pieces);
+        // With the footprint of the building it copies (its walls taken from a bigger piece).
+        let (e, errors) = Edits::parse("neo-rs level 1\nadd 2 scenery 1023 near 127.16 355.8 10.79 walls 17.58 12.02 46 at 4 0 5\n");
+        assert_eq!(errors, vec![]);
+        let Some(Piece::Added(a)) = e.pieces.get(&2) else { panic!("{:?}", e.pieces) };
+        assert_eq!(a.thing, Thing::SceneryNear { pack: 1023, at: [127.16, 355.8], radius: 10.79, walls: Some([17.58, 12.02, 46.0]) });
+        assert!(e.write().contains("scenery 1023 near 127.16 355.8 10.79 walls 17.58 12.02 46 at 4 0 5"), "{}", e.write());
+        assert!(!Edits::parse("neo-rs level 1\nadd 2 scenery 1023 near 0 0 5 walls 0 4 0 at 0 0 0\n").1.is_empty(), "no footprint");
         assert!(!Edits::parse("neo-rs level 1\nadd 2 scenery 934 near 0 0 500 at 0 0 0\n").1.is_empty(), "too far round");
     }
 

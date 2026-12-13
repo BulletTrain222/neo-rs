@@ -109,8 +109,10 @@ pub const BLOCK_CELLS: i32 = 25;
 pub const PLAIN_BLOCKS: i32 = 4;
 /// The most triangles a mesh may have, so that its route table (a quarter of a byte for each pair of triangles) is
 /// small and quick to make: past it the world is made again with the next of `TRIES`, and on the last a mesh still
-/// bigger is left out.
-pub const MOST_TRIANGLES: usize = 4000;
+/// bigger is left out. 12000 (it was 4000): a town of 59 houses (the user's Castle Town, 2026-12-12) has 7352 at
+/// 2-unit cells, made in about 4 s on the mesh's own thread (a table of 13.5 MB); at 4000 it fell to 4-unit cells,
+/// which a 4-wide street between houses doesn't hold, so six of its walkers stood off the mesh.
+pub const MOST_TRIANGLES: usize = 12000;
 /// The cells' size and the ground's `Settings::land_level` tried in turn.
 pub const TRIES: [(f32, f32); 4] = [(1.0, 0.3), (2.0, 1.0), (4.0, 3.0), (4.0, f32::INFINITY)];
 /// A mesh with less area than this (square units) is left out: a scrap a walker couldn't use.
