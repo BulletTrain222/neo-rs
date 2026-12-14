@@ -363,7 +363,7 @@ host's state or from events the host sends: effects, shots, sounds, music and fa
 | Rumble | Own controller only | [x] | [x] |
 | Controls and bindings | Per computer; on one PC, player 2 uses the second pad | [x] | [x] |
 | Display, audio volume, graphics | Per computer | [x] | [x] |
-| Sound listener | One PC: every player's view, each sound from the one that hears it loudest (Split screen sound, 2026-12-14), or player 1's. Online: each computer hears from its own player | [x] | [x] |
+| Sound listener | One PC: every player's view, each sound from the one that hears it loudest (Split screen sound, 2026-12-14), or player 1's; players 2 to 4's sounds at the Players 2 to 4 volume slider. Online: each computer hears from its own player | [x] | [x] |
 | Pickup and damage flashes | Own | [x] | [x] |
 
 ### C. Online plumbing

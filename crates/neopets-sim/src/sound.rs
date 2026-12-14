@@ -177,6 +177,11 @@ pub struct SoundManager {
     /// loudest, on that one's left or right; none (the original's, and the default) hears from
     /// `listener` alone.
     pub more_listeners: Vec<Listener>,
+    /// The share of its base volume a voice started now plays at (this build's; 0 to 1, 1.0 by
+    /// default): split screen on one computer sets it while player 2, 3 or 4 is the running
+    /// player (the Multiplayer page's Players 2 to 4 volume). A voice keeps the share it started
+    /// with.
+    pub gain: f32,
     /// The mixer's group levels (this build; 0 to 1, all 1.0 by default).
     pub mix: [f32; GROUPS],
     /// The levels the playing voices were last sent at (a change resends unpositioned voices).
@@ -187,7 +192,7 @@ impl Default for SoundManager {
     fn default() -> Self {
         let mut slots = [None; SLOTS];
         slots[MAIN] = Some(347);
-        Self { slots, loaded: Default::default(), voices: Vec::new(), next: 1, default_volume: 1024, requests: Vec::new(), listener: Listener::default(), more_listeners: Vec::new(), mix: [1.0; GROUPS], mix_sent: [1.0; GROUPS] }
+        Self { slots, loaded: Default::default(), voices: Vec::new(), next: 1, default_volume: 1024, requests: Vec::new(), listener: Listener::default(), more_listeners: Vec::new(), gain: 1.0, mix: [1.0; GROUPS], mix_sent: [1.0; GROUPS] }
     }
 }
 
@@ -234,6 +239,7 @@ impl SoundManager {
             return false;
         }
         let base = how.volume.unwrap_or(self.default_volume);
+        let base = if self.gain >= 1.0 { base } else { (base as f32 * self.gain.max(0.0)) as i32 };
         let group = how.group.unwrap_or(if slot == VOICE { VOICES } else { EFFECTS });
         if self.mixed(base, group) < 1 {
             return false;
@@ -476,6 +482,29 @@ mod tests {
     fn level() -> Listener {
         // A camera at the origin facing +z (rows right, up, forward) puts the listener 5 ahead.
         Listener::from_camera([0.0, 0.0, -5.0], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    }
+
+    /// Split screen's Players 2 to 4 volume: a voice started under a gain plays at that share,
+    /// placed or not, and keeps it on the updates; at 0 none starts; back at 1.0, full again.
+    #[test]
+    fn gain_scales_the_voices_started_under_it() {
+        let mut m = SoundManager { listener: level(), ..Default::default() };
+        m.loaded.insert(347);
+        let placed = [10.0, 0.0, 0.0];
+        let full = level().volume(placed, 1024, RADIUS, 0.0).unwrap();
+        m.gain = 0.5;
+        assert!(m.play(MAIN, 5, Play::default()));
+        assert!(m.play(MAIN, 6, Play { emitter: Some(placed), ..Default::default() }));
+        let vols: Vec<i32> = m.requests.iter().filter_map(|r| if let Request::Play { volume, .. } = r { Some(*volume) } else { None }).collect();
+        assert_eq!(vols, [512, level().volume(placed, 512, RADIUS, 0.0).unwrap()]);
+        m.gain = 0.0;
+        assert!(!m.play(MAIN, 7, Play::default()), "silent: not started");
+        m.gain = 1.0;
+        m.requests.clear();
+        m.update(&[]);
+        assert_eq!(m.requests, [Request::Set { id: 2, volume: level().volume(placed, 512, RADIUS, 0.0).unwrap(), pan: Some(level().pan(placed)) }], "the placed voice keeps its share");
+        assert!(m.play(MAIN, 8, Play { emitter: Some(placed), ..Default::default() }));
+        assert!(matches!(m.requests.last(), Some(Request::Play { volume, .. }) if *volume == full));
     }
 
     /// Split screen: a sound by player 2's view, out of player 1's hearing, is heard from player

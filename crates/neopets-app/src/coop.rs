@@ -117,6 +117,13 @@ pub fn assign<T: Copy + PartialEq>(connected: &[T], choice: [u8; MAX_PLAYERS], p
     out
 }
 
+/// The Players 2 to 4 volume as a share (0 to 1): the row's percent, or NEOPETS_OTHERS_VOLUME's
+/// (diagnostic, for traces too).
+pub fn others_volume(percent: u8) -> f32 {
+    let p = crate::envs::var("NEOPETS_OTHERS_VOLUME").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(percent);
+    p.min(100) as f32 / 100.0
+}
+
 /// Player `view`'s part of the window with `players` on screen, in half-window units (x, y,
 /// width, height out of 2 by 2); `side` is the two-player side-by-side layout.
 pub fn view_rect(players: usize, side: bool, view: usize) -> Option<[u32; 4]> {
@@ -215,6 +222,8 @@ pub fn read_coop(
     // The Multiplayer page's Split screen sound (NEOPETS_SPLIT_SOUND=player1, diagnostic, for
     // traces too: player 1's view alone).
     play.play.split_sound_all = settings.coop_sound_all && crate::envs::var("NEOPETS_SPLIT_SOUND").as_deref() != Ok("player1");
+    // The Multiplayer page's Players 2 to 4 volume (NEOPETS_OTHERS_VOLUME=percent, diagnostic).
+    play.play.others_volume = others_volume(settings.coop_others_volume);
     // The Gameplay page's Camera turning (NEOPETS_CAMERA_TURN=original, diagnostic, for traces too).
     play.play.camera_waits = settings.camera_waits && crate::envs::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     // The Display page's Field of view (NEOPETS_FOV=degrees, diagnostic, in DisplaySettings::load).

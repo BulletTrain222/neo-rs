@@ -673,6 +673,23 @@
   - **Built from SPEC-0033 Behavior 10** (neopets-sim hero.rs, state 56 `BOUNCE`): on every tick of air phase 5, after the landing choice, a patch of kind 17 or 18 under the hero gives state 56; phase 0 waits until he is within 0.1 of it (he falls on as he was), puts him on it and stops him; the dip (four ticks, 0.2 / 1 to 0.2 / 4) and the rise (four ticks, 0.2 / 5 to 0.2 / 2) play clip 68 with no gravity and no snap; the launch adds 5.0 to the vertical velocity and the stick's push (the camera's forward as it is and its left row, times the stick, times 5.0) and goes to state 7, whose take-off keeps the velocity on a pad of kind 17 or 18 and adds the jump's 8.75 (Behavior 50, Launch). Each landing on the pad bounces again. The game tells the hero the patch kind under his feet each pass (play.rs, beside the slow-walk patches of kind 1 and 6). The kind-18 form (the ground normal times 5.0 and its push in the air) is not built: the spec says no patch of kind 18 is on the disc.
   - Checked: unit tests of the spec's vectors (the heights -0.2, -0.3, -0.3667, -0.4167, -0.3767, -0.3267, -0.26, -0.16; vertical velocity 4.36, then 12.04 at the take-off, then 11.67; the top about 7.7 over the pad; the stick of forward 0.4 and side 0.1 adds 2.06); in 1363 on the awning a jump rises to 10.7 (3.2), lands on it in state 56 and the bounce reaches 15.1 (7.6); two pictures of the bounce; scenario "bug report 422", and the scenarios with jumps and climbs still pass.
   - Not verified: the other bounce pads (the spec counts 46 patches of kind 17 in the area packs; only 1363's awning was tried); what the camera does in a bounce against the original.
+- **Split screen: a Players 2 to 4 volume slider (2026-12-14; the user: "Can we add in a slider under the splitscreen sound. I want it to control the volume of any additional player. , just one slider"; this build's feature, no spec).**
+  - **The row:** Multiplayer page, This computer tab, under Split screen sound: **Players 2 to 4 volume**, a slider from Off to 100% in 5% steps (100% by default; `coop others volume` in the settings file). One level for players 2, 3 and 4 together; player 1 stays at the Sound page's levels.
+  - **What it scales:** every sound started while player 2, 3 or 4 is the player swapped in (play.rs `swap_player` sets `SoundManager::gain` from `Player::extra`).
+    - That is the sounds of its own turn: footsteps, landings, sword swings and what they hit, the jump grunt, the low-health beep.
+    - It also covers an enemy's hit on it and its hurt grunt (the enemy's strike swaps it in), and what it sets off in its turn, such as a door or a chest it opens.
+    - A voice keeps the level it started with; a change applies to the sounds after it.
+    - Online it does nothing (each computer's own player is as loud as player 1 here).
+  - **Checked:**
+    - Unit tests: `gain_scales_the_voices_started_under_it` (a placed and an unplaced voice at half, kept on the update; none at 0; full again after); the slider row (default, steps, the bar, saved, a value over 100 read as 100).
+    - Trace (world 934, player 2 walking away, NEOPETS_OTHERS_VOLUME): player 2's 44 footsteps and landings at 735 to 742 at 100%, 367 to 371 at 50%, none at 0%. The other sounds started were the same at 50% as at 100%.
+      - At 0% four more creature calls started. The trace has no audio side to report a sound's end, so at 100% and 50% the 48-voice pool was full (44 footsteps and 4 others) and they could not start. Their volumes were as at 100% (253 to 305).
+    - A picture of the Multiplayer page with the slider.
+  - **Diagnostics:** NEOPETS_OTHERS_VOLUME=percent.
+  - **Not verified:**
+    - By ear.
+    - Players 3 and 4.
+    - The low-health beep when player 1 and another player are both low: the beep plays once, at the level of whichever player started it.
 - **Split screen sound: every player hears (2026-12-14; the user: "For splitscreen can we make a audio options for the joiners or the extra? Right now it only plays sounds for player 1."; this build's feature, docs/MULTIPLAYER.md, no spec).**
   - **Before:** in split screen on one computer every sound was heard from player 1's camera (SPEC-0031's one listener). The other players' own footsteps and landings, and the creatures and the world's placed sounds near them, were quiet or not heard when they were away from player 1.
   - **Now:** a new row on the Multiplayer page's This computer tab, **Split screen sound**: Every player (the default) or Player 1 (as before; `coop sound = player 1` in the settings file).

@@ -2771,6 +2771,9 @@ struct HeroSight {
 
 #[derive(Clone)]
 pub struct Player {
+    /// Player 2, 3 or 4 (`add_player`), false for player 1: while it is the one swapped in
+    /// (`swap_player`), the sounds started are at `Play::others_volume`.
+    pub extra: bool,
     /// The standing hero's idle picker (SPEC-0033 Hero idle picker).
     pub idle: neopets_sim::hero::IdlePicker,
     /// This player's HUD record (co-op, not player 1, whose record is `Play::hud`): its bars
@@ -2999,6 +3002,11 @@ pub struct Play {
     /// player's view on the screen hears, a sound from whichever hears it loudest; false
     /// (Player 1), player 1's view alone, as before.
     pub split_sound_all: bool,
+    /// The Multiplayer page's Players 2 to 4 volume (this build's option; the user's request of
+    /// 2026-12-14: "I want it to control the volume of any additional player"), 0 to 1: the share
+    /// the sounds started while player 2, 3 or 4 is swapped in play at (its footsteps, swings and
+    /// what they hit, jump voice, hurt voice, warnings). Split screen on one computer only.
+    pub others_volume: f32,
     /// The Multiplayer page's Cutscenes (this build's option): Full screen.
     pub coop_scene_full: bool,
     /// This build's mouse look: the turn waiting for the next tick, [yaw, elevation] radians.
@@ -4369,6 +4377,7 @@ impl Play {
         }
         let mut play = Self {
             player: Player {
+                extra: false,
                 idle: Default::default(),
                 hud: Default::default(),
                 quick: Default::default(),
@@ -4477,6 +4486,7 @@ impl Play {
             follow_focal: neopets_sim::camera::FOCAL,
             coop_bump: false,
             split_sound_all: true,
+            others_volume: 1.0,
             coop_scene_full: true,
             mouse_turn: [0.0; 2],
             coop_bump_prev: Vec::new(),
@@ -26589,6 +26599,7 @@ impl Play {
         (p.quick, p.mote_panel, p.dpad, p.captions, p.door_confirm) = Default::default();
         (p.rumble, p.motor) = Default::default();
         self.place_seat(&mut p, seat);
+        p.extra = true;
         self.others.push(p);
         true
     }
@@ -27538,6 +27549,9 @@ impl Play {
     pub fn swap_player(&mut self, i: usize) {
         if let Some(p) = self.others.get_mut(i) {
             std::mem::swap(&mut self.player, p);
+            // Split screen on one computer: what starts while player 2, 3 or 4 is in plays at the
+            // Players 2 to 4 volume (online, every player's sounds are as they are).
+            self.sound.gain = if self.player.extra && !self.coop_remote && !self.net_follow { self.others_volume } else { 1.0 };
         }
     }
 
