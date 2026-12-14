@@ -18,8 +18,9 @@ const WALK: u32 = 2;
 const RUN: u32 = 3;
 
 /// This build's leash radius (report 423): the horizontal distance from the zone centre that a
-/// wander goal may reach. Not the original's; 0 in `Zone::leash` turns it off.
-pub const LEASH: f32 = 40.0;
+/// wander goal may reach. Not the original's; 0 in `Zone::leash` turns it off. 70 since the
+/// user asked on 2026-12-14 (40 before).
+pub const LEASH: f32 = 70.0;
 
 /// The tuning words: 11 from 0x2DB214.
 pub const BASE: u32 = 0x002D_B214;

@@ -6572,20 +6572,21 @@ SCENARIOS.append(("bug report 422: the awnings of the Mortog shrine (1363) are b
 
 # Bug report 423 (the user, in the Mortog shrine 1363: "These frogs can get too far away from the plate since they are
 # always loaded in ... Can you put a limit on how far they can get??"): SPEC-0029 Behavior 3's Mortogs walk the whole
-# world's mesh. This build keeps their goals within a leash of 40 round the Mortog zone's centre (mortog.rs LEASH). The
+# world's mesh. This build keeps their goals within a leash of 70 round the Mortog zone's centre (mortog.rs LEASH; 40
+# until the user asked for 70 on 2026-12-14). The
 # hero stands where the report was made for ten minutes; every 600 ticks the farthest Mortog from the zone's centre is
-# printed, and it stays within the leash (40 and a little for a walker's step past its goal).
+# printed, and it stays within the leash (70 and a little for a walker's step past its goal).
 def mortogs_leashed(out):
-    far = [float(m) for m in re.findall(r'MORTOGS tick \d+ zone \([^)]*\) radius [\d.]+ leash 40: farthest ([\d.]+);', out)]
+    far = [float(m) for m in re.findall(r'MORTOGS tick \d+ zone \([^)]*\) radius [\d.]+ leash 70: farthest ([\d.]+);', out)]
     if len(far) < 25:
         return f'{len(far)} MORTOGS lines with the leash, wanted 25 or more'
-    if max(far[1:]) > 42.0:
-        return f'a Mortog {max(far[1:]):.1f} from the zone centre (the leash is 40): {far}'
+    if max(far[1:]) > 72.0:
+        return f'a Mortog {max(far[1:]):.1f} from the zone centre (the leash is 70): {far}'
     return None
 
 
-SCENARIOS.append(("bug report 423: the Mortogs of the Mortog shrine (1363) stay within 40 of their zone's centre over ten minutes",
-                  "SPEC-0029 Behavior 3 (the idle pick, the zone rule, the hold's end); this build: a leash of 40 after the user's report",
+SCENARIOS.append(("bug report 423: the Mortogs of the Mortog shrine (1363) stay within 70 of their zone's centre over ten minutes",
+                  "SPEC-0029 Behavior 3 (the idle pick, the zone rule, the hold's end); this build: a leash of 70 after the user's report",
                   18000, 1363, ['--start', '-56.34,244.29,0.18'],
                   {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_MORTOGS': '600', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1'},
                   mortogs_leashed))
