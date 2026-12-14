@@ -173,13 +173,22 @@ pub struct Peer {
 pub struct Candidate {
     pub id: u64,
     pub position: Vec3,
-    pub action: u32,
+    /// Status 4 (strength) is active: the one status the picker tests (SPEC-0038 Behavior 43,
+    /// SPEC-0064 Map-search spells item 4; no animation is tested).
+    pub strength: bool,
     /// Current HP below maximum.
     pub wounded: bool,
     /// Not hidden, not script-held, not a petpet.
     pub filter: bool,
     /// A positive reanimation countdown.
     pub reanimating: bool,
+}
+
+/// The character keys the spell picker never takes (SPEC-0064 Map-search spells item 1: the
+/// minion kinds' own keys 2831 to 2837, 2851 to 2857, 2862, 2863, 2871 and 2874 to 2877). The
+/// spec names three more keys without giving them; asked as a request, not built.
+pub fn spell_excluded_key(key: i16) -> bool {
+    matches!(key, 2831..=2837 | 2851..=2857 | 2862 | 2863 | 2871 | 2874..=2877)
 }
 
 /// A row's map search (Behavior 9): types 0 and 1 look for items, 2 to 8 for a spell's target.
@@ -390,9 +399,14 @@ pub struct Strike {
     pub damage: f32,
     pub knockback: f32,
     pub unblockable: bool,
+    /// Slot flag 0x20: the hero shows the block reaction. On a normal strike it also makes the
+    /// strike blocked (the shield applies); the loop strike passes it with `blocked` clear, so
+    /// the hero blocks but takes the full damage (SPEC-0038 state 14; SPEC-0065 drain hit rule).
     pub force_blocked: bool,
     /// The strike was blocked (the hero guards facing the enemy, or flag 0x20).
     pub blocked: bool,
+    /// The loop strike of state 14, which never sends the enemy to the victory pose.
+    pub looped: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -880,15 +894,21 @@ impl Enemy {
             4 => p.strafe,
             _ => (5.0, 15.0),
         };
+        // The draw order (SPEC-0038 Behavior 4): the retreat float, only for approach 3 (no
+        // other approach reads it), then the f numerator, then the charge floats.
+        if p.approach == 3 {
+            self.retreat = rng.frange(p.retreat.0, p.retreat.1);
+        }
         let f = rng.range(20, 80) as f32 / 100.0;
         self.desired = lo + (hi - lo) * f;
-        self.retreat = rng.frange(p.retreat.0, p.retreat.1);
-        // Only a slot with a charge type gets a draw, from the selected slot's range (correction
-        // answered 2026-11-28; it drew for all four).
-        let s = p.slots[self.selected.unwrap_or(0)];
+        // Only a slot whose charge type is not -1 gets a draw, from the selected slot's range
+        // (SPEC-0038 Behavior 4 and Edge cases; charge kind 0, the Slorg's, draws too). Before
+        // the first choice no slot is selected and the original reads two words below slot 0's
+        // range; the rewrite default is a range of 0.0, so a counter charge then has length 0.
+        let range = self.selected.map_or((0.0, 0.0), |k| (p.slots[k].charge_min, p.slots[k].charge_max));
         for k in 0..4 {
-            if p.slots[k].charge != 0 {
-                self.charge[k] = rng.frange(s.charge_min, s.charge_max);
+            if p.slots[k].charge != -1 {
+                self.charge[k] = rng.frange(range.0, range.1);
             }
         }
     }
@@ -917,8 +937,10 @@ impl Enemy {
                 }
             }
             10 => {
-                if (v.has)(73) {
-                    a.anim = Some(73);
+                // A flyer's victory pose is 163 (SPEC-0065 Crokabek: the table has no 73).
+                let pose = self.shown(73);
+                if (v.has)(pose) {
+                    a.anim = Some(pose);
                 } else {
                     s = 0;
                 }
@@ -928,6 +950,8 @@ impl Enemy {
                 self.recovery = 0;
                 self.cooldown = [0; 4];
                 self.defence_hold = 0;
+                // The melee-swing latch is cleared too (SPEC-0038 state 19 entry work).
+                self.swing_latch = false;
                 self.joined = true;
                 self.alarmed = self.spawn.alarm.is_some();
             }
@@ -946,6 +970,11 @@ impl Enemy {
         if s == 8 {
             self.emerge = 0;
             self.ambush = 0;
+        }
+        // The coin run plays the gait the last walk left; after the idle states 5, 7 and 8 that
+        // is gait 0, the walk id 2 (SPEC-0064 Thief open question 5).
+        if matches!(s, 5 | 7 | 8) {
+            self.last_walk = 0;
         }
         // Behavior 10: entering an idle state from another redraws the quiet countdown (from 0,
         // the creation pass, it stays 0, so the first scan runs on the first tick).
@@ -1307,6 +1336,7 @@ impl Enemy {
             self.defence_hold = 0;
             self.recovery = 0;
             self.cooldown = [0; 4];
+            self.swing_latch = false;
             self.joined = true;
             self.alarmed = self.spawn.alarm.is_some();
         }
@@ -1321,10 +1351,10 @@ impl Enemy {
             } else {
                 Some(0)
             };
-            // Behavior 44 kind 0: a flyer's grounded countdown starts (the navmesh pick follows
-            // through the host on the next tick); kind 7 grounds an airborne Can Fly 1 enemy the
-            // same way.
-            if (kind == Some(0) && self.p.can_fly != 0) || (kind == Some(7) && self.p.can_fly == 1 && self.airborne()) {
+            // Behavior 44 kinds 0 and 7: an airborne Can Fly 1 enemy draws the grounded countdown
+            // (the navmesh pick follows through the host on the next tick). A further hit while
+            // grounded is kind 0 and does not redraw it (SPEC-0065 Crokabek).
+            if matches!(kind, Some(0) | Some(7)) && self.p.can_fly == 1 && self.airborne() {
                 self.ground(rng);
             }
             if let Some(kind) = kind {
@@ -1784,13 +1814,16 @@ impl Enemy {
         // Step 4, the retarget countdown: at 0, unless the Action-19 gate blocks (state 19 with
         // the sequencer in states 0 to 3), the navmesh is picked again and the state becomes 22
         // directly; then the countdown goes down (at -1 nothing happens).
-        if self.retarget == 0 && !self.attacking() {
+        // While the gate blocks the countdown stays at 0, and the write happens on the first
+        // later tick it passes (SPEC-0065 Crokabek, the way out).
+        let held = self.retarget == 0 && self.attacking();
+        if self.retarget == 0 && !held {
             self.repick = true;
             self.previous = self.state;
             self.state = 22;
             self.through = None;
         }
-        if self.retarget >= 0 {
+        if self.retarget >= 0 && !held {
             self.retarget -= 1;
         }
         // Step 5, the alarm-group check countdown: at 0 it reloads with int[15, 45] and the
@@ -1841,7 +1874,7 @@ impl Enemy {
             5 => self.wander_step(v, rng, &mut a),
             6 if self.patrol.is_some() => self.patrol_step(v, rng, &mut a),
             7 => self.sentry_step(v, rng, &mut a),
-            10 if a.anim.is_none() && (v.has)(73) => a.anim = Some(73),
+            10 if a.anim.is_none() && (v.has)(self.shown(73)) => a.anim = Some(self.shown(73)),
             22 => {
                 if self.through(75, v, &mut a) {
                     self.set(0, v, rng, &mut a);
@@ -1872,10 +1905,10 @@ impl Enemy {
     /// look (16, flying 147) unless the alert or lose-interest animation is current, the aim at
     /// the stored point (no walk), the notice test again (it passes only on an awareness-cycle
     /// tick): a pass requests the alert animation (18, flying 149; 82 for state 21), which runs
-    /// to its 0.99 gate before agro (no clip: agro at once). Without a pass the countdown runs
-    /// (not while the alert plays); at 0 or below the lose-interest animation (17, flying 148)
-    /// plays through and the setter returns to the default state (no clip: at once).
-    /// Interpretation: the aim weight 0.1 (the row's aim turn weight is not mapped here).
+    /// to its 0.99 gate before agro (no clip: agro at once on a notice pass; an alarm wake waits
+    /// for clip 0's gate). Without a pass the countdown runs (not while the alert plays); at 0
+    /// or below the lose-interest animation (17, flying 148) plays through and the setter
+    /// returns to the default state (no clip: at once). The aim uses the row's aim turn weight.
     fn search_step(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
         let fly = self.airborne();
         let alert = if self.state == 21 { 82 } else if fly { 149 } else { 18 };
@@ -1884,12 +1917,13 @@ impl Enemy {
         if cur != alert && cur != lose {
             a.anim = Some(if (v.has)(look) { look } else { self.idle(false, v, rng) });
         }
-        a.face = Some((self.last_seen, 0.1));
+        a.face = Some((self.last_seen, self.hold_turn()));
         if self.alerting || cur == alert {
-            if !(v.has)(alert) {
-                self.set(19, v, rng, a);
-                return;
-            }
+            // An alarm wake requests the alert id even when the table lacks it: the lookup miss
+            // plays clip 0 with the current id reading the alert id, and agro waits for that
+            // clip's gate (SPEC-0038 state table, state 2; SPEC-0064 Dark Knight item 4: 59
+            // ticks; SPEC-0065 Ixi: 57 and 79). A notice pass with no alert clip is in agro at
+            // once (below).
             self.alerting = true;
             a.anim = Some(alert);
             if cur == alert && v.clip.progress >= 0.99 {
@@ -2023,7 +2057,9 @@ impl Enemy {
         let fly = self.airborne();
         let (stand, look) = if fly { (144, 145) } else { (7, 8) };
         if s.int(0xC4) != 0 {
-            a.face = Some(([home[0] + s.facing[0], home[1] + s.facing[1], home[2] + s.facing[2]], 0.1));
+            // The look is along the placed facing at the row's aim weight (SPEC-0065 Death
+            // Knight open question 3).
+            a.face = Some(([v.position[0] + s.facing[0], v.position[1] + s.facing[1], v.position[2] + s.facing[2]], self.hold_turn()));
             a.anim = Some(stand);
             return;
         }
@@ -2073,7 +2109,8 @@ impl Enemy {
             if !v.locate.is_none_or(|f| f(at)) {
                 continue;
             }
-            if len(sub(v.hero, v.position)) <= m.greedy {
+            // The hero must be strictly farther than the greedy range, horizontally.
+            if hdist(v.hero, v.position) <= m.greedy {
                 continue;
             }
             target = Some(index);
@@ -2187,7 +2224,8 @@ impl Enemy {
             a.go = Some(Go::Toward(at));
             return;
         }
-        a.face = Some((at, 0.1));
+        // The chat turn uses the row's aim turn weight (SPEC-0038 Behavior 10).
+        a.face = Some((at, self.hold_turn()));
         // The pair has stopped: the talk time and the clip are drawn now.
         if self.chat_clip.is_none() {
             self.talk = rng.frange(so.talk.0, so.talk.1) as i32;
@@ -2208,7 +2246,9 @@ impl Enemy {
     /// distance and in view, one of at most ten at random; the chance roll (type 7 instead runs
     /// only while the caster is wounded); the recovery countdown below 1; then state 18.
     fn cast_search(&mut self, m: MapSearch, v: &View, rng: &mut Rng) {
-        if !self.p.display_default && self.hidden(v.clip.action) {
+        // A Display-0 caster casts nothing while it stands in its default state (hidden); state
+        // 21 is not blocked (SPEC-0064 hidden-start kinds item 1 and Map-search spells).
+        if !self.p.display_default && self.state == self.default_state as u32 {
             return;
         }
         if m.kind == 7 && !v.wounded {
@@ -2218,11 +2258,8 @@ impl Enemy {
             c.id != v.self_id
                 && match m.kind {
                     2 => c.reanimating,
-                    3 => c.action != 4 && c.filter,
-                    4 => c.action != 11 && c.filter,
-                    5 => c.action != 5 && c.filter,
+                    3..=5 | 7 => !c.strength && c.filter,
                     6 => c.wounded && c.filter,
-                    7 => c.action != 0 && c.filter,
                     8 => c.filter,
                     _ => false,
                 }
@@ -2281,14 +2318,15 @@ impl Enemy {
         let greedy = self.p.map_search.map_or(0.0, |m| m.greedy);
         // Step 1: the hero closer than the greedy range sends it to agro at once, with the
         // target kept (SPEC-0038 Behavior 39, corrected 2026-11-09; not the reset).
-        if len(sub(v.hero, v.position)) < greedy {
+        if hdist(v.hero, v.position) < greedy {
             self.set(19, v, rng, a);
             return;
         }
         let item = self.map_target.and_then(|t| v.items.iter().find(|it| it.0 == t)).copied();
         match item {
             Some((index, _, at)) => {
-                if len(sub(at, v.position)) < 1.0 {
+                // Arrival is horizontal (SPEC-0038 Behavior 39 step 2).
+                if hdist(at, v.position) < 1.0 {
                     a.consume = Some(index);
                     a.anim = Some(self.idle(false, v, rng));
                     self.map_target = None;
@@ -2426,7 +2464,9 @@ impl Enemy {
                 2 => matches!(self.outer, 5 | 6) && v.hero_recover,
                 3 => matches!(self.outer, 7 | 8) && v.hero_recover,
                 4 => self.outer == 2 && self.seq == 5,
-                5 => self.outer == 2 && self.seq == 4 && v.l1_held,
+                // The outer sub-state is not tested: an attack abandoned in state 4 leaves code
+                // 5 live while L1 is held (SPEC-0038 Behavior 14, code 5).
+                5 => self.seq == 4 && v.l1_held,
                 6 => self.outer == 10,
                 _ => false,
             };
@@ -2492,8 +2532,10 @@ impl Enemy {
             a.face = Some((v.hero, self.hold_turn()));
             self.line_wait -= 1;
         } else if self.line_arrived {
+            // A kind with no such clip sets the countdown at once (SPEC-0038 Behavior 45; SPEC-0065
+            // Evil Harris), so the table is tested first.
             let id = if self.airborne() { 163 } else { 73 };
-            if self.asked(id, v, a) {
+            if self.through(id, v, a) {
                 self.through = None;
                 self.line_wait = rng.range(600, 800);
                 self.line_point = self.stand_off(50.0, v, rng);
@@ -2681,33 +2723,28 @@ impl Enemy {
             }
             1 => {
                 let (rmin, rmax) = self.p.rush;
-                if !self.route {
-                    self.inner = if near_waypoint { 1 } else { 0 };
-                }
+                // The inner state's test runs first and the state it leads to acts in the same
+                // tick (SPEC-0038 Behavior 48 worked example: the think that sees d below the
+                // desired distance requests the hold clip; SPEC-0065 Basher B2).
+                self.inner = if !self.route {
+                    if near_waypoint { 1 } else { 0 }
+                } else {
+                    match self.inner {
+                        0 if d < self.desired => 1,
+                        1 if d < rmin => 2,
+                        1 if d > rmax => 0,
+                        0 | 1 => self.inner,
+                        _ if d > self.desired => 1,
+                        n => n,
+                    }
+                };
                 match self.inner {
                     0 => {
                         let g = if self.route && d > 2.0 * rmax { 2 } else { 0 };
                         self.walk(g, v.hero, v, a);
-                        if self.route && d < self.desired {
-                            self.inner = 1;
-                        }
                     }
-                    1 => {
-                        self.hold_anim(22, self.hold_turn(), v, a);
-                        if self.route {
-                            if d < rmin {
-                                self.inner = 2;
-                            } else if d > rmax {
-                                self.inner = 0;
-                            }
-                        }
-                    }
-                    _ => {
-                        self.walk(3, sub(v.hero, dir.map(|c| c * (rmax + 2.0))), v, a);
-                        if d > self.desired {
-                            self.inner = 1;
-                        }
-                    }
+                    1 => self.hold_anim(22, self.hold_turn(), v, a),
+                    _ => self.walk(3, sub(v.hero, dir.map(|c| c * (rmax + 2.0))), v, a),
                 }
             }
             3 => {
@@ -2722,43 +2759,27 @@ impl Enemy {
                         self.inner = 4;
                     }
                 } else {
+                    // As in outer 1: the test first, then the new inner state acts this tick.
+                    self.inner = match self.inner {
+                        4 if d > dmax => 3,
+                        4 if d < dmin => 5,
+                        4 if d < tmin => 6,
+                        3 if d < tmin => 6,
+                        3 if d < self.desired => 4,
+                        5 if d > self.desired => 4,
+                        5 if d < tmin => 6,
+                        3..=5 => self.inner,
+                        _ if d >= self.retreat => 4,
+                        n => n,
+                    };
                     match self.inner {
-                        4 => {
-                            // The 0.25 blend, then the class handler's aim at the row hold weight
-                            // (0x84; 0x88 for a flyer): an effective 1 - 0.75 (1 - w) (SPEC-0038
-                            // outer 3 inner 4).
-                            self.hold_anim(25, 1.0 - 0.75 * (1.0 - self.hold_turn()), v, a);
-                            if d > dmax {
-                                self.inner = 3;
-                            } else if d < dmin {
-                                self.inner = 5;
-                            } else if d < tmin {
-                                self.inner = 6;
-                            }
-                        }
-                        3 => {
-                            self.walk(0, v.hero, v, a);
-                            if d < self.desired {
-                                self.inner = 4;
-                            }
-                            if d < tmin {
-                                self.inner = 6;
-                            }
-                        }
-                        5 => {
-                            self.walk(3, sub(v.hero, dir.map(|c| c * dmax)), v, a);
-                            if d > self.desired {
-                                self.inner = 4;
-                            } else if d < tmin {
-                                self.inner = 6;
-                            }
-                        }
-                        _ => {
-                            self.walk(2, sub(v.hero, dir.map(|c| c * (tmax + 2.0))), v, a);
-                            if d >= self.retreat {
-                                self.inner = 4;
-                            }
-                        }
+                        // The 0.25 blend, then the class handler's aim at the row hold weight
+                        // (0x84; 0x88 for a flyer): an effective 1 - 0.75 (1 - w) (SPEC-0038
+                        // outer 3 inner 4).
+                        4 => self.hold_anim(25, 1.0 - 0.75 * (1.0 - self.hold_turn()), v, a),
+                        3 => self.walk(0, v.hero, v, a),
+                        5 => self.walk(3, sub(v.hero, dir.map(|c| c * dmax)), v, a),
+                        _ => self.walk(2, sub(v.hero, dir.map(|c| c * (tmax + 2.0))), v, a),
                     }
                 }
             }
@@ -2857,19 +2878,16 @@ impl Enemy {
                 e.inner = 11;
             }
         };
+        // The inner state's tests run first and the state they lead to acts in the same tick
+        // (SPEC-0063 Vector A: "inner 0; request 21" on one tick), as in outers 1 and 3.
         match self.inner {
             7 => {
-                self.walk(0, v.hero, v, a);
                 if d < self.desired {
                     self.hold = 0;
                     self.inner = 10;
                 }
             }
             8 | 9 => {
-                let side = unit([-dir[2], 0.0, dir[0]]);
-                let s = if self.inner == 8 { -2.0 } else { 2.0 };
-                let g = if self.inner == 8 { 6 } else { 5 };
-                self.walk(g, along(v.position, side, s), v, a);
                 self.hold -= 1;
                 if self.hold < 1 {
                     self.inner = 10;
@@ -2881,7 +2899,6 @@ impl Enemy {
                 tests(self);
             }
             10 => {
-                self.hold_anim(31, self.hold_turn(), v, a);
                 self.hold -= 1;
                 if self.hold <= 0 {
                     let r = rng.range(1, 3);
@@ -2895,7 +2912,6 @@ impl Enemy {
                 tests(self);
             }
             _ => {
-                self.walk(3, sub(v.hero, dir.map(|c| c * smax)), v, a);
                 if d > self.desired || v.blocked {
                     if v.blocked {
                         self.lock = 120;
@@ -2904,6 +2920,17 @@ impl Enemy {
                     self.inner = 10;
                 }
             }
+        }
+        match self.inner {
+            7 => self.walk(0, v.hero, v, a),
+            8 | 9 => {
+                let side = unit([-dir[2], 0.0, dir[0]]);
+                let s = if self.inner == 8 { -2.0 } else { 2.0 };
+                let g = if self.inner == 8 { 6 } else { 5 };
+                self.walk(g, along(v.position, side, s), v, a);
+            }
+            10 => self.hold_anim(31, self.hold_turn(), v, a),
+            _ => self.walk(3, sub(v.hero, dir.map(|c| c * smax)), v, a),
         }
     }
 
@@ -3011,7 +3038,7 @@ impl Enemy {
             if v.hero_held && v.spawn_bits & 0x20 != 0 {
                 let aim = unit([15.0 * v.facing[0], 15.0 * v.facing[1] + 8.0, 15.0 * v.facing[2]]);
                 a.grab = Some(Grab::Throw(aim.map(|c| c * s.throw_speed)));
-                a.strike = Some(Strike { slot: k, damage: 0.0, knockback: 0.0, unblockable: true, force_blocked: false, blocked: false });
+                a.strike = Some(Strike { slot: k, damage: 0.0, knockback: 0.0, unblockable: true, force_blocked: false, blocked: false, looped: false });
                 self.grab = 4;
                 self.seq = 4;
             } else if done {
@@ -3019,8 +3046,10 @@ impl Enemy {
             }
             return;
         }
+        // The recover state requests E without a table test: a missing E plays clip 0 and the
+        // strike state waits for its end (SPEC-0065 Swamp Tentacle slot 2 step 3: s + 65).
         a.rate = Some(s.recover_speed);
-        if !(v.has)(ke) || self.through(ke, v, a) {
+        if self.asked(ke, v, a) {
             self.seq = 5;
         }
     }
@@ -3037,9 +3066,9 @@ impl Enemy {
             a.face = Some((v.hero, 1.0));
         }
         // SPEC-0038 state 2: a missile slot aims at the hero every tick whatever its orient flag,
-        // at the row's aim turn weight (not mapped here; 1.0, the ground rows' usual value).
+        // at the row's aim turn weight (0x84; 0x88 for a flyer).
         else if s.kind == MISSILE && self.seq == 2 {
-            a.face = Some((v.hero, 1.0));
+            a.face = Some((v.hero, self.hold_turn()));
         }
         let cos = dot(v.facing, hdir(v.position, v.hero));
         let strike = |e: &mut Self, a: &mut Act| -> Option<bool> {
@@ -3048,7 +3077,7 @@ impl Enemy {
                 let unblockable = s.flags & 0x01 != 0;
                 let force_blocked = s.flags & 0x20 != 0;
                 let blocked = force_blocked || (!unblockable && v.hero_blocks);
-                a.strike = Some(Strike { slot: k, damage: s.damage, knockback: s.knockback, unblockable, force_blocked, blocked });
+                a.strike = Some(Strike { slot: k, damage: s.damage, knockback: s.knockback, unblockable, force_blocked, blocked, looped: false });
                 return Some(blocked);
             }
             None
@@ -3145,6 +3174,8 @@ impl Enemy {
                 a.rate = Some(s.wind_speed);
                 if self.through(ka, v, a) {
                     if (v.has)(kb) {
+                        // The strike word is stored from the tick the run clip is requested.
+                        a.rate = Some(s.strike_speed);
                         self.through(kb, v, a);
                         self.seq = 7;
                         self.ticks = 0;
@@ -3244,8 +3275,11 @@ impl Enemy {
                 }
                 if self.loop_count == 0 {
                     // SPEC-0038 Behavior 15: the loop strike calls the take-hit directly, with
-                    // no guard test, no hit list and no knockback.
-                    a.strike = Some(Strike { slot: k, damage: s.damage, knockback: 0.0, unblockable: true, force_blocked: false, blocked: false });
+                    // no guard test, no hit list and no knockback. Its blocked flag is slot flag
+                    // 0x20 (the Restless Spirit's 0x21 has it): the block reaction, with no shield
+                    // block, so the full damage (SPEC-0038 state 14; SPEC-0065 drain hit rule).
+                    let force_blocked = s.flags & 0x20 != 0;
+                    a.strike = Some(Strike { slot: k, damage: s.damage, knockback: 0.0, unblockable: true, force_blocked, blocked: false, looped: true });
                     self.loop_count = rng.range(s.loop_min, s.loop_max);
                 } else {
                     self.loop_count -= 1;
@@ -3814,7 +3848,8 @@ mod tests {
         for _ in 0..120 {
             let mut a = Act::default();
             e.chat_step(&v, &mut r, &mut a);
-            assert_eq!(a.face, Some(([5.0, 0.0, 0.0], 0.1)));
+            // The chat turn is at the row's aim turn weight (SPEC-0038 Behavior 10).
+            assert_eq!(a.face, Some(([5.0, 0.0, 0.0], e.hold_turn())));
             clips.push(a.anim.unwrap());
         }
         assert!(clips.iter().all(|&c| c == clips[0] && has(c)));
@@ -3855,8 +3890,8 @@ mod tests {
         e.state = 5;
         let sees = |_: Vec3| true;
         let has = |id: u32| id == 137;
-        let corpse = Candidate { id: 7, position: [10.0, 0.0, 0.0], action: 58, wounded: true, filter: true, reanimating: true };
-        let living = Candidate { id: 8, position: [5.0, 0.0, 0.0], action: 0, wounded: true, filter: true, reanimating: false };
+        let corpse = Candidate { id: 7, position: [10.0, 0.0, 0.0], strength: false, wounded: true, filter: true, reanimating: true };
+        let living = Candidate { id: 8, position: [5.0, 0.0, 0.0], strength: false, wounded: true, filter: true, reanimating: false };
         let list = [living, corpse];
         let mut v = view([100.0, 0.0, 0.0], &has);
         v.self_id = 1;
@@ -4420,6 +4455,95 @@ mod tests {
         let mut f = Enemy::new(p, Spawn::default(), &mut rng);
         f.die(&mut rng);
         assert!(f.retarget >= 60 && !f.airborne());
+    }
+
+    /// SPEC-0064 Dark Knight item 4 (and the Ixi rows of SPEC-0065): an alarm wake requests 18,
+    /// which the table lacks; the lookup miss plays clip 0 with the current id reading 18, and
+    /// agro comes at that clip's gate, not on the wake tick.
+    #[test]
+    fn an_alarm_wake_without_an_alert_clip_waits_for_the_gate() {
+        let has = |id: u32| id != 18;
+        let mut rng = Rng::seeded(5);
+        let mut e = Enemy::new(skeleton(), Spawn { default_state: 5, alarm: Some(1), ..Spawn::default() }, &mut rng);
+        e.state = 5;
+        let mut v = view([500.0, 0.0, 0.0], &has);
+        v.alarm_serial = 1;
+        let mut a = Act::default();
+        e.alarm_check(&v, &mut rng, &mut a);
+        assert_eq!((e.state, a.anim), (2, Some(18)));
+        v.clip = Clip { action: 2, progress: 0.3, finished: false };
+        let a = e.tick(&v, &mut rng);
+        assert_eq!((e.state, a.anim), (2, Some(18)));
+        v.clip = Clip { action: 18, progress: 0.5, finished: false };
+        let a = e.tick(&v, &mut rng);
+        assert_eq!((e.state, a.anim), (2, Some(18)));
+        v.clip = Clip { action: 18, progress: 0.99, finished: false };
+        e.tick(&v, &mut rng);
+        assert_eq!(e.state, 19);
+    }
+
+    /// SPEC-0064 Map-search spells: a Display-0 caster casts nothing in its default state, but
+    /// can in state 21; types 3 to 5 and 7 skip a candidate under strength (status 4) and test
+    /// no animation.
+    #[test]
+    fn a_hidden_caster_casts_only_outside_its_default_state() {
+        let mut p = Params::default();
+        p.display_default = false;
+        p.map_search = Some(MapSearch { distance: 120.0, chance: 101.0, timer: (120, 120), kind: 3, greedy: 0.0 });
+        let mut r = Rng::seeded(1);
+        let mut e = Enemy::new(p, Spawn { default_state: 7, ..Spawn::default() }, &mut r);
+        e.state = 7;
+        let sees = |_: Vec3| true;
+        let has = |id: u32| id == 137;
+        let strong = Candidate { id: 7, position: [10.0, 0.0, 0.0], strength: true, wounded: false, filter: true, reanimating: false };
+        let plain = Candidate { id: 8, position: [5.0, 0.0, 0.0], strength: false, wounded: false, filter: true, reanimating: false };
+        let list = [strong, plain];
+        let mut v = view([100.0, 0.0, 0.0], &has);
+        v.self_id = 1;
+        v.candidates = &list;
+        v.sees = Some(&sees);
+        e.map_search(&v, &mut r);
+        assert_eq!((e.state, e.cast_target), (7, None));
+        e.state = 21;
+        e.map_search(&v, &mut r);
+        assert_eq!((e.state, e.cast_target), (18, Some(8)));
+        assert!(spell_excluded_key(2831) && spell_excluded_key(2877) && !spell_excluded_key(2838));
+    }
+
+    /// SPEC-0038 Behavior 4: every slot whose charge type is not -1 draws its charge distance
+    /// (the Slorg's charge is kind 0); before the first choice the range is the rewrite's 0.0.
+    #[test]
+    fn a_kind_0_charge_draws_its_distance() {
+        let mut p = Params::default();
+        for k in 0..4 {
+            p.slots[k].charge = -1;
+        }
+        p.slots[2] = Slot { kind: MELEE, charge: 0, charge_min: 12.0, charge_max: 25.0, ..Slot::default() };
+        let mut r = Rng::seeded(3);
+        let mut e = Enemy::new(p, Spawn::default(), &mut r);
+        e.draw_distances(&mut r);
+        assert_eq!(e.charge[2], 0.0);
+        e.selected = Some(2);
+        e.draw_distances(&mut r);
+        assert!((12.0..25.0).contains(&e.charge[2]), "{}", e.charge[2]);
+        assert_eq!(e.charge[0], 0.0);
+    }
+
+    /// SPEC-0065 Crokabek: a hit on an airborne Can Fly 1 enemy grounds it (kind 7) and draws
+    /// the countdown; a further hit while grounded is kind 0 and keeps the countdown.
+    #[test]
+    fn a_hit_on_a_grounded_flyer_keeps_its_countdown() {
+        let mut p = skeleton();
+        (p.can_fly, p.ground_min, p.ground_max, p.flying_hit) = (1, 300.0, 900.0, 1);
+        let mut rng = Rng::seeded(9);
+        let mut e = Enemy::new(p, Spawn::default(), &mut rng);
+        e.state = 19;
+        e.retarget = 0;
+        e.take_hit(1, [10.0, 0.0, 0.0], &mut rng);
+        assert!(e.retarget >= 300, "{}", e.retarget);
+        let left = e.retarget;
+        e.take_hit(1, [10.0, 0.0, 0.0], &mut rng);
+        assert_eq!(e.retarget, left);
     }
 
     #[test]

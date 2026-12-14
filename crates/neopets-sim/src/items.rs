@@ -616,6 +616,28 @@ pub fn coin_split(amount: i32, denominations: &[i32], ids: &[u16]) -> Vec<u16> {
     out
 }
 
+/// SPEC-0021 Stolen Neopoints split into coins: while R is above 0, a 100, 25, 10 or 5 coin
+/// while R is at least that value, R falling by it; R of 1 to 4 spawns a 1 coin and R rises by
+/// 1, so the last 1 to 4 are paid as ones and then a 5 coin (an amount that is not a multiple
+/// of 5 pays out more than was taken: 7 gives 5, 1, 1, 1, 5).
+pub fn steal_split(amount: i32, denominations: &[i32], ids: &[u16]) -> Vec<u16> {
+    let id_of = |value: i32| denominations.iter().zip(ids).find(|(d, _)| **d == value).map(|(_, id)| *id);
+    let mut out = Vec::new();
+    let mut r = amount.max(0);
+    while r > 0 {
+        let (value, step) = match r {
+            100.. => (100, -100),
+            25.. => (25, -25),
+            10.. => (10, -10),
+            5.. => (5, -5),
+            _ => (1, 1),
+        };
+        out.extend(id_of(value));
+        r += step;
+    }
+    out
+}
+
 /// The luck gate: r = int[0, 100]; vetoed when trunc(luck x 4.166667) <= r.
 pub fn luck_passes(luck: i32, r: i32) -> bool {
     ((luck as f32 * 4.166667) as i32) > r
@@ -832,6 +854,17 @@ mod tests {
         let den = [100, 25, 10, 5, 1];
         let ids = [139u16, 138, 137, 136, 135];
         assert_eq!(coin_split(62, &den, &ids), vec![138, 138, 137, 135, 135]);
+        // The steal split (SPEC-0021): 48 is 25, 10, 10, 1, 1, then a 5 (52 in all); 10 is
+        // one 10; 7 is 5, 1, 1, 1, 5; 1 is four ones and a 5.
+        let value = |v: &[u16]| v.iter().map(|id| den[ids.iter().position(|i| i == id).unwrap()]).sum::<i32>();
+        let split = steal_split(48, &den, &ids);
+        assert_eq!(split.len(), 6);
+        assert_eq!(value(&split), 52);
+        assert_eq!(value(&steal_split(10, &den, &ids)), 10);
+        assert_eq!(value(&steal_split(7, &den, &ids)), 13);
+        assert_eq!(value(&steal_split(11, &den, &ids)), 19);
+        assert_eq!(value(&steal_split(1, &den, &ids)), 9);
+        assert_eq!(steal_split(1, &den, &ids).len(), 5);
         // A fixed count pays coins when the money roll fails; group -1 has no rolls.
         let mut index = |_: u32| 99;
         assert_eq!(drop_roll(None, &subs, 150, &mut index, &mut range), Drop::Coins(150));

@@ -162,14 +162,19 @@ def knight_waits(out):
 
 
 def knight_dodges(out):
-    # 1247's Death Knight against a swing every 60 ticks: he defends at least five times, and a dodge (clips 138 to 140) runs to its end.
-    n = len(re.findall(r'defence: Death Knight enters outer [57]', out))
+    # 1247's Death Knight against a swing every 60 ticks: he defends at least five times, and every dodge (clips 138 to
+    # 140) runs to its end (75 ticks or more) or until a later swing starts a new defence. That can come once the
+    # defence hold (row 0xE0) has run out (SPEC-0038 Melee defence: only outer 10 and the barred sequencer states bar
+    # the check, not the dodge); the dodge that ended on the tick it began (report 242) is what this catches.
+    entries = [int(t) for t in re.findall(r'defence: Death Knight enters outer [57] \(swing class \S+\) on tick (\d+)', out)]
     runs, last = [], None
     for t, c in ((int(a), int(b)) for a, b in re.findall(r'^ *FACING (\d+) .* clip (-?\d+) world 1247', out, re.M)):
         if c in (138, 139, 140):
-            runs = runs[:-1] + [runs[-1] + 1] if last == t - 1 else runs + [1]
+            runs = runs[:-1] + [(runs[-1][0], t)] if last == t - 1 else runs + [(t, t)]
             last = t
-    return None if n >= 5 and max(runs, default=0) >= 75 else f'{n} defences, dodges of {runs} ticks'
+    cut = [(a, b) for a, b in runs if b - a + 1 < 75 and b + 1 not in entries]
+    lengths = [b - a + 1 for a, b in runs]
+    return None if len(entries) >= 5 and runs and not cut else f'{len(entries)} defences, dodges of {lengths} ticks, cut short {cut}'
 
 
 def shut_out(out):
@@ -6590,6 +6595,59 @@ SCENARIOS.append(("bug report 423: the Mortogs of the Mortog shrine (1363) stay 
                   18000, 1363, ['--start', '-56.34,244.29,0.18'],
                   {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_MORTOGS': '600', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1'},
                   mortogs_leashed))
+
+# The enemy audit of 2026-12-14 (the user: "Yes, check them"), two of its fixes. (1) The Restless Spirit's drain is
+# the loop strike (sequencer state 14), whose slot flag 0x20 gives the hero the block reaction without the shield's
+# damage cut: he takes the full 10 and stays standing (state 1), with no hit reaction (it was state 17 and a plain hit).
+def spirit_drain_blocks(out):
+    drains = re.findall(r'hero took (\d+) \(slot 0(, block reaction)?\) on tick (\d+)', out)
+    if len(drains) < 3:
+        return f'{len(drains)} drains, wanted 3 or more'
+    plain = [int(t) for _, r, t in drains if not r]
+    if plain:
+        return f'drains with no block reaction on ticks {plain}'
+    states = {int(t): int(s) for t, s in re.findall(r'^ +(\d+) pos \(.*?\) state +(\d+)', out, re.M)}
+    hurt = [int(t) for _, _, t in drains if any(states.get(int(t) + k) == 17 for k in range(4))]
+    return f'the hero took a hit reaction after the drains of ticks {hurt}' if hurt else None
+
+
+SCENARIOS.append(("enemy audit: the Restless Spirit's drain gives Tor the block reaction and its full damage (990)",
+                  "SPEC-0038 Behavior 13 sequencer state 14 (the loop strike, slot flag 0x20); SPEC-0064 Restless Spirit",
+                  700, 990, ['--start', '99.7,24'],
+                  {'NEOPETS_TRACE_ATTACKS': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1'},
+                  spirit_drain_blocks))
+
+
+# (2) An enemy woken by its alarm group whose table has no alert id 18 plays clip 0 and waits for its gate before agro
+# (SPEC-0038 Behavior 3, the alerting branch of the search state; SPEC-0040 Behavior 3D). The Dark Ixi Spearmen of 822
+# went from state 2 to agro on the next tick; they wait about 57 ticks now.
+def ixi_alarm_waits(out):
+    seen, start, waits = {}, {}, []
+    tick = 0
+    for line in out.splitlines():
+        m = re.match(r'CHARS tick (\d+)', line)
+        if m:
+            tick = int(m.group(1))
+            continue
+        m = re.search(r'char Ixi Spearman 822 entity Some\((\d+)\).* state (\d+)', line)
+        if m:
+            e, s = m.group(1), int(m.group(2))
+            if seen.get(e) != s:
+                if s == 2:
+                    start[e] = tick
+                elif s == 19 and e in start:
+                    waits.append(tick - start.pop(e))
+                seen[e] = s
+    if len(waits) < 2:
+        return f'{len(waits)} Spearmen went from the alarm to agro, wanted 2 or more'
+    return None if min(waits) >= 50 else f'the Spearmen waited {waits} ticks, wanted 50 or more'
+
+
+SCENARIOS.append(("enemy audit: the Dark Ixi Spearmen woken by the alarm wait for clip 0's gate before agro (822)",
+                  "SPEC-0038 Behavior 3 (the alerting branch, a table without id 18); SPEC-0040 Behavior 3D",
+                  400, 822, ['--flag', '1', '--flag', '621', '--start', '-215,2095'],
+                  {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_CHARS': 'every:1'},
+                  ixi_alarm_waits))
 
 # Bug report 427 (the user, in Fyora's shrine garden 1398 at stage 5: "Once the whinny is on the pressure plate can you
 # keep it down until the whinny steps off. right now its looping where its going up and down constantly. This is how the

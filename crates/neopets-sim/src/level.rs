@@ -15719,7 +15719,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::FadeOut { seconds: 0.7, wait: true },
                         Action::FadeIn { seconds: 0.7, wait: false },
                         Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
-                        Action::EntityAnim { entity: opp as usize, anim: [71, 73, 73, 22, 73][r.min(4)], looped: false, wait: true, free: false },
+                        // The opponent's victory animation is not waited (SPEC-0041 1176, loss path).
+                        Action::EntityAnim { entity: opp as usize, anim: [71, 73, 73, 22, 73][r.min(4)], looped: false, wait: false, free: false },
                         Action::Message { line: 61 - r.min(4) as u16 },
                         Action::ReplaceExterior { slot: 90, plane: 0 },
                     ]);

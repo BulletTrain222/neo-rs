@@ -3451,8 +3451,6 @@ pub struct Play {
     showcase_fx: Option<usize>,
     /// The motion record's +0x23C: state 37's refusal of the ledge-drop test (R-0193).
     drop_refuse: i32,
-    /// The grab rumble's one shared countdown (word 0x2DD54C; SPEC-0029 Behavior 23), -1 at rest.
-    grab_rumble: i32,
     /// The Starlight Potion's item-effect object: its two effects and timer (SPEC-0021 item 57).
     starlight: Option<Starlight>,
     /// Sisters a navmesh edge turned back last tick (SPEC-0011 the blocked word).
@@ -4659,7 +4657,6 @@ impl Play {
             faerie_glow: None,
             orb_fx: [[None; 4]; 2],
             burst_fx: [[None; 2]; 2],
-            grab_rumble: -1,
             drop_refuse: 0,
             showcase_fx: None,
             drop_panel: None,
@@ -12311,6 +12308,36 @@ impl Play {
     /// A hit of `damage` from the hero at `from` on character i: SPEC-0038 Behavior 37, the
     /// common enemy's take-hit hook (doubling on entering agro, the hit reaction, facing the
     /// attacker), then the death hook at 0 HP; SPEC-0056, a townsfolk take-hit returns at once.
+    /// The shared plain HP subtraction (SPEC-0064 Minion Wizard row 216): no take-hit hook, so
+    /// no doubling, alert, agro change, hit reaction, flash or monster bar; at 0 the death hook
+    /// runs. The bosses with their own controllers keep their HP (this build's choice), and so
+    /// do the script's undamageable entities.
+    fn character_plain_damage(&mut self, i: usize, damage: i32, by: &str) {
+        let pack = self.world.pack;
+        let Some(c) = self.characters.get(i) else { return };
+        let own_controller = c.king.is_some() || c.ixi.is_some() || c.serpent.is_some() || c.gelert.is_some() || c.sister.is_some() || c.draik.is_some() || c.faerie.is_some() || c.fyora.is_some() || c.gnarfas.is_some() || c.dummy.is_some() || c.slot == CLOUD_SLOT;
+        let undamageable = c.entity.is_some_and(|e| level::undamageable(self.script_pack(pack)).contains(&e) || self.state.undamageable_now.contains(&e));
+        if damage <= 0 || own_controller || undamageable || self.standing_boss(i) || c.townsfolk.is_some() {
+            return;
+        }
+        let rng = &mut self.rng;
+        let c = &mut self.characters[i];
+        c.hp -= damage;
+        if let Some(e) = c.enemy.as_mut() {
+            if c.hp <= 0 && !e.is_dead() {
+                c.hp = 0;
+                e.die(rng);
+                self.payouts.push((c.pack, c.position, c.drop, std::mem::take(&mut c.carried_np)));
+            }
+        } else if c.hp <= 0 && c.dying.is_none() {
+            c.dying = Some(c.row.map_or(60, |r| r.disappear.max(1) as u32));
+            if c.row.is_some_and(|r| r.class == Some(17)) {
+                self.payouts.push((c.pack, c.position, c.drop, std::mem::take(&mut c.carried_np)));
+            }
+        }
+        self.last_hit = format!("{by}took {damage} from {} (hp {}, no take-hit)", if c.name.is_empty() { "(unnamed)" } else { &c.name }, c.hp.max(0));
+    }
+
     fn character_take_hit(&mut self, i: usize, damage: i32, from: [f32; 3], by: &str) {
         // A level editor's boss piece's boss only stands for its fight (play/quests.rs).
         if self.standing_boss(i) {
@@ -19018,8 +19045,9 @@ impl Play {
         let roused: Vec<(u32, Option<u8>)> = self.characters.iter().filter_map(|c| c.enemy.as_ref().filter(|e| !e.p.display_default && matches!(e.state, 19 | 2) && !e.is_dead()).map(|e| (c.pack, e.spawn.alarm))).collect();
         let world = &self.world;
         let mgr = &self.attack_mgr;
-        // SPEC-0038 Behavior 35's clear-area test reads the live pool's positions.
-        let pool: Vec<(u64, [f32; 3])> = self.characters.iter().filter(|c| c.dying.is_none() && c.hp > 0 && !c.inactive).map(|c| (c.id, c.position)).collect();
+        // SPEC-0038 Behavior 35's clear-area test reads the positions of every bound character,
+        // corpses and townsfolk included (SPEC-0038 whole-area pass).
+        let pool: Vec<(u64, [f32; 3])> = self.characters.iter().filter(|c| !c.inactive).map(|c| (c.id, c.position)).collect();
         // SPEC-0038 Behaviors 9 and 39: the current world's items for the map search, and the
         // items enemies consume this tick.
         let world_items: Vec<(usize, u16, [f32; 3])> = self.pools.get(&world.pack).map(|pool| pool.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|it| (i, it.id, it.position))).collect()).unwrap_or_default();
@@ -19035,9 +19063,9 @@ impl Play {
                 .map(|c| enemy::Candidate {
                     id: c.id,
                     position: c.position,
-                    action: c.anim.clip_state().action,
+                    strength: c.enemy.as_ref().is_some_and(|e| e.status(4)),
                     wounded: c.row.is_some_and(|r| c.hp < r.hit_points as i32),
-                    filter: !c.held && !c.pet_like() && c.townsfolk.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action)),
+                    filter: !c.held && !c.pet_like() && c.townsfolk.is_none() && c.hp > 0 && !enemy::spell_excluded_key(c.record_key) && !c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action)),
                     reanimating: c.enemy.as_ref().is_some_and(|e| e.reanimating()),
                 })
                 .collect()
@@ -19188,7 +19216,8 @@ impl Play {
             let own = e.spawn.alarm;
             v.alarm_serial = own.and_then(|g| self.alarms.get(&(world.pack, g)).copied()).unwrap_or(0);
             v.alarm_block = own.is_some() && roused.iter().any(|&(pk, g)| pk == world.pack && g.is_some_and(|g| Some(g) != own));
-            let near = |a: [f32; 3], b: [f32; 3]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() < 5.0;
+            // Horizontal distances (SPEC-0064 Skeleton rise).
+            let near = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]) < 5.0;
             v.clear = !near(p, hero) && !pool.iter().any(|&(o, q)| o != *id && near(p, q));
             let locate = |q: [f32; 3]| mesh.is_none_or(|m| m.locate_full(q).is_some());
             v.locate = Some(&locate);
@@ -19445,7 +19474,9 @@ impl Play {
         for (peer, with) in chats {
             let rng = &mut self.rng;
             if let Some(e) = self.characters.iter_mut().find(|c| c.id == peer).and_then(|c| c.enemy.as_mut()) {
-                if !matches!(e.state, 1 | 2 | 3 | 8 | 19 | 21) {
+                // The peer test excludes states 1, 2, 3, 19 and 21: a hidden peer in state 8 is
+                // pulled out of hiding into the chat, and hides again after it (R-0184).
+                if !matches!(e.state, 1 | 2 | 3 | 19 | 21) {
                     e.join_chat(with, rng);
                 }
             }
@@ -19459,7 +19490,7 @@ impl Play {
             let at = self.characters[i].position;
             let (from, to) = if sub == 5 { ([at[0], at[1] + 1.5, at[2]], [caster[0], caster[1] + 1.5, caster[2]]) } else { (launch, [at[0], at[1] + 1.5, at[2]]) };
             if self.shots.submit(neopets_sim::projectile::spell(sub, owner, element, from, to, target)) && sub == 5 {
-                self.character_take_hit(i, missing, launch, "a spell ");
+                self.character_plain_damage(i, missing, "a spell ");
             }
         }
         if let Some(pool) = self.pools.get_mut(&self.world.pack) {
@@ -19735,7 +19766,11 @@ impl Play {
             if poison_attack && lands {
                 self.hero_status(neopets_sim::status::POISON as i32, -1);
             }
-            let died = self.hero_hit(damage, s.knockback, s.blocked, f, format!("slot {}{}", s.slot, if s.blocked { ", blocked" } else { "" }));
+            // The loop strike's flag 0x20 shows the block reaction without the shield block
+            // (SPEC-0038 state 14; SPEC-0065 Restless Spirit drain): `force_blocked` with
+            // `blocked` clear. On a normal strike `force_blocked` implies `blocked`.
+            let react = s.blocked || s.force_blocked;
+            let died = self.hero_hit(damage, s.knockback, react, f, format!("slot {}{}", s.slot, if s.blocked { ", blocked" } else if react { ", block reaction" } else { "" }));
             // SPEC-0038 Behavior 13 and SPEC-0029 Behavior 35 (correction answered 2026-11-28): a
             // landed strike (damage above 0) shows the hit spark 220 and every blocked result the
             // block spark 221 at the contact point, so a damaging blocked strike shows both. The
@@ -19764,7 +19799,7 @@ impl Play {
                     let pack = self.world.pack;
                     let p = self.player.loco.position();
                     let spawn = |id: u16| neopets_sim::items::Spawn { id, point: [p[0], p[1] + 1.0, p[2]], placed: false, charm: false, s0: 0.25, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
-                    for id in neopets_sim::items::coin_split(taken, &self.coins.0, &self.coins.1) {
+                    for id in neopets_sim::items::steal_split(taken, &self.coins.0, &self.coins.1) {
                         self.spawn_item(pack, spawn(id));
                     }
                     self.last_fx = format!("stole {taken} Neopoints (slot {}) on tick {}", s.slot, self.ticks);
@@ -19804,7 +19839,8 @@ impl Play {
                 self.coop_running = false;
                 self.swap_player(k);
             }
-            if died {
+            // The loop strike never sends the enemy to the victory pose (SPEC-0038 state 14).
+            if died && !s.looped {
                 // A hit that leaves the hero at 0 HP: the attacker's victory pose (state 10).
                 if let Some(c) = self.characters.iter_mut().find(|c| c.id == at) {
                     let Character { enemy: Some(e), walker: Some(wk), anim, .. } = c else { continue };
@@ -19828,23 +19864,15 @@ impl Play {
                     self.player.held_at = Some(self.player.loco.position());
                     self.player.loco.state = hero_states::HELD;
                     self.player.loco.body.velocity = [0.0; 3];
-                    // SPEC-0033 Behavior 1C source 3: preset 0, 1.0 s, magnitude 0.7, with the
-                    // shared countdown loaded with 60.
+                    // SPEC-0033 Behavior 1C source 3: preset 0, 1.0 s, magnitude 0.7, once: the
+                    // repeat counter is never loaded, so the hold does not rumble again
+                    // (ANSWERS grab rumble repeat, High; SPEC-0064 and SPEC-0065 grab texts).
                     self.player.rumble.request(&self.rumble_presets, 0, 1.0, 0.7);
-                    self.grab_rumble = 60;
                 }
-                // Each strike-state tick of a hold: at 0 the rumble again and 60; then down by 1.
-                enemy::Grab::Hold => {
-                    if self.grab_rumble == 0 {
-                        self.grab_rumble = 60;
-                        self.player.rumble.request(&self.rumble_presets, 0, 1.0, 0.7);
-                    }
-                    self.grab_rumble -= 1;
-                }
+                enemy::Grab::Hold => {}
                 enemy::Grab::Refuse if self.player.loco.state != hero_states::DEAD => self.player.loco.state = hero_states::STANCE,
                 enemy::Grab::Throw(velocity) if self.player.loco.state != hero_states::DEAD => {
                     self.player.held_at = None;
-                    self.grab_rumble = -1;
                     self.knock_hero(velocity);
                 }
                 _ => {}
