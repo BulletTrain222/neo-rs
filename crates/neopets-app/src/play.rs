@@ -3031,6 +3031,10 @@ pub struct Play {
     pub net_follow: bool,
     /// Hosting online (part 57): what the level's events and chests did that the joiners see, for net.rs to send.
     pub net_level_out: Vec<crate::net::Event>,
+    /// Hosting online: the sounds started this tick that an online player's own computer makes
+    /// itself at once (its footsteps, landings, jump voice and Tor's swings): id, seat, kind
+    /// (net.rs `OWN_STEPS`, `OWN_SWING`); main.rs sends each with an `Event::Own`.
+    pub net_own_sounds: Vec<(usize, u8, u8)>,
     /// Joining: this side's own player moved at once from its controller (`predict_own`).
     pub predict: Predict,
     /// Characters hold the host's clips (net/sync.rs); released when this side stops following.
@@ -4482,6 +4486,7 @@ impl Play {
             coop_lost: false,
             net_follow: false,
             net_level_out: Vec::new(),
+            net_own_sounds: Vec::new(),
             net_pinned: false,
             coop_remote: false,
             coop_hold: [false; 3],
@@ -25948,8 +25953,16 @@ impl Play {
                 10 => &[(VOICE, 6), (VOICE, 8)],
                 _ => &[],
             };
+            // An online player's (hosting) from where it is, so the host hears it from there;
+            // its own computer plays them itself (`own_sounds_made`).
+            let first = self.sound.started();
+            let at = self.remote_running().then(|| self.player.loco.position());
             for &(slot, cue) in plays {
-                self.sound.play(slot, cue, Cue::default());
+                self.sound.play(slot, cue, Cue { emitter: at, ..Cue::default() });
+            }
+            self.own_sounds_made(first, crate::net::OWN_SWING);
+            if self.net_follow && self.predict.sounds && self.sound.started() > first {
+                self.predict.swing_heard = self.ticks + PREDICT_SWING_HEARD;
             }
             // SPEC-0036 Tor's sub-state 13 (the recoil): while the current action is not 26, the
             // recoil voice cue by the recoil material (SPEC-0028 Blade recoil; 13 for the
@@ -26804,15 +26817,21 @@ impl Play {
             let again: Vec<(u32, HeroInput, CameraPad)> = self.predict.inputs.iter().filter(|e| e.0 > from && e.0 < seq).copied().collect();
             self.predict.replayed = if again.len() <= PREDICT_REPLAY_MOST { again.len() } else { 0 };
             if self.predict.replayed > 0 {
+                // (Their sounds were the host's, heard then.)
+                self.predict.sounds = false;
+                let n = self.sound.requests.len();
                 for (k, i, p) in again {
                     self.predict_step(&i, p, k);
                 }
+                self.drop_sounds_since(n);
             }
             if crate::envs::var_os("NEOPETS_TRACE_PREDICT").is_some() {
                 println!("PREDICT tick {} starts from the host's input {from}: {} ticks run again", self.ticks, self.predict.replayed);
             }
         }
+        self.predict.sounds = true;
         self.predict_step(input, pad, seq);
+        self.predict.sounds = false;
         true
     }
 
@@ -26826,6 +26845,9 @@ impl Play {
         self.hero_index = who;
         self.weapon = self.equipment.entries[0][who];
         self.shield = self.equipment.entries[1][who];
+        // Its swing sounds from its own hero's and weapon's blocks, kept and played at once
+        // (main.rs; before, a swing was heard when the host's copy came, a round trip later).
+        let slots = self.coop_hero_sound_slots();
         // Tor's swings start here at once too (the host's game decides what they hit): with a
         // weapon, not stunned. Roberta's attacks and the air attacks stay the host's.
         let swings = who == 0 && self.weapon.is_some() && !self.player.statuses.active(neopets_sim::status::STUN) && crate::envs::var("NEOPETS_NET_PREDICT_ATTACK").map_or(true, |v| v.trim() != "0");
@@ -26860,6 +26882,10 @@ impl Play {
             self.player.hero.chain_step(at, facing);
         }
         self.player.items_drawn = self.hero_items();
+        {
+            use neopets_sim::sound as snd;
+            (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]) = (slots[0], slots[1], slots[2]);
+        }
         (self.hero_index, self.weapon, self.shield) = saved;
         self.coop_running = false;
         self.swap_player(0);
@@ -27044,9 +27070,10 @@ impl Play {
             self.hero_index = who;
             self.weapon = self.equipment.entries[0][who];
             self.shield = self.equipment.entries[1][who];
-            // On one PC its sounds come from its own voice, weapon and shield blocks for its step
-            // (online the host's sounds go to the joiner as they are).
-            let hero_slots = (!self.coop_remote).then(|| self.coop_hero_sound_slots());
+            // Its sounds come from its own voice, weapon and shield blocks for its step (online
+            // too: before, an online player's swings played player 1's blocks, and its footsteps,
+            // landings and jump voice were not made at all).
+            let hero_slots = Some(self.coop_hero_sound_slots());
             self.camera_step(pad);
             // Player 2's lock-on and target list (its attack turn and aim) and its own talker
             // list, as player 1's.
@@ -27260,7 +27287,7 @@ impl Play {
             self.player.items_drawn = self.hero_items();
             self.pickup_step();
             // Its own footsteps, landings, jump voice and warnings (the user's report: only
-            // player 1 was heard), on one PC.
+            // player 1 was heard), on one PC and online.
             if hero_slots.is_some() {
                 std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
                 std::mem::swap(&mut self.last_state, &mut self.player.last_state);
@@ -28103,6 +28130,7 @@ impl Play {
     /// co-op each other player's in its step, from its own blocks (`coop_hero_sound_slots`).
     fn hero_sounds(&mut self) {
         use neopets_sim::sound::{self as snd, Play};
+        let first = self.sound.started();
         let p = self.player.loco.position();
         let state = self.player.loco.state;
         let grounded = self.player.loco.body.gap < 0.1;
@@ -28158,11 +28186,18 @@ impl Play {
                 self.sound.play(snd::MAIN, c, Play { emitter: Some(p), ..Default::default() });
             }
         }
-        // Jump take-off: voice cue 10.
+        // Jump take-off: voice cue 10 (an online player's, hosting, from where it is).
+        let remote = self.remote_running();
         if !airborne(self.last_state) && ((hero_states::JUMP..=hero_states::JUMP_RUN).contains(&state) || (43..=46).contains(&state)) {
-            self.sound.play(snd::VOICE, 10, Play::default());
+            self.sound.play(snd::VOICE, 10, Play { emitter: remote.then_some(p), ..Play::default() });
         }
         self.last_state = state;
+        self.own_sounds_made(first, crate::net::OWN_STEPS);
+        // An online player's warnings are for its own computer alone (its joiner plays them,
+        // `own_hero_sounds`), not the host's.
+        if remote {
+            return;
+        }
         // Low health: cue 157 every tick below 0.15 of the maximum, with do-not-restart.
         if self.player.hero_hp > 0 && (self.player.hero_hp as f32) < 0.15 * self.player.hero_max as f32 {
             self.sound.play(snd::MAIN, 157, Play { do_not_restart: true, ..Default::default() });
@@ -28195,6 +28230,68 @@ impl Play {
         saved
     }
 
+    /// Hosting online: whether the running step is an online player's (`coop_remote`).
+    fn remote_running(&self) -> bool {
+        self.coop_remote && self.coop_running
+    }
+
+    /// Hosting online: the sounds started since voice `first` in an online player's step are
+    /// ones its own computer makes itself (`kind`: net.rs `OWN_STEPS` or `OWN_SWING`), for
+    /// main.rs to mark (`Event::Own`).
+    fn own_sounds_made(&mut self, first: usize, kind: u8) {
+        if !self.remote_running() {
+            return;
+        }
+        let seat = self.coop_seat as u8;
+        for id in first..self.sound.started() {
+            self.net_own_sounds.push((id, seat, kind));
+        }
+    }
+
+    /// The sound requests from `n` on are not played: dropped, and their voices forgotten by
+    /// the sound manager (as ones the driver never started).
+    pub fn drop_sounds_since(&mut self, n: usize) {
+        if n >= self.sound.requests.len() {
+            return;
+        }
+        let ids: Vec<usize> = self.sound.requests[n..].iter().filter_map(|r| match r {
+            neopets_sim::sound::Request::Play { id, .. } => Some(*id),
+            _ => None,
+        }).collect();
+        self.sound.requests.truncate(n);
+        self.sound.not_started(&ids);
+    }
+
+    /// Joining: this side's own player's footsteps, landings, jump voice and low-health and
+    /// low-magic warnings, made here each tick from its own place and clip, heard from `ears`
+    /// (this side's view), at once (the host's copies, a round trip later, are not played:
+    /// net.rs `Event::Own`). Before, the host made none of them for an online player.
+    pub fn own_hero_sounds(&mut self, ears: neopets_sim::sound::Listener) {
+        if !self.net_follow || self.others.is_empty() {
+            return;
+        }
+        self.swap_player(0);
+        let saved = (self.hero_index, self.weapon, self.shield);
+        let who = self.player.who.min(1);
+        self.hero_index = who;
+        self.weapon = self.equipment.entries[0][who];
+        self.shield = self.equipment.entries[1][who];
+        let slots = self.coop_hero_sound_slots();
+        let listener = std::mem::replace(&mut self.sound.listener, ears);
+        std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
+        std::mem::swap(&mut self.last_state, &mut self.player.last_state);
+        self.hero_sounds();
+        std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
+        std::mem::swap(&mut self.last_state, &mut self.player.last_state);
+        self.sound.listener = listener;
+        {
+            use neopets_sim::sound as snd;
+            (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]) = (slots[0], slots[1], slots[2]);
+        }
+        (self.hero_index, self.weapon, self.shield) = saved;
+        self.swap_player(0);
+    }
+
     /// Creature blocks and animation sounds (SPEC-0031): the blocks the resident characters'
     /// main tables name are held in slots 6 to 24 while referenced; a character whose animation
     /// changes to one with a sound word plays its cue once at its position, or keeps a
@@ -28204,9 +28301,10 @@ impl Play {
         let mut wanted: Vec<u32> = self.characters.iter().flat_map(|c| c.sound_blocks.iter().copied()).collect();
         // The sound banks the level's sounds come from (part 41), held while the world is up.
         wanted.extend(self.world.user_banks.iter().copied());
-        // Local co-op: the other players' own voice, weapon and shield blocks are held too, so
-        // their cues play from them (`coop_hero_sound_slots`; a second hero or other gear).
-        if !self.coop_remote {
+        // The other players' own voice, weapon and shield blocks are held too, so their cues
+        // play from them (`coop_hero_sound_slots`; a second hero or other gear): on one PC, and
+        // online, where the host plays an online player's step and its joiner its own sounds.
+        {
             use neopets_sim::sound as snd;
             for o in &self.others {
                 let who = o.who.min(1);
@@ -31696,7 +31794,16 @@ pub struct Predict {
     /// new state applies the last one again, or one carried on by its movement, with the same
     /// input number: compared, it put the player toward a guessed place).
     pub compared: u64,
+    /// Until this tick the host's copies of this player's swing sounds are not played: this side
+    /// played its own (`predict_step`; net.rs `OWN_SWING`).
+    pub swing_heard: u64,
+    /// The step running is this tick's own, whose sounds are played (not a tick run again).
+    pub sounds: bool,
 }
+
+/// How long after this side's own swing sound the host's copies of its swing sounds are passed
+/// over (a second: more than a round trip; a swing the host makes alone, later, is heard).
+pub const PREDICT_SWING_HEARD: u64 = 60;
 
 /// The most ticks a start of the prediction runs again (a second; more and it starts from the
 /// host's place as it is).

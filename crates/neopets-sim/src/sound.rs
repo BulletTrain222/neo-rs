@@ -430,9 +430,16 @@ impl SoundManager {
         self.requests.extend(sets.into_iter().map(|(id, volume, pan)| Request::Set { id, volume, pan }));
     }
 
-    /// The voices started so far (diagnostic).
+    /// The voices started so far (diagnostic), and the id the next voice started takes.
     pub fn started(&self) -> usize {
         self.next
+    }
+
+    /// The voices started from now on are numbered from `base` at the least (this build's
+    /// online joiner: its own player's sounds go to its sound driver beside the host's, whose
+    /// ids come as 32-bit numbers, so its own are numbered above them).
+    pub fn ids_from(&mut self, base: usize) {
+        self.next = self.next.max(base);
     }
 
     /// The voices not told to stop.
@@ -581,6 +588,22 @@ mod tests {
         assert_eq!(shield_block(false, None), 456);
         assert_eq!(shield_block(true, None), 459);
         assert_eq!((power_block(Some(160)), power_block(Some(173)), power_block(None)), (477, 490, 485));
+    }
+
+    #[test]
+    fn ids_from_numbers_later_voices_from_the_base() {
+        let mut m = SoundManager::default();
+        m.loaded.insert(347);
+        assert!(m.play(MAIN, 1, Play::default()));
+        m.ids_from(1 << 20);
+        assert!(m.play(MAIN, 2, Play::default()));
+        m.ids_from(5);
+        assert!(m.play(MAIN, 3, Play::default()));
+        let ids: Vec<usize> = m.requests.iter().filter_map(|r| match r {
+            Request::Play { id, .. } => Some(*id),
+            _ => None,
+        }).collect();
+        assert_eq!(ids, [1, 1 << 20, (1 << 20) + 1], "a lower base changes nothing");
     }
 
     #[test]

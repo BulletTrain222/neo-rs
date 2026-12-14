@@ -2685,6 +2685,25 @@ fn step_sim(
                 }
                 out.seq = play.play.ticks as u32;
                 netr.outgoing = Some(out);
+                // The host's voices that ended here (or never started) are forgotten (net.rs
+                // `Net::voices`), and all of them with a new game here.
+                if netr.voices_game != play.play.generation {
+                    netr.voices_game = play.play.generation;
+                    netr.voices.clear();
+                    netr.unplayed.clear();
+                }
+                // NEOPETS_NET_KEEP_VOICES (diagnostic): kept until a stop, as before 2026-12-14.
+                if crate::envs::var_os("NEOPETS_NET_KEEP_VOICES").is_none() {
+                    for id in &play.play.sound_finished {
+                        netr.voices.remove(id);
+                    }
+                }
+                // This side's own voices are numbered above the host's 32-bit ones
+                // (`Play::own_hero_sounds`).
+                play.play.sound.ids_from(1 << 32);
+                // NEOPETS_NET_OWN_SOUNDS=0 (diagnostic): this side's own player's sounds are the
+                // host's, a round trip late, as before 2026-12-14.
+                let own_sounds = crate::envs::var("NEOPETS_NET_OWN_SOUNDS").map_or(true, |v| v.trim() != "0");
                 let sounds = play.play.sound.requests.len();
                 let clips = (play.play.stinger_requests.len(), play.play.emote_requests.len());
                 let movies = play.play.state.movie_queue.len();
@@ -2711,7 +2730,23 @@ fn step_sim(
                 if input.attack && !swing_before && play.play.predict.attack_response.is_none() {
                     play.play.predict.attack_response = Some(play.play.ticks);
                 }
+                // This side's own player's sounds (its swings, with its moves; its footsteps,
+                // landings, jump voice and warnings) are played at once, from its own view; the
+                // rest of its own game's sounds are not (the host's come as events).
+                let mine_from = play.play.sound.requests.len();
                 let _ = play.play.predict_own(&input, pad, seq);
+                if own_sounds {
+                    let (eye, forward, _, _) = play.play.view();
+                    play.play.own_hero_sounds(net::listener_of(eye, forward));
+                }
+                let mine: Vec<neopets_sim::sound::Request> = if own_sounds { play.play.sound.requests.drain(mine_from..).collect() } else { Vec::new() };
+                if crate::envs::var_os("NEOPETS_TRACE_OWNSOUND").is_some() {
+                    for r in &mine {
+                        if let neopets_sim::sound::Request::Play { block, cue, volume, .. } = r {
+                            println!("OWNSOUND tick {} played here: block {block} cue {cue} volume {volume}", play.play.ticks);
+                        }
+                    }
+                }
                 if let Some(o) = netr.outgoing.as_mut() {
                     o.seq = seq;
                 }
@@ -2774,12 +2809,14 @@ fn step_sim(
                     let cpu = std::mem::take(&mut netr.cpu_us);
                     let own_stalls = std::mem::take(&mut netr.own_smooth.2);
                     let own_jerks = std::mem::take(&mut netr.own_jerk.1);
-                    println!("NETEV joiner tick {}: {} host events played, {} own sound requests dropped this tick; {} states since the last line, largest gap {} ms, {} ticks with no new state; the host's hero stalled {} times, largest step {:.2}; buffer {} (most {}, holding {}); apply {:.1} us a tick; your hero stalled {} times, jerked {} times", play.play.ticks, netr.applied, play.play.sound.requests.len() - sounds, netr.gap_states, netr.gap_max, netr.repeats, netr.smooth.2, netr.smooth.3, netr.queue.len(), netr.queue_most, netr.hold, cpu as f32 / 300.0, own_stalls, own_jerks);
+                    let voices_ns = std::mem::take(&mut netr.voices_ns);
+                    println!("NETEV joiner tick {}: {} host events played, {} own sound requests dropped this tick; {} states since the last line, largest gap {} ms, {} ticks with no new state; the host's hero stalled {} times, largest step {:.2}; buffer {} (most {}, holding {}); apply {:.1} us a tick; your hero stalled {} times, jerked {} times; {} host voices kept ({:.1} us a tick here; the sound pass {} requests, {:.1} us a tick)", play.play.ticks, netr.applied, play.play.sound.requests.len() - sounds, netr.gap_states, netr.gap_max, netr.repeats, netr.smooth.2, netr.smooth.3, netr.queue.len(), netr.queue_most, netr.hold, cpu as f32 / 300.0, own_stalls, own_jerks, netr.voices.len(), voices_ns as f32 / 300_000.0, audio_view::REQUEST_COUNT.swap(0, std::sync::atomic::Ordering::Relaxed), audio_view::REQUEST_NS.swap(0, std::sync::atomic::Ordering::Relaxed) as f32 / 300_000.0);
                     netr.queue_most = 0;
                     (netr.gap_states, netr.gap_max, netr.repeats) = (0, 0, 0);
                     (netr.smooth.2, netr.smooth.3) = (0, 0.0);
                 }
-                play.play.sound.requests.truncate(sounds);
+                play.play.drop_sounds_since(sounds);
+                play.play.sound.requests.extend(mine);
                 play.play.stinger_requests.truncate(clips.0);
                 play.play.emote_requests.truncate(clips.1);
                 play.play.state.movie_queue.truncate(movies);
@@ -2792,11 +2829,13 @@ fn step_sim(
                 };
                 // The placed host voices' volume and pan from this side's view, each tick.
                 {
+                    let started = std::time::Instant::now();
                     let ids: Vec<usize> = netr.voices.keys().copied().collect();
                     for id in ids {
                         let r = net::hear(neopets_sim::sound::Request::Set { id, volume: 0, pan: None }, &mut netr.voices, &ears);
                         play.play.sound.requests.push(r);
                     }
+                    netr.voices_ns += started.elapsed().as_nanos() as u64;
                 }
                 // The host's events and state, with a safety net: should one make this side fail
                 // (a damaged or hostile message the checks missed), this side leaves the host's
@@ -2805,9 +2844,20 @@ fn step_sim(
                 let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for e in incoming {
                     match e {
+                        net::Event::Own { id, seat, kind } => {
+                            let mine = own_sounds && seat as usize == netr.my_seat && (kind == net::OWN_STEPS || play.play.ticks <= play.play.predict.swing_heard);
+                            if mine {
+                                netr.unplayed.insert(id as usize);
+                            }
+                            if crate::envs::var_os("NEOPETS_TRACE_OWNSOUND").is_some() && seat as usize == netr.my_seat {
+                                println!("OWNSOUND tick {} host's copy of voice {id} (kind {kind}): {}", play.play.ticks, if mine { "passed over" } else { "played" });
+                            }
+                        }
+                        net::Event::Voice { id, .. } if netr.unplayed.contains(&(id as usize)) => {}
                         net::Event::Voice { id, emitter, base, r, r0 } => {
                             netr.voices.insert(id as usize, (emitter, base, r, r0));
                         }
+                        net::Event::Sound(neopets_sim::sound::Request::Play { id, .. }) if netr.unplayed.remove(&id) => {}
                         net::Event::Sound(r) => {
                             let r = net::hear(r, &mut netr.voices, &ears);
                             play.play.sound.requests.push(r);
@@ -3003,12 +3053,17 @@ fn step_sim(
                     // new welcome. Walking into the loaded neighbour needs none (the joiner's own
                     // game makes the same move; it asks for a welcome if it ends up elsewhere).
                     let walked = play.play.swaps != swaps_before && play.play.job.is_none();
+                    let own = std::mem::take(&mut play.play.net_own_sounds);
                     for r in play.play.sound.requests[sounds.min(play.play.sound.requests.len())..].to_vec() {
                         // A voice with a place: where, so the joiner hears it from its own player
                         // (and works out its volume and pan each tick itself: the host's changes
                         // for it are not sent).
                         match r {
                             neopets_sim::sound::Request::Play { id, .. } => {
+                                // One an online player's computer makes itself: marked first.
+                                if let Some(&(_, seat, kind)) = own.iter().find(|o| o.0 == id) {
+                                    netr.push_event(net::Event::Own { id: id as u32, seat, kind });
+                                }
                                 if let Some((emitter, base, rr, r0)) = play.play.sound.source(id) {
                                     netr.push_event(net::Event::Voice { id: id as u32, emitter, base, r: rr, r0 });
                                     netr.placed.insert(id);

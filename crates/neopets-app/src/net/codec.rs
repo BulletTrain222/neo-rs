@@ -459,6 +459,10 @@ pub enum Event {
     Level(u32, String),
     /// A level's chest the host opened (part 57): its world and id.
     Chest(u32, u32),
+    /// The host's voice `id` is one that player `seat`'s own computer makes itself at once
+    /// (`OWN_STEPS`: its footsteps, landings, jump voice; `OWN_SWING`: Tor's swings), sent just
+    /// before it: that computer does not play the host's copy, a round trip late.
+    Own { id: u32, seat: u8, kind: u8 },
 }
 
 /// `Event::Notice` lines.
@@ -779,6 +783,12 @@ impl Event {
                 w.u32(*start);
                 w.u32(*len);
             }
+            Event::Own { id, seat, kind } => {
+                w.u8(6);
+                w.u32(*id);
+                w.u8(*seat);
+                w.u8(*kind);
+            }
         }
     }
 
@@ -797,6 +807,7 @@ impl Event {
             26 => Event::Chest(r.u32()?, r.u32()?),
             5 => Event::Rumble(r.u8()?, r.i32()?),
             4 => Event::Voice { id: r.u32()?, emitter: r.v3()?, base: r.i32()?, r: r.f32()?, r0: r.f32()? },
+            6 => Event::Own { id: r.u32()?, seat: r.u8()?, kind: r.u8()? },
             _ => return None,
         })
     }

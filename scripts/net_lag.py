@@ -3,7 +3,7 @@ game and come back to the joiner's screen, and how far behind the host the joine
 world, from a host and a joiner window on this computer over 127.0.0.1.
 
     python scripts/net_lag.py [--seconds 40] [--exe PATH] [--delay MS] [--jitter MS] [--drop PCT]
-        [--hide host|join|both|none] [--fps I] [--host-env K=V ...] [--join-env K=V ...] [--label L]
+        [--hide host|join|both|none] [--fps I] [--host-env K=V ...] [--join-env K=V ...] [--host-args "--give 98"] [--label L]
 
 The host plays on the autopilot, the joiner walks circles (NEOPETS_NET_WALK=circle). Both log
 NETLAG lines (NEOPETS_TRACE_NETLAG: wall-clock microseconds, which two windows on one computer
@@ -189,6 +189,7 @@ def main():
     ap.add_argument('--host-env', nargs='*')
     ap.add_argument('--join-env', nargs='*')
     ap.add_argument('--label', default='')
+    ap.add_argument('--host-args', default='', help='more arguments for the host, for example "--give 98" (a sword)')
     ap.add_argument('--logs', default='', help='analyse these two logs (host,join) instead of running')
     a = ap.parse_args()
     a.exe = os.path.abspath(a.exe)
@@ -213,7 +214,7 @@ def main():
     kill_all(a.exe)
     time.sleep(1)
     with open(host_log, 'w') as hf:
-        subprocess.Popen([a.exe, '--play', '--autoplay'], cwd=ROOT, stdout=hf, stderr=subprocess.STDOUT, env=env_with(a.host_env, dict(common, NEOPETS_NET_HOST='1', **hide('host'))))
+        subprocess.Popen([a.exe, '--play', '--autoplay', *a.host_args.split()], cwd=ROOT, stdout=hf, stderr=subprocess.STDOUT, env=env_with(a.host_env, dict(common, NEOPETS_NET_HOST='1', **hide('host'))))
     ok = wait_for(host_log, 'net: hosting', 240)
     if ok:
         with open(join_log, 'w') as jf:

@@ -86,6 +86,22 @@ each time it ran short. On one computer a joiner's press comes back as what the 
 with it (a hit, a door, a pick-up) in 34 to 50 ms (it was 100 to 117). With 30 ms each way and
 some unevenness it takes about 134 ms (it was 183). `scripts/net_lag.py` measures it.
 
+**A joiner's own sounds (2026-12-14).** The joiner's computer makes its own player's sounds itself,
+at once: Tor's swings with its moves, and its footsteps, landings, jump voice and low-health and
+low-magic warnings every tick. The host marks the copies it makes of them (`Event::Own`), and
+that joiner passes them over; the other joiners hear them. A swing the joiner's moves did not
+make (before its moves start, or while the host has the player) is heard from the host. The
+host hears an online player's footsteps, landings, jump voice and swings from where that player
+is, from that player's own hero's and gear's sounds (before, it made no footsteps for an online
+player, and its swings played at full volume from player 1's sword).
+
+**The joiner's buffer (2026-12-14).** The joiner keeps 1 to 3 ticks of the host's states in hand,
+so the others move evenly when messages come unevenly. It measures how late they come and holds
+steady: a tick more when over 2% of the recent ticks would have run short, a tick less only when
+one less would have run short in under 1% of them. Before, it went up and down every few seconds.
+With 30 ms each way and up to 10 ms uneven, the host's world shows about 17 ms sooner (holding 1
+where it held 1 or 2); with more unevenness it holds 2, as before.
+
 **Over the internet (not tried yet).** The friend needs a way in to the host's computer
 through the host's router:
 1. Easiest: before hosting, set **Open the port (UPnP)** to On. While you host, the game asks
@@ -716,7 +732,7 @@ stand-in on this computer, and left for the user to switch on.
 16. [x] (stalls at 40 ms jitter 142 to 87; since 2026-11-18 played by a clock that blends the other players and characters between states, net/mod.rs `next_state`; see STATUS) The jitter buffer that grows a state when states come unevenly and shrinks when they
     are even; the delay and stalls measured.
 17. [ ] (with item 15) The joiner's camera follows the predicted player 2 (no jump when the state arrives).
-18. [ ] (not built: a sound heard twice cannot be checked without the speakers) Sounds of player 2's own swings and jumps played at once on the joiner (Default),
+18. [x] (built 2026-12-14; checked by trace, each sound once, not by ear) Sounds of player 2's own swings and jumps played at once on the joiner (Default),
     not after the round trip.
 
 ### Joining

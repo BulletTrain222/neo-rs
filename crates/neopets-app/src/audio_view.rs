@@ -15,6 +15,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// For the online trace (NEOPETS_TRACE_NETEV): nanoseconds the sound pass spent handing the
+/// game's requests to the engine, and the requests handed, since main.rs last took them.
+pub static REQUEST_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static REQUEST_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Decoded 16-bit PCM as an asset.
 #[derive(Asset, TypePath, Clone)]
 pub struct Pcm {
@@ -277,6 +282,7 @@ impl EffectsLink {
             }
         }
         let mut not_started = Vec::new();
+        let timed = crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some().then(|| (std::time::Instant::now(), requests.len() as u64));
         if let Ok(mut e) = link.engine.lock() {
             for r in requests {
                 match r {
@@ -294,6 +300,10 @@ impl EffectsLink {
                     neopets_sim::sound::Request::Stop { id } => e.stop(id, false),
                 }
             }
+            if let Some((t, n)) = timed {
+                REQUEST_NS.fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+                REQUEST_COUNT.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+            }
             p.sound_finished.extend(e.take_finished());
             // NEOPETS_TRACE_VOICES: the engine's running cues once a second, with the game's voice
             // count (a test tool of this build, for sounds that do not stop).
@@ -302,6 +312,9 @@ impl EffectsLink {
             }
         }
         p.sound.not_started(&not_started);
+        // An online joiner forgets the host's voices that never started here as ones that ended
+        // (main.rs; the sound manager has forgotten its own already).
+        p.sound_finished.extend(not_started);
     }
 }
 

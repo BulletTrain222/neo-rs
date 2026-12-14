@@ -673,6 +673,53 @@
   - **Built from SPEC-0033 Behavior 10** (neopets-sim hero.rs, state 56 `BOUNCE`): on every tick of air phase 5, after the landing choice, a patch of kind 17 or 18 under the hero gives state 56; phase 0 waits until he is within 0.1 of it (he falls on as he was), puts him on it and stops him; the dip (four ticks, 0.2 / 1 to 0.2 / 4) and the rise (four ticks, 0.2 / 5 to 0.2 / 2) play clip 68 with no gravity and no snap; the launch adds 5.0 to the vertical velocity and the stick's push (the camera's forward as it is and its left row, times the stick, times 5.0) and goes to state 7, whose take-off keeps the velocity on a pad of kind 17 or 18 and adds the jump's 8.75 (Behavior 50, Launch). Each landing on the pad bounces again. The game tells the hero the patch kind under his feet each pass (play.rs, beside the slow-walk patches of kind 1 and 6). The kind-18 form (the ground normal times 5.0 and its push in the air) is not built: the spec says no patch of kind 18 is on the disc.
   - Checked: unit tests of the spec's vectors (the heights -0.2, -0.3, -0.3667, -0.4167, -0.3767, -0.3267, -0.26, -0.16; vertical velocity 4.36, then 12.04 at the take-off, then 11.67; the top about 7.7 over the pad; the stick of forward 0.4 and side 0.1 adds 2.06); in 1363 on the awning a jump rises to 10.7 (3.2), lands on it in state 56 and the bounce reaches 15.1 (7.6); two pictures of the bounce; scenario "bug report 422", and the scenarios with jumps and climbs still pass.
   - Not verified: the other bounce pads (the spec counts 46 patches of kind 17 in the area packs; only 1363's awning was tried); what the camera does in a bounce against the original.
+- **Online co-op, round 2: a joiner's own sounds at once, a steadier buffer, and the joiner's sound records no longer pile up (2026-12-14; the user: "Continue improving it"; this build's feature, docs/MULTIPLAYER.md item 18, no spec).**
+  - **The joiner's own player's sounds are made on its own computer, at once:**
+    - Tor's swings (the weapon and voice cues of SPEC-0036's attack router), made with its moves (`predict_step`).
+    - Its footsteps, landings, jump voice and low-health and low-magic warnings (`Play::own_hero_sounds`, each tick, heard from its own view).
+    - Before, the swings came from the host a round trip late (34 to 50 ms on one computer, more over the internet). The footsteps, landings, jump voice and warnings of an online player were not made at all: the host ran them for player 1 and for local co-op players only.
+  - **The host marks an online player's own sounds** (`Event::Own`, a seat and a kind, sent before the sound; PROTOCOL 44):
+    - That player's computer passes over the host's copy: always for footsteps and the like, and for swings within a second of a swing of its own (`PREDICT_SWING_HEARD`).
+    - A swing its moves did not make (before the prediction starts, or while the host has the player) is heard from the host, as before.
+    - Other joiners hear them all.
+  - **The host now hears an online player:**
+    - its footsteps and landings, from where it is, and the dust of its steps;
+    - its jump voice and Tor's swings, from where it is (before, the swings played at full volume, as the host's own, and from player 1's sword's sound block);
+    - its swings and voice from its own hero's and gear's sound blocks, which the host now holds for online players as for local ones.
+    - Its warnings are for its own computer only.
+  - **The joiner's own game's other sounds** are still not played (the host's come as events). Their voices are now forgotten by its sound manager (`Play::drop_sounds_since`). Before, they were kept until its 48 voices were full, which would have refused its own sounds. Its own voices are numbered above the host's 32-bit ids (`SoundManager::ids_from`).
+  - **A leak fixed: the joiner's records of the host's placed sounds.** The joiner kept the place of each of the host's sounds with a place until a stop came, and a one-shot sound never gets one. Every tick it worked out each one's volume and sent it to the sound driver.
+    - Measured over 4 minutes (NEOPETS_NET_KEEP_VOICES, the old way): 1,061 kept, about 265 more each minute in a quiet area. Their work grew to 80 µs a tick there and 10 µs a tick in the sound pass, about 0.4 ms a tick after 20 minutes and over 1 ms after an hour.
+    - Now each is forgotten when it ends on the joiner (or never started), and all of them with a new game: 0 to 2 kept.
+  - **The joiner's buffer of the host's states holds steady** (`Net::next_state`):
+    - Before, the hold (1 to 3 ticks) followed the recent ticks that found no new state. It went up and down every few seconds, and each change ran the clock faster or slower.
+    - Now the joiner measures how late the states come: how far short the states in hand are of their own average.
+      - It holds a tick more when over 2% of the recent ticks (about 5 s) would have found too few at this hold.
+      - It holds a tick less when one less would have found too few in under 1% of them.
+      - A gap of more than 4 ticks (the host paused, a stall) is not counted.
+      - When the hold goes up, what was counted beyond the old hold starts again (the clock runs on past the newest state while short).
+    - NEOPETS_NET_OLD_HOLD (diagnostic) keeps the old rule.
+    - **Measured** (net_lag.py, 30 ms each way, 150 s each; median from the host's state leaving to the joiner showing it, over the 5-second stretches with no gap over 30 ms, or 50 ms at the larger unevenness):
+
+      | Unevenness | Old rule | New rule | A fixed hold of 1 |
+      |---|---|---|---|
+      | Up to 10 ms | 70 ms (holding 1 or 2) | 53 ms (holding 1) | 53 ms |
+      | Up to 20 ms | 70 to 82 ms (mostly 2) | 72 to 80 ms (mostly 2) | 54 ms |
+
+      - Uneven steps of the host's hero on the joiner's screen (`scripts/net_smooth.py`: a step 30% off its neighbours'), in the same stretches:
+        - up to 10 ms: 0.43% old, 0.49% new;
+        - up to 20 ms, run back to back: 0.47% old, 0.59% new;
+        - a fixed hold of 1 at 20 ms: 0.83%, and 1.95% over the whole run (the reason the new rule holds 2 there).
+      - The runs differ a lot by where the host's autopilot goes: one new-rule run held 3 for 50 s while the host's states came up to 150 ms apart, then came back to 1 within 10 s.
+  - **Checked:**
+    - A host and a joiner window (net_lag.py, `--host-args "--give 98"` for a sword; the joiner walking in circles and swinging every 40 ticks):
+      - 37 swings and 288 footsteps played on the joiner on the tick they happened;
+      - the host's 74 swing copies and 293 footstep copies passed over;
+      - 6 host swing copies played, for swings the joiner's moves had not made (none heard twice).
+    - Footsteps play at about the loudness of the joiner's own sword sounds.
+    - Unit tests: `ids_from_numbers_later_voices_from_the_base`; the event codec's round trip with `Event::Own`; `hold_follows_lateness_and_stays` (an even stream holds 1; four states every fourth tick raise it to 2, never 3, and every tick then shows a new state); `late_states_play_evenly` passes with the new rule.
+  - **Diagnostics:** NEOPETS_TRACE_OWNSOUND (each own sound played here, each host copy passed over or played), NEOPETS_NET_OWN_SOUNDS=0 (the host's copies, as before), NEOPETS_NET_KEEP_VOICES, NEOPETS_NET_OLD_HOLD, and the NETEV joiner line's voice count and timings. net_lag.py `--host-args`; new `scripts/net_smooth.py`.
+  - **Not verified:** by ear (no speakers here: the traces show each sound once and when), two computers, a real network's unevenness (the tests make it up), Roberta's attacks (not predicted, still the host's).
 - **Online co-op: a joiner's presses reach the host's game sooner (2026-12-14; the user: "Can you work on muiltplayer? I remember there was latency and delay issues when using the co-op feature, im not talking about the splitscreen since thats hosted in the same client"; this build's feature, docs/MULTIPLAYER.md, no spec).** Measured first with a new tool, `scripts/net_lag.py`: a host and a joiner window on this computer, which log the wall clock (NEOPETS_TRACE_NETLAG) as a joiner's tick of controls is made, sent, received and played by the host, and as the host's state with it is shown on the joiner. Before, on one computer with no network delay, a joiner's press took 100 to 117 ms (median, three runs) to come back as what the host's game did with it (a hit, a door, a pick-up). Of that, 8 ms was waiting for the next frame to be sent, 1 to 5 ms the way to the host, 51 to 67 ms in the host's queue of the joiner's controls, and 24 to 33 ms the way back through the joiner's buffer.
   - **Sent at once:** the joiner's controls go as soon as each tick makes them (`Net::flush_input`). Before, they waited for the next frame's messages. NEOPETS_NET_SEND_LATE (diagnostic) keeps the old way.
   - **The host's queue keeps no more than it needs** (`Net::feed_one`):
@@ -693,13 +740,13 @@
     - The traffic is the same: 13.2 KB/s from the joiner to the host before, 13.3 after.
   - **Looked at, not changed:**
     - A window without the focus. Bevy runs it at 60 frames a second; NEOPETS_AS_UNFOCUSED (diagnostic) runs a window that way, since two test windows on one computer both count as focused. With the host run that way, the delay measured 50 ms whether it ran at 60 or at the frame limit, so it stays at 60.
-    - The joiner's buffer of the host's states (1 to 3 ticks: 20 to 34 ms of the way back on one computer, about 75 ms with 30 ms each way and unevenness). A smaller one risks the stutter fixed in November.
+    - The joiner's buffer of the host's states (1 to 3 ticks: 20 to 34 ms of the way back on one computer, about 75 ms with 30 ms each way and unevenness). A smaller one risks the stutter fixed in November. (Changed in round 2, above: it holds steady.)
   - **Checked:**
     - Unit tests: `host_plays_each_joiner_tick_once_in_order` now has tick 1 played before ticks 2 and 3 come; new `host_queue_keeps_no_more_than_needed` (the start trimmed to the cushion, the cushion down to 1, the extra tick passed over, a dry tick).
     - net_check.py for 60 s (events, world revisions, music, objects, characters: PASS), and for 90 s with 20% lost and 50 ms each way (PASS).
     - net_lag.py: three runs each build on one computer, one each over the slow network and the slow lossy one.
     - New: net_check.py `--exe`.
-  - **Not verified:** two computers, the internet, played by hand. The sounds of the joiner's own player still come from the host, a round trip late (not measured: the controls' way there and an event's way back, more over the internet).
+  - **Not verified:** two computers, the internet, played by hand. The sounds of the joiner's own player still came from the host, a round trip late (made on the joiner since round 2, above).
 - **Developer menu: one-hit kill (2026-12-13; the user: "can you also make a one-hit kill cheat in the f1 dev menu?").** A switch in the F1 menu's CHEATS section, under God mode (`Cheats::one_hit`; NEOPETS_TRACE_CHEATS word `onehit`). While it is on, any hit that takes hit points from an enemy, a creature or a boss takes all of them: `character_take_hit` turns a hit of 1 or more into 1,000,000, and the bosses' own hit code (the Juppie Monster, Gnarfas, the Ixi Chief, the Gelert Assassin, the Faerie Sisters, the Undead Draik, the sea serpent) takes the rest of the boss's health on any counted hit. What refuses a hit still refuses it (the script's undamageable characters, a ghost's phase, a boss's guard, the Target Dummy). A test tool of this build's, not the original.
   - Checked: a trace of the Gelert Assassin sword test (985, a swing every 15 ticks): with the cheat the first counted hit took all 800 of its health (7 without), and it fell at its next decision (tick 1163; its own rule tests for defeat only when it is ready to decide, as after any final blow); a picture of the F1 menu (the row fits the column); the menu's unit test `rows_follow_the_sections`.
   - Not verified: the other bosses, the Black Knight's weak points and the Cloud Beast with the cheat (written from their hit code, not played); played by hand.

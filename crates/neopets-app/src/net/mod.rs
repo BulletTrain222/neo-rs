@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 43;
+const PROTOCOL: u16 = 44;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
@@ -276,9 +276,19 @@ pub struct Net {
     /// For the trace: microseconds spent on the online work since the last trace line (the
     /// host's state made and sent, the joiner's state applied).
     pub cpu_us: u64,
-    /// Joiner: the recent ticks with no new state (fading), and the states kept in hand.
+    /// Joiner, for the trace: nanoseconds spent on the host's placed voices' volume and pan
+    /// since the last trace line.
+    pub voices_ns: u64,
+    /// Joiner: the recent ticks with no new state (fading; the rule before 2026-12-14), and the
+    /// states kept in hand (`next_state`).
     jitter: f32,
     pub hold: usize,
+    /// Joiner: how late the host's states come (`next_state`): of the recent ticks (fading by
+    /// LATE_FADE, `late_n` of them), those that a hold of 1 and of 2 ticks would have found
+    /// short; and the ticks of states in hand beyond the clock, on average (SPARE_FADE).
+    late_over: [f32; 2],
+    late_n: f32,
+    spare_avg: f64,
     pub loaded: u32,
     pub counts: (u8, u8, u8),
     pub dpad: [u8; 5],
@@ -291,8 +301,15 @@ pub struct Net {
     acked: u32,
     pub applied: u32,
     pub incoming: Vec<Event>,
-    /// Joiner: the sources of the host's voices playing here (id: emitter, base, radii).
+    /// Joiner: the sources of the host's voices playing here (id: emitter, base, radii); each is
+    /// forgotten when it ends here (before, only a stop did, which one-shot voices never get: a
+    /// 20-minute session kept about 5,000 and sent each one's volume to the sound driver every
+    /// tick), and all of them with a new game here (`voices_game`).
     pub voices: std::collections::HashMap<usize, ([f32; 3], i32, f32, f32)>,
+    pub voices_game: u32,
+    /// Joiner: the host's voices that are this side's own player's, which this side played
+    /// itself (`Event::Own`); each is passed over when its start comes.
+    pub unplayed: std::collections::HashSet<usize>,
     /// A line for the player (joined, left, lost), shown once in play; whether a joiner's game
     /// ended (it goes back to the title screen); whether the other side is paused; when anything
     /// last went out.
@@ -585,6 +602,24 @@ pub fn leave_on_exit(mut exit: MessageReader<AppExit>, mut net: ResMut<Net>) {
     }
 }
 
+/// The joiner's hold of the host's states (`Net::next_state`): at most HOLD_MOST ticks; a tick
+/// more when over HOLD_RAISE of the recent ticks found the states short, a tick less when one
+/// less would have in under HOLD_LOWER; not before HOLD_SETTLE ticks are counted. The count
+/// fades by LATE_FADE a tick (about 5 seconds); a gap of more than LATE_GAP ticks is not counted.
+const HOLD_MOST: usize = 3;
+const HOLD_RAISE: f32 = 0.02;
+const HOLD_LOWER: f32 = 0.01;
+const HOLD_SETTLE: f32 = 30.0;
+const LATE_FADE: f32 = 0.997;
+const LATE_GAP: u32 = 4;
+const SPARE_FADE: f64 = 0.02;
+
+/// `Event::Own` kinds: an online player's footsteps, landings, jump voice and warnings (its
+/// computer makes them every tick, `Play::own_hero_sounds`), and Tor's swings (made with its
+/// moves, `Play::predict_own`, while those run).
+pub const OWN_STEPS: u8 = 0;
+pub const OWN_SWING: u8 = 1;
+
 /// An event's kind for the trace: sound play, set, stop; effect add, one-shot, update, other;
 /// voice; music and movies; rumble and notices.
 fn kind_of(e: &Event) -> usize {
@@ -600,7 +635,7 @@ fn kind_of(e: &Event) -> usize {
         Event::Fx(_) => 6,
         Event::Voice { .. } => 7,
         Event::Stinger(_) | Event::Emote(..) | Event::Movie(_) => 8,
-        Event::Rumble(..) | Event::Notice(_) | Event::Level(..) | Event::Chest(..) => 9,
+        Event::Rumble(..) | Event::Notice(_) | Event::Level(..) | Event::Chest(..) | Event::Own { .. } => 9,
     }
 }
 
@@ -1072,16 +1107,45 @@ impl Net {
         while self.queue.front().is_some_and(|s| s.generation != loaded) && self.queue.iter().any(|s| s.generation == loaded) {
             self.queue.pop_front();
         }
-        // The states kept in hand follow how unevenly they arrive (Default): one, two after
-        // repeated ticks with nothing new, three when that goes on; back down when they come
-        // evenly. NEOPETS_NET_HOLD=n (diagnostic) fixes it.
-        let hold = crate::envs::var("NEOPETS_NET_HOLD").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(if self.jitter > 6.0 {
-            3
-        } else if self.jitter > 2.0 {
-            2
-        } else {
-            1
-        });
+        // The states kept in hand (Default): as many ticks as the states' lateness needs, held
+        // steady. A tick more when over HOLD_RAISE of the recent ticks found the states short at
+        // this hold; a tick less when one less would have found them short in under HOLD_LOWER
+        // of them; 1 to HOLD_MOST. Before 2026-12-14 the hold followed the recent ticks with no
+        // new state, went up and down every few seconds, and each change ran the clock faster or
+        // slower (uneven steps; with 30 ms each way and up to 10 ms uneven it held 2 or 3 where
+        // 1 was enough and smoother). NEOPETS_NET_OLD_HOLD (diagnostic) keeps that rule;
+        // NEOPETS_NET_HOLD=n (diagnostic) fixes it.
+        let hold = match crate::envs::var("NEOPETS_NET_HOLD").ok().and_then(|v| v.trim().parse::<usize>().ok()) {
+            Some(n) => n,
+            None if crate::envs::var_os("NEOPETS_NET_OLD_HOLD").is_some() => {
+                if self.jitter > 6.0 {
+                    3
+                } else if self.jitter > 2.0 {
+                    2
+                } else {
+                    1
+                }
+            }
+            None => {
+                let h = self.hold.clamp(1, HOLD_MOST);
+                let share = |k: usize| self.late_over[k - 1] / self.late_n.max(1.0);
+                let settled = self.late_n >= HOLD_SETTLE;
+                let (raise, lower) = (settled && h < HOLD_MOST && share(h) > HOLD_RAISE, settled && h > 1 && share(h - 1) < HOLD_LOWER);
+                if raise {
+                    // Lateness past this hold was counted with the clock running on past the
+                    // newest state (it goes on while short), so it is counted again at the new
+                    // hold (before, a hold raised to 2 went on to 3 at once).
+                    for o in self.late_over.iter_mut().skip(h) {
+                        *o = 0.0;
+                    }
+                    h + 1
+                } else if lower {
+                    h - 1
+                } else {
+                    h
+                }
+            }
+        };
         self.hold = hold;
         // No state yet, or one of another world (a welcome restarts the host's ticks): the clock
         // starts at the first one waiting.
@@ -1125,6 +1189,19 @@ impl Net {
         } else {
             self.starve += 1;
             self.repeats += 1;
+        }
+        // How late the newest state is: the ticks of states in hand beyond the clock short of
+        // their average (0 or less when on time; the clock's own average, not this hold, which
+        // it takes many ticks to reach after a change), counted against holds of 1 and 2. Not in
+        // a longer gap (the host paused, or a stall), which no hold covers.
+        if self.starve <= LATE_GAP {
+            let spare = newest - self.play_t;
+            self.spare_avg = if self.late_n == 0.0 { spare } else { self.spare_avg + (spare - self.spare_avg) * SPARE_FADE };
+            let late = self.spare_avg - spare;
+            self.late_n = self.late_n * LATE_FADE + 1.0;
+            for (k, o) in self.late_over.iter_mut().enumerate() {
+                *o = *o * LATE_FADE + if late > (k + 1) as f64 { 1.0 } else { 0.0 };
+            }
         }
         let s = self.state.as_ref()?;
         let past = self.play_t - s.tick as f64;
@@ -3084,6 +3161,7 @@ mod tests {
                 (13, Event::Notice(NOTICE_SAVED)),
                 (14, Event::Level(91000, "hide 3".into())),
                 (15, Event::Chest(91000, 12)),
+                (16, Event::Own { id: 3, seat: 1, kind: OWN_SWING }),
             ],
             shots: vec![(3, neopets_sim::projectile::Shot::remote(
                 neopets_sim::projectile::Setup { kind: 2, visual: 23, element: 1, owner: Some(77), start: [0.0; 3], velocity: [0.0, 0.0, 1.0], lifetime: 9, damage: 3.0, radius: 1.0, spin: 0.0, area_radius: 0.0, area_duration: 0, key: -1, ignore_world: false, status: (-1, 0, 0), effects: [-1; 6], trail: -1 },
@@ -3357,6 +3435,41 @@ mod tests {
         }
         let steps: Vec<f32> = shown.windows(2).map(|w| w[1] - w[0]).skip(10).collect();
         assert!(steps.iter().all(|&d| d > 0.2 && d < 0.4), "{steps:?}");
+    }
+
+    /// The hold follows how late the states come and stays put: states every tick keep it at
+    /// 1; states four at a time every fourth tick (up to 1.5 ticks late) raise it to 2 and no
+    /// further, and it stays there, a new state shown every tick.
+    #[test]
+    fn hold_follows_lateness_and_stays() {
+        let mut n = Net { role: Role::Join, loaded: 1, ..Default::default() };
+        let at = |t: u64| State { tick: t, generation: 1, ..Default::default() };
+        let mut next = 1;
+        let mut holds = Vec::new();
+        for _ in 0..600 {
+            n.queue.push_back(at(next));
+            next += 1;
+            n.next_state();
+            holds.push(n.hold);
+        }
+        assert!(holds.iter().all(|&h| h == 1), "an even stream: {:?}", &holds[..40]);
+        holds.clear();
+        let mut repeats = Vec::new();
+        for k in 0..1200 {
+            if k % 4 == 3 {
+                for _ in 0..4 {
+                    n.queue.push_back(at(next));
+                    next += 1;
+                }
+            }
+            let before = n.repeats;
+            n.next_state();
+            repeats.push(n.repeats - before);
+            holds.push(n.hold);
+        }
+        assert!(holds.iter().all(|&h| h <= 2), "four at a time never needs 3");
+        assert!(holds[300..].iter().all(|&h| h == 2), "and holds 2 once raised");
+        assert_eq!(repeats[600..].iter().sum::<u32>(), 0, "a new state every tick at 2");
     }
 
     /// The blend moves the other players and characters, not this side's own player, and not
