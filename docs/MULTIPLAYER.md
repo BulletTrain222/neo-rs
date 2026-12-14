@@ -79,6 +79,13 @@ two sides keep disagreeing (say the host's player caught on something), the join
 host's player as it is for a second, then moves at once again. Not in the first 2.5 seconds after
 joining. NEOPETS_NET_PREDICT=0 (diagnostic) turns it off.
 
+**How soon the host's game has a joiner's press (2026-12-14).** The joiner's controls go to the
+host as soon as each tick makes them. The host keeps a few ticks of them waiting, to cover messages
+that come unevenly, and no more than that needs: one tick on a steady network, a tick more after
+each time it ran short. On one computer a joiner's press comes back as what the host's game did
+with it (a hit, a door, a pick-up) in 34 to 50 ms (it was 100 to 117). With 30 ms each way and
+some unevenness it takes about 134 ms (it was 183). `scripts/net_lag.py` measures it.
+
 **Over the internet (not tried yet).** The friend needs a way in to the host's computer
 through the host's router:
 1. Easiest: before hosting, set **Open the port (UPnP)** to On. While you host, the game asks
@@ -763,7 +770,7 @@ stand-in on this computer, and left for the user to switch on.
 47. [x] The checklists brought up to date.
 48. [x] The morning report.
 
-### Design note: prediction for the joiner (items 15 and 17, not built)
+### Design note: prediction for the joiner (items 15 and 17; built 2026-11-15 and 11-18, kept as the design)
 Today the joiner's own player 2 moves only when the host's state comes back: about 30 to 45 ms
 on a home network (the press reaches the host in about 12 ms, the host's next tick, the state's
 way back, one state held), and the round trip plus about two frames over the internet. A

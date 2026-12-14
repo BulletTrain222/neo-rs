@@ -37,13 +37,18 @@ pub use codec::{Event, State};
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
 const PROTOCOL: u16 = 43;
-/// The host's queue of a joiner's controls (`Net::feed_inputs`): ticks waiting before play
-/// starts (at first, and at most: it grows a tick each time the queue runs dry, and shrinks a
-/// tick after IN_STEADY ticks without), more than the cushion waiting before catching up, ticks
-/// with none before the player lets go, and the most kept.
+/// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
+/// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
+/// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
+/// least IN_CUSHION_LEAST). Over each IN_WINDOW ticks played, if more than the cushion was always
+/// waiting, a tick is passed over, so the controls wait no longer than the network's unevenness
+/// needs. More than IN_SLACK past the cushion waiting are caught up at once; IN_STOP ticks with
+/// none and the player lets go; IN_LONGEST kept at most.
 const IN_CUSHION: usize = 2;
+const IN_CUSHION_LEAST: usize = 1;
 const IN_CUSHION_MOST: usize = 5;
-const IN_STEADY: u32 = 600;
+const IN_STEADY: u32 = 300;
+const IN_WINDOW: u32 = 60;
 const IN_SLACK: usize = 2;
 const IN_STOP: u32 = 10;
 const IN_LONGEST: usize = 60;
@@ -392,9 +397,12 @@ pub struct Net {
     in_primed: bool,
     in_applied: Option<Input>,
     /// Host: the cushion now (0 before the first: IN_CUSHION), and ticks since the queue last
-    /// ran dry.
+    /// ran dry; the fewest left waiting after a tick in this window of IN_WINDOW ticks, and the
+    /// ticks of the window so far.
     in_cushion: usize,
     in_steady: u32,
+    in_low: usize,
+    in_window: u32,
     /// Joiner: this side's last ticks of controls, repeated in each input message.
     recent: std::collections::VecDeque<codec::Step>,
     /// Host: the made world (`Play::made_world`) the last welcome had; joiner: the one to make
@@ -882,6 +890,9 @@ impl Net {
             // again for want of a newer one.
             s.input_seq = self.input_last;
             s.input_extra = self.input_repeats;
+            if let Some(t) = lag_trace().filter(|_| self.seat == 0) {
+                println!("NETLAG hsent {} {} {t}", s.tick, s.input_seq);
+            }
             let story = (s.flags.clone(), s.items.clone(), s.neopoints);
             if self.story_last.as_ref() != Some(&story) {
                 self.story_rev += 1;
@@ -1081,6 +1092,9 @@ impl Net {
             };
             self.play_t = next.tick as f64;
             self.prev_state = None;
+            if let Some(t) = lag_trace() {
+                println!("NETLAG shown {} {} {t}", next.tick, next.input_seq);
+            }
             self.state = Some(next);
             self.starve = 0;
             return self.state.clone();
@@ -1104,6 +1118,9 @@ impl Net {
             took = true;
         }
         if took {
+            if let (Some(t), Some(s)) = (lag_trace(), self.state.as_ref()) {
+                println!("NETLAG shown {} {} {t}", s.tick, s.input_seq);
+            }
             self.starve = 0;
         } else {
             self.starve += 1;
@@ -1274,14 +1291,22 @@ impl Net {
         if self.in_cushion == 0 {
             self.in_cushion = IN_CUSHION;
         }
+        // Play starts with the cushion waiting, and no more: the first message brings up to
+        // EARLIER ticks before its own, and before 2026-12-14 the queue kept them all for good,
+        // each of the joiner's ticks waiting three or four ticks (about 59 ms on one computer).
+        // (A press in a tick passed over still counts: presses are counted from the last played.)
         if !self.in_primed && self.in_queue.len() >= self.in_cushion {
             self.in_primed = true;
+            while self.in_queue.len() > self.in_cushion {
+                self.in_queue.pop_front();
+            }
+            (self.in_low, self.in_window) = (usize::MAX, 0);
         }
         let next = if self.in_primed { self.in_queue.pop_front() } else { None };
         match next {
             Some(mut i) => {
                 self.in_steady += 1;
-                if self.in_steady >= IN_STEADY && self.in_cushion > IN_CUSHION {
+                if self.in_steady >= IN_STEADY && self.in_cushion > IN_CUSHION_LEAST {
                     self.in_cushion -= 1;
                     self.in_steady = 0;
                 }
@@ -1290,6 +1315,18 @@ impl Net {
                         i = j;
                     }
                 }
+                // More waiting than needed for a whole window (the controls came early, or the
+                // cushion was lowered): one tick passed over.
+                self.in_low = self.in_low.min(self.in_queue.len());
+                self.in_window += 1;
+                if self.in_window >= IN_WINDOW {
+                    if self.in_low >= self.in_cushion {
+                        if let Some(j) = self.in_queue.pop_front() {
+                            i = j;
+                        }
+                    }
+                    (self.in_low, self.in_window) = (usize::MAX, 0);
+                }
                 let last = self.in_applied.unwrap_or(i);
                 let (h, c) = i.to_hero(&last);
                 // NEOPETS_TRACE_NETINPUT (diagnostic): each jump press as the host plays it.
@@ -1297,18 +1334,30 @@ impl Net {
                     info!("net: jump {} played (input {})", i.jumps, i.seq);
                 }
                 coop.remote[self.seat] = Some((h, c));
+                if let Some(t) = lag_trace().filter(|_| self.seat == 0) {
+                    println!("NETLAG play {} {t} cushion {} queue {}", i.seq, self.in_cushion, self.in_queue.len());
+                }
                 self.in_applied = Some(i);
                 self.input_last = i.seq;
                 self.input_repeats = 0;
             }
             None => {
                 // Ran dry while playing: messages come less evenly than the cushion allows.
-                if self.in_primed {
+                if let Some(t) = lag_trace().filter(|_| self.seat == 0 && self.in_primed) {
+                    println!("NETLAG dry {t} cushion {}", self.in_cushion);
+                }
+                // The cushion grows a tick (once a dry spell), and play goes on with the next
+                // controls to come (before, it waited for the whole cushion again: a stall of
+                // several ticks each time); after IN_STOP dry ticks it starts afresh.
+                if self.in_primed && self.input_repeats == 0 {
                     self.in_cushion = (self.in_cushion + 1).min(IN_CUSHION_MOST);
                 }
                 self.in_steady = 0;
-                self.in_primed = false;
+                (self.in_low, self.in_window) = (usize::MAX, 0);
                 self.input_repeats = self.input_repeats.saturating_add(1);
+                if self.input_repeats as u32 > IN_STOP {
+                    self.in_primed = false;
+                }
                 // The player waits where it is for its controls (moving it on with the last ones
                 // took it where the joiner's copy did not go); after IN_STOP ticks it lets go
                 // of the stick and moves on (a joiner gone quiet does not leave it in the air).
@@ -1337,6 +1386,16 @@ impl Net {
         }
     }
 
+    /// Joiner: the input this tick made, sent at once (`outgoing`; else net_step sends it with
+    /// the next frame's messages).
+    pub fn flush_input(&mut self) {
+        if self.role == Role::Join {
+            if let Some(i) = self.outgoing.take() {
+                self.send_input(i);
+            }
+        }
+    }
+
     /// Joiner: this tick's input, sent to the host with the ticks before it.
     pub fn send_input(&mut self, mut i: Input) {
         if self.role == Role::Join && self.target.is_some() {
@@ -1346,6 +1405,9 @@ impl Net {
             i.earlier_n = earlier.len() as u8;
             let bytes = i.encode();
             self.send(&bytes);
+            if let Some(t) = lag_trace() {
+                println!("NETLAG sent {} {t}", i.seq);
+            }
         }
     }
 
@@ -1690,6 +1752,13 @@ pub fn host_port(setting: u16) -> u16 {
         .ok()
         .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("port=").and_then(|v| v.trim().parse().ok())))
         .unwrap_or(if setting > 0 { setting } else { PORT })
+}
+
+/// NEOPETS_TRACE_NETLAG (diagnostic, scripts/net_lag.py): the wall clock in microseconds, for the
+/// NETLAG lines that time a joiner's controls on their way to the host and back, and the host's
+/// states on their way to the joiner's screen (two windows on one computer share the clock).
+pub fn lag_trace() -> Option<u64> {
+    crate::envs::var_os("NEOPETS_TRACE_NETLAG").is_some().then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64))
 }
 
 /// NEOPETS_NET_OUTAGE="from:seconds" (diagnostic): nothing sent or received from `from`
@@ -2304,6 +2373,9 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                 net.q_count += 1;
                 net.last_heard = Some(now);
                 if let Some(i) = Input::decode(&mut r) {
+                    if let Some(t) = lag_trace().filter(|_| net.seat == 0) {
+                        println!("NETLAG got {} {t}", i.seq);
+                    }
                     if i.generation == net.generation {
                         net.welcome = None;
                     }
@@ -3348,10 +3420,12 @@ mod tests {
         };
         // Tick 2's message carries tick 1 (tick 1's own was lost); tick 3's comes twice.
         n.queue_input(&msg(2, &[1]));
-        n.queue_input(&msg(3, &[1, 2]));
-        n.queue_input(&msg(3, &[1, 2]));
         let mut played = Vec::new();
-        for _ in 0..3 {
+        for k in 0..3 {
+            if k == 1 {
+                n.queue_input(&msg(3, &[1, 2]));
+                n.queue_input(&msg(3, &[1, 2]));
+            }
             n.feed_inputs(&mut coop);
             let (h, _) = coop.take(0);
             played.push((n.input_last, n.input_repeats, h.forward, h.jump));
@@ -3381,5 +3455,41 @@ mod tests {
         n.feed_inputs(&mut coop);
         assert_eq!(n.input_last, 9);
         assert!(coop.take(0).0.jump, "the passed tick's jump");
+    }
+
+    /// The joiner's controls wait no longer than needed: play starts with the cushion alone
+    /// waiting (not the seven earlier ticks the first message brings), the cushion comes down to
+    /// one after IN_STEADY ticks with none missing, and a tick is passed over while more than the
+    /// cushion keeps waiting, until the controls arriving before a tick are the ones it plays.
+    #[test]
+    fn host_queue_keeps_no_more_than_needed() {
+        let mut n = Net { role: Role::Host, peer: Some("127.0.0.1:1".parse().unwrap()), ..Net::default() };
+        let mut coop = crate::coop::Coop::default();
+        let msg = |k: u32, earlier: std::ops::Range<u32>| {
+            let mut i = Input { seq: k, earlier_n: earlier.len() as u8, ..Input::default() };
+            for (j, e) in earlier.enumerate() {
+                i.earlier[j] = Input { seq: e, ..Input::default() }.step();
+            }
+            i
+        };
+        n.queue_input(&msg(8, 1..8));
+        assert_eq!(n.in_queue.len(), 8);
+        n.feed_inputs(&mut coop);
+        assert_eq!((n.input_last, n.in_queue.len()), (7, 1), "started with two waiting");
+        let mut k = 9;
+        for _ in 0..IN_STEADY + 2 * IN_WINDOW {
+            n.queue_input(&msg(k, 0..0));
+            n.feed_inputs(&mut coop);
+            k += 1;
+        }
+        assert_eq!(n.in_cushion, IN_CUSHION_LEAST);
+        assert_eq!((n.input_last, n.in_queue.len(), n.input_repeats), (k - 1, 0, 0), "each tick plays the controls just come");
+        // One late message: the tick waits (counted), the cushion grows a tick, and play goes on
+        // when it comes (no wait for the whole cushion again).
+        n.feed_inputs(&mut coop);
+        assert_eq!((n.input_last, n.input_repeats, n.in_cushion), (k - 1, 1, 2));
+        n.queue_input(&msg(k + 1, k..k + 1));
+        n.feed_inputs(&mut coop);
+        assert_eq!(n.input_last, k);
     }
 }

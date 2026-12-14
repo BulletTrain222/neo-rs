@@ -7,6 +7,7 @@ state sizes, and any panic. Exits 1 on a failed check.
 
     python scripts/net_check.py [--seconds 60] [--still] [--drop 20] [--delay 100]
         [--host-env K=V ...] [--join-env K=V ...] [--host-args "--pack 909 ..."] [--outage 40:8] [--join-delay 60]
+        [--exe PATH]
 
 Logs go to private/nettest/host.log and join.log. Opens game windows (they need not be seen).
 """
@@ -23,8 +24,9 @@ OUT = os.path.join(ROOT, 'private', 'nettest')
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
 
 
-def kill_all():
-    subprocess.run(['taskkill', '/IM', 'neopets-app.exe', '/F'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def kill_all(exe=EXE):
+    for name in {'neopets-app.exe', os.path.basename(exe)}:
+        subprocess.run(['taskkill', '/IM', name, '/F'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def read(path):
@@ -74,7 +76,9 @@ def main():
     ap.add_argument('--join-delay', type=int, default=0, help='seconds the joiner waits after the host starts hosting (joining late)')
     ap.add_argument('--outage', default='', help='"from:seconds" after the joiner starts: nothing gets through (the joiner must join again)')
     ap.add_argument('--host-args', default='', help='more arguments for the host, for example "--pack 909 --flag 110"')
+    ap.add_argument('--exe', default=EXE, help='the game to run (default target/release/neopets-app.exe)')
     a = ap.parse_args()
+    exe = os.path.abspath(a.exe)
 
     if a.outage:
         a.join_env = (a.join_env or []) + ['NEOPETS_NET_OUTAGE=' + a.outage]
@@ -85,9 +89,9 @@ def main():
         common['NEOPETS_NET_DROP'] = str(a.drop)
     if a.delay:
         common['NEOPETS_NET_DELAY'] = str(a.delay)
-    kill_all()
+    kill_all(exe)
     time.sleep(1)
-    host_args = [EXE, '--play'] + ([] if a.still else ['--autoplay']) + a.host_args.split()
+    host_args = [exe, '--play'] + ([] if a.still else ['--autoplay']) + a.host_args.split()
     with open(host_log, 'w') as hf:
         host = subprocess.Popen(host_args, cwd=ROOT, stdout=hf, stderr=subprocess.STDOUT, env=env_with(a.host_env, dict(common, NEOPETS_NET_HOST='1')))
     failures = []
@@ -97,7 +101,7 @@ def main():
     else:
         time.sleep(a.join_delay)
         with open(join_log, 'w') as jf:
-            joiner = subprocess.Popen([EXE, '--play', '--title'], cwd=ROOT, stdout=jf, stderr=subprocess.STDOUT, env=env_with(a.join_env, dict(common, NEOPETS_NET_JOIN='127.0.0.1')))
+            joiner = subprocess.Popen([exe, '--play', '--title'], cwd=ROOT, stdout=jf, stderr=subprocess.STDOUT, env=env_with(a.join_env, dict(common, NEOPETS_NET_JOIN='127.0.0.1')))
         if not wait_for(join_log, 'net: welcome 1', 60):
             failures.append('the joiner was never welcomed')
         else:
@@ -108,7 +112,7 @@ def main():
                 if time.time() >= end:
                     break
                 time.sleep(min(60, max(0, end - time.time())))
-    kill_all()
+    kill_all(exe)
     time.sleep(1)
 
     h, j = read(host_log), read(join_log)

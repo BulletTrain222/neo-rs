@@ -1051,6 +1051,9 @@ pub fn pace_frames(settings: Res<DisplaySettings>, mut winit: ResMut<bevy::winit
             react_to_window_events: false,
         }
     };
+    // NEOPETS_AS_UNFOCUSED (diagnostic): this window runs as one without the focus does (two
+    // windows on one computer, where neither may get the focus from Windows; scripts/net_lag.py).
+    let want = if crate::envs::var_os("NEOPETS_AS_UNFOCUSED").is_some() { winit.unfocused_mode } else { want };
     if winit.focused_mode != want {
         winit.focused_mode = want;
     }
@@ -1070,8 +1073,12 @@ pub fn limit_frame(settings: Res<DisplaySettings>, winit: Res<bevy::winit::Winit
         }
         focused |= w.focused;
     }
+    let focused = focused && crate::envs::var_os("NEOPETS_AS_UNFOCUSED").is_none();
     let paced = focused && matches!(winit.focused_mode, bevy::winit::UpdateMode::Reactive { .. });
     crate::perf::lag_note_focus(focused);
+    if let Some(t) = crate::net::lag_trace() {
+        println!("NETLAG frame {t} {}", focused as u8);
+    }
     if limit == 0 || paced || crate::envs::var_os("NEOPETS_PERF_NOVSYNC").is_some() {
         *next = None;
         return;

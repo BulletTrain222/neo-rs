@@ -2704,6 +2704,9 @@ fn step_sim(
                 // one frame had one number before, and the host's place was compared with a move
                 // up to 12 ticks old).
                 let seq = play.play.ticks as u32;
+                if let Some(t) = net::lag_trace() {
+                    println!("NETLAG made {seq} {t}");
+                }
                 let swing_before = play.play.others.first().is_some_and(|o| o.loco.state == neopets_sim::hero::ATTACK);
                 if input.attack && !swing_before && play.play.predict.attack_response.is_none() {
                     play.play.predict.attack_response = Some(play.play.ticks);
@@ -2716,6 +2719,11 @@ fn step_sim(
                 // or a frame of two ticks, loses none).
                 if let Some(s) = netr.outgoing.map(|o| o.step()) {
                     netr.remember_step(s);
+                }
+                // They go now, not with the next frame's messages (a frame later: up to 17 ms at
+                // 60 frames a second; NEOPETS_NET_SEND_LATE, diagnostic, keeps the old way).
+                if crate::envs::var_os("NEOPETS_NET_SEND_LATE").is_none() {
+                    netr.flush_input();
                 }
                 // NEOPETS_TRACE_PREDICT (diagnostic): how many ticks from a press of the stick
                 // to this side's own player moving, and from an attack press to its swing.
