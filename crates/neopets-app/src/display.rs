@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 100;
+pub const ROWS: usize = 101;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -72,7 +72,7 @@ pub const ATTACK_TURN_ROW: usize = 44;
 pub const CAMERA_TURN_ROW: usize = 63;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
-pub const MULTI_ROWS: [usize; 31] = [COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
+pub const MULTI_ROWS: [usize; 32] = [COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
 /// A page's tabs: each tab's name and its rows, in the order shown.
 pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
@@ -84,7 +84,7 @@ pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
 ];
 /// The Multiplayer page's tabs.
 pub static MULTI_TABS: [(&str, &[usize]); 3] = [
-    ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
+    ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
     ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
     ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW]),
 ];
@@ -220,6 +220,9 @@ pub const BUMP_ROW: usize = 64;
 /// The Multiplayer page's Cutscenes row (this build's option): a story scene on the whole screen
 /// in split screen.
 pub const CUTSCENE_ROW: usize = 65;
+/// The Multiplayer page's Split screen sound row (this build's option; the user's request of
+/// 2026-12-14): every player's view hears the game's sounds, or player 1's alone.
+pub const SPLIT_SOUND_ROW: usize = 100;
 /// The Display page's Monitor row (this build's option): which monitor the game's window is on.
 pub const MONITOR_ROW: usize = 66;
 /// The Display page's Field of view row (this build's option): the follow camera's view, a
@@ -503,6 +506,10 @@ pub struct DisplaySettings {
     /// Co-op: a player who walks into another is stopped there and the other is not moved (off
     /// by default: they pass through each other; user report 175).
     pub coop_bump: bool,
+    /// Co-op on one PC, split screen: every player's view hears the game's sounds, each sound
+    /// from the player that hears it loudest (on by default); off, player 1's alone (play.rs
+    /// `split_sound_all`).
+    pub coop_sound_all: bool,
     /// Co-op on one PC, split screen: a story scene (a scripted camera, or the scene bars) takes
     /// the whole screen while it plays (on by default; off: it plays in player 1's part).
     pub coop_scene_full: bool,
@@ -543,7 +550,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -599,6 +606,7 @@ impl DisplaySettings {
                 "coop together distance" => s.coop_range = v.parse::<u16>().ok().filter(|d| RANGES.contains(d)).unwrap_or(s.coop_range),
                 "coop item screens" => s.coop_keep_playing = v == "keep playing",
                 "coop bump" => s.coop_bump = v == "true",
+                "coop sound" => s.coop_sound_all = v != "player 1",
                 "coop cutscenes" => s.coop_scene_full = v != "player 1",
                 "coop tags" => s.coop_tags = v != "false",
                 "attack turn" => s.steady_turn = v != "original",
@@ -635,7 +643,7 @@ impl DisplaySettings {
 
     pub fn text(&self) -> String {
         format!(
-            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop bump = {}\ncoop cutscenes = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\nfield of view = {}\nmonitor = {}\n",
+            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop bump = {}\ncoop sound = {}\ncoop cutscenes = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\nfield of view = {}\nmonitor = {}\n",
             self.mode,
             self.size.0,
             self.size.1,
@@ -671,6 +679,7 @@ impl DisplaySettings {
             self.coop_doors_alone,
             if self.coop_keep_playing { "keep playing" } else { "pause" },
             self.coop_bump,
+            if self.coop_sound_all { "every player" } else { "player 1" },
             if self.coop_scene_full { "full screen" } else { "player 1" },
             self.coop_players,
             self.coop_pads.map(|n| n.to_string()).join(","),
@@ -907,6 +916,8 @@ impl DisplaySettings {
             ("Tor".into(), String::new()),
             ("Sword, shield and wand size".into(), String::new()),
             ("Roberta".into(), String::new()),
+            // The Multiplayer page's Split screen sound.
+            ("Split screen sound".into(), if self.coop_sound_all { "Every player".into() } else { "Player 1".into() }),
         ]
     }
 
@@ -981,6 +992,7 @@ impl DisplaySettings {
             // The chart button opens the chart (take_requests); it changes no setting.
             CHART_ROW => {}
             BUMP_ROW => self.coop_bump = !self.coop_bump,
+            SPLIT_SOUND_ROW => self.coop_sound_all = !self.coop_sound_all,
             CUTSCENE_ROW => self.coop_scene_full = !self.coop_scene_full,
             // Left narrower, Right wider, by 5 degrees (no wrap); the mouse sets single degrees.
             FOV_ROW => self.fov = (self.fov as i32 + delta * FOV_STEP).clamp(FOV_RANGE.0 as i32, FOV_RANGE.1 as i32) as u8,
@@ -1684,6 +1696,7 @@ const HELP: [&str; ROWS + 1] = [
     "Who Tor looks like: himself, Lucy, Papa Hubert, King Skarl, the Black Knight, the Darkest Faerie or one of the Faerie Sisters (Vanity, Spite, Malice). Only the look changes: Tor still moves and fights. Lucy, Papa Hubert and King Skarl take his moves, with his sword and shield in their hands. The others play their own moves for what he does; the Black Knight swings his own sword. Tor's armour and the Tattered Cloak don't show. Read from your game disc.",
     "How big the sword, shield, wand and other held things are in a stand-in's hands. Fit sizes them to the one you play as (smaller for Lucy); or pick 50% to 150% of their usual size. The heroes' own are never changed.",
     "Who Roberta looks like: herself, or one of the same choices as Tor. Only the look changes: Roberta still moves, casts and shields. Lucy, Papa Hubert and King Skarl move as Tor would for each of her moves; the others play their own moves for what she does. Her wand is in their hand when it's out, and her magic shield and the wand's glows sit at it; the Black Knight swings his own sword instead. Her outfits don't show. Read from your game disc.",
+    "Split screen on one computer: whose view the game's sounds are heard from. Every player: each sound is heard from the player nearest to it, on that player's left or right, so footsteps, swings and the world's sounds near any player are heard. Player 1: from player 1's view alone; sounds near the other players are quiet or not heard. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -2494,7 +2507,7 @@ mod tests {
         assert_eq!(party_size(None, true, 3), 3);
         assert_eq!(party_size(None, false, 3), 1);
         assert_eq!(chart_pct(dif::health(true, 4)), "355%");
-        assert_eq!(page_rows(2), [37, 38, 26, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
+        assert_eq!(page_rows(2), [37, 38, 26, SPLIT_SOUND_ROW, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.coop_scene_full && c.rows()[CUTSCENE_ROW].1 == "Full screen");
@@ -2505,14 +2518,21 @@ mod tests {
         assert!(!b.coop_bump && b.rows()[BUMP_ROW].1 == "Off");
         b.change(BUMP_ROW, 1, &[]);
         assert!(DisplaySettings::parse(&b.text()).coop_bump, "the choice is saved");
+        // The Split screen sound row: Every player by default, Player 1 kept in the settings file.
+        let mut h = DisplaySettings::default();
+        assert!(h.coop_sound_all && h.rows()[SPLIT_SOUND_ROW] == ("Split screen sound".to_string(), "Every player".to_string()));
+        h.change(SPLIT_SOUND_ROW, -1, &[]);
+        assert_eq!(h.rows()[SPLIT_SOUND_ROW].1, "Player 1");
+        assert!(!DisplaySettings::parse(&h.text()).coop_sound_all, "the choice is saved");
+        assert!(DisplaySettings::parse("coop sound = every player\n").coop_sound_all && DisplaySettings::parse("").coop_sound_all);
         // Every Multiplayer row is in one tab; two players show two controller rows.
         let mut all: Vec<usize> = MULTI_TABS.iter().flat_map(|t| t.1.iter().copied()).collect();
         all.sort();
         let mut want = page_rows(2);
         want.sort();
         assert_eq!(all, want);
-        assert_eq!(visible_rows(2, 0, 2, 0, 0), [TAB_FOCUS, 37, 38, 26, CUTSCENE_ROW, 39, 40, ROWS]);
-        assert_eq!(visible_rows(2, 0, 4, 0, 0).len(), 10);
+        assert_eq!(visible_rows(2, 0, 2, 0, 0), [TAB_FOCUS, 37, 38, 26, SPLIT_SOUND_ROW, CUTSCENE_ROW, 39, 40, ROWS]);
+        assert_eq!(visible_rows(2, 0, 4, 0, 0).len(), 11);
         // The game finder: one row while none is found, a row a game after.
         assert_eq!(visible_rows(2, 1, 2, 0, 0).iter().filter(|r| GAME_ROWS.contains(r)).count(), 1);
         assert_eq!(visible_rows(2, 1, 2, 3, 0).iter().filter(|r| GAME_ROWS.contains(r)).count(), 3);

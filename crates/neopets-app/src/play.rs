@@ -2994,6 +2994,11 @@ pub struct Play {
     /// The Multiplayer page's Players bump (this build's option, user report 175): the players
     /// push each other apart where they meet.
     pub coop_bump: bool,
+    /// The Multiplayer page's Split screen sound (this build's option; the user's request of
+    /// 2026-12-14: "it only plays sounds for player 1"): true (Every player, the default), each
+    /// player's view on the screen hears, a sound from whichever hears it loudest; false
+    /// (Player 1), player 1's view alone, as before.
+    pub split_sound_all: bool,
     /// The Multiplayer page's Cutscenes (this build's option): Full screen.
     pub coop_scene_full: bool,
     /// This build's mouse look: the turn waiting for the next tick, [yaw, elevation] radians.
@@ -4471,6 +4476,7 @@ impl Play {
             camera_waits: true,
             follow_focal: neopets_sim::camera::FOCAL,
             coop_bump: false,
+            split_sound_all: true,
             coop_scene_full: true,
             mouse_turn: [0.0; 2],
             coop_bump_prev: Vec::new(),
@@ -27289,11 +27295,22 @@ impl Play {
             // Its own footsteps, landings, jump voice and warnings (the user's report: only
             // player 1 was heard), on one PC and online.
             if hero_slots.is_some() {
+                let from = self.sound.requests.len();
                 std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
                 std::mem::swap(&mut self.last_state, &mut self.player.last_state);
                 self.hero_sounds();
                 std::mem::swap(&mut self.foot_frame, &mut self.player.foot_frame);
                 std::mem::swap(&mut self.last_state, &mut self.player.last_state);
+                // NEOPETS_TRACE_SPLITSOUND (diagnostic): its own sounds that started, with their
+                // volume and side and how far it is from player 1 (in `others[i]` for its step).
+                if crate::envs::var_os("NEOPETS_TRACE_SPLITSOUND").is_some() {
+                    let apart = sub(self.player.loco.position(), self.others[i].loco.position()).iter().map(|v| v * v).sum::<f32>().sqrt();
+                    for r in &self.sound.requests[from..] {
+                        if let neopets_sim::sound::Request::Play { cue, volume, pan, .. } = r {
+                            println!("SPLITSOUND tick {} player {} cue {cue} volume {volume} pan {pan:?}, {apart:.1} from player 1", self.ticks, i + 2);
+                        }
+                    }
+                }
             }
             // Its pickup displays step as player 1's do in its tick: the popup, the effect, and
             // the gain line's counter while its quick panel is closed.
@@ -28091,6 +28108,17 @@ impl Play {
         } else {
             self.camera_listener()
         };
+        // Split screen with Split screen sound on Every player: the other players' views on the
+        // screen hear too (`SoundManager::more_listeners`), each from its own camera.
+        let more: Vec<snd::Listener> = if self.split_sound_all {
+            (1..crate::coop::on_screen(self)).filter_map(|k| self.others.get(k - 1)).map(|o| ears(o.camera.eye, unit(sub(o.camera.focus, o.camera.eye)))).collect()
+        } else {
+            Vec::new()
+        };
+        // NEOPETS_TRACE_SPLITSOUND (diagnostic): the listeners every 300 ticks.
+        if crate::envs::var_os("NEOPETS_TRACE_SPLITSOUND").is_some() && self.ticks % 300 == 0 {
+            println!("SPLITSOUND tick {} listeners: player 1 at {:.1?}, others {:.1?}", self.ticks, eye, more.iter().map(|l| l.point).collect::<Vec<_>>());
+        }
         let s = &mut self.sound;
         // The selected hero's blocks (SPEC-0031 Slot map): Tor's voice 348, weapon 461 + (sword
         // - 98) and shield 455 + (shield - 105); Roberta's voice 349, weapon 469 + (wand - 111)
@@ -28113,10 +28141,8 @@ impl Play {
                 }
             }
         }
-        // The listener: the camera position plus 5 x its forward axis; rows right, up, forward.
-        let r = unit([f[1] * UP[2] - f[2] * UP[1], f[2] * UP[0] - f[0] * UP[2], f[0] * UP[1] - f[1] * UP[0]]);
-        let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
-        s.listener = snd::Listener::from_camera(eye, [r, u, f]);
+        s.listener = ears(eye, f);
+        s.more_listeners = more;
         self.hero_sounds();
         self.creature_sounds();
         self.emitters();
@@ -28382,6 +28408,10 @@ impl Play {
         use neopets_sim::sound::{Play, AREA};
         let l = self.sound.listener.point;
         let dist = |c: [f32; 3]| ((c[0] - l[0]).powi(2) + (c[1] - l[1]).powi(2) + (c[2] - l[2]).powi(2)).sqrt();
+        // A placed sound starts where any listener is near (split screen: another player's view
+        // too); the adventure zones' music stays with player 1's.
+        let others: Vec<[f32; 3]> = self.sound.more_listeners.iter().map(|m| m.point).collect();
+        let near = |c: [f32; 3]| others.iter().map(|o| ((c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2)).sqrt()).fold(dist(c), f32::min);
         let hero = self.player.loco.position();
         let hero_d = |c: [f32; 3]| ((c[0] - hero[0]).powi(2) + (c[1] - hero[1]).powi(2) + (c[2] - hero[2]).powi(2)).sqrt();
         let default = self.sound.default_volume;
@@ -28404,7 +28434,7 @@ impl Play {
             }
             // The gate is the radius plus 1.0, as for kind 1 (SPEC-0031 Placed sound emitters,
             // correction answered 2026-11-28).
-            if dist(a.centre) >= a.radius + 1.0 {
+            if near(a.centre) >= a.radius + 1.0 {
                 self.world.ambient_counters[i] = 0;
                 continue;
             }
@@ -28428,7 +28458,7 @@ impl Play {
             }
         }
         for s in self.world.spheres.clone() {
-            if dist(s.centre) >= s.radius + 1.0 {
+            if near(s.centre) >= s.radius + 1.0 {
                 continue;
             }
             if self.sound.has(AREA, s.cue, Some(s.centre)) {
@@ -30646,6 +30676,14 @@ fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
 fn unit(a: [f32; 3]) -> [f32; 3] {
     let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
     if l > 0.0 { scale(a, 1.0 / l) } else { a }
+}
+
+/// The sound listener of a camera at `eye` looking along unit `f` (SPEC-0031 Positional volume
+/// and pan): the camera position plus 5 x its forward axis; rows right, up, forward.
+fn ears(eye: [f32; 3], f: [f32; 3]) -> neopets_sim::sound::Listener {
+    let r = unit([f[1] * UP[2] - f[2] * UP[1], f[2] * UP[0] - f[0] * UP[2], f[0] * UP[1] - f[1] * UP[0]]);
+    let u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    neopets_sim::sound::Listener::from_camera(eye, [r, u, f])
 }
 
 /// The Rope Gun's held model (item 36; SPEC-0046 Held items step 3).

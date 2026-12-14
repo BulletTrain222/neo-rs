@@ -261,7 +261,7 @@ No spec covers it; spec requests are only for original behaviour the co-op rules
 | Story triggers | Fired by player 1 (story order stays as in single-player); doors by either |
 | Too far apart | Each has their own camera, but they stay in one world; a player outside a set distance is pulled back to the other |
 | Saving | One save (the host's); player 2's hero is saved as the parked hero is today |
-| Audio | One listener, at player 1 |
+| Audio | One listener, at player 1 (since 2026-12-14 the Split screen sound row: every player's view hears, the default) |
 
 ### 4. Host and join on the home network
 - Main menu or pause menu: **Host** shows the host's IP address and waits. **Join** asks for an
@@ -363,7 +363,7 @@ host's state or from events the host sends: effects, shots, sounds, music and fa
 | Rumble | Own controller only | [x] | [x] |
 | Controls and bindings | Per computer; on one PC, player 2 uses the second pad | [x] | [x] |
 | Display, audio volume, graphics | Per computer | [x] | [x] |
-| Sound listener | One PC: player 1. Online: each computer hears from its own player | [x] | [x] |
+| Sound listener | One PC: every player's view, each sound from the one that hears it loudest (Split screen sound, 2026-12-14), or player 1's. Online: each computer hears from its own player | [x] | [x] |
 | Pickup and damage flashes | Own | [x] | [x] |
 
 ### C. Online plumbing

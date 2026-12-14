@@ -212,6 +212,9 @@ pub fn read_coop(
     play.play.coop_scene_full = settings.coop_scene_full && crate::envs::var("NEOPETS_COOP_CUTSCENES").as_deref() != Ok("player1");
     // The Multiplayer page's Players bump (NEOPETS_COOP_BUMP=1, diagnostic, for traces too).
     play.play.coop_bump = settings.coop_bump || crate::envs::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
+    // The Multiplayer page's Split screen sound (NEOPETS_SPLIT_SOUND=player1, diagnostic, for
+    // traces too: player 1's view alone).
+    play.play.split_sound_all = settings.coop_sound_all && crate::envs::var("NEOPETS_SPLIT_SOUND").as_deref() != Ok("player1");
     // The Gameplay page's Camera turning (NEOPETS_CAMERA_TURN=original, diagnostic, for traces too).
     play.play.camera_waits = settings.camera_waits && crate::envs::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     // The Display page's Field of view (NEOPETS_FOV=degrees, diagnostic, in DisplaySettings::load).

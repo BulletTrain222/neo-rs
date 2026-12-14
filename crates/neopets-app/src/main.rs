@@ -7799,6 +7799,7 @@ fn play_trace(
     play.steady_turn = crate::envs::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
     play.camera_waits = crate::envs::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
     play.coop_bump = crate::envs::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
+    play.split_sound_all = crate::envs::var("NEOPETS_SPLIT_SOUND").as_deref() != Ok("player1");
     // NEOPETS_DIFFICULTY (diagnostic): the optional co-op difficulty's level for the trace
     // (normal, 2 players, 3 players, 4 players or auto).
     play.difficulty = crate::envs::var("NEOPETS_DIFFICULTY").ok().and_then(|v| neopets_sim::difficulty::parse(&v)).unwrap_or(neopets_sim::difficulty::NORMAL);

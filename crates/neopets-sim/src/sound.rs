@@ -172,6 +172,11 @@ pub struct SoundManager {
     pub default_volume: i32,
     pub requests: Vec<Request>,
     pub listener: Listener,
+    /// Split screen on one computer (this build's; the Multiplayer page's Split screen sound):
+    /// the other players' listeners. A positioned sound is heard from whichever listener hears it
+    /// loudest, on that one's left or right; none (the original's, and the default) hears from
+    /// `listener` alone.
+    pub more_listeners: Vec<Listener>,
     /// The mixer's group levels (this build; 0 to 1, all 1.0 by default).
     pub mix: [f32; GROUPS],
     /// The levels the playing voices were last sent at (a change resends unpositioned voices).
@@ -182,7 +187,7 @@ impl Default for SoundManager {
     fn default() -> Self {
         let mut slots = [None; SLOTS];
         slots[MAIN] = Some(347);
-        Self { slots, loaded: Default::default(), voices: Vec::new(), next: 1, default_volume: 1024, requests: Vec::new(), listener: Listener::default(), mix: [1.0; GROUPS], mix_sent: [1.0; GROUPS] }
+        Self { slots, loaded: Default::default(), voices: Vec::new(), next: 1, default_volume: 1024, requests: Vec::new(), listener: Listener::default(), more_listeners: Vec::new(), mix: [1.0; GROUPS], mix_sent: [1.0; GROUPS] }
     }
 }
 
@@ -250,9 +255,9 @@ impl SoundManager {
         let (r, r0) = how.radius.filter(|x| x.0 > 0.0).unwrap_or((RADIUS, 0.0));
         let heard = self.mixed(base, group);
         let (volume, pan) = match how.emitter {
-            Some(e) => match self.listener.volume(e, heard, r, r0) {
-                Some(v) if v > 0 => (v, Some(self.listener.pan(e))),
-                _ => return false,
+            Some(e) => match loudest(&self.listener, &self.more_listeners, e, heard, r, r0) {
+                Some((v, pan)) => (v, Some(pan)),
+                None => return false,
             },
             None => (heard, None),
         };
@@ -384,6 +389,7 @@ impl SoundManager {
     pub fn update(&mut self, finished: &[usize]) {
         self.voices.retain(|v| !finished.contains(&v.id) || v.mode == Mode::Loop);
         let listener = self.listener;
+        let more = std::mem::take(&mut self.more_listeners);
         let mut stops = Vec::new();
         let mut sets = Vec::new();
         let mix = self.mix.map(|l| l.clamp(0.0, 1.0));
@@ -413,8 +419,8 @@ impl SoundManager {
             }
             let heard = mixed(v.base, v.group);
             if let Some(e) = v.emitter {
-                match listener.volume(e, heard, v.r, v.r0) {
-                    Some(vol) if vol > 0 => sets.push((v.id, vol, Some(listener.pan(e)))),
+                match loudest(&listener, &more, e, heard, v.r, v.r0) {
+                    Some((vol, pan)) => sets.push((v.id, vol, Some(pan))),
                     _ if v.mode == Mode::Loop => {}
                     _ => stops.push(v.id),
                 }
@@ -422,6 +428,7 @@ impl SoundManager {
                 sets.push((v.id, heard, None));
             }
         }
+        self.more_listeners = more;
         self.voices.retain(|v| v.stopped.is_none_or(|n| n < STOP_HOLD));
         for v in self.voices.iter_mut().filter(|v| stops.contains(&v.id)) {
             v.stopped = Some(0);
@@ -448,6 +455,20 @@ impl SoundManager {
     }
 }
 
+/// The volume and pan of a positioned sound from the listener that hears it loudest (`first`
+/// on a tie): None when none hears it.
+fn loudest(first: &Listener, more: &[Listener], emitter: [f32; 3], v: i32, r: f32, r0: f32) -> Option<(i32, i32)> {
+    let mut best: Option<(i32, &Listener)> = None;
+    for l in std::iter::once(first).chain(more) {
+        if let Some(vol) = l.volume(emitter, v, r, r0).filter(|&x| x > 0) {
+            if best.is_none_or(|(b, _)| vol > b) {
+                best = Some((vol, l));
+            }
+        }
+    }
+    best.map(|(vol, l)| (vol, l.pan(emitter)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,6 +476,35 @@ mod tests {
     fn level() -> Listener {
         // A camera at the origin facing +z (rows right, up, forward) puts the listener 5 ahead.
         Listener::from_camera([0.0, 0.0, -5.0], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+    }
+
+    /// Split screen: a sound by player 2's view, out of player 1's hearing, is heard from player
+    /// 2's (its volume and side), and stays heard on the next update; without player 2's
+    /// listener it never starts. Between the two, the louder one hears it.
+    #[test]
+    fn split_screen_hears_from_the_nearest_player() {
+        // Player 2's camera 300 along x, facing +z as player 1's: its listener at (300, 0, 0).
+        let p2 = Listener::from_camera([300.0, 0.0, -5.0], level().rows);
+        let e = [297.0, 0.0, 0.0];
+        let (v2, pan2) = (p2.volume(e, 1024, RADIUS, 0.0).unwrap(), p2.pan(e));
+        assert!(level().volume(e, 1024, RADIUS, 0.0).is_none() && v2 > 1000 && pan2 != level().pan(e), "out of player 1's hearing, loud and on the other side for player 2");
+        let mut alone = SoundManager { listener: level(), ..Default::default() };
+        alone.loaded.insert(347);
+        assert!(!alone.play(MAIN, 5, Play { emitter: Some(e), ..Default::default() }), "player 1 alone does not hear it");
+        let mut m = SoundManager { listener: level(), more_listeners: vec![p2], ..Default::default() };
+        m.loaded.insert(347);
+        assert!(m.play(MAIN, 5, Play { emitter: Some(e), ..Default::default() }));
+        let Some(Request::Play { volume, pan, .. }) = m.requests.last().cloned() else { panic!("a play") };
+        assert_eq!((volume, pan), (v2, Some(pan2)));
+        m.requests.clear();
+        m.update(&[]);
+        assert_eq!(m.requests, [Request::Set { id: 1, volume: v2, pan: Some(pan2) }], "kept, from player 2's");
+        assert_eq!(m.more_listeners.len(), 1, "the listeners stay after the update");
+        // 40 from player 1 and 260 from player 2: player 1's volume and side.
+        let near1 = [-40.0, 0.0, 0.0];
+        assert!(m.play(MAIN, 6, Play { emitter: Some(near1), ..Default::default() }));
+        let Some(Request::Play { volume, pan, .. }) = m.requests.last().cloned() else { panic!("a play") };
+        assert_eq!((volume, pan), (level().volume(near1, 1024, RADIUS, 0.0).unwrap(), Some(level().pan(near1))));
     }
 
     /// Report 259: a cue played at a moving object's centre follows it, and stops once the

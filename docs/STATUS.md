@@ -673,6 +673,24 @@
   - **Built from SPEC-0033 Behavior 10** (neopets-sim hero.rs, state 56 `BOUNCE`): on every tick of air phase 5, after the landing choice, a patch of kind 17 or 18 under the hero gives state 56; phase 0 waits until he is within 0.1 of it (he falls on as he was), puts him on it and stops him; the dip (four ticks, 0.2 / 1 to 0.2 / 4) and the rise (four ticks, 0.2 / 5 to 0.2 / 2) play clip 68 with no gravity and no snap; the launch adds 5.0 to the vertical velocity and the stick's push (the camera's forward as it is and its left row, times the stick, times 5.0) and goes to state 7, whose take-off keeps the velocity on a pad of kind 17 or 18 and adds the jump's 8.75 (Behavior 50, Launch). Each landing on the pad bounces again. The game tells the hero the patch kind under his feet each pass (play.rs, beside the slow-walk patches of kind 1 and 6). The kind-18 form (the ground normal times 5.0 and its push in the air) is not built: the spec says no patch of kind 18 is on the disc.
   - Checked: unit tests of the spec's vectors (the heights -0.2, -0.3, -0.3667, -0.4167, -0.3767, -0.3267, -0.26, -0.16; vertical velocity 4.36, then 12.04 at the take-off, then 11.67; the top about 7.7 over the pad; the stick of forward 0.4 and side 0.1 adds 2.06); in 1363 on the awning a jump rises to 10.7 (3.2), lands on it in state 56 and the bounce reaches 15.1 (7.6); two pictures of the bounce; scenario "bug report 422", and the scenarios with jumps and climbs still pass.
   - Not verified: the other bounce pads (the spec counts 46 patches of kind 17 in the area packs; only 1363's awning was tried); what the camera does in a bounce against the original.
+- **Split screen sound: every player hears (2026-12-14; the user: "For splitscreen can we make a audio options for the joiners or the extra? Right now it only plays sounds for player 1."; this build's feature, docs/MULTIPLAYER.md, no spec).**
+  - **Before:** in split screen on one computer every sound was heard from player 1's camera (SPEC-0031's one listener). The other players' own footsteps and landings, and the creatures and the world's placed sounds near them, were quiet or not heard when they were away from player 1.
+  - **Now:** a new row on the Multiplayer page's This computer tab, **Split screen sound**: Every player (the default) or Player 1 (as before; `coop sound = player 1` in the settings file).
+    - Every player: each player's view on the screen is a listener (`SoundManager::more_listeners`, made from each player's camera as player 1's is: play.rs `ears`).
+    - A positioned sound is heard from whichever listener hears it loudest, with that one's volume and left or right (sim sound.rs `loudest`, when it starts and on every update).
+    - Unpositioned sounds (the swings of the players on one computer, the jump voice, the warnings, music, menus) are as before.
+    - The world's placed sounds and sound spheres start where any listener is near (play.rs `emitters`); the adventure zones' music stays with player 1.
+    - Online, and while a story scene takes the whole screen, there is one view, as before.
+  - **Checked:**
+    - Unit tests: `split_screen_hears_from_the_nearest_player` (a sound out of player 1's hearing is heard from player 2's view, with its volume and side, and kept on the update; a sound nearer player 1 keeps player 1's); the settings row (default, change, saved).
+    - Trace (world 934, player 2 walking away with Stay together off, player 1 standing; NEOPETS_TRACE_SPLITSOUND): player 2's 44 footsteps and landings were heard at 735 to 737 at every distance with Every player. With Player 1: 691 within 30 units, 572 at 30 to 60, 443 at 60 to 120 (the least 383).
+    - A picture of the Multiplayer page with the row.
+  - **Diagnostics:** NEOPETS_SPLIT_SOUND=player1; NEOPETS_TRACE_SPLITSOUND.
+  - **Not verified:**
+    - By ear (no speakers here), nor how busy the mix sounds with every view's sounds at once.
+    - Three or four players.
+    - A player more than 200 units away (the trace's walk stops at 111).
+  - **Known limit:** placed effects (fires, sparkles) are still switched on and off by player 1's camera alone, so one near only another player may not show or sound.
 - **Online co-op, round 2: a joiner's own sounds at once, a steadier buffer, and the joiner's sound records no longer pile up (2026-12-14; the user: "Continue improving it"; this build's feature, docs/MULTIPLAYER.md item 18, no spec).**
   - **The joiner's own player's sounds are made on its own computer, at once:**
     - Tor's swings (the weapon and voice cues of SPEC-0036's attack router), made with its moves (`predict_step`).
