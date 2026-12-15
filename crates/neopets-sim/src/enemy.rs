@@ -776,6 +776,17 @@ pub struct Enemy {
     /// DisableInvisibility (SPEC-0030 row 121; +0xE60): an invisible kind (Display in Default
     /// 0) loses its hit and lock veto, and SetAI_Agro enters state 2, not 21.
     pub visible: bool,
+    /// The collidable word for the last tick (motion record +0x284; SPEC-0038 Behavior 51 item
+    /// 13, SPEC-0040 Behavior 11): set at the start of every tick, cleared for that tick while
+    /// it stands hidden at home in state 8, while it lies as a reanimating corpse (until the
+    /// rise 85 plays), and on the run ticks (sequencer state 7) of a kind-0 or kind-1 charge.
+    /// Dead enemies are never collidable. A clear word takes the body out of the character
+    /// push both ways: the hero walks through it and does not move it.
+    pub body: bool,
+    /// The attack sequencer was called on the last tick (agro outer sub-state 2). A ghost row
+    /// (SPEC-0029 Behavior 33 step 1) is collidable only then: the ghost update clears the word
+    /// and only the sequencer sets it again.
+    pub sequencer_ran: bool,
 }
 
 impl Enemy {
@@ -786,6 +797,8 @@ impl Enemy {
         let mut e = Self {
             hero_cloak: false,
             visible: false,
+            body: true,
+            sequencer_ran: false,
             p,
             spawn,
             default_state,
@@ -1071,11 +1084,14 @@ impl Enemy {
     }
 
     /// Behavior 40: state 8's handler in sub 0 (hide at home, or walk home with gait 0).
-    fn hide_handler(&self, v: &View, a: &mut Act) {
+    fn hide_handler(&mut self, v: &View, a: &mut Act) {
         if self.emerge != 0 {
             return;
         }
         if hdist(v.position, self.spawn.home) <= 0.35 || self.p.distance_hide {
+            // Standing hidden at home: the collidable word is cleared for the tick, whatever
+            // the cue word (SPEC-0038 State 8 handler), so the hero walks through it.
+            self.body = false;
             let sel = self.spawn.selector;
             a.anim = Some(match sel {
                 1..=4 => 127 + sel,
@@ -1515,9 +1531,12 @@ impl Enemy {
     /// heal and agro at once.
     fn reanimate_step(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
         let lie = if self.airborne() { 153 } else { 58 };
+        // The lying body is passable in the countdown and the waiting ticks; it is solid again
+        // while 85 plays (SPEC-0038 Behavior 35, steps 1 and 2).
         if self.reanim >= 0 {
             a.anim = Some(lie);
             self.reanim -= 1;
+            self.body = false;
             return;
         }
         if !(v.has)(85) {
@@ -1527,6 +1546,7 @@ impl Enemy {
         }
         if v.clip.action != 85 {
             a.anim = Some(if v.clip.action != 85 && v.clear { 85 } else { lie });
+            self.body = false;
             return;
         }
         a.anim = Some(85);
@@ -1578,6 +1598,14 @@ impl Enemy {
 
     fn cloaked(&self, clip: u32) -> bool {
         !self.hero_cloak && !self.p.display_default && !self.visible && (self.state == self.default_state as u32 || (self.state == 21 && clip != 82))
+    }
+
+    /// Whether the body takes part in the character push (SPEC-0040 Behavior 11): its collidable
+    /// word for the last tick, for a ghost row only while its attack sequencer ran (SPEC-0029
+    /// Behavior 33 step 1: in the solid phase too), and not hidden by the hidden test (`clip`
+    /// the current action; the same test as the lock-on veto).
+    pub fn collidable(&self, ghost_row: bool, clip: u32) -> bool {
+        self.body && !self.dead && (!ghost_row || self.sequencer_ran) && !self.lock_vetoed(clip)
     }
 
     /// The flyer test: can-fly 1 with the retarget countdown at most 0, or can-fly 2.
@@ -1744,8 +1772,13 @@ impl Enemy {
     /// One think-loop tick.
     pub fn tick(&mut self, v: &View, rng: &mut Rng) -> Act {
         if self.dead {
+            self.body = false;
+            self.sequencer_ran = false;
             return self.dead_tick(v);
         }
+        // The shared update sets the collidable word every tick; the handlers below clear it.
+        self.body = true;
+        self.sequencer_ran = false;
         let dots = self.status_tick();
         let mut a = self.think(v, rng);
         a.status_hits = dots;
@@ -1888,7 +1921,8 @@ impl Enemy {
             8 => self.hide_handler(v, &mut a),
             17 => self.fetch_step(v, rng, &mut a),
             18 => self.cast_step(v, rng, &mut a),
-            // State 6 with no route stands (the spec's steer toward entry 0 is not built).
+            // State 6 with no route stands here; the host sends a common enemy with an invalid
+            // path index to entry 0 of the pack (play.rs, SPEC-0038 Patrol).
             3 if self.chat_with.is_some() => self.chat_step(v, rng, &mut a),
             9 => self.follow_step(v, rng, &mut a),
             0 | 3 | 6 | 20 => a.anim = Some(self.idle(false, v, rng)),
@@ -3056,6 +3090,10 @@ impl Enemy {
 
     /// Behavior 13: the attack sequencer (outer 2).
     fn sequencer(&mut self, d: f32, v: &View, rng: &mut Rng, a: &mut Act) {
+        // The sequencer sets the collidable word at the start of every call (what makes a ghost
+        // row solid while it attacks; SPEC-0029 Behavior 33 step 1).
+        self.sequencer_ran = true;
+        self.body = true;
         let Some(k) = self.selected else {
             self.outer = 0;
             return;
@@ -3185,6 +3223,12 @@ impl Enemy {
                 }
             }
             7 => {
+                // The run ticks of a kind-0 or kind-1 charge clear the collidable word, so the
+                // charger passes through a hero it misses; kinds 2 and 3 stay solid (SPEC-0065
+                // Shared movement rules, item 10).
+                if s.charge <= 1 {
+                    self.body = false;
+                }
                 // The charge run plays B at the strike word (SPEC-0038 Behavior 13, play rate:
                 // states 1, 2, 5, 6 and 7 store a slot word).
                 a.rate = Some(s.strike_speed);
@@ -3290,8 +3334,9 @@ impl Enemy {
             }
             _ => self.end_path(k, rng),
         }
-        // Chase stop (Behavior 48.6).
-        if self.outer == 2 && self.seq <= 3 && d < v.radii {
+        // Chase stop (Behavior 48.6): within the two radii by the 3D distance (SPEC-0038
+        // Behavior 48 item 6 and Behavior 51 item 10; SPEC-0065 Spirit Sword).
+        if self.outer == 2 && self.seq <= 3 && len(sub(v.position, v.hero)) < v.radii {
             a.stop = true;
         }
     }
@@ -4527,6 +4572,29 @@ mod tests {
         e.draw_distances(&mut r);
         assert!((12.0..25.0).contains(&e.charge[2]), "{}", e.charge[2]);
         assert_eq!(e.charge[0], 0.0);
+    }
+
+    /// SPEC-0040 Behavior 11 and SPEC-0038 Behavior 51 item 13: the collidable word is set each
+    /// tick a living enemy runs and cleared by the handlers; a ghost row is solid only on a tick
+    /// its sequencer ran; a dead enemy never is.
+    #[test]
+    fn the_collidable_word() {
+        let has = |_| true;
+        let mut rng = Rng::seeded(5);
+        let mut e = Enemy::new(skeleton(), Spawn::default(), &mut rng);
+        let v = view([500.0, 0.0, 0.0], &has);
+        e.tick(&v, &mut rng);
+        assert!(e.body && e.collidable(false, 0));
+        assert_eq!(e.collidable(true, 0), e.sequencer_ran);
+        e.sequencer_ran = true;
+        assert!(e.collidable(true, 0));
+        e.body = false;
+        assert!(!e.collidable(false, 0));
+        e.body = true;
+        e.dead = true;
+        assert!(!e.collidable(false, 0));
+        e.tick(&v, &mut rng);
+        assert!(!e.body && !e.sequencer_ran);
     }
 
     /// SPEC-0065 Crokabek: a hit on an airborne Can Fly 1 enemy grounds it (kind 7) and draws

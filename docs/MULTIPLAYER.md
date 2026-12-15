@@ -152,7 +152,7 @@ button opens the difficulty chart.
 | Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
 | Item screens | Pause the game, Keep playing | Split screen on one computer: a player's item screen, journal or map pauses everyone, or lets the others play on |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world. Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
-| Difficulty | Normal (default), 2 players, 3 players, 4 players, Auto | Optional: hostile enemies and bosses get more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
+| Difficulty | Easy, Normal (default), 2 players, 3 players, 4 players, Auto | Optional: Easy gives hostile enemies and bosses 70% health and 90% damage; the others give them more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the
 enemies, talk boxes (either player's Square moves a box on; only player 1 answers questions,
@@ -164,8 +164,9 @@ lands in lava or water comes back beside the other, a little hurt.
 
 **Co-op difficulty (optional difficulty scaling; 2026-12-05).** Options, Multiplayer, Players, Difficulty
 (on the Gameplay page until 2026-12-07):
-Normal (the default: the original game's enemies), 2 players, 3 players, 4 players or Auto (the
-players in the game). Each player past the first adds +50% health and +3% damage to hostile
+Easy (added 2026-12-15: hostile enemies and bosses have 70% of their health and deal 90% of their
+damage), Normal (the default: the original game's enemies), 2 players, 3 players, 4 players or Auto
+(the players in the game). Each player past the first adds +50% health and +3% damage to hostile
 enemies, and +85% health and +10% damage to the 11 bosses; the steps add up, not multiply. Only
 hits, shots and boss attacks scale (a player's damage carries its fractions, so a +3% bonus on
 small hits still adds up). Poison, burns, falls, crushers, hurting floors, scripted damage,
@@ -195,6 +196,20 @@ every player. A joiner off on its own (Doors take Only you) runs the levels' eve
 game, as it does the game's own. Not yet: player 2 opening the level's own chests (they stay
 player 1's), the level's hazards hurting players 2 to 4, and the level's minigame panels on a
 joiner.
+
+**Text chat (2026-12-15).** Online, any player can type to the others. In play (a talk on screen too), press **Y**
+(the Chat (online) key on the Controls page's keyboard tab) and a box opens at the bottom left:
+type a line of up to 80 letters, Enter sends it and Esc closes the box. While the box is open the
+keyboard only types (the hero does not move, Enter is not a jump, Esc is not the pause), and a
+controller still plays; keys held as it closes do nothing until let go. Each line shows for 12
+seconds as "P2: words", the number in that player's tag colour, and the last 8 show while the
+box is open. A joiner's line goes to the host, which shows it and passes it on to the other
+joiners; it reaches a friend off in their own world too. Lines travel in their own messages
+(kinds 19 and 20, protocol 45), each numbered and sent again every quarter second until the
+other side acknowledges it, so none is lost or shown twice. The game's font shows English
+letters; others may show as boxes. A controls file from before the key has Y on Chat unless one
+of its keys already uses Y (then Chat has no key until one is set). Not checked yet with two
+real computers or over the internet; the scenario "online chat" checks it on one computer.
 
 **Not yet.** Playing over the internet has not been tried (the UPnP row was tried only against
 a stand-in router), nor everything on screen with two real computers.

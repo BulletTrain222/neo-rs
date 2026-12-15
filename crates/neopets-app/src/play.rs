@@ -2519,6 +2519,11 @@ struct StreamRec {
     tuning: Option<neopets_data::monster::Tuning>,
     drop: Option<neopets_data::region::ItemPoint>,
     bound: Option<u64>,
+    /// The id this record was last bound with, kept over a release: the original's id is the
+    /// block's base id plus the record's ordinal, so a character released by distance and bound
+    /// again from the same block gets the same id, and a Spore Monster's plants still bound are
+    /// still its own (SPEC-0064 Spore Monster item 4).
+    last_id: Option<u64>,
     /// The movement type a script gave a character of a streaming slot, kept over a release (this
     /// build's choice, R-0303).
     move_type: u8,
@@ -3811,6 +3816,8 @@ pub struct Play {
     pending_slot: Option<u32>,
     pub region_wanted: Vec<(u32, u8, u32)>,
     next_character: u64,
+    /// The id the next `bind_character` gives, when it is free (a streaming record's last id).
+    reuse_id: Option<u64>,
     /// Set once the hero's meshes exist.
     pub spawned: bool,
     /// Which game this is: a rebuild (New Game after a Quit, or a load) counts up, so the
@@ -4881,6 +4888,7 @@ impl Play {
             pending_slot: None,
             region_wanted: Vec::new(),
             next_character: 0,
+            reuse_id: None,
             spawned: false,
             generation: 0,
             menu_open: false,
@@ -13369,11 +13377,12 @@ impl Play {
         Self::is_boss(c) || (c.row.is_some_and(|r| r.hostile) && !c.pet_like() && c.dummy.is_none() && c.townsfolk.is_none())
     }
 
-    /// The player count this build's optional co-op difficulty scales for: the Multiplayer page's
-    /// level (Auto: the players in the game), or, on a joiner, its host's.
+    /// The scale number this build's optional difficulty uses (neopets_sim::difficulty: 0 Easy,
+    /// 1 Normal, 2 to 4 players): the Multiplayer page's level (Auto: the players in the game),
+    /// or, on a joiner, its host's.
     pub fn scale_players(&self) -> u32 {
         if let Some(n) = self.difficulty_host.filter(|_| self.net_follow || self.net_apart) {
-            return n.clamp(1, neopets_sim::difficulty::MAX_PLAYERS);
+            return n.min(neopets_sim::difficulty::MAX_PLAYERS);
         }
         neopets_sim::difficulty::players(self.difficulty, 1 + self.others.len())
     }
@@ -13839,7 +13848,7 @@ impl Play {
                     continue;
                 }
                 let drop = usize::try_from(pl.drop).ok().and_then(|i| items.get(i).copied());
-                recs.push(StreamRec { pl, model, anim, row, tuning, drop, bound: None, move_type: 0 });
+                recs.push(StreamRec { pl, model, anim, row, tuning, drop, bound: None, last_id: None, move_type: 0 });
             }
             self.blocks.insert((pack, slot), recs);
             if slot != EMBEDDED_SLOT {
@@ -13880,6 +13889,7 @@ impl Play {
             if rebind {
                 if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.iter_mut().find(|r| r.pl.ordinal == ordinal)) {
                     r.bound = Some(id);
+                    r.last_id = Some(id);
                 }
             }
         }
@@ -14015,6 +14025,7 @@ impl Play {
         for i in binds {
             let r = &self.blocks[&(pack, slot)][i];
             let (pl, parts, drop) = (r.pl.clone(), (r.model.clone(), r.anim.clone(), r.row, r.tuning), r.drop);
+            self.reuse_id = r.last_id;
             let id = self.bind_character(pack, slot, region, pl, parts, drop);
             // NEOPETS_TRACE_BIND: each character a streaming block binds (diagnostic).
             if crate::envs::var_os("NEOPETS_TRACE_BIND").is_some() {
@@ -14024,6 +14035,7 @@ impl Play {
             }
             if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.get_mut(i)) {
                 r.bound = Some(id);
+                r.last_id = Some(id);
                 let kind = r.move_type;
                 if let Some(c) = self.characters.iter_mut().find(|c| c.id == id && kind != 0) {
                     c.move_type = kind;
@@ -14047,9 +14059,11 @@ impl Play {
             let Some(i) = self.blocks[&(pack, slot)].iter().position(|r| self.entity_of(pack, region, r.pl.ordinal) == Some(entity)) else { continue };
             let r = &self.blocks[&(pack, slot)][i];
             let (pl, parts, drop) = (r.pl.clone(), (r.model.clone(), r.anim.clone(), r.row, r.tuning), r.drop);
+            self.reuse_id = r.last_id;
             let id = self.bind_character(pack, slot, region, pl, parts, drop);
             if let Some(r) = self.blocks.get_mut(&(pack, slot)).and_then(|b| b.get_mut(i)) {
                 r.bound = Some(id);
+                r.last_id = Some(id);
             }
             return;
         }
@@ -14068,8 +14082,15 @@ impl Play {
         (model, anim, row, tuning): (ModelData, HeroAnim, Option<neopets_data::monster::Row>, Option<neopets_data::monster::Tuning>),
         drop: Option<neopets_data::region::ItemPoint>,
     ) -> u64 {
+        // A streaming record bound again keeps its last id, when no character holds it.
+        let id = match self.reuse_id.take().filter(|id| !self.characters.iter().any(|c| c.id == *id)) {
+            Some(id) => id,
+            None => {
+                self.next_character += 1;
+                self.next_character
+            }
+        };
         {
-            self.next_character += 1;
             let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack);
             // The ground placement (SPEC-0040 step 5): the probe 8.0 above the feet replaces the
             // height only on a hit and only when the row's Can Fly word is 0; a flyer keeps the
@@ -14118,7 +14139,7 @@ impl Play {
                 println!("SKIN {:?} of pack {pack} slot {slot}: selector {:?}, override {skin_override}", pl.name, world.and_then(|w| w.music).map(|m| m.1));
             }
             self.characters.push(Character {
-                id: self.next_character,
+                id,
                 pack,
                 slot,
                 entity: self.entity_of(pack, region, pl.ordinal),
@@ -14131,7 +14152,7 @@ impl Play {
                     t
                 }),
                 walker: row.filter(|r| matches!(r.class, Some(1 | 6 | 7 | 8 | 11 | 12 | 14 | 20 | 21 | 32 | 33 | 39)) || (r.class == Some(17) && tuning.is_some())).map(|r| {
-                    neopets_sim::walker::Walker::new(position, pl.facing, r.radius, r.weight.max(0.1), self.next_character as u32)
+                    neopets_sim::walker::Walker::new(position, pl.facing, r.radius, r.weight.max(0.1), id as u32)
                 }),
                 whinny: row.filter(|r| r.class == Some(7)).map(|_| neopets_sim::whinny::Whinny::default()),
                 enemy: match (row, tuning) {
@@ -14227,7 +14248,7 @@ impl Play {
                 model,
             });
         }
-        self.next_character
+        id
     }
 
     /// A spawn-by-key request (SPEC-0029 Behavior 31): the block of a character's request, or
@@ -19065,7 +19086,10 @@ impl Play {
                     position: c.position,
                     strength: c.enemy.as_ref().is_some_and(|e| e.status(4)),
                     wounded: c.row.is_some_and(|r| c.hp < r.hit_points as i32),
-                    filter: !c.held && !c.pet_like() && c.townsfolk.is_none() && c.hp > 0 && !enemy::spell_excluded_key(c.record_key) && !c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action)),
+                    // The candidate filter has no dead test (SPEC-0038 Behavior 43): a corpse
+                    // still bound can be picked, so the heal of row 199 (HP below maximum) may
+                    // be spent on one, as in the original.
+                    filter: !c.held && !c.pet_like() && c.townsfolk.is_none() && !enemy::spell_excluded_key(c.record_key) && !c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action)),
                     reanimating: c.enemy.as_ref().is_some_and(|e| e.reanimating()),
                 })
                 .collect()
@@ -26043,8 +26067,11 @@ impl Play {
         // along the horizontal overlap direction, and the candidate's touch latch set. The hero is
         // moved, unless he is in state 50, 52, 21 or 41 or already touched something earlier in
         // this driver: then the candidate takes the same full overlap (SPEC-0040, A boss and the
-        // hero in the character push; R-0154). The collidable word (+0x284) and the class
-        // callback (a common enemy's attack mode 2) are not built.
+        // hero in the character push; R-0154). A common enemy takes part only while collidable
+        // (`Enemy::collidable`: the +0x284 word and the hidden test), so a ghost outside its
+        // attacks, a kind-0 or kind-1 charge on its run ticks, an enemy hiding at home and a
+        // lying reanimating corpse are walked through. The class callback (a common enemy's
+        // attack mode 2) is not built.
         let hero_at = self.player.loco.position();
         let touch_ids = RefCell::new(Vec::new());
         // The flat rectangle walls near the hero (SPEC-0018 Zero-radius contact of a character).
@@ -26069,6 +26096,7 @@ impl Play {
                 .iter()
                 // The carried Miamouse sits in his hands: its body pushing him made him wander (user's report 18).
                 .filter(|c| self.pack_drawn(c.pack) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && Some(c.id) != self.pet_char && Some(c.id) != self.player.carried && Some(c.id) != self.ridden())
+                .filter(|c| c.enemy.as_ref().is_none_or(|e| e.collidable(c.ghost.is_some(), c.anim.clip_state().action)))
                 .filter_map(|c| c.row.map(|r| (c.position, r.radius, r.height, c.id, c.townsfolk.is_some())))
                 .filter(|(q, ..)| (q[0] - hero_at[0]).powi(2) + (q[1] - hero_at[1]).powi(2) + (q[2] - hero_at[2]).powi(2) < 400.0)
                 .collect()

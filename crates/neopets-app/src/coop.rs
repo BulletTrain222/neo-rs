@@ -728,7 +728,7 @@ mod tests {
 pub struct PlayerTag;
 
 /// The tag colours of players 1 to 4.
-const TAG_COLOURS: [Color; 4] = [Color::srgb(0.45, 0.75, 1.0), Color::srgb(1.0, 0.5, 0.65), Color::srgb(0.55, 1.0, 0.55), Color::srgb(1.0, 0.9, 0.4)];
+pub(crate) const TAG_COLOURS: [Color; 4] = [Color::srgb(0.45, 0.75, 1.0), Color::srgb(1.0, 0.5, 0.65), Color::srgb(0.55, 1.0, 0.55), Color::srgb(1.0, 0.9, 0.4)];
 
 /// Each frame (the Player tags row on, in play, no cutscene): over each other player in each
 /// player's part of the screen, a tag with its number in its colour (this build's feature).

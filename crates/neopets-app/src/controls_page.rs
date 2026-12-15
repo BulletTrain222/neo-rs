@@ -40,6 +40,7 @@ fn layout(tab: usize) -> ([Vec<Row>; 2], Vec<Vec<Row>>) {
         let mut right = vec![Row::Header("BUTTONS")];
         right.extend(binds(b::FIRST_BUTTON..b::UP));
         right.push(Row::Bind(b::SWITCH));
+        right.push(Row::Bind(b::CHAT));
         // Mouse speed on a line of its own, for its slider bar; the camera's inversion (moved from
         // the original Controls page) on both tabs.
         ([left, right], vec![vec![Row::MouseLook, Row::InvertY], vec![Row::Sensitivity], vec![Row::InvertLR, Row::InvertUD], vec![Row::Reset, Row::Back]])
@@ -47,7 +48,8 @@ fn layout(tab: usize) -> ([Vec<Row>; 2], Vec<Vec<Row>>) {
         let mut left = vec![Row::Header("FACE AND SHOULDER BUTTONS")];
         left.extend(binds(b::FIRST_BUTTON..b::L3));
         let mut right = vec![Row::Header("STICK BUTTONS, START, SELECT, D-PAD")];
-        right.extend(binds(b::L3..b::ACTIONS));
+        // (Chat is typed: it has no controller button.)
+        right.extend(binds(b::L3..b::CHAT));
         ([left, right], vec![vec![Row::Vibration, Row::InvertLR, Row::InvertUD], vec![Row::Background], vec![Row::DevChord], vec![Row::Reset, Row::Back]])
     }
 }
@@ -729,7 +731,7 @@ mod tests {
         let mut all = binds(0);
         all.sort_unstable();
         assert_eq!(all, (0..b::ACTIONS).collect::<Vec<_>>());
-        assert_eq!(binds(1), (b::FIRST_BUTTON..b::ACTIONS).collect::<Vec<_>>());
+        assert_eq!(binds(1), (b::FIRST_BUTTON..b::CHAT).collect::<Vec<_>>());
         assert_eq!(selectable(0).last(), Some(&Row::Back));
         assert!(selectable(1).contains(&Row::DevChord));
     }

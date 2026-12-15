@@ -4753,7 +4753,7 @@ SCENARIOS = [
     ('1247: a plate held by a block opens its door in one scene, whoever steps on and off it (report 238)', 'SPEC-0041 1247 CB2 to CB6', 1100, 1247, ['--start', '-14,25,3'], {'NEOPETS_TRACE_EYE': '1', 'NEOPETS_TRACE_SLIDE': '100:0:-12,34.1', 'NEOPETS_TRACE_PLACE': '700:-12,34.1;800:-14,25', **STILL}, scene_starts(1)),
     ('1247: the Death Knight stays hidden until the hero is at his coffin (reports 239 and 240)', 'SPEC-0041 1247 CB7', 600, 1247, ['--start', '-130,-20,17'], {'NEOPETS_TRACE_FACING': 'Death Knight', 'NEOPETS_TRACE_PLACE': '60:-135,-60,17;90:-136,-80,17;120:-136,-95,17;150:-136,-106,17;700:-134.8,-124.8,17', 'NEOPETS_TRACE_GOD': '1', **STILL}, knight_waits),
     ('1247: the Death Knight has the swing trail of his clip list (report 241)', 'SPEC-0034 1.1 and 3.8', 1500, 1247, ['--give', '100', '--start', '-135.0,-137.6,17'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TRAILS': '1', 'NEOPETS_TRACE_ATTACKS': '1', 'NEOPETS_TRACE_PRESSES': '10,70', **STILL}, own_trails('Death Knight')),
-    ('1247: the Death Knight blocks and dodges, and a dodge runs its length (report 242)', 'SPEC-0038 Defence, SPEC-0029 Layout 2', 1500, 1247, ['--give', '100', '--start', '-135.0,-137.6,17'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DEFENCE': '1', 'NEOPETS_TRACE_FACING': 'Death Knight', 'NEOPETS_TRACE_PRESSES': '10,70', **STILL}, knight_dodges),
+    ('1247: the Death Knight blocks and dodges, and a dodge runs its length (report 242)', 'SPEC-0038 Defence, SPEC-0029 Layout 2', 1500, 1247, ['--give', '100', '--start', '-135.0,-137.6,17'], {'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DEFENCE': '1', 'NEOPETS_TRACE_FACING': 'Death Knight', 'NEOPETS_TRACE_FACE_NAME': 'Death Knight@90', 'NEOPETS_TRACE_PRESSES': '10,70', **STILL}, knight_dodges),
     ('1249: the closed gate stops the archers behind it (reports 243 to 245)', 'SPEC-0029 Behavior 9 World collision', 2000, 1249, ['--give', '100', '--start', '287,104,-15'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_SHOT_STOPS': '1', 'NEOPETS_TRACE_PLACE': '20:289,107,-15;60:306,91,-15;100:317,135,-15;140:333,119,-15;400:270,70,-15;700:250,49.5,-15'}, shut_out),
     ('1249: the plate scene looks at the door it opens (report 246)', 'SPEC-0041 1249 CB2 to CB5, SPEC-0027', 110, 1249, ['--start', '194.8,25.2,-15'], {'NEOPETS_TRACE_EYE': '1', **STILL}, looks_at(250.0, -21.0, -35.0)),
     ('Roberta guarding with a shield shows her shield effect, and it ends with the guard (report 247)', "SPEC-0034 3.7 Roberta's shield effect", 400, 696, ['--flag', '220', '--give', '176'], {'NEOPETS_TRACE_SWITCHKEY': '60', 'NEOPETS_TRACE_GUARD': '150-300', 'NEOPETS_TRACE_FX': '1', **STILL}, shield_shows),
@@ -11223,6 +11223,71 @@ SCENARIOS.append(("quest templates across worlds (roadmap part 125): a test camp
                   "written into its worlds alone and finished by the solver (the opening quest's way into the meadow); an errand with the user's values in the text form, "
                   "a reply by the script's template make; a template of pieces, a value out of range and a world outside those given refused with every file as it was",
                   "this build's own level tools (docs/EDITOR-ROADMAP.md part 125; the quests' shapes from part 125's survey of SPEC-0049's quest rows)", 0, 0, ['--py', 'questtemplates'], {'NEOPETS_LEVELS_DIR': QUEST_TEMPLATES}, None))
+
+
+def online_chat(env):
+    """Text chat online (docs/MULTIPLAYER.md, Text chat): a host and two joiners on this computer in hidden windows over
+    127.0.0.1. Player 3 says a line as it can, player 2 once it has heard one, the host once it has heard two; each window
+    shows each of the three lines once, in that order, under the right player (the joiners' lines passed on by the host).
+    Player 3's box is open in its picture (private/shots/chat_p3.png, 90 s after it starts) with the three lines over it.
+    The logs are private/shots/chat_host.log, chat_p2.log and chat_p3.log."""
+    import time
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    port = '47858'
+    names = ['host', 'p2', 'p3']
+    logs = [os.path.join('private', 'shots', f'chat_{n}.log') for n in names]
+    common = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_TRACE_CHAT='1', NEOPETS_NET_PORT=port)
+    join = '127.0.0.1:' + port
+    runs = [(['--play', '--pack', '909'], 170, dict(NEOPETS_NET_HOST='1', NEOPETS_CHAT_SAY='0:hi from one', NEOPETS_CHAT_AFTER='2', **STILL)),
+            (['--play', '--title'], 150, dict(NEOPETS_NET_JOIN=join, NEOPETS_CHAT_SAY='0:hello from two', NEOPETS_CHAT_AFTER='1')),
+            (['--play', '--title'], 90, dict(NEOPETS_NET_JOIN=join, NEOPETS_CHAT_SAY='0:hi from three', NEOPETS_CHAT_TYPE='typing a reply'))]
+    procs = []
+
+    def read(k):
+        return open(logs[k], encoding='utf-8', errors='replace').read()
+
+    def wait(k, text, limit):
+        end = time.time() + limit
+        while time.time() < end and procs[k].poll() is None and text not in read(k):
+            time.sleep(1)
+        return text in read(k)
+
+    try:
+        for k, (args, at, extra) in enumerate(runs):
+            with open(logs[k], 'w') as f:
+                shot = os.path.join('private', 'shots', f'chat_{names[k]}.png')
+                procs.append(subprocess.Popen([exe, *args, '--screenshot', shot, '--screenshot-at', str(at)], stdout=f, stderr=subprocess.STDOUT,
+                                              stdin=subprocess.DEVNULL, env=dict(common, **extra)))
+            # The host hosting before player 2 joins, and player 2 welcomed before player 3 (so the seats go in order).
+            if k < 2 and not wait(k, 'net: hosting' if k == 0 else 'net: welcome', 240):
+                return f'{names[k]} never got going'
+        for p in procs[::-1]:
+            p.wait(timeout=400)
+    finally:
+        # Only the windows started here are ended (other copies of the game may be running).
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    lines = ['P3: hi from three', 'P2: hello from two', 'P1: hi from one']
+    for k, who in enumerate(['the host', 'player 2', 'player 3']):
+        text = read(k)
+        if 'panicked' in text:
+            return f'{who} panicked'
+        at = []
+        for line in lines:
+            n = text.count('CHAT ' + line + '\n')
+            if n != 1:
+                return f'{who} showed "{line}" {n} times'
+            at.append(text.index('CHAT ' + line))
+        if at != sorted(at):
+            return f'{who} showed the lines out of order'
+    return None
+
+
+PY_DRIVERS['chat'] = online_chat
+SCENARIOS.append(("online chat: a host and two joiners on one computer each show the three players' lines once, in order, under the right numbers, "
+                  "the joiners' lines passed on by the host (2026-12-15)",
+                  "this build's own (docs/MULTIPLAYER.md, Text chat; net/mod.rs chat messages, chat.rs)", 0, 909, ['--py', 'chat'], {}, None))
 
 
 def main():

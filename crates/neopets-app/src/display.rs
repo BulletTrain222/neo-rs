@@ -998,7 +998,7 @@ impl DisplaySettings {
             ATTACK_TURN_ROW => self.steady_turn = !self.steady_turn,
             CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
             DEV_MODE_ROW => self.dev_mode = !self.dev_mode,
-            DIFFICULTY_ROW => self.difficulty = step(self.difficulty as usize, neopets_sim::difficulty::LEVELS as usize) as u8,
+            DIFFICULTY_ROW => self.difficulty = neopets_sim::difficulty::step(self.difficulty, delta),
             // The chart button opens the chart (take_requests); it changes no setting.
             CHART_ROW => {}
             BUMP_ROW => self.coop_bump = !self.coop_bump,
@@ -1704,7 +1704,7 @@ const HELP: [&str; ROWS + 1] = [
     "Forgets your best times (kept in private/speedrun.txt). Press twice: the first press asks.",
     "On: the load and save screens show 8 save slots, and 4 more each time they are all used, with no limit. Off: the original's 4. Saves past slot 4 stay in the save file while this is off and come back when it is on. A built-in mod.",
     "On: the developer tools work: F1 (or LB + L3 + A) the developer menu, F2 the free camera, F3 the performance overlay, F4 and F5 pause and step, F6 the info panel, F7 the autopilot, F8 save a view, F9 save states, F12 name what is in the middle of the screen. Off: those keys do nothing, and turning it off closes the tools and ends the cheats. End's bug report works either way.",
-    "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies; 2, 3 or 4 players make enemies and bosses tougher; Auto follows the players in the game. Online, the host's setting applies. ? or Square (E) shows the chart.",
+    "Optional co-op difficulty scaling, not in the original game. Normal (the default) keeps the original game's enemies; Easy gives them 70% health and 90% damage; 2, 3 or 4 players make enemies and bosses tougher; Auto follows the players in the game. Online, the host's setting applies. ? or Square (E) shows the chart.",
     "Shows the chart of each difficulty's enemy and boss health and damage.",
     "On: the signposts' boards show the words their Examine prompt gives, in the game's own lettering, instead of the made-up script painted on them. The words come from your game disc. Shop signs and gravestones keep their pictures. A built-in mod. Not in the original game.",
     "On: Square beside a Whinny in the fields gets on its back, and the stick rides it, faster than running. Square again gets off. No attacking or jumping while riding, and doors, talking, shops and save points wait until you are off; a hit or a cutscene gets you off. One player only: co-op gets you off. A built-in mod. Not in the original game.",
@@ -1862,7 +1862,7 @@ fn spawn_chart(commands: &mut Commands) {
             back.spawn((Node { width: px(580), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)), row_gap: px(4), border: UiRect::all(px(1)), ..default() }, BackgroundColor(PANEL), BorderColor::all(ACTION.1))).with_children(|ui| {
                 ui.spawn((Text::new("Difficulty chart"), font(22.0), TextColor(GOLD)));
                 ui.spawn((
-                    Text::new("Optional co-op difficulty scaling. This build's own: the original game has no difficulty setting, and Normal is its enemies as they are."),
+                    Text::new("Optional difficulty scaling. This build's own: the original game has no difficulty setting, and Normal is its enemies as they are."),
                     font(13.0),
                     TextColor(DIM),
                     Node { margin: UiRect::bottom(px(8)), ..default() },
@@ -1880,14 +1880,18 @@ fn spawn_chart(commands: &mut Commands) {
                     });
                 };
                 line(ui, ["Players".into(), "Enemy health".into(), "Enemy damage".into(), "Boss health".into(), "Boss damage".into()], 13.0, ACCENT, None);
-                for n in 1..=dif::MAX_PLAYERS {
-                    let name = if n == 1 { "1 (Normal)".to_string() } else { n.to_string() };
+                for n in dif::EASY_SCALE..=dif::MAX_PLAYERS {
+                    let name = match n {
+                        dif::EASY_SCALE => "Easy".to_string(),
+                        1 => "1 (Normal)".to_string(),
+                        _ => n.to_string(),
+                    };
                     line(ui, [name, chart_pct(dif::health(false, n)), chart_pct(dif::damage(false, n)), chart_pct(dif::health(true, n)), chart_pct(dif::damage(true, n))], 15.0, TEXT, Some(n));
                 }
                 ui.spawn((Text::default(), font(14.0), TextColor(TEXT), Node { margin: UiRect::top(px(8)), ..default() }, DispChartNow));
                 ui.spawn((
                     Text::new(format!(
-                        "Each player past the first adds +{}% health and +{}% damage to hostile enemies, and +{}% health and +{}% damage to bosses; the steps add up, they do not multiply. Only hits, shots and boss attacks hit harder: poison, burns, falls, traps and story damage stay the same, and townsfolk, petpets and the training dummy are not changed.",
+                        "Easy gives hostile enemies and bosses 70% of their health and 90% of their damage. Each player past the first adds +{}% health and +{}% damage to hostile enemies, and +{}% health and +{}% damage to bosses; the steps add up, they do not multiply. Only hits, shots and boss attacks hit harder: poison, burns, falls, traps and story damage stay the same, and townsfolk, petpets and the training dummy are not changed.",
                         (dif::ENEMY_HEALTH * 100.0).round(),
                         (dif::ENEMY_DAMAGE * 100.0).round(),
                         (dif::BOSS_HEALTH * 100.0).round(),
@@ -1943,7 +1947,7 @@ fn party_size(play: Option<&crate::play::Play>, coop_wanted: bool, coop_players:
 /// in the game, Auto with the scale it uses now, or on a joiner the host's scale.
 fn difficulty_value(level: u8, party: usize, host: Option<u32>) -> String {
     use neopets_sim::difficulty as dif;
-    let scale = |n: u32| if n <= 1 { "Normal".to_string() } else { format!("{n} players") };
+    let scale = dif::scale_label;
     match host {
         Some(n) => format!("Host's: {}", scale(n)),
         None if level == dif::AUTO => format!("Auto: {}", scale(dif::players(level, party))),
@@ -1998,7 +2002,7 @@ pub fn chart_window(
             c.0 = want;
         }
     }
-    let scale = |n: u32| if n <= 1 { "Normal".to_string() } else { format!("{n} players") };
+    let scale = dif::scale_label;
     let line = match host {
         Some(n) => format!("Online, the host's setting applies: {} (in gold).", scale(n)),
         None => format!(
@@ -2501,9 +2505,10 @@ mod tests {
         let mut c = DisplaySettings::default();
         assert!(c.difficulty == dif::NORMAL && c.rows()[DIFFICULTY_ROW] == ("Difficulty".to_string(), "Normal".to_string()));
         assert_eq!(DisplaySettings::parse("dev mode = off\n").difficulty, dif::NORMAL);
-        c.change(DIFFICULTY_ROW, -1, &[]);
+        c.change(DIFFICULTY_ROW, -2, &[]);
         assert_eq!((c.difficulty, c.rows()[DIFFICULTY_ROW].1.as_str()), (dif::AUTO, "Auto"));
         assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::AUTO, "the choice is saved");
+        c.change(DIFFICULTY_ROW, 1, &[]);
         c.change(DIFFICULTY_ROW, 1, &[]);
         c.change(DIFFICULTY_ROW, 1, &[]);
         assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::TWO);
@@ -2522,6 +2527,13 @@ mod tests {
         assert_eq!(difficulty_value(dif::TWO, 2, None), "2 players (recommended)");
         assert_eq!(difficulty_value(dif::AUTO, 3, None), "Auto: 3 players");
         assert_eq!(difficulty_value(dif::FOUR, 2, Some(1)), "Host's: Normal");
+        assert_eq!(difficulty_value(dif::EASY, 1, None), "Easy");
+        assert_eq!(difficulty_value(dif::NORMAL, 2, Some(0)), "Host's: Easy");
+        // Easy comes before Normal on screen, and is kept in the settings file.
+        let mut c = DisplaySettings::default();
+        c.change(DIFFICULTY_ROW, -1, &[]);
+        assert_eq!((c.difficulty, c.rows()[DIFFICULTY_ROW].1.as_str()), (dif::EASY, "Easy"));
+        assert_eq!(DisplaySettings::parse(&c.text()).difficulty, dif::EASY);
         assert_eq!(party_size(None, true, 3), 3);
         assert_eq!(party_size(None, false, 3), 1);
         assert_eq!(chart_pct(dif::health(true, 4)), "355%");

@@ -152,7 +152,8 @@ impl crate::play::Play {
     /// (`others[0]`) is this side's, followed by the camera.
     pub fn apply_net_state(&mut self, s: &State) {
         // The host's optional co-op difficulty (its enemies' full health for the bars here).
-        self.difficulty_host = Some(s.difficulty.max(1) as u32);
+        // 0 is Easy (neopets_sim::difficulty's scale numbers).
+        self.difficulty_host = Some(s.difficulty as u32);
         let put = |p: &mut crate::play::Player, h: &HeroState| {
             p.loco.teleport(h.position, h.facing);
             p.loco.state = h.state;

@@ -14,8 +14,8 @@ use bevy::prelude::*;
 pub const SETTINGS_FILE: &str = "private/controls.txt";
 
 /// The virtual pad's inputs: the left stick's four directions (movement), the right stick's
-/// four (camera), then the sixteen PS2 buttons, then this build's Switch hero.
-pub const ACTIONS: usize = 25;
+/// four (camera), then the sixteen PS2 buttons, then this build's Switch hero and Chat.
+pub const ACTIONS: usize = 26;
 /// The first button input (inputs below it are stick directions, keyboard only).
 pub const FIRST_BUTTON: usize = 8;
 
@@ -46,6 +46,9 @@ pub const RIGHT: usize = 23;
 /// This build's own input (the user's request of 2026-11-27): the hero switch on one button,
 /// as the L1 and R1 chord does it (SPEC-0053 3.8 c; the chord still works).
 pub const SWITCH: usize = 24;
+/// This build's own input (the user's request of 2026-12-15): opens the online text chat's box
+/// (chat.rs); keyboard and mouse only (a line is typed).
+pub const CHAT: usize = 25;
 
 /// Each input's name on the binding pages: what it does, and the PS2 button it stands for.
 pub const NAMES: [&str; ACTIONS] = [
@@ -74,6 +77,7 @@ pub const NAMES: [&str; ACTIONS] = [
     "Map, quick item left",
     "Journal, quick item right",
     "Switch hero",
+    "Chat (online)",
 ];
 
 /// One keyboard-side binding: a key or a mouse button.
@@ -222,6 +226,7 @@ impl Default for Bindings {
         keys[LEFT] = two(Key(K::ArrowLeft), Key(K::Numpad4));
         keys[RIGHT] = two(Key(K::ArrowRight), Key(K::Numpad6));
         keys[SWITCH] = one(K::KeyH);
+        keys[CHAT] = one(K::KeyY);
         Self { keys, pad: Self::default_pad(), mouse_look: true, sensitivity: 6, invert_mouse_y: false, background_pad: false, dev_chord: DEV_CHORD }
     }
 }
@@ -252,6 +257,8 @@ impl Bindings {
     /// Read the settings file's text; unknown or missing lines keep their defaults.
     pub fn parse(text: &str) -> Self {
         let mut b = Self::default();
+        // A file from before Chat (no line for it) whose keys already use Y: Chat has no key.
+        let chat_line = text.lines().any(|l| l.split_once('=').is_some_and(|(n, _)| n.trim() == format!("key {CHAT}")));
         for line in text.lines() {
             let Some((name, value)) = line.split_once('=') else { continue };
             let (name, value) = (name.trim(), value.trim());
@@ -279,6 +286,9 @@ impl Bindings {
                     _ => {}
                 }
             }
+        }
+        if !chat_line && b.keys[..CHAT].iter().flatten().flatten().any(|&i| i == Input::Key(KeyCode::KeyY)) {
+            b.keys[CHAT] = [None, None];
         }
         b
     }
@@ -390,7 +400,7 @@ pub const MOUSE_RADIANS: f32 = 0.0006;
 /// Read the virtual pad from the keyboard, mouse and gamepads.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
-pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, all_pads: Query<(Entity, &Gamepad)>, exclude: Res<PadExclude>, bindings: Res<Bindings>, mute: Res<PadMute>, look: Res<MouseLook>, mut pad: ResMut<Pad>, menu: Option<Res<crate::menu_view::Menu>>) {
+pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, motion: Res<AccumulatedMouseMotion>, all_pads: Query<(Entity, &Gamepad)>, exclude: Res<PadExclude>, bindings: Res<Bindings>, mute: Res<PadMute>, look: Res<MouseLook>, mut pad: ResMut<Pad>, menu: Option<Res<crate::menu_view::Menu>>, chat: Res<crate::chat::Chat>) {
     let gamepads: Vec<&Gamepad> = all_pads.iter().filter(|(e, _)| exclude.p1(*e)).map(|(_, g)| g).collect();
     let _span = crate::perf::span("read_pad");
     *pad = Pad::default();
@@ -404,7 +414,9 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
     let typing = menu.as_ref().is_some_and(|m| {
         m.flow.current == crate::menus::DISPLAY && m.flow.display_page == 2 && matches!(m.flow.display_focus, crate::display::ADDRESS_ROW | crate::display::PASSWORD_ROW | crate::display::PORT_ROW)
     });
-    let kept = |k: KeyCode| !typing || matches!(k, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Enter | KeyCode::Tab | KeyCode::Escape);
+    // The online chat's box (chat.rs) takes the whole keyboard while it is open, and the keys
+    // held as it closed until each is let go (Enter is not also a jump, nor Esc the pause).
+    let kept = |k: KeyCode| !chat.takes(k) && (!typing || matches!(k, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Enter | KeyCode::Tab | KeyCode::Escape));
     for a in 0..ACTIONS {
         let bit = 1u32 << a;
         for i in bindings.keys[a].iter().flatten() {
@@ -643,7 +655,7 @@ mod tests {
         for (i, x) in all.iter().enumerate() {
             assert!(!all[i + 1..].contains(x), "{} bound twice", x.name());
         }
-        assert!(b.pad.iter().enumerate().all(|(k, p)| p.is_some() == (k + FIRST_BUTTON != SWITCH)));
+        assert!(b.pad.iter().enumerate().all(|(k, p)| p.is_some() == (k + FIRST_BUTTON < SWITCH)));
     }
 
     #[test]

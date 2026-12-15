@@ -5,6 +5,7 @@
 
 mod archive_view;
 mod bindings;
+mod chat;
 mod coop;
 mod hero_colour;
 mod net;
@@ -1227,6 +1228,7 @@ fn main() {
         .init_resource::<bindings::PadExclude>()
         .init_resource::<coop::Coop>()
         .init_resource::<net::Net>()
+        .init_resource::<chat::Chat>()
         .init_resource::<net::JoinAddress>()
         .init_resource::<net::NetPassword>()
         .init_resource::<bindings::MouseLook>()
@@ -1273,7 +1275,7 @@ fn main() {
         .add_systems(
             Update,
             (
-                (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
+                (controls_page::page_mouse, controls_page::page_input, controls_page::grab_cursor, chat::chat_keys, bindings::read_pad, dev_spawn::picker_input, dev_menu::dev_mouse, dev_menu::dev_input, menu_view::menu_mouse, read_input, coop::read_coop, net::type_address, net::net_step, step_sim, stream_worlds).chain(),
                 (browse_resources, cycle_textures, toggle_view, choose_action, orbit_camera, toggle_hud, toggle_autopilot, sync_haze),
                 (show_sim, show_browser),
                 (apply_texture, apply_model, skin_hero, sync_worlds, sync_zones, sync_uv_scroll, (play_frame, mode_hides_hero, coop::draw_others, coop::split_cameras, coop::main_view_layer, coop::player_tags, sync_hero_items, sync_hero_glows, sync_effect_models, debris_view::sync_debris).chain(), (sync_characters, sync_attachments).chain(), (sync_shots, sync_rope, sync_aim_marker, cloud_fx::sync, cloud_view::sync_golem, storm_arena::animate, stage_view::drift_wisps, shadow_view::sync_shadows, shadow_view::sync_sun, shadow_view::mark_faint, shadow_view::sync_casters, shadow_view::heroes_unshadowed), (effect_view::sync_effects, effect_view::sync_trails), foliage_view::sync_bushes, sync_objects, sync_items, (hud_view::sync_hud::<0>, hud_view::sync_hud::<1>, hud_view::sync_hud::<2>, hud_view::sync_hud::<3>).chain(), hud_view::sync_textbox, menu_view::sync_menu, sync_fade, dev_menu::free_camera, (dev_menu::show_panel, dev_menu::show_toast, show_boss_box, show_auto_box), perf::perf_overlay).chain(),
@@ -1304,6 +1306,8 @@ fn main() {
     // The level editor (level_editor.rs, docs/LEVEL-EDITOR.md): its keys before the developer menu's, the mouse and
     // the outlines after the free camera has placed the view, and the solids' blocks in play.
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
+    // Online text chat's lines on screen (chat.rs).
+    app.add_systems(Update, chat::show_chat.after(net::net_step));
     // Bug report 406: the open editor's undo steps kept in the levels folder as the game quits.
     app.add_systems(Last, level_editor::keep_history_on_exit);
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
@@ -9452,7 +9456,7 @@ fn play_trace(
             for c in &play.characters {
                 let world = [&play.world].into_iter().chain(play.other.as_ref()).find(|w| w.pack == c.pack);
                 let ground = world.and_then(|w| w.ground_at(c.position[0], c.position[2], c.position[1] + 5.0));
-                println!("      char {} {:?} entity {:?} at ({:.1}, {:.1}, {:.1}) inactive {} deactivated {} enemy {} ground {:?} fly {}{}", c.name, c.pack, c.entity, c.position[0], c.position[1], c.position[2], c.inactive, c.deactivated, c.enemy.is_some(), ground.map(|g| (g * 10.0).round() / 10.0), c.row.map_or(0, |r| r.can_fly), c.enemy.as_ref().map_or(String::new(), |e| format!(" state {} visible {} dead {}", e.state, e.visible, e.is_dead())));
+                println!("      char {} {:?} entity {:?} at ({:.1}, {:.1}, {:.1}) inactive {} deactivated {} enemy {} ground {:?} fly {}{}", c.name, c.pack, c.entity, c.position[0], c.position[1], c.position[2], c.inactive, c.deactivated, c.enemy.is_some(), ground.map(|g| (g * 10.0).round() / 10.0), c.row.map_or(0, |r| r.can_fly), c.enemy.as_ref().map_or(String::new(), |e| format!(" state {} visible {} dead {} solid {} outer {} seq {}", e.state, e.visible, e.is_dead(), e.collidable(c.ghost.is_some(), c.anim.clip_state().action), e.outer, e.seq)));
             }
         }
         // NEOPETS_TRACE_REPORT=n (diagnostic): every n ticks, the text a bug report writes (not its

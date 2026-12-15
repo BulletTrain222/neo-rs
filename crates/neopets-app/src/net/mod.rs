@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 44;
+const PROTOCOL: u16 = 45;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
@@ -97,6 +97,16 @@ const LEVEL_PART: u8 = 17;
 const LEVEL_ACK: u8 = 18;
 const LEVEL_WINDOW: usize = 48;
 const LEVEL_ROUND: Duration = Duration::from_millis(100);
+/// Text chat (docs/MULTIPLAYER.md, Text chat; this build's feature): lines of words, each with its
+/// number from the sender, the player who said it and the words, sent again every CHAT_AGAIN
+/// until the other side acknowledges the last number it took. At most CHAT_WAITING wait (the
+/// oldest go), each at most CHAT_LONGEST letters. Their own messages, not events, so a joiner in a
+/// separate world (net/apart.rs, which takes no events) chats too.
+const CHAT: u8 = 19;
+const CHAT_ACK: u8 = 20;
+const CHAT_AGAIN: Duration = Duration::from_millis(250);
+const CHAT_WAITING: usize = 16;
+pub const CHAT_LONGEST: usize = 80;
 
 /// This build's identity, checked at joining: the crate version and the build's own number.
 fn build_id() -> String {
@@ -433,6 +443,8 @@ pub struct Net {
     /// every player's ping by number (`State::pings`).
     pub my_seat: usize,
     pub pings: [u16; 4],
+    /// Joiner: a state has given `my_seat` (text chat waits for it, so a line is named rightly).
+    pub seat_known: bool,
     pub q_rate: f32,
     q_at: Option<Instant>,
     q_bytes: (u64, u64),
@@ -484,6 +496,17 @@ pub struct Net {
     pub extra: Vec<Net>,
     /// Host: the Multiplayer page's Remove row was pressed (the last joiner goes).
     remove_wanted: bool,
+    /// Text chat: the lines waiting for the other side's acknowledgement (number, player, words),
+    /// the last number given, the last number taken from the other side and when the waiting
+    /// lines last went; host: the lines this session's joiner said (player, words), for the
+    /// others.
+    chat_out: std::collections::VecDeque<(u32, u8, String)>,
+    chat_next: u32,
+    chat_in: u32,
+    chat_sent: Option<Instant>,
+    chat_heard: Vec<(u8, String)>,
+    /// Text chat: the lines for this player's screen (player, words), taken by chat.rs.
+    pub chat_new: Vec<(u8, String)>,
     /// Host: the hero this joiner's player had when it went apart (it comes back with it).
     apart_who: usize,
     /// Host: the level files (part 57) this session's joiner is sent: their hash and bytes, the parts it holds, when
@@ -805,6 +828,15 @@ impl Net {
         }
     }
 
+    /// Whether `from` is the other side of this session (a host's joiner, a joiner's host).
+    fn other(&self, from: SocketAddr) -> bool {
+        match self.role {
+            Role::Host => self.peer == Some(from),
+            Role::Join => self.target == Some(from),
+            Role::Off => false,
+        }
+    }
+
     /// Host: a new joiner starts every channel afresh (events from 1, the story, the world sync
     /// and the characters sent again, the round trip measured again). Before, a joiner coming
     /// back to the same host waited for event 1 while the host's numbering went on, and the
@@ -832,6 +864,9 @@ impl Net {
         self.placed.clear();
         self.levels_out = None;
         self.levels_have.clear();
+        self.chat_out.clear();
+        (self.chat_next, self.chat_in, self.chat_sent) = (0, 0, None);
+        self.chat_heard.clear();
     }
 
     /// Joiner: the welcome's game waits for the host's level files (part 57): the ones it names haven't all come.
@@ -1282,6 +1317,140 @@ impl Net {
             x.push_own(e.clone());
         }
         self.push_own(e);
+    }
+
+    /// Whether this side can chat: a host with a joiner in, or a joiner in the host's game (once
+    /// a state has said which player it is).
+    pub fn can_chat(&self) -> bool {
+        match self.role {
+            Role::Host => self.any_peer(),
+            Role::Join => self.loaded > 0 && self.seat_known,
+            Role::Off => false,
+        }
+    }
+
+    /// This player's number (1 the host; a joiner's from the host's state).
+    pub fn my_number(&self) -> u8 {
+        if self.role == Role::Join {
+            (self.my_seat + 2).min(4) as u8
+        } else {
+            1
+        }
+    }
+
+    /// Host: the number of this session's joiner (0 while it has no seat).
+    fn joiner_number(&self) -> u8 {
+        if self.seat == usize::MAX {
+            0
+        } else {
+            (self.seat + 2).min(4) as u8
+        }
+    }
+
+    /// This player said `words` (chat.rs): shown here at once, and sent (a host's to every
+    /// joiner; a joiner's to the host, which shows it and passes it on to the other joiners).
+    pub fn say(&mut self, words: &str) {
+        let words = chat_clean(words);
+        if words.is_empty() || !self.can_chat() {
+            return;
+        }
+        let me = self.my_number();
+        self.chat_new.push((me, words.clone()));
+        match self.role {
+            Role::Host => self.relay(me, &words, None),
+            Role::Join => self.chat_queue(me, words),
+            Role::Off => {}
+        }
+    }
+
+    /// Host: player `from`'s line for every joiner in but the one whose session it came from
+    /// (`skip`: 0 this session, k + 1 `extra[k]`).
+    fn relay(&mut self, from: u8, words: &str, skip: Option<usize>) {
+        if self.peer.is_some() && skip != Some(0) {
+            self.chat_queue(from, words.to_string());
+        }
+        for (k, e) in self.extra.iter_mut().enumerate() {
+            if e.peer.is_some() && skip != Some(k + 1) {
+                e.chat_queue(from, words.to_string());
+            }
+        }
+    }
+
+    /// A line for the other side: numbered, it waits for the acknowledgement (sent at once).
+    fn chat_queue(&mut self, from: u8, words: String) {
+        self.chat_next += 1;
+        self.chat_out.push_back((self.chat_next, from, words));
+        while self.chat_out.len() > CHAT_WAITING {
+            self.chat_out.pop_front();
+        }
+        self.chat_sent = None;
+    }
+
+    /// The waiting lines as a message (oldest first, within about 1,000 bytes; the first always
+    /// fits), or none.
+    fn chat_message(&self) -> Option<Vec<u8>> {
+        if self.chat_out.is_empty() {
+            return None;
+        }
+        let mut size = 0;
+        let lines: Vec<&(u32, u8, String)> = self
+            .chat_out
+            .iter()
+            .take_while(|l| {
+                size += l.2.len() + 9;
+                size <= 1000
+            })
+            .collect();
+        let mut w = Writer::new(CHAT);
+        w.u8(lines.len() as u8);
+        for (n, from, words) in lines {
+            w.u32(*n);
+            w.u8(*from);
+            w.text(words);
+        }
+        Some(w.0)
+    }
+
+    /// The waiting lines sent, again every CHAT_AGAIN until acknowledged.
+    fn chat_flush(&mut self, now: Instant) {
+        if self.chat_sent.is_some_and(|t| now.duration_since(t) < CHAT_AGAIN) {
+            return;
+        }
+        let Some(bytes) = self.chat_message() else { return };
+        self.send(&bytes);
+        self.chat_sent = Some(now);
+    }
+
+    /// The other side's lines: each numbered past the last taken is kept (a host's for
+    /// `chat_heard`, as its joiner's; a joiner's for the screen, as the player the host named),
+    /// and the acknowledgement of the last taken goes back.
+    fn chat_take(&mut self, r: &mut Reader) {
+        let Some(count) = r.u8() else { return };
+        for _ in 0..count {
+            let (Some(n), Some(from), Some(words)) = (r.u32(), r.u8(), r.text()) else { break };
+            if n <= self.chat_in {
+                continue;
+            }
+            self.chat_in = n;
+            let words = chat_clean(&words);
+            if words.is_empty() {
+                continue;
+            }
+            if self.role == Role::Host {
+                let who = self.joiner_number();
+                self.chat_heard.push((who, words));
+            } else {
+                self.chat_new.push((from.min(4), words));
+            }
+        }
+        let mut w = Writer::new(CHAT_ACK);
+        w.u32(self.chat_in);
+        self.send(&w.0);
+    }
+
+    /// The other side took every line up to number `n`.
+    fn chat_acked(&mut self, n: u32) {
+        self.chat_out.retain(|l| l.0 > n);
     }
 
     /// Host: an event for this session's joiner only (kept while it is in; at most 4,000
@@ -2294,10 +2463,26 @@ fn host_route(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, pl
     // past the last joiner have no input.
     extra.retain(|e| e.peer.is_some());
     net.extra = extra;
+    // Text chat: what each joiner said is shown here and passed on to the other joiners.
+    let mut heard: Vec<(usize, u8, String)> = net.chat_heard.drain(..).map(|(f, w)| (0, f, w)).collect();
+    for (k, e) in net.extra.iter_mut().enumerate() {
+        heard.extend(e.chat_heard.drain(..).map(|(f, w)| (k + 1, f, w)));
+    }
+    for (k, from, words) in heard {
+        net.chat_new.push((from, words.clone()));
+        net.relay(from, &words, Some(k));
+    }
     let seats = net.with_host();
     for c in coop.remote.iter_mut().skip(seats) {
         *c = None;
     }
+}
+
+/// A chat line as it is shown and sent: the spaces at its ends and any control characters
+/// taken out, at most CHAT_LONGEST letters.
+pub fn chat_clean(words: &str) -> String {
+    let w: String = words.trim().chars().filter(|c| !c.is_control()).take(CHAT_LONGEST).collect();
+    w.trim_end().to_string()
 }
 
 /// Host: seat `freed` is empty now (its player left the game): the joiners after it move up one.
@@ -2520,6 +2705,16 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
             (Role::Host, APART) if net.peer == Some(from) => {
                 net.last_heard = Some(now);
                 read_apart(net, &mut r, true);
+            }
+            // Text chat: the other side's lines, and its acknowledgement of this side's.
+            (Role::Host | Role::Join, CHAT) if net.other(from) => {
+                net.last_heard = Some(now);
+                net.chat_take(&mut r);
+            }
+            (Role::Host | Role::Join, CHAT_ACK) if net.other(from) => {
+                if let Some(n) = r.u32() {
+                    net.chat_acked(n);
+                }
             }
             (Role::Join, APART) if net.target == Some(from) => {
                 net.last_heard = Some(now);
@@ -2758,6 +2953,7 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
                     net.peer_page = s.page;
                     net.seen_tick = s.tick as u32;
                     net.my_seat = s.seat as usize;
+                    net.seat_known = true;
                     net.pings = s.pings;
                     // The host carried out the item-screen command sent: the next one goes.
                     if !net.cmds.is_empty() && s.cmd_ack == net.cmds_done.wrapping_add(1) {
@@ -2951,6 +3147,10 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
             (q.up, q.left, q.right, q.down, q.triangle) = (q.up | pl.up, q.left | pl.left, q.right | pl.right, q.down | pl.down, q.triangle | pl.triangle);
             net.seen = i;
         }
+    }
+    // Text chat: the lines waiting for the other side.
+    if (net.role == Role::Host && net.peer.is_some()) || (net.role == Role::Join && net.target.is_some()) {
+        net.chat_flush(now);
     }
     // Timeouts.
     if net.last_heard.is_some_and(|t| now.duration_since(t) > TIMEOUT) {
@@ -3211,7 +3411,7 @@ mod tests {
                 x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 b.push((x >> 56) as u8);
             }
-            for kind in [HELLO, WELCOME, REFUSE, INPUT, STATE, BYE, PING, WELCOME_PART, PART_ACK, BLOB_PART, EVENTS, RESYNC, REMOVED, APART, LEVEL_PART, LEVEL_ACK] {
+            for kind in [HELLO, WELCOME, REFUSE, INPUT, STATE, BYE, PING, WELCOME_PART, PART_ACK, BLOB_PART, EVENTS, RESYNC, REMOVED, APART, LEVEL_PART, LEVEL_ACK, CHAT, CHAT_ACK] {
                 b[6] = kind;
                 if let Some((_, mut r)) = Reader::open(&b) {
                     let _ = State::decode(&mut r);
@@ -3230,6 +3430,10 @@ mod tests {
                     if let Some((_, mut r)) = Reader::open(&b) {
                         read_apart(&mut Net::default(), &mut r, host);
                     }
+                    // Text chat's lines.
+                    if let Some((_, mut r)) = Reader::open(&b) {
+                        Net { role: if host { Role::Host } else { Role::Join }, ..Net::default() }.chat_take(&mut r);
+                    }
                 }
             }
         }
@@ -3242,6 +3446,64 @@ mod tests {
                 assert!(WorldSync::read(&mut r).is_none(), "a world sync cut at {cut} decoded");
             }
         }
+    }
+
+    /// Text chat: a joiner's line reaches the host once however often it is sent again, is passed
+    /// on to the other joiners but not back, and the acknowledgement ends the sending; the host's
+    /// own line goes to every joiner; a line is cleaned and cut, and nothing is said offline.
+    #[test]
+    fn chat_lines_go_once_and_are_passed_on() {
+        let mut j = Net { role: Role::Join, loaded: 1, my_seat: 0, seat_known: true, ..Net::default() };
+        // Not before a state has said which player this is.
+        j.seat_known = false;
+        j.say("early");
+        assert!(j.chat_new.is_empty() && j.chat_out.is_empty());
+        j.seat_known = true;
+        j.say("  hello\u{7} there  ");
+        assert_eq!(j.chat_new, vec![(2, "hello there".to_string())]);
+        let bytes = j.chat_message().unwrap();
+        let mut host = Net { role: Role::Host, peer: Some("127.0.0.1:1".parse().unwrap()), seat: 0, ..Net::default() };
+        host.extra.push(Net { role: Role::Host, peer: Some("127.0.0.1:2".parse().unwrap()), seat: 1, ..Net::default() });
+        for _ in 0..3 {
+            let (kind, mut r) = Reader::open(&bytes).unwrap();
+            assert_eq!(kind, CHAT);
+            host.chat_take(&mut r);
+        }
+        assert_eq!((host.chat_heard.clone(), host.chat_in), (vec![(2, "hello there".to_string())], 1));
+        // Passed on to player 3, not back to player 2.
+        for (from, words) in std::mem::take(&mut host.chat_heard) {
+            host.relay(from, &words, Some(0));
+        }
+        assert!(host.chat_out.is_empty());
+        assert_eq!(host.extra[0].chat_out.len(), 1);
+        let mut p3 = Net { role: Role::Join, loaded: 1, my_seat: 1, seat_known: true, ..Net::default() };
+        let b = host.extra[0].chat_message().unwrap();
+        let (_, mut r) = Reader::open(&b).unwrap();
+        p3.chat_take(&mut r);
+        assert_eq!(p3.chat_new, vec![(2, "hello there".to_string())]);
+        // The host's acknowledgement ends the joiner's sending.
+        j.chat_acked(1);
+        assert!(j.chat_message().is_none());
+        // The host's own line: to both joiners, and on its own screen as player 1.
+        host.say("hi all");
+        assert_eq!((host.chat_out.len(), host.extra[0].chat_out.len()), (1, 2));
+        assert_eq!(host.chat_new.last(), Some(&(1, "hi all".to_string())));
+        // Cut at CHAT_LONGEST; a line of spaces is not said; offline nothing is.
+        j.say(&"x".repeat(200));
+        assert_eq!(j.chat_new.last().unwrap().1.len(), CHAT_LONGEST);
+        let waiting = j.chat_out.len();
+        j.say("   ");
+        assert_eq!(j.chat_out.len(), waiting);
+        let mut off = Net::default();
+        off.say("hi");
+        assert!(off.chat_new.is_empty());
+        // At most CHAT_WAITING wait; a new joiner starts the numbers again.
+        for k in 0..40 {
+            host.say(&format!("line {k}"));
+        }
+        assert_eq!(host.chat_out.len(), CHAT_WAITING);
+        host.reset_peer();
+        assert!(host.chat_out.is_empty() && host.chat_in == 0 && host.chat_next == 0);
     }
 
     /// The joiner hears a host voice from its own listener: a near source loud, the same source

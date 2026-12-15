@@ -2987,6 +2987,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 Action::LoadRegion { slot: 1, region: Some(1179 + r as u32) },
                 Action::WaitLoads,
                 Action::MaxActiveAi { cap: 12 },
+                // The scene grabs the opponent first (SPEC-0041 1176 CB1, Scene).
+                Action::GrabEntity { entity: opp },
             ];
             v.extend((0..=10).map(|entity| Action::RandomLoop7 { entity, anims: [40, 37, 38, 55, 26, 70, 69] }));
             v.extend([

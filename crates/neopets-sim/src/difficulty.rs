@@ -1,9 +1,10 @@
-//! Optional co-op difficulty scaling: this build's own feature, not the original game's
-//! behaviour (the original has no difficulty setting).
+//! Optional difficulty scaling: this build's own feature, not the original game's behaviour
+//! (the original has no difficulty setting).
 //!
-//! Normal, the default, leaves every enemy as the disc has it. Each higher level stands for a
-//! player count and adds, for every player past the first, a fixed share of the disc's figure
-//! (the shares add up, they do not compound):
+//! Normal, the default, leaves every enemy as the disc has it. Easy, below it, gives every
+//! hostile enemy and boss 70% of its health and 90% of its damage (the user's request of
+//! 2026-12-15). Each higher level stands for a player count and adds, for every player past
+//! the first, a fixed share of the disc's figure (the shares add up, they do not compound):
 //!
 //! | Enemy            | Health per extra player | Damage per extra player |
 //! |------------------|-------------------------|-------------------------|
@@ -11,6 +12,9 @@
 //! | Bosses           | +85%                    | +10%                    |
 //!
 //! Auto follows the number of players in the game; it is only on when picked.
+//!
+//! A level comes down to a scale number, which the rules below and the online state carry:
+//! 0 is Easy, 1 Normal, 2 to 4 the player counts.
 
 /// The levels, in the order the setting steps through them.
 pub const NORMAL: u8 = 0;
@@ -18,7 +22,19 @@ pub const TWO: u8 = 1;
 pub const THREE: u8 = 2;
 pub const FOUR: u8 = 3;
 pub const AUTO: u8 = 4;
-pub const LEVELS: u8 = 5;
+/// Easy: added after the others so the numbers already in use keep their meaning; on screen
+/// it comes first ([`ORDER`]).
+pub const EASY: u8 = 5;
+pub const LEVELS: u8 = 6;
+
+/// The levels in the order the setting steps through them on screen.
+pub const ORDER: [u8; LEVELS as usize] = [EASY, NORMAL, TWO, THREE, FOUR, AUTO];
+
+/// The level `delta` steps from `level` in [`ORDER`] (wrapping round).
+pub fn step(level: u8, delta: i32) -> u8 {
+    let at = ORDER.iter().position(|&l| l == level).unwrap_or(1) as i32;
+    ORDER[(at + delta).rem_euclid(ORDER.len() as i32) as usize]
+}
 
 /// The most players a level stands for.
 pub const MAX_PLAYERS: u32 = 4;
@@ -29,6 +45,13 @@ pub const ENEMY_DAMAGE: f32 = 0.03;
 pub const BOSS_HEALTH: f32 = 0.85;
 pub const BOSS_DAMAGE: f32 = 0.10;
 
+/// Easy's health and damage factors, for hostile enemies and bosses alike.
+pub const EASY_HEALTH: f32 = 0.70;
+pub const EASY_DAMAGE: f32 = 0.90;
+
+/// The scale number of Easy (below Normal's 1).
+pub const EASY_SCALE: u32 = 0;
+
 /// The setting's name on screen.
 pub fn label(level: u8) -> &'static str {
     match level {
@@ -36,6 +59,7 @@ pub fn label(level: u8) -> &'static str {
         THREE => "3 players",
         FOUR => "4 players",
         AUTO => "Auto",
+        EASY => "Easy",
         _ => "Normal",
     }
 }
@@ -47,7 +71,17 @@ pub fn key(level: u8) -> &'static str {
         THREE => "3 players",
         FOUR => "4 players",
         AUTO => "auto",
+        EASY => "easy",
         _ => "normal",
+    }
+}
+
+/// A scale number's name on screen: Easy, Normal or "N players".
+pub fn scale_label(scale: u32) -> String {
+    match scale {
+        EASY_SCALE => "Easy".into(),
+        1 => "Normal".into(),
+        n => format!("{n} players"),
     }
 }
 
@@ -56,14 +90,15 @@ pub fn parse(text: &str) -> Option<u8> {
     (0..LEVELS).find(|&l| key(l).eq_ignore_ascii_case(text.trim()))
 }
 
-/// The player count a level scales for: Normal 1, a fixed level its own count, Auto the
-/// number of players in the game (1 to 4).
+/// The scale number a level uses: Easy 0, Normal 1, a fixed level its own player count, Auto
+/// the number of players in the game (1 to 4).
 pub fn players(level: u8, party: usize) -> u32 {
     match level {
         TWO => 2,
         THREE => 3,
         FOUR => 4,
         AUTO => (party as u32).clamp(1, MAX_PLAYERS),
+        EASY => EASY_SCALE,
         _ => 1,
     }
 }
@@ -87,14 +122,20 @@ fn extra(players: u32) -> f32 {
     players.clamp(1, MAX_PLAYERS).saturating_sub(1) as f32
 }
 
-/// The health factor for an enemy at a player count: 1 + 0.5 per extra player, a boss 0.85.
+/// The health factor for an enemy at a scale: 1 + 0.5 per extra player, a boss 0.85; Easy 0.7.
 pub fn health(boss: bool, players: u32) -> f32 {
+    if players == EASY_SCALE {
+        return EASY_HEALTH;
+    }
     1.0 + extra(players) * if boss { BOSS_HEALTH } else { ENEMY_HEALTH }
 }
 
-/// The damage factor for an enemy's hit at a player count: 1 + 0.03 per extra player, a boss
-/// 0.10.
+/// The damage factor for an enemy's hit at a scale: 1 + 0.03 per extra player, a boss 0.10;
+/// Easy 0.9.
 pub fn damage(boss: bool, players: u32) -> f32 {
+    if players == EASY_SCALE {
+        return EASY_DAMAGE;
+    }
     1.0 + extra(players) * if boss { BOSS_DAMAGE } else { ENEMY_DAMAGE }
 }
 
@@ -127,7 +168,9 @@ pub fn rescale(hp: i32, old_full: i32, new_full: i32) -> i32 {
 
 /// One player's damage carry. The hero's health takes whole points, so a small bonus (3% of a
 /// 10-point hit is 0.3) would be lost on every hit; the carry keeps the bonus's fraction and
-/// adds a point whenever the fractions make one.
+/// adds a point whenever the fractions make one. A cut (Easy's 90%) works the same way the
+/// other way round: a point is taken off as soon as the cut reaches part of one, and the rest
+/// of that point is owed back on the next hits, so the hits add up to 90%.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Carry(pub f32);
 
@@ -158,13 +201,22 @@ mod tests {
     fn the_chart() {
         let rows: Vec<_> = (1..=4).map(|n| (pct(health(false, n)), pct(damage(false, n)), pct(health(true, n)), pct(damage(true, n)))).collect();
         assert_eq!(rows, vec![(100, 100, 100, 100), (150, 103, 185, 110), (200, 106, 270, 120), (250, 109, 355, 130)]);
+        // Easy: 70% health and 90% damage, enemies and bosses alike.
+        assert_eq!((pct(health(false, 0)), pct(damage(false, 0)), pct(health(true, 0)), pct(damage(true, 0))), (70, 90, 70, 90));
         // Added, not compounded: four players is three shares on top of the disc's figure.
         assert_eq!(pct(health(true, 4)), 100 + 3 * 85);
     }
 
     #[test]
     fn levels_and_players() {
-        assert_eq!((0..LEVELS).map(|l| players(l, 3)).collect::<Vec<_>>(), vec![1, 2, 3, 4, 3]);
+        assert_eq!((0..LEVELS).map(|l| players(l, 3)).collect::<Vec<_>>(), vec![1, 2, 3, 4, 3, 0]);
+        // On screen Easy comes before Normal, and the steps wrap.
+        assert_eq!(step(NORMAL, -1), EASY);
+        assert_eq!(step(EASY, -1), AUTO);
+        assert_eq!(step(AUTO, 1), EASY);
+        assert_eq!(step(EASY, 1), NORMAL);
+        assert!(below(EASY, 1));
+        assert_eq!((scale_label(0), scale_label(1), scale_label(3)), ("Easy".to_string(), "Normal".to_string(), "3 players".to_string()));
         assert_eq!(players(AUTO, 0), 1);
         assert_eq!(players(AUTO, 9), 4);
         assert_eq!((1..=4).map(recommended).collect::<Vec<_>>(), vec![NORMAL, TWO, THREE, FOUR]);
@@ -212,5 +264,15 @@ mod tests {
         // The figure's own fraction is left as it was.
         let mut c = Carry::default();
         assert_eq!(c.scale(7.5, damage(true, 4)), 9.5);
+        // Easy's 90%: ten 10-point hits take 90 points, and 5-point hits average 4.5.
+        let mut c = Carry::default();
+        let total: i32 = (0..10).map(|_| c.scale(10.0, damage(false, EASY_SCALE)).trunc() as i32).sum();
+        assert_eq!(total, 90);
+        let mut c = Carry::default();
+        let total: i32 = (0..10).map(|_| c.scale(5.0, damage(true, EASY_SCALE)).trunc() as i32).sum();
+        assert_eq!(total, 45);
+        // An Easy enemy's health: 70%, rounded, at least 1.
+        assert_eq!(full_health(40, health(false, EASY_SCALE)), 28);
+        assert_eq!(full_health(1, health(true, EASY_SCALE)), 1);
     }
 }

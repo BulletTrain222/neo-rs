@@ -213,8 +213,8 @@ pub struct State {
     /// The host's page while its states run: 0 play, 2 the game-over page (a paused host
     /// sends pings instead).
     pub page: u8,
-    /// The host's optional co-op difficulty: the player count its enemies scale for (1 Normal;
-    /// play.rs `scale_players`), for the joiner's health bars.
+    /// The host's optional difficulty: the scale number its enemies use (0 Easy, 1 Normal, 2 to
+    /// 4 players; play.rs `scale_players`), for the joiner's health bars.
     pub difficulty: u8,
     /// The receiving joiner's seat (0: player 2), for the players' numbers it shows.
     pub seat: u8,
