@@ -458,6 +458,15 @@ pub fn read_coop(
             yaw: None,
         };
     }
+    // NEOPETS_COOP_L2="a-b,c-d" (diagnostic, the Strafe lock-on mod): every local player but player 1 holds L2 on those
+    // ticks, with a controller or without.
+    if let Ok(v) = crate::envs::var("NEOPETS_COOP_L2") {
+        if v.split(',').filter_map(|r| r.trim().split_once('-')).any(|(a, b)| a.trim().parse::<u64>().is_ok_and(|a| ticks >= a) && b.trim().parse::<u64>().is_ok_and(|b| ticks <= b)) {
+            for s in coop.seats.iter_mut().take(local) {
+                s.input.l2 = true;
+            }
+        }
+    }
 }
 
 /// An other player's drawn hero: its root, its GPU joints and the model it was built from.

@@ -7,6 +7,7 @@ mod archive_view;
 mod bindings;
 mod chat;
 mod coop;
+mod lock_arrow;
 mod hero_colour;
 mod net;
 mod button_style;
@@ -1382,6 +1383,10 @@ fn main() {
     app.add_systems(Update, (debug_tools::track_events, debug_tools::save_report, debug_tools::note_input, states_menu::states_menu, debug_tools::show_panel, debug_tools::hide_hud, debug_tools::show_lines).after(play_frame));
     app.insert_resource(goal_start.map_or_else(story_run::GoalWalk::default, story_run::GoalWalk::open));
     app.add_systems(Startup, story_run::spawn_goal_panel);
+    // The Strafe lock-on mod's arrow (lock_arrow.rs): its picture, then each frame over the locked
+    // enemies, after the cameras have moved.
+    app.add_systems(Startup, lock_arrow::make_picture);
+    app.add_systems(Update, lock_arrow::lock_arrows.after(coop::player_tags));
     app.add_systems(Update, (story_run::goal_walk_step.before(play_frame), story_run::show_goal_panel));
     app.add_systems(PostUpdate, ui_fit::fit_to_window.after(bevy::ui::UiSystems::Layout));
     app.init_resource::<button_style::LastDevice>().add_systems(Update, (button_style::track_device, button_style::apply).chain());
@@ -2786,6 +2791,12 @@ fn step_sim(
                 // rest of its own game's sounds are not (the host's come as events).
                 let mine_from = play.play.sound.requests.len();
                 let predicted = play.play.predict_own(&input, pad, seq);
+                // NEOPETS_TRACE_SELF on a joiner: its own player as it draws it (player 2 here is the joiner's own).
+                if let Some(n) = crate::envs::var("NEOPETS_TRACE_SELF").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+                    if play.play.ticks % n == 0 {
+                        trace_self(&play.play, "join");
+                    }
+                }
                 // Where this side's own camera faces after the tick goes with the controls, and the
                 // host turns its copy of the camera to it (bug reports 440 and 441: the mouse's turns
                 // never reached the host, which walked the player the old way and pulled it back).
@@ -3022,6 +3033,13 @@ fn step_sim(
                 {
                     let _span = crate::perf::span("sim:tick");
                     play.play.tick(&input, pad);
+                }
+                // NEOPETS_TRACE_SELF=n (diagnostic, the multiplayer sweep): every n play ticks each player's place, state,
+                // health and the like, the world, Neopoints, items and flags; on a host its joiners too (their real places).
+                if let Some(n) = crate::envs::var("NEOPETS_TRACE_SELF").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+                    if play.play.ticks % n == 0 {
+                        trace_self(&play.play, if hosting { "host" } else { "alone" });
+                    }
                 }
                 // NEOPETS_TRACE_SCENE=n in a window too (diagnostic): the scene report on each of the
                 // first 11 ticks, then every n ticks, with the scripted walks' targets.
@@ -9882,8 +9900,8 @@ fn play_trace(
         let input = neopets_sim::hero::HeroInput {
             forward,
             side,
-            // NEOPETS_TRACE_L2=n: L2 held from tick n (diagnostic).
-            l2: crate::envs::var("NEOPETS_TRACE_L2").ok().and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|n| play.ticks >= n),
+            // NEOPETS_TRACE_L2: L2 held from tick n, or through ranges (diagnostic; `trace_l2`).
+            l2: trace_l2(play.ticks).unwrap_or(false),
             // An open dialogue box gets a Square press every 10 ticks (skip, Next, Finish).
             // With NEOPETS_TRACE_MICE the drop prompt is pressed only inside the cage, and a
             // stalk starts the sneak with one press.
@@ -10902,6 +10920,7 @@ fn play_frame(
         state.play.whinny_riding = m.whinny_riding_on();
         state.play.whinny_races = m.whinny_races_on();
         state.play.stacked_bars = m.stacked_bars_on();
+        state.play.lock_on_mod = m.lock_on_on();
         state.play.play_as = [m.play_as_on() as u8, m.play_as_roberta_on() as u8];
         state.play.play_as_size = m.play_as_item_size();
     }
@@ -11214,6 +11233,31 @@ fn rope_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput, 
 /// The window's dev script (NEOPETS_DEV_SCRIPT): the trace's stick (raw forward and side, from
 /// each listed tick on), facing (turned toward a point on a listed tick), Cross and Square press
 /// (on listed ticks) scripts, applied to this tick's input.
+/// NEOPETS_TRACE_L2 (diagnostic): "n", L2 held from tick n on; or "a-b,c-d", held through each
+/// range (the Strafe lock-on mod's checks let go and press again). None when unset.
+/// NEOPETS_TRACE_SELF's lines (diagnostic, the multiplayer sweep): "SELF role tick T world W np N items I flags F" and one
+/// "P<i>" line for each player (play.rs `diag_player`).
+fn trace_self(play: &play::Play, role: &str) {
+    let s = &play.state;
+    let items: u32 = s.items.values().sum();
+    let flags = s.flags.len();
+    println!("SELF {role} tick {} world {} np {} items {items} flags {flags} box {}", play.ticks, play.world.pack, s.neopoints, play.textbox.open as u8);
+    for i in 0..=play.others.len() {
+        if let Some(l) = play.diag_player(i) {
+            println!("SELF {role} tick {} P{} {l}", play.ticks, i + 1);
+        }
+    }
+}
+
+fn trace_l2(t: u64) -> Option<bool> {
+    let v = crate::envs::var("NEOPETS_TRACE_L2").ok()?;
+    let v = v.trim();
+    if !v.contains(['-', ',']) {
+        return v.parse::<u64>().ok().map(|n| t >= n);
+    }
+    Some(v.split(',').filter_map(|r| r.trim().split_once('-')).any(|(a, b)| a.trim().parse::<u64>().is_ok_and(|a| t >= a) && b.trim().parse::<u64>().is_ok_and(|b| t <= b)))
+}
+
 fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     let t = play.ticks;
     // NEOPETS_TRACE_RUN="a-b" (diagnostic, bug report 442): the run button (R1) held from play tick a to b.
@@ -11221,6 +11265,9 @@ fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
         if (a..=b).contains(&t) {
             input.run = true;
         }
+    }
+    if let Some(held) = trace_l2(t) {
+        input.l2 = held;
     }
     // NEOPETS_DEV_MASK="tick:word;...": the current world's display word set on those ticks, as
     // the prize wheel's mask writes do (diagnostic, user report 176).

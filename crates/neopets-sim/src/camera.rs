@@ -170,7 +170,15 @@ pub struct Followed {
     pub step: f32,
     /// The hero is in player state 0x12, pushing or pulling a block (the turn lean, R-0271).
     pub pushing: bool,
+    /// The Strafe lock-on mod's enemy (this build's own; neopets-sim lock_on.rs): its aim point.
+    /// The camera swings behind the hero to face it (`LOCK_TURN` of the way a tick), its sideways
+    /// turn from the stick and mouse and its lean toward the target are off meanwhile.
+    pub lock_at: Option<Vec3>,
 }
+
+/// The Strafe lock-on mod: the share of the way the camera's yaw turns toward behind the hero
+/// (facing the locked enemy) each tick.
+pub const LOCK_TURN: f32 = 0.12;
 
 impl Followed {
     pub fn focus(&self) -> Vec3 {
@@ -412,7 +420,7 @@ impl FollowCamera {
     pub fn update(
         &mut self,
         hero: &Followed,
-        pad: CameraPad,
+        mut pad: CameraPad,
         ground: impl Fn(f32, f32, f32) -> f32,
         clearance: impl Fn(f32, f32, f32) -> f32,
         push: impl Fn(&mut Vec3),
@@ -421,6 +429,11 @@ impl FollowCamera {
         line: impl Fn(Vec3, Vec3) -> bool,
     ) {
         self.select_profile(hero);
+        // The Strafe lock-on mod: no sideways turn by the stick or mouse while locked.
+        if hero.lock_at.is_some() {
+            pad.right_x = 128;
+            pad.mouse[0] = 0.0;
+        }
         // The camera's back direction, from the previous tick's rows.
         let back = sub(self.eye, self.focus);
         // Step 3: stick value s and spin input D (no leans yet).
@@ -440,6 +453,8 @@ impl FollowCamera {
         if self.hold >= 1 {
             self.hold -= 1;
             self.side_offset = 0.0;
+        } else if hero.lock_at.is_some() {
+            self.side_target = 0.0;
         } else {
             let (forward, first) = self.rows();
             let (l, side) = lean_terms(hero.position, self.target_point, forward, first);
@@ -503,6 +518,17 @@ impl FollowCamera {
         self.target[1] = v[2].atan2(v[0]);
         if hero.locked {
             self.target[1] = back[2].atan2(back[0]);
+        }
+        // The Strafe lock-on mod: the yaw glides toward the back direction from the enemy through
+        // the hero, so the hero and the enemy are both in view.
+        if let Some(at) = hero.lock_at {
+            let b = [hero.position[0] - at[0], hero.position[2] - at[2]];
+            if b[0] * b[0] + b[1] * b[1] > 1e-6 {
+                let want = b[1].atan2(b[0]);
+                self.target[1] = wrap(self.target[1] + LOCK_TURN * wrap(want - self.target[1]));
+            }
+        }
+        if hero.locked {
             let far = add(self.focus, sphere([self.target[0] + 2.0, self.target[1], self.target[2]]));
             if !clear(far, self.focus) && c[0] < self.target[0] {
                 self.target[0] = c[0] + hero.step.max(0.1);
@@ -809,7 +835,7 @@ mod tests {
     }
 
     fn still(height: f32) -> Followed {
-        Followed { position: [0.0; 3], facing: [0.0, 0.0, 1.0], height, moving: false, ground_kind: None, locked: false, step: 0.0, pushing: false }
+        Followed { position: [0.0; 3], facing: [0.0, 0.0, 1.0], height, moving: false, ground_kind: None, locked: false, step: 0.0, pushing: false, lock_at: None }
     }
 
     fn camera_at(eye: Vec3, hero: &Followed) -> FollowCamera {
@@ -908,6 +934,22 @@ mod tests {
         assert_eq!((c.eye[1], c.focus), (eye[1], focus));
         let (forward, _) = c.rows();
         assert!((forward[2].atan2(forward[0]) - (1.0 - std::f32::consts::PI)).abs() < 1e-4);
+    }
+
+    /// The Strafe lock-on mod (this build's own): locked in a strafe, the camera swings behind the
+    /// hero facing the enemy, and the stick's sideways push does not turn it away.
+    #[test]
+    fn a_lock_swings_the_camera_behind_the_hero() {
+        // The camera south of the hero, the enemy to the east: it ends west of the hero.
+        let hero = Followed { locked: true, lock_at: Some([10.0, 1.5, 0.0]), ..still(2.0) };
+        let mut c = camera_at([0.0, 3.9357, -9.5493], &hero);
+        let pad = CameraPad { right_x: 255, ..Default::default() };
+        for _ in 0..240 {
+            c.update(&hero, pad, none, none, |_| {}, |_| Vec::new(), |_, _| true, |_, _| true);
+        }
+        let v = sub(c.eye, c.focus);
+        let l = v[0].hypot(v[2]);
+        assert!(v[0] / l < -0.99, "eye {:?} focus {:?}", c.eye, c.focus);
     }
 
     #[test]
@@ -1017,7 +1059,7 @@ mod tests {
     fn pull_in_drops_to_focus_height_and_halves_under_high_ground() {
         // SPEC-0027 Placement: P (10, 0, 5), f (0.6, 0, 0.8), height H: the posed eye (4, ·, -3)
         // becomes (4, H, -3), or (7, H, 1) when the ground there is above H + 5.
-        let hero = Followed { locked: false, step: 0.0, pushing: false, position: [10.0, 0.0, 5.0], facing: [0.6, 0.0, 0.8], height: 3.5, moving: false, ground_kind: None };
+        let hero = Followed { locked: false, step: 0.0, pushing: false, position: [10.0, 0.0, 5.0], facing: [0.6, 0.0, 0.8], height: 3.5, moving: false, ground_kind: None, lock_at: None };
         let mut c = FollowCamera::attach(&hero, none, |_| {});
         c.pull_in(&hero, [4.0, 2.5, -3.0], none, |_| {});
         assert!((c.eye[0] - 4.0).abs() < 1e-5 && c.eye[1] == 3.5 && (c.eye[2] + 3.0).abs() < 1e-5);

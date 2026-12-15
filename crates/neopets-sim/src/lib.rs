@@ -42,6 +42,7 @@ pub mod fuse;
 pub mod ghost;
 pub mod hero;
 pub mod lock;
+pub mod lock_on;
 pub mod look;
 pub mod movie;
 pub mod hud;

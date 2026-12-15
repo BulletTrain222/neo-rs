@@ -2898,6 +2898,8 @@ pub struct Player {
     /// The hero's target list (SPEC-0053 3.9), which the attack turn aims at.
     pub targets: neopets_sim::lock::TargetList,
     pub lock: Option<u64>,
+    /// The Strafe lock-on mod's lock (this build's own; neopets-sim lock_on.rs; `lock_step`).
+    pub lock_on: neopets_sim::lock_on::LockOn,
     /// Square held on the last input (the level scripts' Square release tests).
     pub square_held: bool,
     /// L1 held this tick (pad slot 0; SPEC-0038 Behavior 14 code 5).
@@ -3184,6 +3186,9 @@ pub struct Play {
     /// Stacked health bars (mod_manager.rs sets it each frame): every monster's bar stacks, not only the Faerie
     /// Sisters' (user report 399).
     pub stacked_bars: bool,
+    /// The Strafe lock-on mod (mod_manager.rs sets it each frame; this build's own, the user's request of
+    /// 2026-12-15): holding L2 locks onto the enemy nearest the view's centre (`lock_step`).
+    pub lock_on_mod: bool,
     /// Play as (mod_manager.rs sets it each frame; play/play_as.rs), Tor's then Roberta's: 0 the hero itself, else
     /// the stand-in the hero is drawn as.
     pub play_as: [u8; 2],
@@ -4468,6 +4473,7 @@ impl Play {
                 candidates: Default::default(),
                 targets: Default::default(),
                 lock: None,
+                lock_on: Default::default(),
                 square_held: false,
                 l1_held: false,
                 hero_trail: None,
@@ -4572,6 +4578,7 @@ impl Play {
             whinny_riding: crate::envs::var_os("NEOPETS_WHINNY_RIDING").is_some(),
             whinny_races: crate::envs::var_os("NEOPETS_WHINNY_RACES").is_some(),
             stacked_bars: crate::envs::var_os("NEOPETS_STACKED_BARS").is_some(),
+            lock_on_mod: crate::envs::var_os("NEOPETS_LOCK_ON").is_some(),
             play_as: [0; 2],
             play_as_size: 0.0,
             stand_ins: [None, None],
@@ -16787,6 +16794,7 @@ impl Play {
         self.guard_step();
         self.player.loco.p1 = self.player.weapon_drawn;
         self.player.loco.roberta = self.hero_index == 1;
+        self.player.loco.lock_at = self.lock_on_point();
         // SPEC-0033 Behavior 1A, "Attack press without a weapon" (R-0132): the weapon test guards every air attack;
         // Tor's plunge and strafe-jump arming read Tor's weapon-family entry (index 0) and are refused when it is
         // empty. Only the press was dropped, so Circle held in a jump still plunged with no sword and left the weapon
@@ -17910,6 +17918,7 @@ impl Play {
         if forced.is_some() {
             self.player.lock = forced;
         }
+        self.lock_on_step(&chars, forced.is_some());
         // SPEC-0053 3.9: the target list, with the clear-path test from the hero's chest to the
         // character's target point.
         let hero = self.player.loco.position();
@@ -17960,6 +17969,8 @@ impl Play {
             return;
         }
         let forced = forced.filter(|_| tor);
+        // The Strafe lock-on mod's enemy, for either hero, before the target list's head.
+        let hard = self.player.lock_on.target.filter(|_| self.lock_on_mod);
         let f = self.player.loco.facing;
         // Tor also takes the head of the target list in attack sub-states 7 and 8 while its
         // stored distance is below 7.0, flagged or not (item 7, Tor's case).
@@ -17968,7 +17979,7 @@ impl Play {
         // Attack turn Steady (this build's option): toward the held target's body (its position),
         // not its target point; a boss's forced lock keeps its own point.
         let point = |id: u64| if self.steady_turn { self.characters.iter().find(|c| c.id == id).map(|c| c.position) } else { self.aim_point(id) };
-        let target = forced.and_then(|id| self.aim_point(id)).or_else(|| held.and_then(|r| point(r.id))).or_else(|| {
+        let target = forced.and_then(|id| self.aim_point(id)).or_else(|| hard.and_then(point)).or_else(|| held.and_then(|r| point(r.id))).or_else(|| {
             if !tor {
                 return None;
             }
@@ -18000,6 +18011,67 @@ impl Play {
     /// non-hero default, render attachment point 7 posed on the character; the Cloud Beast's
     /// override, its companion's pose point 1 (the stand-in's orb); a character without point 7
     /// gives its position (the spec's default: no aim point from body height).
+    /// The Strafe lock-on mod (this build's own, not in the original; the user's request of 2026-12-15;
+    /// neopets-sim lock_on.rs), for the player in `self.player`: L2 held (its last hero update) locks
+    /// the candidate nearest the middle of its camera's view, from the same list as the candidate
+    /// lock (`chars`, SPEC-0040 Behavior 20's test) at their aim points, with the target list's clear
+    /// line from the hero's chest. While locked it is the hero's lock (the camera lean, the head
+    /// look and Roberta's swats follow it; a boss's forced lock still wins), the strafe faces it and
+    /// the camera swings behind the hero (`loco.lock_at`, set before the hero update), and the attack
+    /// turn aims at it. NEOPETS_TRACE_LOCKON prints each change.
+    fn lock_on_step(&mut self, chars: &[(u64, [f32; 3])], forced: bool) {
+        // A joiner: the host picks every player's lock (net/sync.rs).
+        if self.net_follow {
+            return;
+        }
+        if !self.lock_on_mod {
+            if self.player.lock_on.target.is_some() {
+                self.player.lock_on.clear();
+            }
+            return;
+        }
+        let hero = self.player.loco.position();
+        let eye = add(hero, [0.0, 1.5, 0.0]);
+        let cands: Vec<(u64, [f32; 3])> = chars.iter().map(|&(id, p)| (id, self.aim_point(id).unwrap_or(p))).collect();
+        let clear = |id: u64| cands.iter().find(|c| c.0 == id).is_some_and(|&(_, at)| self.world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, true)));
+        let (forward, _) = self.player.camera.rows();
+        let mut lock_on = std::mem::take(&mut self.player.lock_on);
+        let change = lock_on.step(self.player.loco.l2_held, &cands, hero, forward, clear, self.ticks);
+        self.player.lock_on = lock_on;
+        if let Some(change) = change.filter(|_| crate::envs::var_os("NEOPETS_TRACE_LOCKON").is_some()) {
+            use neopets_sim::lock_on::Change::*;
+            let id = match change {
+                Picked(id) | Next(id) | Released(id) | Gone(id) | Far(id) => id,
+            };
+            let (name, d, angle) = cands.iter().find(|c| c.0 == id).map_or((String::new(), -1.0, -1.0), |&(_, at)| {
+                let (dx, dz) = (at[0] - hero[0], at[2] - hero[2]);
+                let d = dx.hypot(dz);
+                let fl = forward[0].hypot(forward[2]).max(1e-6);
+                let cos = ((dx * forward[0] + dz * forward[2]) / (d.max(1e-6) * fl)).clamp(-1.0, 1.0);
+                (self.characters.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_default(), d, cos.acos().to_degrees())
+            });
+            println!("LOCKON tick {} player {} {change:?} {name} d {d:.1} angle {angle:.1}", self.ticks, if self.coop_running { self.coop_seat + 2 } else { 1 });
+        }
+        // While locked, every 10 ticks: how squarely the hero and the camera face the enemy (1: straight at it).
+        if let Some(id) = self.player.lock_on.target.filter(|_| self.ticks % 10 == 0 && crate::envs::var_os("NEOPETS_TRACE_LOCKON").is_some()) {
+            if let Some(&(_, at)) = cands.iter().find(|c| c.0 == id) {
+                let (dx, dz) = (at[0] - hero[0], at[2] - hero[2]);
+                let d = dx.hypot(dz).max(1e-6);
+                let f = self.player.loco.facing;
+                let squarely = |v: [f32; 3]| (dx * v[0] + dz * v[2]) / (d * v[0].hypot(v[2]).max(1e-6));
+                println!("LOCKSTATE tick {} player {} id {id} d {d:.1} hero {:.3} camera {:.3} at ({:.1}, {:.1})", self.ticks, if self.coop_running { self.coop_seat + 2 } else { 1 }, squarely(f), squarely(forward), hero[0], hero[2]);
+            }
+        }
+        if let Some(id) = self.player.lock_on.target.filter(|_| !forced) {
+            self.player.lock = Some(id);
+        }
+    }
+
+    /// The Strafe lock-on mod's enemy's aim point for the player in `self.player` (None: no lock).
+    fn lock_on_point(&self) -> Option<[f32; 3]> {
+        self.player.lock_on.target.filter(|_| self.lock_on_mod).and_then(|id| self.aim_point(id))
+    }
+
     fn aim_point(&self, id: u64) -> Option<[f32; 3]> {
         let c = self.characters.iter().find(|c| c.id == id)?;
         if c.cloud.is_some() {
@@ -26967,6 +27039,8 @@ impl Play {
         self.player.loco.shield = self.shield.is_some();
         self.player.loco.p1 = self.player.weapon_drawn;
         self.player.loco.roberta = who == 1;
+        // The Strafe lock-on mod: the enemy the host has this player locked onto.
+        self.player.loco.lock_at = self.player.lock_on.target.and_then(|id| self.aim_point(id));
         // No air attack here (the host's).
         self.player.loco.air_ok = false;
         self.player.loco.stick_step = neopets_sim::hero::StickStep::Off;
@@ -27260,6 +27334,7 @@ impl Play {
             self.player.loco.shield = self.shield.is_some();
             self.player.loco.p1 = self.player.weapon_drawn;
             self.player.loco.roberta = who == 1;
+            self.player.loco.lock_at = self.lock_on_point();
             // No air attack with Tor's sword entry empty (SPEC-0033 Behavior 1A, R-0132; user report 434).
             self.player.loco.air_ok = who == 0 && self.equipment.entries[0][0].is_some();
             let stick_off = input.forward != 0.0 || input.side != 0.0;
@@ -28061,6 +28136,19 @@ impl Play {
     /// entity, state and horizontal distance from the centre, with the farthest.
     /// The current world's Whinnies (entity, mode, place), and how near the closest two penned ones stand (diagnostic,
     /// NEOPETS_TRACE_PENNED; bug report 443).
+    /// NEOPETS_TRACE_SELF (diagnostic, the multiplayer sweep): one player's line: place, state, facing and camera
+    /// yaws, health, magic, swing, lock and hero. Player 0 is `player`, i is `others[i - 1]`.
+    pub fn diag_player(&self, i: usize) -> Option<String> {
+        let p = if i == 0 { &self.player } else { self.others.get(i - 1)? };
+        let q = p.loco.position();
+        let f = p.loco.facing;
+        Some(format!(
+            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {}",
+            q[0], q[1], q[2], p.loco.state, f[0].atan2(f[2]), p.camera.yaw(), p.hero_hp, p.hero_max, p.hero_mp, p.hero_mp_max,
+            p.attack.as_ref().map(|a| (a.sub, a.f)), p.lock, p.who
+        ))
+    }
+
     pub fn diag_whinnies(&self) -> String {
         let w: Vec<(&Character, &neopets_sim::whinny::Whinny)> = self.characters.iter().filter(|c| c.pack == self.world.pack).filter_map(|c| c.whinny.as_ref().map(|w| (c, w))).collect();
         let penned: Vec<[f32; 3]> = w.iter().filter(|(_, w)| w.penned()).map(|(c, _)| c.position).collect();
@@ -31126,7 +31214,7 @@ fn followed(loco: &Locomotion, world: &World) -> Followed {
     // SPEC-0027 follow step 5: the height is a quarter in hero state 21.
     let height = if loco.state == hero_states::PANEL { 0.25 * HERO_HEIGHT } else { HERO_HEIGHT };
     let step = loco.last_step_length();
-    Followed { position: shown, facing: loco.facing, height, moving: loco.moved(), ground_kind, locked: loco.camera_locked(), step, pushing: loco.state == hero_states::BLOCK }
+    Followed { position: shown, facing: loco.facing, height, moving: loco.moved(), ground_kind, locked: loco.camera_locked(), step, pushing: loco.state == hero_states::BLOCK, lock_at: loco.lock_at }
 }
 
 /// The eye wall push (SPEC-0027 Walls): the cell's frame records other than type 6, then the

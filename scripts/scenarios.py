@@ -641,6 +641,12 @@ def kit_house():
 # other check runs without the user's own edits (NEOPETS_NO_EDITS; a --play-trace run leaves them out anyway).
 LEVELS = os.path.join('private', 'scen_levels')
 TEST_LEVELS = {
+    # The Strafe lock-on mod (this build's own): three skeletons in front of the hero's start.
+    'lockon': {909: 'event 1 enter once ever do go 91000 0',
+               91000: 'name "Lock"\nstart at 0 0 0\n'
+                      'add 1 character 754 0 at -5 0 12\n'
+                      'add 2 character 754 0 at 0 0 15\n'
+                      'add 3 character 754 0 at 6 0 12'},
     # The racetrack (92000) as the user's own copy, the editor's whole-world save once its pieces differ from the
     # mod's (report 396): one character where the mod's track was.
     'racetrack': {92000: 'name "My track"\nstart at 0 0 0\nadd 1 character 534 0 at 0 0 12'},
@@ -3308,6 +3314,48 @@ def talk_picks(out):
     return None
 
 
+def lock_on_held(out):
+    """The Strafe lock-on mod (this build's own; the user's plan of 2026-12-15): three skeletons in front of the hero
+    (test level 'lockon'), NEOPETS_TRACE_L2 holds L2 from tick 200 to 500 with the stick pushed sideways from 260 to
+    480, again from 530 (within a second of letting go) and from 800 (after more than a second). NEOPETS_TRACE_LOCKON
+    gives each change and, every 10 ticks while locked, how squarely the hero and the camera face the enemy (1:
+    straight at it). Checked: the first press picks the one nearest the middle of the view (within 40 degrees and 25);
+    while strafing the hero faces it (0.95 or more) and the camera has swung behind him (0.9 or more by the end); the
+    quick press moves to another, the late one picks again (the one now in the middle); the kill on 860 drops it
+    (Gone)."""
+    ch = [(int(t), k, int(i), float(d), float(a)) for t, k, i, d, a in re.findall(r'^LOCKON tick (\d+) player 1 (\w+)\((\d+)\) .*? d (-?[\d.]+) angle (-?[\d.]+)$', out, re.M)]
+    st = [(int(t), int(i), float(h), float(c)) for t, i, h, c in re.findall(r'^LOCKSTATE tick (\d+) player 1 id (\d+) d [\d.]+ hero (-?[\d.]+) camera (-?[\d.]+)', out, re.M)]
+    kinds = [k for _, k, _, _, _ in ch]
+    want = ['Picked', 'Released', 'Next', 'Released', 'Picked', 'Gone']
+    if kinds[:len(want)] != want:
+        return f'the changes were {ch}, not {want}'
+    first = ch[0]
+    if first[0] > 205 or first[4] > 40 or first[3] > 25:
+        return f'the first pick was {first}'
+    if ch[2][2] == first[2]:
+        return f'the quick press kept {first[2]} ({ch[2]})'
+    strafe = [s for s in st if 290 <= s[0] <= 490]
+    if len(strafe) < 15 or min(s[2] for s in strafe) < 0.95:
+        return f'while strafing the hero faced the enemy at worst {min((s[2] for s in strafe), default=0):.3f} ({len(strafe)} samples)'
+    end = [s for s in st if 470 <= s[0] <= 500]
+    if not end or min(s[3] for s in end) < 0.9:
+        return f'the camera was not behind the hero by the end of the strafe ({end})'
+    print(f'      first pick {first}; strafing: hero {min(s[2] for s in strafe):.3f} at worst, camera {min(s[3] for s in end):.3f} at the end')
+    return None
+
+
+def lock_on_far(out):
+    """The lock drops when the enemy is more than 35 away: L2 held from tick 200 to 300, the hero put 45 back from the
+    skeletons on 250."""
+    kinds = re.findall(r'^LOCKON tick (\d+) player 1 (\w+)\(', out, re.M)
+    return None if [k for _, k in kinds[:2]] == ['Picked', 'Far'] and 250 <= int(kinds[1][0]) <= 252 else f'the changes were {kinds}'
+
+
+def lock_on_off(out):
+    """The same run with the mod off: no lock, no lock trace."""
+    return 'a lock with the mod off' if re.search(r'^LOCK(ON|STATE) ', out, re.M) else None
+
+
 def waves_cleared(out):
     """Each wave came and was cleared in turn, its events ran, every fallen enemy dropped its things, and after the
     hero left and came back neither the spawner nor the added skeleton came again."""
@@ -4885,6 +4933,9 @@ SCENARIOS = [
     ("1300: the clouds' scrolling parts write depth only where all three corners are solid, so their faded feet show what lies behind them and not a dark band (reports 403 and 404)", 'SPEC-0003 TEST (a fragment at or above 120 of 128 writes depth) and SPEC-0046 Frame order; the cut by triangle is this build\'s, as its depth prepass sees no vertex alpha', 0, 1300, ['--window', '--pack', '1300', '--screenshot-at', '8', '--screenshot', os.path.join('private', 'shots', 'scen_cloud.png')], {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_TRACE_SCROLLCORE': '1'}, cloud_cores),
     ("1023: a world of the user's on Meridell Village's land brings one guardsman, who walks his own round, and none of the village's others (roadmap part 26)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 26; not in the original game)", 1500, 1023, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'land'), 'NEOPETS_TRACE_FACING': 'Guardsman', **STILL}, land_guard_walks),
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
+    ("Strafe lock-on mod: holding L2 locks the skeleton nearest the middle of the view, the hero strafes round it facing it with the camera behind him, a quick second press moves to the next, and it drops when killed", "this build's own mod (neopets-sim lock_on.rs; play.rs lock_on_step; SPEC-0040 Behavior 20's candidate test, SPEC-0033 Behavior 4 item 9's strafe)", 1100, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_LOCK_ON': '1', 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-500,530-700,800-900', 'NEOPETS_TRACE_STICK': '260:0,0.7;480:0,0', 'NEOPETS_TRACE_KILL': '860', **STILL}, lock_on_held),
+    ("Strafe lock-on mod: the lock drops when the enemy is more than 35 away", "this build's own mod (neopets-sim lock_on.rs KEEP_RANGE)", 400, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_LOCK_ON': '1', 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-300', 'NEOPETS_TRACE_PLACE': '250:0,-45', **STILL}, lock_on_far),
+    ("Strafe lock-on mod off: the same presses lock nothing", "this build's own mod, off by default", 1100, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-500,530-700,800-900,1000-1080', 'NEOPETS_TRACE_STICK': '260:0,0.7;480:0,0', **STILL}, lock_on_off),
     ("an arena of the user's: three waves of spawned skeletons, cleared in turn with their drops, and gone for good after the hero leaves and comes back (roadmap part 28)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 28; the enemies are the game's own characters, summoned into agro as SPEC-0029 Behavior 31's start)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(150, 800, 25)), **STILL}, waves_cleared),
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
     # The racetrack is no disc world, so a trace can't start in it: the hero starts at the way in's door in Meridell

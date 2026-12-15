@@ -346,6 +346,10 @@ pub struct Locomotion {
     /// L2 last tick, and whether this hero is Roberta (the camera-locked state test).
     pub l2_held: bool,
     pub roberta: bool,
+    /// The Strafe lock-on mod (this build's own, not in the original; neopets-sim lock_on.rs): the
+    /// locked enemy's aim point, which the strafe turns toward in place of the camera's forward
+    /// (the host sets it each tick; None: the original strafe).
+    pub lock_at: Option<Vec3>,
     /// State 17 was entered from state 32.
     /// States 17 and 20: the previous state was 32.
     from_strafe: bool,
@@ -464,6 +468,7 @@ impl Locomotion {
             haste: 1.0,
             l2_held: false,
             roberta: false,
+            lock_at: None,
             from_strafe: false,
             right_x: 128,
             air_sub: 0,
@@ -823,8 +828,14 @@ impl Locomotion {
         }
         let (f, s) = (input.forward, input.side);
         let p1 = self.p1;
-        // Item 9: h = normalise(0.75 h + 0.25 C); an about-turn goes to the left.
-        self.facing = steer(self.facing, camera_forward, 0.25);
+        // Item 9: h = normalise(0.75 h + 0.25 C); an about-turn goes to the left. With the Strafe
+        // lock-on mod's enemy, C is the flat direction to it instead (this build's own), so a
+        // sideways strafe circles it.
+        let toward = self.lock_at.map(|at| {
+            let p = self.position();
+            [at[0] - p[0], 0.0, at[2] - p[2]]
+        });
+        self.facing = steer(self.facing, toward.filter(|d| d[0] * d[0] + d[2] * d[2] > 1e-6).unwrap_or(camera_forward), 0.25);
         // Item 3: centred, the idle picker's id (`action`).
         self.strafe_id = if v == 0.0 {
             0
@@ -1808,6 +1819,29 @@ mod tests {
         assert_eq!((h.state, h.action()), (STRAFE, 0));
         h.update(&HeroInput::default(), c, left, clip);
         assert_eq!(h.state, STANCE);
+    }
+
+    /// The Strafe lock-on mod (this build's own): with `lock_at` set the strafe turns toward the
+    /// enemy, not the camera, and with it cleared toward the camera again.
+    #[test]
+    fn a_locked_strafe_faces_the_enemy() {
+        let mut h = Locomotion::spawn([0.0; 3], FWD);
+        h.body.normal = [0.0, 1.0, 0.0];
+        let clip = ClipState::default();
+        let (c, left) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let input = HeroInput { l2: true, side: 0.5, ..HeroInput::default() };
+        h.lock_at = Some([-3.0, 1.5, -4.0]);
+        for _ in 0..40 {
+            h.update(&input, c, left, clip);
+        }
+        let to = [-0.6, 0.0, -0.8];
+        assert_eq!(h.state, STRAFE);
+        assert!(dot(h.facing, to) > 0.99, "{:?}", h.facing);
+        h.lock_at = None;
+        for _ in 0..40 {
+            h.update(&input, c, left, clip);
+        }
+        assert!(dot(h.facing, c) > 0.99);
     }
 
     /// SPEC-0033 Behavior 1A (the L2 route), 4 and 50: held while the hero moves.

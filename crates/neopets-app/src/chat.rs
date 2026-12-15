@@ -210,7 +210,22 @@ pub fn test_keys(
     time: Res<Time<bevy::time::Real>>,
     mut plan: Local<Option<Vec<(f64, Vec<String>)>>>,
     mut at: Local<(usize, usize, bool)>,
+    play: Option<Res<crate::PlayState>>,
+    mut start: Local<Option<f64>>,
 ) {
+    // NEOPETS_KEYS_FROM_PLAY (diagnostic, the multiplayer sweep): the times count from the first frame with a game
+    // 60 ticks in (a window alone and a joiner then press at the same point of their games), and each press
+    // prints "KEY tick T name Pressed/Released" with the play tick.
+    let from_play = crate::envs::var_os("NEOPETS_KEYS_FROM_PLAY").is_some();
+    let tick = play.as_ref().map(|p| p.play.ticks);
+    if from_play && start.is_none() {
+        if tick.is_some_and(|t| t >= 60) {
+            *start = Some(time.elapsed_secs_f64());
+        } else {
+            return;
+        }
+    }
+    let now = time.elapsed_secs_f64() - start.unwrap_or(0.0);
     let plan = plan.get_or_insert_with(|| {
         let v = crate::envs::var("NEOPETS_CHAT_KEYS").unwrap_or_default();
         v.split(';')
@@ -224,7 +239,7 @@ pub fn test_keys(
     let Some((s, keys)) = plan.get(*entry) else {
         return;
     };
-    if time.elapsed_secs_f64() < *s {
+    if now < *s {
         return;
     }
     let Ok(window) = window.single() else {
@@ -247,6 +262,11 @@ pub fn test_keys(
         "Enter" => (KeyCode::Enter, Key::Enter),
         "Escape" => (KeyCode::Escape, Key::Escape),
         "Tab" => (KeyCode::Tab, Key::Tab),
+        "Up" => (KeyCode::ArrowUp, Key::ArrowUp),
+        "Down" => (KeyCode::ArrowDown, Key::ArrowDown),
+        "Left" => (KeyCode::ArrowLeft, Key::ArrowLeft),
+        "Right" => (KeyCode::ArrowRight, Key::ArrowRight),
+        "Shift" => (KeyCode::ShiftLeft, Key::Shift),
         n => match n.chars().next().map(|c| c.to_ascii_lowercase()) {
             Some(c @ 'a'..='z') => (LETTERS[(c as u8 - b'a') as usize], Key::Character(c.to_string().into())),
             _ => {
@@ -255,12 +275,19 @@ pub fn test_keys(
             }
         },
     };
+    let say = |state: bevy::input::ButtonState| {
+        if from_play {
+            println!("KEY tick {} {name} {state:?}", tick.unwrap_or(0));
+        }
+    };
     if let Some(state) = only {
+        say(state);
         out.write(KeyboardInput { key_code: code, logical_key: logical, state, text: None, repeat: false, window });
         *key += 1;
         return;
     }
     let state = if *down { bevy::input::ButtonState::Released } else { bevy::input::ButtonState::Pressed };
+    say(state);
     out.write(KeyboardInput { key_code: code, logical_key: logical, state, text: None, repeat: false, window });
     if *down {
         *key += 1;

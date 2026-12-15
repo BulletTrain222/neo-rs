@@ -22,6 +22,7 @@ impl crate::play::Play {
             rate: p.loco.rate * p.loco.haste_rate(),
             drawn: p.weapon_drawn,
             raised: p.shield_raised,
+            lock: p.lock_on.target.and_then(|id| self.characters.iter().find(|c| c.id == id)).map(|c| (c.pack, c.slot, c.ordinal as u32)),
         };
         let p2 = self.others.get(seat);
         let mut items: Vec<(u16, u32)> = self.state.items.iter().map(|(&k, &v)| (k, v)).collect();
@@ -171,6 +172,14 @@ impl crate::play::Play {
         if self.others.is_empty() {
             self.add_player();
         }
+        // Each player's Strafe lock-on enemy as the host has it, as this side's character (its
+        // arrow; this side's own strafe faces it in `predict_own`).
+        let lock_of = |h: &HeroState| h.lock.and_then(|(pack, slot, ordinal)| self.characters.iter().find(|c| c.pack == pack && c.slot == slot && c.ordinal as u32 == ordinal).map(|c| c.id));
+        let locks: Vec<Option<u64>> = s.heroes.iter().chain(&s.more).map(lock_of).collect();
+        self.player.lock_on.target = locks[0];
+        if let Some(o) = self.others.first_mut() {
+            o.lock_on.target = locks[1];
+        }
         self.net_who(0, s.heroes[1].who as usize);
         // This side's own player moved at once from this side's controller (`predict_own`) while
         // the host has it moving freely: the host's place for the input it applied is compared
@@ -294,6 +303,7 @@ impl crate::play::Play {
             self.net_who(k + 1, h.who as usize);
             let Some(o) = self.others.get_mut(k + 1) else { break };
             put(o, h);
+            o.lock_on.target = locks.get(k + 2).copied().flatten();
             let _ = o.hero.tick();
             o.hero.chain_step(o.loco.position(), o.loco.facing);
         }

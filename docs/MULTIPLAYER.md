@@ -71,6 +71,10 @@ player number). Two friends who are both away from the host do not see each othe
    Change the **Port** row (for example to 47818). The address to give your friend then ends in
    `:47818`, or the friend sets the same port on their Port row and types the address alone.
 
+**Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
+decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each
+part of a split screen, draws its own player's arrow in that player's colour.
+
 **Moving at once (joiners).** A joiner's own player moves as soon as the stick moves, from the
 joiner's own controller, with its camera (each tick's controls carry where the joiner's camera faces,
 and the host turns its copy of that camera to it, so a turn of the mouse moves the player the same

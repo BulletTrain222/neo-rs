@@ -161,6 +161,9 @@ pub struct Mods {
     /// Stacked health bars (the user's request in report 399): every monster's health bar stacks, up to three, as the
     /// Faerie Sisters' always do (play.rs `bar_stack`).
     pub stacked_bars: bool,
+    /// Strafe lock-on (the user's request of 2026-12-15; neopets-sim lock_on.rs, play.rs `lock_on_step`,
+    /// lock_arrow.rs): holding L2 locks onto the enemy nearest the view's centre, with an arrow over it.
+    pub lock_on: bool,
     /// Play as (play/play_as.rs): who Tor is drawn as, an index into `PLAY_AS` (0: Tor himself).
     pub play_as: usize,
     /// Play as for Roberta: who she is drawn as, an index into `PLAY_AS` (0: Roberta herself).
@@ -178,7 +181,7 @@ pub struct Mods {
 
 impl Default for Mods {
     fn default() -> Self {
-        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, whinny_riding: false, whinny_races: false, stacked_bars: false, play_as: 0, play_as_roberta: 0, play_as_size: 0, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
+        Self { input_display: false, input_corner: 0, input_size: 1, input_style: 0, speedrun: false, speedrun_cutscenes: true, extra_saves: false, readable_signs: false, whinny_riding: false, whinny_races: false, stacked_bars: false, lock_on: false, play_as: 0, play_as_roberta: 0, play_as_size: 0, clear_armed: false, clear_best: false, installed: Vec::new(), safe: false }
     }
 }
 
@@ -207,6 +210,7 @@ impl Mods {
                 "whinny riding" => s.whinny_riding = v == "on",
                 "whinny races" => s.whinny_races = v == "on",
                 "stacked health bars" => s.stacked_bars = v == "on",
+                "strafe lock-on" => s.lock_on = v == "on",
                 "play as" => s.play_as = PLAY_AS.iter().position(|c| c.1 == v).unwrap_or(0),
                 "play as roberta" => s.play_as_roberta = PLAY_AS.iter().position(|c| c.1 == v).unwrap_or(0),
                 "play as item size" => s.play_as_size = ITEM_SIZES.iter().position(|c| c.1 == v).unwrap_or(0),
@@ -233,6 +237,7 @@ impl Mods {
         t += &format!("whinny riding = {}\n", if self.whinny_riding { "on" } else { "off" });
         t += &format!("whinny races = {}\n", if self.whinny_races { "on" } else { "off" });
         t += &format!("stacked health bars = {}\n", if self.stacked_bars { "on" } else { "off" });
+        t += &format!("strafe lock-on = {}\n", if self.lock_on { "on" } else { "off" });
         t += &format!("play as = {}\n", PLAY_AS.get(self.play_as).map_or("tor", |c| c.1));
         t += &format!("play as roberta = {}\n", play_as_choice(1, self.play_as_roberta).1);
         t += &format!("play as item size = {}\n", ITEM_SIZES.get(self.play_as_size).map_or("fit", |c| c.1));
@@ -257,6 +262,8 @@ impl Mods {
         s.whinny_races |= crate::envs::var_os("NEOPETS_WHINNY_RACES").is_some();
         // NEOPETS_STACKED_BARS=1 (diagnostic): Stacked health bars on for this run, the same way.
         s.stacked_bars |= crate::envs::var_os("NEOPETS_STACKED_BARS").is_some();
+        // NEOPETS_LOCK_ON=1 (diagnostic): Strafe lock-on on for this run, the same way.
+        s.lock_on |= crate::envs::var_os("NEOPETS_LOCK_ON").is_some();
         // NEOPETS_PLAY_AS=lucy or hubert (diagnostic): Play as for this run, the same way.
         if let Some(k) = crate::envs::var("NEOPETS_PLAY_AS").ok().and_then(|v| PLAY_AS.iter().position(|c| c.1 == v.trim())) {
             s.play_as = k;
@@ -315,7 +322,8 @@ impl Mods {
     /// Change built-in setting `which` (0 the input display, 1 its corner, 2 its size, 3 its
     /// buttons, 4 the speedrun timer, 5 its cutscenes, 6 its best times: a first press arms the
     /// clear, a second clears; 7 the extra save slots; 8 readable signs; 9 Whinny riding; 10 Whinny
-    /// races; 11 stacked health bars; 12 Play as for Tor; 13 for Roberta; 14 its held item size) by
+    /// races; 11 stacked health bars; 12 Play as for Tor; 13 for Roberta; 14 its held item size; 15
+    /// strafe lock-on) by
     /// `delta`, wrapping.
     pub fn change_built_in(&mut self, which: usize, delta: i32) {
         let step = |i: usize, n: usize| (i as i32 + delta).rem_euclid(n as i32) as usize;
@@ -342,6 +350,7 @@ impl Mods {
             12 => self.play_as = step(self.play_as, PLAY_AS.len()),
             13 => self.play_as_roberta = step(self.play_as_roberta, PLAY_AS.len()),
             14 => self.play_as_size = step(self.play_as_size, ITEM_SIZES.len()),
+            15 => self.lock_on = !self.lock_on,
             _ => {}
         }
     }
@@ -370,6 +379,11 @@ impl Mods {
     /// Stacked health bars for every monster this run (not in a `--no-mods` run; the Faerie Sisters' stack anyway).
     pub fn stacked_bars_on(&self) -> bool {
         self.stacked_bars && !self.safe
+    }
+
+    /// Strafe lock-on this run (not in a `--no-mods` run).
+    pub fn lock_on_on(&self) -> bool {
+        self.lock_on && !self.safe
     }
 
     /// Who Tor is drawn as this run, an index into `PLAY_AS` (Tor himself in a `--no-mods` run).
@@ -589,6 +603,10 @@ mod tests {
         assert!(!s.stacked_bars, "Stacked health bars start off");
         s.change_built_in(11, 1);
         assert!(Mods::parse(&s.text()).stacked_bars && s.stacked_bars_on(), "Stacked health bars round trip");
+        assert!(!s.lock_on, "Strafe lock-on starts off");
+        s.change_built_in(15, 1);
+        assert!(Mods::parse(&s.text()).lock_on && s.lock_on_on(), "Strafe lock-on round trip");
+        assert!(!Mods { safe: true, ..s.clone() }.lock_on_on(), "Strafe lock-on is off in a --no-mods run");
         assert_eq!(s.play_as, 0, "Play as starts as Tor");
         s.change_built_in(12, 1);
         assert_eq!((Mods::parse(&s.text()).play_as, s.play_as_on()), (1, 1), "Play as Lucy round trip");

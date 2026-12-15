@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 103;
+pub const ROWS: usize = 104;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -100,7 +100,7 @@ pub fn tabs(page: u8) -> &'static Tabs {
     }
 }
 /// The headings over groups of a tabbed page's rows: (the row they come before, text).
-pub const HEADINGS: [(usize, &str); 26] = [
+pub const HEADINGS: [(usize, &str); 27] = [
     (0, "Window"),
     (FOV_ROW, "Picture"),
     (16, "Speed"),
@@ -126,6 +126,7 @@ pub const HEADINGS: [(usize, &str); 26] = [
     (RACES_ROW, "Whinny races"),
     (BARS_ROW, "Health bars"),
     (AS_ROW, "Play as"),
+    (LOCKON_ROW, "Lock-on"),
     (MOD_ROWS[0], "Your mods (a later one wins)"),
 ];
 /// The rows drawn as a button (an action, not a choice): start or stop local co-op, host, join,
@@ -270,7 +271,9 @@ pub const AS_ROW: usize = 97;
 pub const AS_R_ROW: usize = 99;
 /// Play as's sword and shield size row (play/play_as.rs): Fit, or 50% to 150%.
 pub const AS_SIZE_ROW: usize = 98;
-pub const BUILT_IN_ROWS: [usize; 15] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_R_ROW, AS_SIZE_ROW];
+/// The Strafe lock-on row (neopets-sim lock_on.rs; the user's request of 2026-12-15).
+pub const LOCKON_ROW: usize = 103;
+pub const BUILT_IN_ROWS: [usize; 16] = [INPUT_ROW, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_R_ROW, AS_SIZE_ROW, LOCKON_ROW];
 pub const MOD_ROWS: [usize; 12] = [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83];
 pub const RELOAD_ROW: usize = 84;
 pub const FOLDER_ROW: usize = 85;
@@ -943,6 +946,8 @@ impl DisplaySettings {
             ("Players 2 to 4 volume".into(), SoundLevels::shown(self.coop_others_volume)),
             // The Multiplayer page's Controller when joining.
             ("Controller when joining".into(), if self.coop_join_pad == 0 { "As player 1".into() } else { pad_name(self.coop_join_pad) }),
+            // Strafe lock-on (lock_on.rs; its value from mod_manager.rs).
+            ("Strafe lock-on".into(), String::new()),
         ]
     }
 
@@ -1732,6 +1737,7 @@ const HELP: [&str; ROWS + 1] = [
     "Split screen on one computer: whose view the game's sounds are heard from. Every player: each sound is heard from the player nearest to it, on that player's left or right, so footsteps, swings and the world's sounds near any player are heard. Player 1: from player 1's view alone; sounds near the other players are quiet or not heard. Not in the original game.",
     "Split screen on one computer: how loud players 2, 3 and 4 are, all together: their footsteps, landings, sword swings and what they hit, jump grunt, hurt grunt and low-health beep. Player 1 stays at the Sound page's levels. Not in the original game.",
     "The controller a window that joins a game plays with: As player 1 (the Player 1 controller row), or Controller 1 to 4. Two windows on one computer, each with its own controller: set this to Controller 2, and the joining window plays with controller 2 alone while the hosting window on Auto leaves it to it. While online with this set, each window reads its own controller even when it is not the window in front. Each open window keeps its own copy of the setting: set it before opening the second window, or in both. Not in the original game.",
+    "On: holding L2 (strafe) locks onto the enemy nearest the middle of your view, within about 25 steps, and an arrow over its head shows which. While you hold L2 you face it, strafing circles it, your attacks turn to it and the camera swings behind you to keep it in view. Let go to drop it; let go and press L2 again within a second to move to the next enemy. In co-op each player has their own lock and arrow, in their colour; online the host's choice counts. A built-in mod. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -2238,6 +2244,11 @@ pub fn show_window(
             (true, false) => "On".into(),
             (false, _) => "Off".into(),
         };
+        shown[LOCKON_ROW].1 = match (mods.lock_on, mods.safe) {
+            (true, true) => "Off this run".into(),
+            (true, false) => "On".into(),
+            (false, _) => "Off".into(),
+        };
         shown[AS_ROW].1 = match (mm::PLAY_AS.get(mods.play_as).map_or("Tor", |c| c.0), mods.safe) {
             (name, true) if mods.play_as != 0 => format!("{name} (Tor this run)"),
             (name, _) => name.into(),
@@ -2620,7 +2631,7 @@ mod tests {
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
         // The Mods page: the built-in rows, then a row per mod found (one while none is).
-        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_R_ROW, AS_SIZE_ROW, ROWS]);
+        assert_eq!(visible_rows(MODS_PAGE, 0, 2, 0, 0), [TAB_FOCUS, 68, 69, 70, 71, TIMER_ROW, 87, 88, SAVES_ROW, SIGNS_ROW, RIDING_ROW, RACES_ROW, BARS_ROW, AS_ROW, AS_R_ROW, AS_SIZE_ROW, LOCKON_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 0), [TAB_FOCUS, 72, RELOAD_ROW, FOLDER_ROW, ROWS]);
         assert_eq!(visible_rows(MODS_PAGE, 1, 2, 0, 3).iter().filter(|r| MOD_ROWS.contains(r)).count(), 3);
         assert_eq!(HELP.len(), ROWS + 1);

@@ -148,6 +148,9 @@ pub struct HeroState {
     /// The weapon in hand (not stowed) and the shield raised, for the held items drawn.
     pub drawn: bool,
     pub raised: bool,
+    /// The Strafe lock-on mod's enemy (lock_on.rs), as its world, slot and ordinal (matched on the
+    /// joiner as `CharState` is), for this player's arrow and its own strafe there.
+    pub lock: Option<(u32, u8, u32)>,
 }
 
 /// One character in a state message, matched on the joiner by world, slot and ordinal.
@@ -838,11 +841,24 @@ pub(super) fn write_hero(w: &mut Writer, h: &HeroState) {
     w.small(h.mp_max);
     w.u8(h.flash);
     w.u16((h.rate * 1000.0).round().clamp(0.0, 65535.0) as u16);
+    match h.lock {
+        Some((pack, slot, ordinal)) => {
+            w.u8(1);
+            w.id(pack);
+            w.u8(slot);
+            w.id(ordinal);
+        }
+        None => w.u8(0),
+    }
 }
 
 pub(super) fn read_hero(r: &mut Reader) -> Option<HeroState> {
     let who = r.u8()?;
-    Some(HeroState { who: who & 0x1F, down: who & 0x80 != 0, drawn: who & 0x40 != 0, raised: who & 0x20 != 0, position: r.v3()?, facing: r.dir()?, state: r.u8()?, clip: r.id()?, hp: r.small()?, hp_max: r.small()?, mp: r.small()?, mp_max: r.small()?, flash: r.u8()?, rate: r.u16()? as f32 / 1000.0 })
+    let mut h = HeroState { who: who & 0x1F, down: who & 0x80 != 0, drawn: who & 0x40 != 0, raised: who & 0x20 != 0, position: r.v3()?, facing: r.dir()?, state: r.u8()?, clip: r.id()?, hp: r.small()?, hp_max: r.small()?, mp: r.small()?, mp_max: r.small()?, flash: r.u8()?, rate: r.u16()? as f32 / 1000.0, lock: None };
+    if r.u8()? != 0 {
+        h.lock = Some((r.id()?, r.u8()?, r.id()?));
+    }
+    Some(h)
 }
 
 impl State {
