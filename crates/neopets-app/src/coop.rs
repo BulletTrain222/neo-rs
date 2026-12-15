@@ -117,6 +117,36 @@ pub fn assign<T: Copy + PartialEq>(connected: &[T], choice: [u8; MAX_PLAYERS], p
     out
 }
 
+/// The Controller when joining choice (0 as player 1, k controller k): the row's, or
+/// NEOPETS_JOIN_PAD's (diagnostic).
+pub fn join_pad(row: u8) -> u8 {
+    crate::envs::var("NEOPETS_JOIN_PAD").ok().and_then(|v| v.trim().parse::<u8>().ok()).unwrap_or(row).min(crate::display::PAD_CHOICES)
+}
+
+/// This window's controller choices (`coop_pads`, player 1's first) by its part online, and the
+/// controller a hosting window on Auto leaves to a joining one: with Controller when joining set
+/// (`join_pad` k), a window that joined plays with controller k alone, and a host whose player 1
+/// is on Auto takes every controller but k.
+pub fn window_pads(role: crate::net::Role, mut pads: [u8; MAX_PLAYERS], join_pad: u8) -> ([u8; MAX_PLAYERS], Option<u8>) {
+    if join_pad == 0 {
+        return (pads, None);
+    }
+    match role {
+        crate::net::Role::Join => {
+            pads[0] = join_pad;
+            (pads, None)
+        }
+        crate::net::Role::Host if pads[0] == 0 => (pads, Some(join_pad)),
+        _ => (pads, None),
+    }
+}
+
+/// Online with Controller when joining set, each window reads its own controller in the
+/// background too (the window in front has the keyboard and mouse).
+pub fn pads_apart(net: &crate::net::Net, settings: &crate::display::DisplaySettings) -> bool {
+    net.role != crate::net::Role::Off && join_pad(settings.coop_join_pad) != 0
+}
+
 /// The Players 2 to 4 volume as a share (0 to 1): the row's percent, or NEOPETS_OTHERS_VOLUME's
 /// (diagnostic, for traces too).
 pub fn others_volume(percent: u8) -> f32 {
@@ -152,13 +182,28 @@ pub fn on_screen(p: &crate::play::Play) -> usize {
     if p.net_follow || p.coop_remote || p.scene_full_screen() { 1 } else { (1 + p.others.len()).min(MAX_PLAYERS) }
 }
 
-/// The Multiplayer page's Item screens set to Keep playing (this build's option; the user's
+/// The Multiplayer page's Menus set to Keep playing (this build's option; the user's
 /// request): in split screen on one computer, a player's own page (its item screen's tabs, the
 /// quest journal, the map; drawn in its part) leaves the game running. That player's controller
 /// alone works the page and its hero stands; the others play on.
+///
+/// Online (user reports 432 and 433) the player's own window shows the page, so it counts there
+/// too, with the pause page, Options and the settings pages (Display, Gameplay, Sound,
+/// Multiplayer, Mods, and the Controls page over Options): a host's menu no longer pauses the
+/// joiners, and a joiner's page leaves the world going behind it. In split screen those cover the
+/// whole window, so they still pause.
 pub fn live_page(p: &crate::play::Play, flow: &crate::menus::Flow) -> bool {
+    use crate::menus as m;
     let c = flow.current;
-    p.coop_keep_playing && on_screen(p) > 1 && ((flow.items()..flow.items() + 3).contains(&c) || matches!(c, crate::menus::JOURNAL | crate::menus::MAPS))
+    let own = (flow.items()..flow.items() + 3).contains(&c) || matches!(c, m::JOURNAL | m::MAPS);
+    if !p.coop_keep_playing {
+        return false;
+    }
+    if p.net_follow || p.coop_remote {
+        own || matches!(c, m::PAUSE | m::OPTIONS | m::DISPLAY)
+    } else {
+        on_screen(p) > 1 && own
+    }
 }
 
 /// Each frame: starting and stopping, each player's controller, and the other players' input.
@@ -180,8 +225,17 @@ pub fn read_coop(
     connected.sort();
     // NEOPETS_COOP=n (diagnostic, 2 to 4): that many players, whatever the Players row says.
     let players = crate::envs::var("NEOPETS_COOP").ok().and_then(|v| v.trim().parse::<usize>().ok()).filter(|n| (2..=MAX_PLAYERS).contains(n)).unwrap_or(settings.coop_players).clamp(2, MAX_PLAYERS);
-    let pads = assign(&connected, settings.coop_pads, players);
+    // The Multiplayer page's Controller when joining (NEOPETS_JOIN_PAD=k, diagnostic): a window
+    // that joined a game plays with that controller alone; a hosting window on Auto leaves it
+    // to the joining one (two windows on one computer, each with its own controller).
+    let join_pad = join_pad(settings.coop_join_pad);
+    let (choices, left) = window_pads(net.role, settings.coop_pads, join_pad);
+    let left_to_joiner = left.and_then(|k| connected.get(k as usize - 1).copied());
+    let pads = assign(&connected, choices, players);
     let online = net.role != crate::net::Role::Off;
+    // Online with Controller when joining set, the windows' controllers stay apart in the menus
+    // too (each window's menus are its own player's).
+    let apart = online && join_pad != 0;
     if let Some(on) = coop.request.take() {
         if on && online {
             dev.toast = Some(("Local co-op is off while playing online.".into(), 240));
@@ -231,7 +285,7 @@ pub fn read_coop(
     let alone = crate::envs::var("NEOPETS_NET_ALONE").ok().map_or(settings.coop_doors_alone, |v| v.trim() != "0");
     // NEOPETS_COOP_RANGE (diagnostic): Stay together's distance, whatever the row says.
     play.play.coop_range = crate::envs::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);
-    // NEOPETS_COOP_KEEP (diagnostic): Item screens set to Keep playing.
+    // NEOPETS_COOP_KEEP (diagnostic): Menus set to Keep playing.
     play.play.coop_keep_playing = settings.coop_keep_playing || crate::envs::var_os("NEOPETS_COOP_KEEP").is_some();
     if (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) != (settings.coop_revive, settings.coop_partner, settings.coop_together, alone) {
         (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) = (settings.coop_revive, settings.coop_partner, settings.coop_together, alone);
@@ -287,10 +341,11 @@ pub fn read_coop(
     // controller works it (player 1's through the virtual pad, another's through its seat).
     let live = menu.as_ref().is_some_and(|m| live_page(&play.play, &m.flow));
     let page_seat = if live { play.play.menu_player.checked_sub(1) } else { None };
-    *exclude = if in_play || live {
+    *exclude = if in_play || live || apart {
         // Player 1 on the keyboard alone (report 344): no controller drives it.
-        let others = if settings.coop_pads[0] == crate::display::PAD_KEYBOARD { connected.clone() } else { coop.seats.iter().filter_map(|s| s.pad).collect() };
-        bindings::PadExclude { only: pads[0].filter(|_| settings.coop_pads[0] != 0), others }
+        let mut others: Vec<Entity> = if choices[0] == crate::display::PAD_KEYBOARD { connected.clone() } else { coop.seats.iter().filter_map(|s| s.pad).collect() };
+        others.extend(left_to_joiner);
+        bindings::PadExclude { only: pads[0].filter(|_| choices[0] != 0), others }
     } else {
         bindings::PadExclude::default()
     };
@@ -705,6 +760,31 @@ mod tests {
         assert_eq!(assign(&[10], [0; 4], 4), [Some(10), None, None, None]);
         // Player 1 on the keyboard alone (report 344) takes no controller, even a fifth.
         assert_eq!(assign(&[10, 11, 12, 13, 14], [crate::display::PAD_KEYBOARD, 1, 0, 0], 3), [None, Some(10), Some(11), None]);
+    }
+
+    /// Controller when joining (two windows, a controller each): the joining window plays with
+    /// its controller alone; a host on Auto leaves it; with the row at As player 1, or offline,
+    /// nothing changes.
+    #[test]
+    fn a_controller_for_each_window() {
+        use crate::net::Role;
+        let pads = [0, 1, 0, 0];
+        assert_eq!(window_pads(Role::Join, pads, 2), ([2, 1, 0, 0], None));
+        assert_eq!(window_pads(Role::Host, pads, 2), (pads, Some(2)));
+        assert_eq!(window_pads(Role::Host, [1, 0, 0, 0], 2), ([1, 0, 0, 0], None));
+        assert_eq!(window_pads(Role::Off, pads, 2), (pads, None));
+        assert_eq!(window_pads(Role::Join, pads, 0), (pads, None));
+        // The joining window's controller 2 is the second connected; the host on Auto has the rest.
+        let connected = [10, 11, 12];
+        let (join, _) = window_pads(Role::Join, [0; 4], 2);
+        assert_eq!(assign(&connected, join, 2)[0], Some(11));
+        let (host, left) = window_pads(Role::Host, [0; 4], 2);
+        assert_eq!((host[0], left.and_then(|k| connected.get(k as usize - 1).copied())), (0, Some(11)));
+        let e = |n: u32| Entity::from_raw_u32(n).unwrap();
+        let ex = crate::bindings::PadExclude { only: None, others: vec![e(11)] };
+        assert!(ex.p1(e(10)) && !ex.p1(e(11)) && ex.p1(e(12)));
+        let joiner = crate::bindings::PadExclude { only: Some(e(11)), others: Vec::new() };
+        assert!(!joiner.p1(e(10)) && joiner.p1(e(11)));
     }
 
     #[test]

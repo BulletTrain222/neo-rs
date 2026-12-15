@@ -328,6 +328,15 @@ impl Play {
                 None if s.hero == 1 => s.anim.follow_main_rest(&self.player.hero),
                 None => s.anim.follow_main(&self.player.hero),
             }
+            // NEOPETS_TRACE_HEADSWAY (diagnostic, user report 436): each tick, the hero's and the stand-in's head
+            // forward in model space, and whether a head look was on.
+            if crate::envs::var_os("NEOPETS_TRACE_HEADSWAY").is_some() {
+                let fwd = |a: &crate::character::HeroAnim| a.bone_frames().get(crate::character::HEAD_JOINT).map(|f| f.cols[2]).map(|c| {
+                    let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-6);
+                    [c[0] / l, c[1] / l, c[2] / l]
+                });
+                println!("HEADSWAY {} action {} look {} hero {:?} stand-in {:?}", self.ticks, action, self.player.hero.has_look(), fwd(&self.player.hero), fwd(&s.anim));
+            }
             return;
         };
         let mut kind = hero_move(action);

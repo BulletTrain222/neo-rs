@@ -363,9 +363,11 @@ impl Pad {
     }
 }
 
-/// Whether the virtual pad is muted this frame (a binding page open or just closed).
+/// Whether the virtual pad is muted this frame (a binding page open or just closed, or the window
+/// in the background), and whether only the keyboard and mouse are (the window in the background
+/// while online with Controller when joining set: its own controller still plays).
 #[derive(Resource, Default)]
-pub struct PadMute(pub bool);
+pub struct PadMute(pub bool, pub bool);
 
 /// Player 1's controllers in play (coop.rs): the one chosen for it (`only`), else every one the
 /// other players (local co-op) do not have.
@@ -416,7 +418,7 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
     });
     // The online chat's box (chat.rs) takes the whole keyboard while it is open, and the keys
     // held as it closed until each is let go (Enter is not also a jump, nor Esc the pause).
-    let kept = |k: KeyCode| !chat.takes(k) && (!typing || matches!(k, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Enter | KeyCode::Tab | KeyCode::Escape));
+    let kept = |k: KeyCode| !mute.1 && !chat.takes(k) && (!typing || matches!(k, KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Enter | KeyCode::Tab | KeyCode::Escape));
     for a in 0..ACTIONS {
         let bit = 1u32 << a;
         for i in bindings.keys[a].iter().flatten() {
@@ -432,6 +434,7 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
                         pad.pressed_no_mouse |= bit;
                     }
                 }
+                Input::Mouse(_) if mute.1 => {}
                 Input::Mouse(m) => {
                     if mouse.pressed(m) {
                         pad.held |= bit;
@@ -498,7 +501,7 @@ pub fn read_pad(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseBut
     pad.look = Vec2::new(axis(LOOK_LEFT, LOOK_RIGHT), axis(LOOK_DOWN, LOOK_UP));
     // The frame the cursor is locked again (a click back into the window) is passed over: its
     // motion is the jump to the window, not a turn (the user's report 190).
-    if look.0 && look.1 > 1 {
+    if look.0 && look.1 > 1 && !mute.1 {
         let d = motion.delta;
         let dy = if bindings.invert_mouse_y { d.y } else { -d.y };
         pad.mouse = Vec2::new(-mouse_turn(d.x, bindings.sensitivity), mouse_turn(dy, bindings.sensitivity));

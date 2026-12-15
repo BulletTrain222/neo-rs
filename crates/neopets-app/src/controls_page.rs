@@ -323,6 +323,8 @@ pub fn page_input(
     mut bindings: ResMut<Bindings>,
     mut mute: ResMut<PadMute>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    net: Res<crate::net::Net>,
+    settings: Res<crate::display::DisplaySettings>,
 ) {
     let _span = crate::perf::span("page_input");
     let mut menu = menu;
@@ -340,7 +342,11 @@ pub fn page_input(
     // option lets them play (NEOPETS_BACKGROUND_INPUT=1, diagnostic, the same): the user's
     // reports 177 to 190, the camera turned while they played another game.
     let away = windows.single().is_ok_and(|w| !w.focused) && !bindings.background_pad && crate::envs::var_os("NEOPETS_BACKGROUND_INPUT").is_none();
-    mute.0 = page.open || page.closing > 0 || away;
+    // Online with Controller when joining set (two windows, a controller each): a window in the
+    // background still plays its own controller; only its keyboard and mouse are muted.
+    let apart = crate::coop::pads_apart(&net, &settings);
+    mute.0 = page.open || page.closing > 0 || (away && !apart);
+    mute.1 = away && apart;
     if !page.open {
         return;
     }

@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 102;
+pub const ROWS: usize = 103;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -72,7 +72,7 @@ pub const ATTACK_TURN_ROW: usize = 44;
 pub const CAMERA_TURN_ROW: usize = 63;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
-pub const MULTI_ROWS: [usize; 33] = [COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
+pub const MULTI_ROWS: [usize; 34] = [COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, JOIN_PAD_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
 /// A page's tabs: each tab's name and its rows, in the order shown.
 pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
@@ -85,7 +85,7 @@ pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
 /// The Multiplayer page's tabs.
 pub static MULTI_TABS: [(&str, &[usize]); 3] = [
     ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
-    ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
+    ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, JOIN_PAD_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
     ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW]),
 ];
 /// The most tabs a page has (the tab bar's chips).
@@ -211,8 +211,9 @@ pub const DOORS_ROW: usize = 36;
 pub const RANGE_ROW: usize = 61;
 /// The distances on offer (60 by default, the distance Stay together always used).
 pub const RANGES: [u16; 7] = [20, 30, 45, 60, 90, 120, 180];
-/// Co-op on one PC: a player's item screen (and its journal and map) pauses the game, or the
-/// others play on (this build's option; the user's request).
+/// The Multiplayer page's Menus row (Item screens before the user's report 433): a player's menu
+/// pauses the game, or the others play on (this build's option; the user's request). Split screen:
+/// the item screen, journal and map; online also the pause menu and settings (coop.rs `live_page`).
 pub const KEEP_PLAYING_ROW: usize = 62;
 /// The Multiplayer page's Players bump row (this build's option): the players push each other
 /// apart.
@@ -227,6 +228,13 @@ pub const SPLIT_SOUND_ROW: usize = 100;
 /// 2026-12-14): a slider, how loud the sounds of players 2, 3 and 4 are (0 to 100%, 100 by
 /// default; play.rs `others_volume`).
 pub const OTHERS_VOLUME_ROW: usize = 101;
+/// The Multiplayer page's Controller when joining row (this build's option; the user's request of
+/// 2026-12-15, "I want to be able to use one controller for one window and another controller for
+/// another window of the game"): the controller a window that joins a game plays with (0 the
+/// Player 1 controller row's choice, k controller k). A host on Auto leaves that controller to
+/// the joining window, and while online with it set each window reads its own controller in the
+/// background too (coop.rs `read_coop`, controls_page.rs).
+pub const JOIN_PAD_ROW: usize = 102;
 /// The Display page's Monitor row (this build's option): which monitor the game's window is on.
 pub const MONITOR_ROW: usize = 66;
 /// The Display page's Field of view row (this build's option): the follow camera's view, a
@@ -524,6 +532,9 @@ pub struct DisplaySettings {
     pub coop_players: usize,
     /// Each player's controller: 0 Auto, k controller k in the order they were connected.
     pub coop_pads: [u8; 4],
+    /// The controller a window that joins a game plays with: 0 the Player 1 controller row's
+    /// choice, k controller k (`JOIN_PAD_ROW`).
+    pub coop_join_pad: u8,
     /// A tag (P1 to P4) over each other player (on by default).
     pub coop_tags: bool,
     /// Each player's colour in multiplayer (`hero_colour::COLOURS`; 0 the original yellow).
@@ -557,7 +568,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -629,6 +640,7 @@ impl DisplaySettings {
                     }
                 }
                 "coop players" => s.coop_players = v.parse().unwrap_or(2).clamp(2, 4),
+                "coop join pad" => s.coop_join_pad = v.parse::<u8>().map_or(0, |n| n.min(PAD_CHOICES)),
                 "coop pads" => {
                     for (k, n) in v.split(',').take(4).enumerate() {
                         let v = n.trim().parse::<u8>().unwrap_or(0);
@@ -651,7 +663,7 @@ impl DisplaySettings {
 
     pub fn text(&self) -> String {
         format!(
-            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop bump = {}\ncoop sound = {}\ncoop others volume = {}\ncoop cutscenes = {}\ncoop players = {}\ncoop pads = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\nfield of view = {}\nmonitor = {}\n",
+            "mode = {}\nsize = {}x{}\naspect = {}\nscale = {}\nfilter = {}\nantialiasing = {}\nsharp textures = {}\nbloom = {}\ncolour = {}\nambient occlusion = {}\noriginal foliage = {}\ncharacter shadows = {}\nworld shadows = {}\nshadow level = {}\nshadow distance = {}\nframe rate = {}\nmovies = {}\nbutton pictures = {}\ndpad hud = {}\nmenu edges = {}\noriginal neighbour = {}\ngraphics api = {}\nlight shafts = {}\nwater reflections = {}\ncoop revive = {}\ncoop split = {}\ncoop partner = {}\nupnp = {}\nnet port = {}\ncoop together = {}\ncoop together distance = {}\ncoop doors alone = {}\ncoop item screens = {}\ncoop bump = {}\ncoop sound = {}\ncoop others volume = {}\ncoop cutscenes = {}\ncoop players = {}\ncoop pads = {}\ncoop join pad = {}\ncoop tags = {}\nattack turn = {}\ncamera turning = {}\ncoop colours = {}\nfield of view = {}\nmonitor = {}\n",
             self.mode,
             self.size.0,
             self.size.1,
@@ -692,6 +704,7 @@ impl DisplaySettings {
             if self.coop_scene_full { "full screen" } else { "player 1" },
             self.coop_players,
             self.coop_pads.map(|n| n.to_string()).join(","),
+            self.coop_join_pad,
             self.coop_tags,
             if self.steady_turn { "steady" } else { "original" },
             if self.camera_waits { "free" } else { "original" },
@@ -877,7 +890,7 @@ impl DisplaySettings {
             (SoundLevels::NAMES[7].1.into(), SoundLevels::shown(self.sound.get(7))),
             // The Multiplayer page's later rows.
             ("Teleport distance".into(), if self.coop_range == 60 { "60 (default)".into() } else { self.coop_range.to_string() }),
-            ("Item screens".into(), if self.coop_keep_playing { "Keep playing".into() } else { "Pause the game".into() }),
+            ("Menus".into(), if self.coop_keep_playing { "Keep playing".into() } else { "Pause the game".into() }),
             ("Camera turning".into(), if self.camera_waits { "Free".into() } else { "Original".into() }),
             ("Players bump".into(), if self.coop_bump { "On".into() } else { "Off".into() }),
             ("Cutscenes".into(), if self.coop_scene_full { "Full screen".into() } else { "Player 1's view".into() }),
@@ -928,6 +941,8 @@ impl DisplaySettings {
             // The Multiplayer page's Split screen sound.
             ("Split screen sound".into(), if self.coop_sound_all { "Every player".into() } else { "Player 1".into() }),
             ("Players 2 to 4 volume".into(), SoundLevels::shown(self.coop_others_volume)),
+            // The Multiplayer page's Controller when joining.
+            ("Controller when joining".into(), if self.coop_join_pad == 0 { "As player 1".into() } else { pad_name(self.coop_join_pad) }),
         ]
     }
 
@@ -1004,6 +1019,7 @@ impl DisplaySettings {
             BUMP_ROW => self.coop_bump = !self.coop_bump,
             SPLIT_SOUND_ROW => self.coop_sound_all = !self.coop_sound_all,
             // Left and Right step it by 5% (0 to 100, no wrap), as the Sound page's volumes.
+            JOIN_PAD_ROW => self.coop_join_pad = step(self.coop_join_pad.min(PAD_CHOICES) as usize, PAD_CHOICES as usize + 1) as u8,
             OTHERS_VOLUME_ROW => self.coop_others_volume = (self.coop_others_volume as i32 + delta * SOUND_STEP).clamp(0, 100) as u8,
             CUTSCENE_ROW => self.coop_scene_full = !self.coop_scene_full,
             // Left narrower, Right wider, by 5 degrees (no wrap); the mouse sets single degrees.
@@ -1686,7 +1702,7 @@ const HELP: [&str; ROWS + 1] = [
     "The clicks and beeps of the menus.",
     "The sound of the movie cutscenes.",
     "How far another player can get from player 1 before Stay together brings it back beside player 1. Larger lets the players spread out further; 60 is the default.",
-    "Split screen on one computer: what happens while a player has their item screen, quest journal or map open. Pause the game stops everyone; Keep playing lets the other players play on (the player with the screen open stands still).",
+    "What happens while a player has a menu open. Pause the game stops everyone; Keep playing lets the other players play on (the player with the menu open stands still). Online: the item screen, quest journal, map, pause menu and settings. Split screen on one computer: the item screen, quest journal and map (the pause menu and settings cover the whole window, so they still pause).",
     "Free: push the camera and it goes through walls, and it stays where you turn it instead of jumping back behind your hero. Original: walls stop it, and it jumps back when it loses sight of your hero or gets stuck, even while you turn it, as the PS2 game does.",
     "On: a player who walks into another is stopped there, as at a wall, and the other stays where it stands, so no one walks through another. Off: they pass through each other. Not in the original game.",
     "Split screen on one computer: Full screen shows a story scene on the whole screen while it plays, and the split comes back after it. Player 1's view plays it in player 1's part only. Not in the original game.",
@@ -1715,6 +1731,7 @@ const HELP: [&str; ROWS + 1] = [
     "Who Roberta looks like: herself, or one of the same choices as Tor. Only the look changes: Roberta still moves, casts and shields. Lucy, Papa Hubert and King Skarl move as Tor would for each of her moves; the others play their own moves for what she does. Her wand is in their hand when it's out, and her magic shield and the wand's glows sit at it; the Black Knight swings his own sword instead. Her outfits don't show. Read from your game disc.",
     "Split screen on one computer: whose view the game's sounds are heard from. Every player: each sound is heard from the player nearest to it, on that player's left or right, so footsteps, swings and the world's sounds near any player are heard. Player 1: from player 1's view alone; sounds near the other players are quiet or not heard. Not in the original game.",
     "Split screen on one computer: how loud players 2, 3 and 4 are, all together: their footsteps, landings, sword swings and what they hit, jump grunt, hurt grunt and low-health beep. Player 1 stays at the Sound page's levels. Not in the original game.",
+    "The controller a window that joins a game plays with: As player 1 (the Player 1 controller row), or Controller 1 to 4. Two windows on one computer, each with its own controller: set this to Controller 2, and the joining window plays with controller 2 alone while the hosting window on Auto leaves it to it. While online with this set, each window reads its own controller even when it is not the window in front. Each open window keeps its own copy of the setting: set it before opening the second window, or in both. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -2537,7 +2554,7 @@ mod tests {
         assert_eq!(party_size(None, true, 3), 3);
         assert_eq!(party_size(None, false, 3), 1);
         assert_eq!(chart_pct(dif::health(true, 4)), "355%");
-        assert_eq!(page_rows(2), [37, 38, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
+        assert_eq!(page_rows(2), [37, 38, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, JOIN_PAD_ROW, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.coop_scene_full && c.rows()[CUTSCENE_ROW].1 == "Full screen");
@@ -2570,6 +2587,19 @@ mod tests {
         o.set_slider(OTHERS_VOLUME_ROW, -0.9);
         assert_eq!(o.rows()[OTHERS_VOLUME_ROW].1, "Off");
         assert_eq!(DisplaySettings::parse("coop others volume = 250\n").coop_others_volume, 100);
+        // Controller when joining: As player 1 by default, then Controllers 1 to 4, wrapping;
+        // kept in the settings file; out of range is cut to 4.
+        let mut j = DisplaySettings::default();
+        assert_eq!(j.rows()[JOIN_PAD_ROW], ("Controller when joining".to_string(), "As player 1".to_string()));
+        j.change(JOIN_PAD_ROW, 1, &[]);
+        j.change(JOIN_PAD_ROW, 1, &[]);
+        assert_eq!(j.rows()[JOIN_PAD_ROW].1, "Controller 2");
+        assert_eq!(DisplaySettings::parse(&j.text()).coop_join_pad, 2, "the choice is saved");
+        j.change(JOIN_PAD_ROW, -1, &[]);
+        j.change(JOIN_PAD_ROW, -1, &[]);
+        j.change(JOIN_PAD_ROW, -1, &[]);
+        assert_eq!(j.coop_join_pad, PAD_CHOICES, "it wraps");
+        assert_eq!(DisplaySettings::parse("coop join pad = 9\n").coop_join_pad, PAD_CHOICES);
         // Every Multiplayer row is in one tab; two players show two controller rows.
         let mut all: Vec<usize> = MULTI_TABS.iter().flat_map(|t| t.1.iter().copied()).collect();
         all.sort();
@@ -2656,7 +2686,7 @@ mod tests {
     #[test]
     fn teleport_distance_and_item_screens() {
         // Stay together is shown as recommended; the distance starts at 60 and steps through
-        // the list without wrapping; Item screens pause by default.
+        // the list without wrapping; Menus pause by default.
         let mut s = DisplaySettings::default();
         assert_eq!((s.coop_range, s.coop_keep_playing), (60, false));
         assert_eq!(s.rows()[TOGETHER_ROW].1, "On (recommended)");

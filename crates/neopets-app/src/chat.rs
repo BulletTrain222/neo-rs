@@ -1,6 +1,6 @@
 //! Text chat for online play (docs/MULTIPLAYER.md, Text chat; this build's feature, the user's
-//! request of 2026-12-15; not in the original game). In play while online (a host with a joiner
-//! in, or a joiner in the host's game; a talk or text box on screen too), the Chat key (Y by default; the Controls page) opens a box
+//! request of 2026-12-15; not in the original game). In play while online (hosting, with or
+//! without a joiner in yet, or a joiner in the host's game; a talk or text box on screen too), the Chat key (Y by default; the Controls page) opens a box
 //! at the bottom left. The keyboard types there and the game takes none of it, until Enter sends
 //! the line or Esc closes the box; a controller still plays. Each line shows for SHOWN seconds
 //! after the player's number in the player's tag colour (coop.rs), and the last KEPT all show
@@ -135,7 +135,7 @@ fn name(from: u8) -> String {
 }
 
 /// The lines that came in, shown at the bottom left with the box while it is open.
-pub fn show_chat(mut commands: Commands, time: Res<Time<bevy::time::Real>>, mut net: ResMut<Net>, mut chat: ResMut<Chat>, roots: Query<Entity, With<ChatRoot>>, mut last: Local<Option<(usize, usize, Option<String>)>>) {
+pub fn show_chat(mut commands: Commands, time: Res<Time<bevy::time::Real>>, mut net: ResMut<Net>, mut chat: ResMut<Chat>, roots: Query<Entity, With<ChatRoot>>, mut last: Local<Option<(usize, usize, Option<String>, bool)>>) {
     let now = time.elapsed_secs_f64();
     for (from, words) in std::mem::take(&mut net.chat_new) {
         // NEOPETS_TRACE_CHAT (diagnostic): each line as it shows.
@@ -151,7 +151,9 @@ pub fn show_chat(mut commands: Commands, time: Res<Time<bevy::time::Real>>, mut 
     }
     let typing = chat.typing.clone();
     let shown: Vec<(u8, String)> = chat.lines.iter().filter(|l| typing.is_some() || now - l.2 < SHOWN).map(|l| (l.0, l.1.clone())).collect();
-    let key = (shown.len(), chat.count, typing.clone());
+    // Hosting with no one in: the box says so.
+    let alone = net.role == crate::net::Role::Host && !net.any_peer();
+    let key = (shown.len(), chat.count, typing.clone(), alone);
     if last.as_ref() == Some(&key) {
         return;
     }
@@ -180,10 +182,75 @@ pub fn show_chat(mut commands: Commands, time: Res<Time<bevy::time::Real>>, mut 
             if let Some(t) = typing {
                 root.spawn((Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(8), px(4)), ..default() }, BackgroundColor(Color::srgba(0.04, 0.07, 0.14, 0.88)))).with_children(|b| {
                     b.spawn((Text::new(format!("Say: {t}_")), font(22.0), TextColor(Color::srgb(1.0, 0.95, 0.7))));
+                    // (On a line of its own, so the box stays narrow beside a talk box.)
+                    if alone {
+                        b.spawn((Text::new("No one has joined yet"), font(15.0), TextColor(Color::srgb(0.65, 0.68, 0.75))));
+                    }
                     b.spawn((Text::new("Enter sends, Esc closes"), font(15.0), TextColor(Color::srgb(0.65, 0.68, 0.75))));
                 });
             }
         });
+}
+
+/// The letter keys A to Z, for `test_keys`.
+const LETTERS: [KeyCode; 26] = [
+    KeyCode::KeyA, KeyCode::KeyB, KeyCode::KeyC, KeyCode::KeyD, KeyCode::KeyE, KeyCode::KeyF, KeyCode::KeyG, KeyCode::KeyH, KeyCode::KeyI,
+    KeyCode::KeyJ, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyM, KeyCode::KeyN, KeyCode::KeyO, KeyCode::KeyP, KeyCode::KeyQ, KeyCode::KeyR,
+    KeyCode::KeyS, KeyCode::KeyT, KeyCode::KeyU, KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ,
+];
+
+/// NEOPETS_CHAT_KEYS="s:keys;s:keys" (diagnostic, for the chat checks): from s seconds of the run, each key of the
+/// comma-separated list (a letter, Space, Enter or Escape) is pressed on one frame and let go on the next, as the
+/// window's own keyboard events, before Bevy's input step reads them; so the Chat key and the box's typing are
+/// tested as a player's keys reach them.
+pub fn test_keys(
+    mut out: MessageWriter<KeyboardInput>,
+    window: Query<Entity, With<bevy::window::PrimaryWindow>>,
+    time: Res<Time<bevy::time::Real>>,
+    mut plan: Local<Option<Vec<(f64, Vec<String>)>>>,
+    mut at: Local<(usize, usize, bool)>,
+) {
+    let plan = plan.get_or_insert_with(|| {
+        let v = crate::envs::var("NEOPETS_CHAT_KEYS").unwrap_or_default();
+        v.split(';')
+            .filter_map(|e| {
+                let (s, keys) = e.split_once(':')?;
+                Some((s.trim().parse().ok()?, keys.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect()))
+            })
+            .collect()
+    });
+    let (entry, key, down) = &mut *at;
+    let Some((s, keys)) = plan.get(*entry) else {
+        return;
+    };
+    if time.elapsed_secs_f64() < *s {
+        return;
+    }
+    let Ok(window) = window.single() else {
+        return;
+    };
+    let Some(name) = keys.get(*key) else {
+        (*entry, *key) = (*entry + 1, 0);
+        return;
+    };
+    let (code, logical) = match name.as_str() {
+        "Space" => (KeyCode::Space, Key::Space),
+        "Enter" => (KeyCode::Enter, Key::Enter),
+        "Escape" => (KeyCode::Escape, Key::Escape),
+        n => match n.chars().next().map(|c| c.to_ascii_lowercase()) {
+            Some(c @ 'a'..='z') => (LETTERS[(c as u8 - b'a') as usize], Key::Character(c.to_string().into())),
+            _ => {
+                *key += 1;
+                return;
+            }
+        },
+    };
+    let state = if *down { bevy::input::ButtonState::Released } else { bevy::input::ButtonState::Pressed };
+    out.write(KeyboardInput { key_code: code, logical_key: logical, state, text: None, repeat: false, window });
+    if *down {
+        *key += 1;
+    }
+    *down = !*down;
 }
 
 #[cfg(test)]

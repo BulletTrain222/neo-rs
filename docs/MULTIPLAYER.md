@@ -24,9 +24,10 @@ nearest player). F7 (autoplay) plays every player. Players 2 to 4 each do their 
 player 1: they split the enemies, items and Whinnies between them, pick up a fallen player,
 explore their own side of the area, and leave doors, levers and talks to player 1. Press F7
 again and it plays players 2 to 4 only, so you play player 1 with the others as helpers; a
-third press stops it. With Item screens
+third press stops it. With Menus
 set to Keep playing, a player's item screen, journal or map leaves the game running for the
-others (that player stands while it is open, and only their controller works it).
+others (that player stands while it is open, and only their controller works it). Online the
+pause menu and settings do too.
 
 **Controllers.** Each player's controller row picks Auto or Controller 1 to 4, numbered in the
 order the controllers were plugged in. Auto: player 1 has the keyboard and every controller no
@@ -144,14 +145,15 @@ button opens the difficulty chart.
 | Host a game | | Host the game you are playing (press again to stop) |
 | Join address | | The host's address |
 | Join a game | | Join that host (press again to leave) |
+| Controller when joining | As player 1, Controller 1 to 4 | The controller a window that joins a game plays with. Two windows on one computer, a controller each: set it to Controller 2; the joining window then plays with controller 2 alone, and the hosting window on Auto leaves controller 2 to it. While online with this set, each window reads its own controller even when it is not the window in front (the keyboard and mouse stay with the window in front). Each open window keeps its own copy of the setting, so set it before opening the second window, or in both |
 | Remove a player | | Host only: send the last player who joined back to their title screen and keep hosting |
 | Password | None | Optional: the host types one before hosting, and the friend the same before joining |
 | Open the port (UPnP) | Off, On | While hosting, ask the router to let a friend on the internet in |
 | Port | 47817 (default) | The UDP port to host on, and to join on when the address has none; type it or step it with Left and Right |
 | Stay together | On (recommended), Off | On: the other players are brought back beside player 1 when further away than the Teleport distance, so no one is lost. Off: each goes where they like in the area; doors and loads still take both |
 | Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
-| Item screens | Pause the game, Keep playing | Split screen on one computer: a player's item screen, journal or map pauses everyone, or lets the others play on |
-| Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world. Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
+| Menus | Pause the game, Keep playing | A player's menu pauses everyone, or lets the others play on (the player with it open stands still). Online: the item screen, journal, map, pause menu and settings. Split screen on one computer: the item screen, journal and map (the pause menu and settings cover the whole window, so they still pause) |
+| Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world (player 2 stepping back onto player 1's ground at once meets player 1 again within a second). Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
 | Difficulty | Easy, Normal (default), 2 players, 3 players, 4 players, Auto | Optional: Easy gives hostile enemies and bosses 70% health and 90% damage; the others give them more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the
@@ -198,7 +200,8 @@ player 1's), the level's hazards hurting players 2 to 4, and the level's minigam
 joiner.
 
 **Text chat (2026-12-15).** Online, any player can type to the others. In play (a talk on screen too), press **Y**
-(the Chat (online) key on the Controls page's keyboard tab) and a box opens at the bottom left:
+(the Chat (online) key on the Controls page's keyboard tab) and a box opens at the bottom left
+(a host's box opens before anyone has joined too, and says so):
 type a line of up to 80 letters, Enter sends it and Esc closes the box. While the box is open the
 keyboard only types (the hero does not move, Enter is not a jump, Esc is not the pause), and a
 controller still plays; keys held as it closes do nothing until let go. Each line shows for 12

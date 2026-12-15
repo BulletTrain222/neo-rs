@@ -4720,6 +4720,14 @@ SCENARIOS = [
     ('co-op: with Players bump on, player 2 walking into a standing player 1 is stopped and player 1 does not move (report 175)', 'this build (co-op Players bump option; the user: the other player is not pushed)', 61, 909, [], {'NEOPETS_COOP': '1', 'NEOPETS_COOP_BUMP': '1', 'NEOPETS_COOP_AT': '-1852.8,1143.46,40.5@30', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(players_apart(60, 2.3), has(r'COOP 60 p2 \(.*\| p1 \(-1852\.8, 40\.5, 1137\.5\)'))),
     ('a camera turned on the 909 lookout goes through its posts at full distance, never stuck (report 172)', 'this build (Camera turning option, Free: through walls); SPEC-0027 Walls and the stuck timers', 300, 909, ['--flag', '107', '--start', '-1928.2,1050.52,61.65', '--look', '-1926,1041'], {'NEOPETS_TRACE_EYE': '1', 'NEOPETS_TRACE_CAMSTICK': '60:255,128', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, has(r'EYE 200 .* polar \[9\.[5-9]\d*, .* recentre \(0, 0\)')),
     ('Square pressed again during the fade of the 1335 bed starts no second rest scene, and the rest completes (story goal 129)', 'SPEC-0030 section 3 (a trigger callback starts only when its thread handle is empty); SPEC-0043 1335 Rest scene detail', 300, 1335, ['--flag', '235', '--start', '-208.5,-170.9,15.3'], {'NEOPETS_TRACE_SQUARE': '60,75,90,105', 'NEOPETS_TRACE_NOAUTO': '1'}, has(r'flags on \[92, 236\]')),
+    ("bug report 434: with no sword, Circle held in a jump starts no plunge and leaves the weapon put away",
+     "SPEC-0033 Behavior 1A, Attack press without a weapon (R-0132): the weapon test guards every air attack", 260, 934, [],
+     {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_CROSS': '100', 'NEOPETS_TRACE_CIRCLE_HOLD': '95-180'},
+     both(has(r'weapon None, .*weapon drawn false'), lacks(r'(?m)^ *1[0-9][0-9] pos .* phase  8 '))),
+    ("bug report 434, the other way: with the sword, Circle held in a jump plunges and draws it",
+     "SPEC-0033 Behavior 50 Air attacks, Tor's plunge (states 7 to 11)", 260, 934, ['--give', '98'],
+     {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_CROSS': '100', 'NEOPETS_TRACE_CIRCLE_HOLD': '95-180'},
+     both(has(r'(?m)^ *1[0-9][0-9] pos .* phase  8 '), has(r'weapon drawn true'))),
     ('the speedrun timer splits a quest when its last stage flag is set', 'this build' + "'" + 's own speedrun timer (not in the original game)', 200, 909, [], {'NEOPETS_TRACE_SPEEDRUN': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_SETFLAG': '60:108,90:109,120:110'}, both(has(r'SPEEDRUN tick 121: split "Herding Whinnies" at 0:02\.01'), count(r'split "Herding Whinnies"', 1))),
     ('the speedrun timer splits the Black Knight when his six weak points are gone (his health stays)', 'this build' + "'" + 's own speedrun timer (not in the original game)', 300, 989, ['--flag', '249', '--flag', '250', '--flag', '68', '--flag', '251', '--flag', '296', '--flag', '297'], {'NEOPETS_TRACE_SPEEDRUN': '1', 'NEOPETS_BOSS_DEFEAT': '120', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1'}, both(has(r'SPEEDRUN tick 121: split "Black Knight"'), count(r'split "Black Knight"', 1))),
     ('the zipline post legs, which lean, block the hero (reports 203 and 204: he walked through the post)', 'SPEC-0018 Cylinders (kind 3) against the hero, Finite cylinder tests (general branch; the push is this build choice)', 80, 1066, ['--start', '-646.5,752.0'], {'NEOPETS_TRACE_PUSH': '-630,752.0', 'NEOPETS_TRACE_GOD': '1'}, lacks(r'pos \( *-64[12]\.\d+ +\d+\.\d+ +75[12]\.')),
@@ -6595,6 +6603,28 @@ SCENARIOS.append(("bug report 423: the Mortogs of the Mortog shrine (1363) stay 
                   18000, 1363, ['--start', '-56.34,244.29,0.18'],
                   {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_MORTOGS': '600', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_NOAUTO': '1'},
                   mortogs_leashed))
+
+# Bug report 431 (the user: "if I hold down LT to strafe and then jump it will loop the jumping grunt noise every .2
+# seconds"): the take-off voice (cue 10 of the hero's voice bank, Tor's 348) starts when the hero goes from the ground
+# into a jump state, and the strafe jumps 43 to 46 were not counted as in the air, so each of their ticks was a new
+# take-off. With L2 held from tick 60 and Cross on tick 200 Tor strafe-jumps once (SPEC-0033 section 11): one cue 10,
+# and a landing cue (60 to 69 on the main bank) after it, as Behavior 50's landing phases play.
+def strafe_jump_grunt(out):
+    cues = [(int(t), int(b), int(c)) for t, b, c in re.findall(r'^CUE tick (\d+): block (\d+) cue (\d+) ', out, re.M)]
+    if not re.search(r'^\s*2[0-4]\d pos .* state 4[3-6] ', out, re.M):
+        return 'no strafe jump (states 43 to 46) after the press on tick 200'
+    grunts = [t for t, b, c in cues if b == 348 and c == 10 and t >= 195]
+    if len(grunts) != 1:
+        return f'the take-off voice started {len(grunts)} times, on ticks {grunts[:12]}'
+    lands = [t for t, b, c in cues if b == 347 and 60 <= c <= 69 and t > grunts[0]]
+    return None if lands else 'no landing cue after the strafe jump'
+
+
+SCENARIOS.append(("bug report 431: a strafe jump (L2 held) plays Tor's take-off grunt once, and its landing sound",
+                  "SPEC-0033 section 11 (the strafe jumps share Behavior 50's launch and landing phases); user report 431",
+                  320, 934, [],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_L2': '60', 'NEOPETS_TRACE_CROSS': '200', 'NEOPETS_TRACE_VOICES': '1'},
+                  strafe_jump_grunt))
 
 # The enemy audit of 2026-12-14 (the user: "Yes, check them"), two of its fixes. (1) The Restless Spirit's drain is
 # the loop strike (sequencer state 14), whose slot flag 0x20 gives the hero the block reaction without the shield's
@@ -11289,6 +11319,189 @@ SCENARIOS.append(("online chat: a host and two joiners on one computer each show
                   "the joiners' lines passed on by the host (2026-12-15)",
                   "this build's own (docs/MULTIPLAYER.md, Text chat; net/mod.rs chat messages, chat.rs)", 0, 909, ['--py', 'chat'], {}, None))
 
+
+
+def chat_alone(env):
+    """Text chat while hosting with no one in (the user: "I pressed y and it didnt open any chat when I was hosting a
+    game"): a host on its own in a hidden window gets the Chat key (Y), "hi there" and Enter as the window's own key
+    events 40 s after it starts (NEOPETS_CHAT_KEYS), so the key goes the way a player's does. The line shows once as
+    player 1's. At 45 s it opens the box again and types "ok"; the picture at 50 s (private/shots/chat_alone.png) shows
+    the line, the box and its "No one has joined yet" note. The log is private/shots/chat_alone.log."""
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    log = os.path.join('private', 'shots', 'chat_alone.log')
+    shot = os.path.join('private', 'shots', 'chat_alone.png')
+    e = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_TRACE_CHAT='1', NEOPETS_NET_PORT='47859', NEOPETS_NET_HOST='1',
+             NEOPETS_CHAT_KEYS='40:Y,h,i,Space,t,h,e,r,e,Enter;45:Y,o,k', **STILL)
+    with open(log, 'w') as f:
+        p = subprocess.Popen([exe, '--play', '--pack', '909', '--screenshot', shot, '--screenshot-at', '50'], stdout=f, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, env=e)
+        try:
+            p.wait(timeout=300)
+        finally:
+            # Only the window started here is ended.
+            if p.poll() is None:
+                p.kill()
+    text = open(log, encoding='utf-8', errors='replace').read()
+    if 'panicked' in text:
+        return 'the host panicked'
+    if 'net: hosting' not in text:
+        return 'it never hosted'
+    n = text.count('CHAT P1: hi there\n')
+    return None if n == 1 else f'"P1: hi there" showed {n} times'
+
+
+PY_DRIVERS['chat_alone'] = chat_alone
+SCENARIOS.append(("online chat alone: hosting with no one in, the Chat key (Y) opens the box and the typed line shows as player 1's (2026-12-15)",
+                  "this build's own (docs/MULTIPLAYER.md, Text chat; chat.rs; the user: \"I pressed y and it didnt open any chat when I was hosting a game\")",
+                  0, 909, ['--py', 'chat_alone'], {}, None))
+
+def menus_online(env):
+    """Menus set to Keep playing online (user reports 432 and 433): a host and a joiner on this computer in hidden
+    windows. The host opens its pause menu on play tick 600 and the joiner its own on its tick 600; both menus stay
+    open. The host's world goes on under its menu (its ticks reach 3000, where its picture private/shots/menus_host.png
+    is taken: the menu over the world, no talk box over the menu), the joiner keeps following it under its own (its
+    ticks pass 1500), and the joiner is never told the host paused. The logs are private/shots/menus_host.log and
+    menus_join.log."""
+    import time
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    port = '47860'
+    logs = [os.path.join('private', 'shots', f'menus_{n}.log') for n in ('host', 'join')]
+    common = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_NET_PORT=port, NEOPETS_COOP_KEEP='1', NEOPETS_TRACE_ARMS='1')
+    procs = []
+    try:
+        with open(logs[0], 'w') as f:
+            procs.append(subprocess.Popen([exe, '--play', '--pack', '909', '--screenshot', os.path.join('private', 'shots', 'menus_host.png'), '--screenshot-at', '170'],
+                                          stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          env=dict(common, NEOPETS_NET_HOST='1', NEOPETS_TRACE_PAGE='pause@600', NEOPETS_SHOT_TICK='3000', **STILL)))
+        end = time.time() + 240
+        while time.time() < end and procs[0].poll() is None and 'net: hosting' not in open(logs[0], encoding='utf-8', errors='replace').read():
+            time.sleep(1)
+        with open(logs[1], 'w') as f:
+            procs.append(subprocess.Popen([exe, '--play', '--title', '--screenshot', os.path.join('private', 'shots', 'menus_join.png'), '--screenshot-at', '150'],
+                                          stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          env=dict(common, NEOPETS_NET_JOIN='127.0.0.1:' + port, NEOPETS_TRACE_PAGE='pause@600')))
+        for p in procs[::-1]:
+            p.wait(timeout=400)
+    finally:
+        # Only the windows started here are ended (other copies of the game may be running).
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    host, join = (open(l, encoding='utf-8', errors='replace').read() for l in logs)
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    last = lambda text: max([int(t) for t in re.findall(r'^ARMS (\d+) p1 ', text, re.M)] or [0])
+    if last(host) < 2900:
+        return f"the host's world stopped under its menu (last tick {last(host)})"
+    if last(join) < 1500:
+        return f"the joiner stopped following under its menu (last tick {last(join)})"
+    if re.search(r"(the host's|the other side's) page is now 1", join):
+        return 'the joiner was told the host paused'
+    return None
+
+
+PY_DRIVERS['menus_online'] = menus_online
+SCENARIOS.append(("bug reports 432 and 433: online with Menus set to Keep playing, the host's pause menu and the joiner's leave the game going",
+                  "this build's own option (docs/MULTIPLAYER.md, Menus; coop.rs live_page)", 0, 909, ['--py', 'menus_online'], {}, None))
+
+def apart_home(env):
+    """Doors take Only you online (user report 435, "The whiinys ignore joiners"): a host and a joiner on this computer in
+    hidden windows. On host tick 1800 player 2 is put just over the farm's edge on the road's (691's) ground, so it goes
+    apart; the joiner's own game puts its hero back on the farm's ground (NEOPETS_NET_APART_BACK) before it could make
+    the road current, so it never leaves the host's world. It must meet the host again (before, it stayed apart in the
+    same world and the host's Whinnies saw only player 1). On host tick 2700 player 2 is put 2.5 from a Whinny, which
+    must run from it (60 ticks later fleeing, or 5 or more from it). With NEOPETS_NET_HOME=0 the old rule comes back and it never meets. The logs are
+    private/shots/apart_home_host.log and apart_home_join.log."""
+    import time
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    port = '47861'
+    logs = [os.path.join('private', 'shots', f'apart_home_{n}.log') for n in ('host', 'join')]
+    common = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_NET_PORT=port, NEOPETS_NET_ALONE='1', NEOPETS_TRACE_HERD='1')
+    procs = []
+    try:
+        with open(logs[0], 'w') as f:
+            procs.append(subprocess.Popen([exe, '--play', '--pack', '909', '--screenshot', os.path.join('private', 'shots', 'apart_home_host.png'), '--screenshot-at', '125'],
+                                          stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          env=dict(common, NEOPETS_NET_HOST='1', NEOPETS_NET_P2AT='1800:-1749,1182,60', NEOPETS_NET_P2WHINNY='2700', **STILL)))
+        end = time.time() + 240
+        while time.time() < end and procs[0].poll() is None and 'net: hosting' not in open(logs[0], encoding='utf-8', errors='replace').read():
+            time.sleep(1)
+        with open(logs[1], 'w') as f:
+            procs.append(subprocess.Popen([exe, '--play', '--title', '--screenshot', os.path.join('private', 'shots', 'apart_home_join.png'), '--screenshot-at', '110'],
+                                          stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          env=dict(common, NEOPETS_NET_JOIN='127.0.0.1:' + port, NEOPETS_NET_APART_BACK='-1800,1170,50')))
+        for p in procs[::-1]:
+            p.wait(timeout=400)
+    finally:
+        # Only the windows started here are ended (other copies of the game may be running).
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    host, join = (re.sub(r'\x1b\[[0-9;]*m', '', open(l, encoding='utf-8', errors='replace').read()) for l in logs)
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    if 'walks into the next area alone; apart' not in host:
+        joined = re.search(r'^HERD (\d+) 1 others', host, re.M)
+        return f"player 2 never went apart (first seen in the host's game on tick {joined.group(1) if joined else 'never'})"
+    if re.search(r'the other side is now in world 691', host):
+        return "the joiner's game made the road current (the test did not put it back on the farm)"
+    if 'player 2 back (met in this world)' not in host:
+        return 'player 2 stayed apart in the host\'s world'
+    put = re.search(r'player 2 put beside the Whinny at \[(-?[\d.]+), -?[\d.]+, (-?[\d.]+)\]', host)
+    if not put:
+        return 'player 2 was not put beside a Whinny'
+    wx, wz = float(put.group(1)), float(put.group(2))
+    line = next((l for l in host.splitlines() if (m := re.match(r'HERD (\d+) ', l)) and 2760 <= int(m.group(1)) <= 2820), None)
+    if not line or not line.startswith('HERD') or ' 1 others' not in line:
+        return f'player 2 is not in the host\'s game after meeting: {line}'
+    herd = [(mode, float(x), float(z), float(d2)) for mode, x, z, d2 in re.findall(r'(\w+) at \((-?\d+), (-?\d+)\) players \[[\d.]+, ([\d.]+)\]', line)]
+    mode, x, z, d2 = min(herd, key=lambda w: (w[1] - wx) ** 2 + (w[2] - wz) ** 2)
+    if mode != 'Flee' and d2 < 5:
+        return f'the Whinny beside player 2 did not run from it: {mode}, {d2} from player 2 at ({x}, {z})'
+    return None
+
+
+PY_DRIVERS['apart_home'] = apart_home
+SCENARIOS.append(("bug report 435: online with Doors take Only you, a player 2 who walks off the farm and is back on it before its own game moves on meets the host again, and the Whinnies run from it",
+                  "this build's own feature (docs/MULTIPLAYER.md, players in separate worlds; net/mod.rs host_rejoins); the Whinny routine is SPEC-0049", 0, 909, ['--py', 'apart_home'], {}, None))
+
+def head_sway(env):
+    """Play as Papa Hubert (user report 436, "his head sways while running"): in a hidden window in 934 the stick is
+    held forward from tick 60 (NEOPETS_DEV_SCRIPT, NEOPETS_TRACE_STICK) and NEOPETS_TRACE_HEADSWAY prints Tor's and
+    the stand-in's head facing each tick. While walking with the head look on, the stand-in's head turns through no
+    more than Tor's does, side to side and up and down (before the fix: 16.4 and 25.7 degrees to Tor's 4.5 and 8.3).
+    The log is private/shots/head_sway.log."""
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    log = os.path.join('private', 'shots', 'head_sway.log')
+    e = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_PLAY_AS='hubert', NEOPETS_TRACE_HEADSWAY='1', NEOPETS_DEV_SCRIPT='1',
+             NEOPETS_TRACE_STICK='60:87.5,0;400:0,0;460:87.5,20')
+    with open(log, 'w') as f:
+        p = subprocess.Popen([exe, '--play', '--pack', '934', '--screenshot', os.path.join('private', 'shots', 'head_sway.png'), '--screenshot-at', '16'],
+                             stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=e)
+        try:
+            p.wait(timeout=300)
+        finally:
+            # Only the window started here is ended.
+            if p.poll() is None:
+                p.kill()
+    hero, stand = [], []
+    pat = re.compile(r'HEADSWAY \d+ action [2-4] look true hero Some\(\[([^\]]*)\]\) stand-in Some\(\[([^\]]*)\]\)')
+    for m in pat.finditer(open(log, encoding='utf-8', errors='replace').read()):
+        for out, g in ((hero, 1), (stand, 2)):
+            x, y, z = (float(v) for v in m.group(g).split(','))
+            out.append((math.degrees(math.atan2(x, z)), math.degrees(math.asin(max(-1.0, min(1.0, y))))))
+    if len(hero) < 200:
+        return f'only {len(hero)} walking ticks with the head look'
+    spread = lambda v, i: max(p[i] for p in v) - min(p[i] for p in v)
+    h, s = (spread(hero, 0), spread(hero, 1)), (spread(stand, 0), spread(stand, 1))
+    if s[0] > h[0] + 0.5 or s[1] > h[1] + 0.5:
+        return f"the stand-in's head turned through {s[0]:.1f} and {s[1]:.1f} degrees to Tor's {h[0]:.1f} and {h[1]:.1f}"
+    return None
+
+
+PY_DRIVERS['head_sway'] = head_sway
+SCENARIOS.append(("bug report 436: Play as Papa Hubert, his head turns no more than Tor's as he walks (the head look aimed from his own head)",
+                  "this build's own mod (play/play_as.rs, character.rs follow_look); SPEC-0040 Behavior 23A head look", 0, 934, ['--py', 'head_sway'], {}, None))
 
 def main():
     words = sys.argv[1:]

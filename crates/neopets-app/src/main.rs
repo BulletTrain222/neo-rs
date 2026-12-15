@@ -1308,6 +1308,8 @@ fn main() {
     app.add_systems(Update, level_editor::editor_keys.after(bindings::read_pad).before(dev_menu::dev_input));
     // Online text chat's lines on screen (chat.rs).
     app.add_systems(Update, chat::show_chat.after(net::net_step));
+    // NEOPETS_CHAT_KEYS (diagnostic): key events for the chat checks, before Bevy reads the window's keys.
+    app.add_systems(PreUpdate, chat::test_keys.before(bevy::input::InputSystems));
     // Bug report 406: the open editor's undo steps kept in the levels folder as the game quits.
     app.add_systems(Last, level_editor::keep_history_on_exit);
     // The level tools' scripts (NEOPETS_EDITOR_SCRIPT): their keys are pressed before the frame's systems read them.
@@ -2040,7 +2042,7 @@ fn step_sim(
                 m.flow.map_view = play.play.map_view();
                 m.flow.set_user_map(play.play.user_map());
                 m.flow.user_quests = play.play.journal_quests();
-                // Item screens set to Keep playing (coop.rs `live_page`): the open page is its
+                // Menus set to Keep playing (coop.rs `live_page`): the open page is its
                 // player's alone. Another player's is worked by that player's controller (its
                 // seat's menu words), and player 1's presses stay with player 1's hero; player
                 // 1's own is worked as always. A game over closes it, so the game-over page
@@ -2153,7 +2155,7 @@ fn step_sim(
                     }
                 }
                 // The box host sets the play-active word too, so the world runs under it (and a
-                // player's own page with Item screens set to Keep playing: coop.rs `live_page`).
+                // player's own page with Menus set to Keep playing: coop.rs `live_page`).
                 let live = coop::live_page(&play.play, &m.flow);
                 let frozen = !matches!(m.flow.current, menus::PLAY | menus::GAME_OVER | menus::BOX_HOST) && !live;
                 // Player 1's own page open while the others play on: player 1's hero stands.
@@ -2204,7 +2206,10 @@ fn step_sim(
                 }
                 // The front end owns the options; play reads them.
                 play.play.options = m.flow.options;
-                play.play.menu_open = frozen;
+                // Online a page the game plays on under (Menus set to Keep playing) fills the window, so the HUD and
+                // the talk box are hidden under it as under a paused page (a talk box drew over the pause menu). In
+                // split screen such a page is drawn in its player's part, and the others' HUDs stay.
+                play.play.menu_open = frozen || (live && (play.play.net_follow || play.play.coop_remote));
                 if frozen {
                     // SPEC-0009 Pass gate: once the title has been shown the music controller
                     // also runs on front-end passes: the title's bank override 25, the pause
@@ -2546,6 +2551,14 @@ fn step_sim(
             // host handed over with its own game; while apart, each side's story changes go out
             // and the other's come in, and a fallen joiner gets up by itself.
             if let Some((n, at)) = netr.apart_start.take() {
+                // NEOPETS_NET_APART_BACK="x,z,y" (diagnostic, joining; user report 435): a walk into the
+                // next area puts this side's hero there instead (back on the host's world's ground
+                // before its own game made the next area current).
+                let back = crate::envs::var("NEOPETS_NET_APART_BACK").ok().filter(|_| n == u16::MAX).and_then(|v| {
+                    let n: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    Some([*n.first()?, *n.get(2)?, *n.get(1)?])
+                });
+                let at = back.unwrap_or(at);
                 play.play.go_apart();
                 // Where the host had player 2 when it went (its last state may be a tick behind).
                 if at != [0.0; 3] {
@@ -2596,6 +2609,21 @@ fn step_sim(
                             info!("net: {} put at {at:?} on tick {t}", if p2 { "player 2" } else { "player 1" });
                         }
                     }
+                }
+            }
+            // NEOPETS_NET_P2WHINNY=T (diagnostic, hosting; user report 435): on play tick T player 2 is put 2.5 from
+            // the Whinny nearest player 1, on its far side from player 1.
+            if !play.play.net_follow && crate::envs::var("NEOPETS_NET_P2WHINNY").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+                let p1 = play.play.player.loco.position();
+                let pack = play.play.world.pack;
+                let flat = |a: [f32; 3]| (a[0] - p1[0]).hypot(a[2] - p1[2]);
+                let near = play.play.characters.iter().filter(|c| c.pack == pack && c.whinny.is_some()).map(|c| c.position).min_by(|a, b| flat(*a).total_cmp(&flat(*b)));
+                if let (Some(w), Some(o)) = (near, play.play.others.first_mut()) {
+                    let l = flat(w).max(1e-3);
+                    let at = [w[0] + 2.5 * (w[0] - p1[0]) / l, w[1], w[2] + 2.5 * (w[2] - p1[2]) / l];
+                    let f = o.loco.facing;
+                    o.loco.teleport(at, f);
+                    info!("net: player 2 put beside the Whinny at {w:?}, {:.1} from player 1, on tick {}", l + 2.5, play.play.ticks);
                 }
             }
             // NEOPETS_NET_P2DOOR="T:n" (diagnostic, hosting): on play tick T player 2 is put in door
@@ -2998,7 +3026,7 @@ fn step_sim(
                     if !play.play.coop_remote {
                         play.play.coop_autopilot(&mut inputs);
                     }
-                    // Item screens set to Keep playing: the player with its page open stands
+                    // Menus set to Keep playing: the player with its page open stands
                     // (coop.rs `live_page`; its controller works the page).
                     let page_seat = menu.as_deref().filter(|m| coop::live_page(&play.play, &m.flow)).and_then(|_| play.play.menu_player.checked_sub(1));
                     if let Some(i) = page_seat.filter(|&i| i < inputs.len()) {
@@ -3158,6 +3186,29 @@ fn step_sim(
                 if k == play.play.ticks {
                     play.play.books.cursor = v;
                 }
+            }
+            // NEOPETS_TRACE_ARMS: each player's weapon flags and clip every 30 ticks (user report 434).
+            if crate::envs::var_os("NEOPETS_TRACE_ARMS").is_some() && play.play.ticks % 30 == 0 {
+                let p = &play.play.player;
+                println!("ARMS {} p1 who {} state {} drawn {} p1flag {} clip {} weapon {:?} entries {:?}", play.play.ticks, play.play.hero_index, p.loco.state, p.weapon_drawn, p.loco.p1, p.hero.clip_state().action, play.play.weapon, play.play.equipment.entries[0]);
+                for (k, o) in play.play.others.iter().enumerate() {
+                    println!("ARMS {} p{} who {} state {} drawn {} p1flag {} clip {} attack {}", play.play.ticks, k + 2, o.who, o.loco.state, o.weapon_drawn, o.loco.p1, o.hero.clip_state().action, o.attack.is_some());
+                }
+            }
+            // NEOPETS_TRACE_HERD: each Whinny's mode and place, and how far each player is, every 60
+            // ticks (user report 435).
+            if crate::envs::var_os("NEOPETS_TRACE_HERD").is_some() && play.play.ticks % 60 == 0 {
+                let mut heroes = vec![play.play.player.loco.position()];
+                heroes.extend(play.play.others.iter().map(|o| o.loco.position()));
+                let w: Vec<String> = play
+                    .play
+                    .characters
+                    .iter()
+                    .filter(|c| c.pack == play.play.world.pack)
+                    .filter_map(|c| c.whinny.as_ref().map(|w| (c, w)))
+                    .map(|(c, w)| format!("{:?} at ({:.0}, {:.0}) players {:?}", w.mode, c.position[0], c.position[2], heroes.iter().map(|h| (c.position[0] - h[0]).hypot(c.position[2] - h[2]).round()).collect::<Vec<_>>()))
+                    .collect();
+                println!("HERD {} {} others, follow {} | {}", play.play.ticks, play.play.others.len(), play.play.net_follow, w.join(" | "));
             }
             // NEOPETS_TRACE_PAGE="map@n", "journal@n", "options@n" or "sound@n": View Map, View Quests,
             // the Options page or the Sound page on play tick n
@@ -9873,6 +9924,15 @@ fn play_trace(
             if (a..=b).contains(&play.ticks) {
                 input.attack |= play.ticks == a;
                 input.attack_held = true;
+            }
+        }
+        // NEOPETS_TRACE_CIRCLE_HOLD="n-m": Circle held from tick n through tick m (diagnostic; user report 434).
+        if let Some((a, b)) = crate::envs::var("NEOPETS_TRACE_CIRCLE_HOLD").ok().and_then(|v| {
+            let (a, b) = v.split_once('-')?;
+            Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))
+        }) {
+            if (a..=b).contains(&play.ticks) {
+                input.circle_held = true;
             }
         }
         input.square |= story_order.square;

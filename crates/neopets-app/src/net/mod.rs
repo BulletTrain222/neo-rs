@@ -478,6 +478,10 @@ pub struct Net {
     reseed: bool,
     /// Host: the joiner has been in another world since going apart (only then can they meet).
     pub other_left: bool,
+    /// Host: the joiner went apart by walking into the next area (no door), and the play tick from
+    /// which it has reported this world without a break since (`host_rejoins`).
+    apart_walked: bool,
+    home_since: Option<u64>,
     other_vitals: (i32, i32),
     pub apart_me: (u32, i32, i32, [f32; 3]),
     /// Host: where the joiner's hero last was (it stays there when they meet in this world).
@@ -1323,7 +1327,9 @@ impl Net {
     /// a state has said which player it is).
     pub fn can_chat(&self) -> bool {
         match self.role {
-            Role::Host => self.any_peer(),
+            // Hosting with no one in yet too (the user: "I pressed y and it didnt open any chat
+            // when I was hosting a game"): the line shows here and goes to no one.
+            Role::Host => true,
             Role::Join => self.loaded > 0 && self.seat_known,
             Role::Off => false,
         }
@@ -1702,6 +1708,8 @@ impl Net {
         self.apart_go = Some((if door == crate::play::WALKED_APART { u16::MAX } else { door as u16 }, play.world.pack, at));
         self.other_pack = play.world.pack;
         self.other_left = false;
+        self.apart_walked = door == crate::play::WALKED_APART;
+        self.home_since = None;
         self.apart_from = Some(play.world.pack);
         self.start_story(&play.state);
         self.notice = Some(format!("{} went off on their own.", if self.peer_name.is_empty() { "Player 2" } else { self.peer_name.as_str() }));
@@ -1727,11 +1735,21 @@ impl Net {
 
     /// Host, each tick: every joiner apart meets the host again when it reports the host's
     /// world, or a story moment here (a movie, a hero switch, game over) calls it back.
+    ///
+    /// A joiner that walked into the next area loads its own copy of this world first and makes
+    /// the next area current only as its hero stands on that ground (a tenth of a second later).
+    /// One that is back on this world's ground by then never leaves it, so it also meets the host
+    /// once it has reported this world for HOME_TICKS ticks in a row (before, it stayed apart in
+    /// the same world, out of the host's game: user report 435, the farm's Whinnies ran from
+    /// player 1 alone). NEOPETS_NET_HOME=0 (diagnostic) keeps the old rule.
     pub fn host_rejoins(&mut self, play: &mut crate::play::Play, story: bool) {
+        const HOME_TICKS: u64 = 60;
         let mut extra = std::mem::take(&mut self.extra);
         for n in std::iter::once(&mut *self).chain(extra.iter_mut()) {
             if n.apart_settled() {
-                let met = n.other_left && n.other_pack == play.world.pack && play.job.is_none();
+                n.home_since = (n.other_pack == play.world.pack).then(|| n.home_since.unwrap_or(play.ticks));
+                let stayed = n.apart_walked && n.home_since.is_some_and(|t| play.ticks >= t + HOME_TICKS) && !crate::envs::var("NEOPETS_NET_HOME").is_ok_and(|v| v.trim() == "0");
+                let met = (n.other_left || stayed) && n.other_pack == play.world.pack && play.job.is_none();
                 if met || story {
                     n.rejoin_host(play, if met { "met in this world" } else { "a story moment" });
                 }
@@ -3497,6 +3515,10 @@ mod tests {
         let mut off = Net::default();
         off.say("hi");
         assert!(off.chat_new.is_empty());
+        // Hosting with no one in yet: the line shows here and is sent to no one.
+        let mut alone = Net { role: Role::Host, ..Net::default() };
+        alone.say("anyone?");
+        assert_eq!((alone.chat_new.clone(), alone.chat_out.len()), (vec![(1, "anyone?".to_string())], 0));
         // At most CHAT_WAITING wait; a new joiner starts the numbers again.
         for k in 0..40 {
             host.say(&format!("line {k}"));

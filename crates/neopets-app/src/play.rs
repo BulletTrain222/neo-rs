@@ -2982,7 +2982,7 @@ pub struct Play {
     /// Stay together's distance (the Multiplayer page's Teleport distance; 60 by default): a
     /// player further across than this from player 1 is brought back.
     pub coop_range: f32,
-    /// The Multiplayer page's Item screens set to Keep playing (local co-op split screen): a
+    /// The Multiplayer page's Menus set to Keep playing (split screen, and online): a
     /// player's own pages leave the game running for the others (`coop::live_page`).
     pub coop_keep_playing: bool,
     /// The Multiplayer page's Doors take (Both by default): Only you lets an online player 2 go
@@ -16782,7 +16782,11 @@ impl Play {
         self.guard_step();
         self.player.loco.p1 = self.player.weapon_drawn;
         self.player.loco.roberta = self.hero_index == 1;
-        self.player.loco.air_ok = self.hero_index == 0;
+        // SPEC-0033 Behavior 1A, "Attack press without a weapon" (R-0132): the weapon test guards every air attack;
+        // Tor's plunge and strafe-jump arming read Tor's weapon-family entry (index 0) and are refused when it is
+        // empty. Only the press was dropped, so Circle held in a jump still plunged with no sword and left the weapon
+        // "drawn", and Tor walked as if holding one from then on (user report 434).
+        self.player.loco.air_ok = self.hero_index == 0 && self.equipment.entries[0][0].is_some();
         // SPEC-0036 the stick step: Tor's 7 and 8 in the attack window; his power step 10 only with
         // Mote 162 (0xA2) in word 2 and the stick off centre, with no window test (corrected
         // 2026-11-09); Roberta's spins until the end clip, and her sub-state 14's turn.
@@ -27224,7 +27228,8 @@ impl Play {
             self.player.loco.shield = self.shield.is_some();
             self.player.loco.p1 = self.player.weapon_drawn;
             self.player.loco.roberta = who == 1;
-            self.player.loco.air_ok = who == 0;
+            // No air attack with Tor's sword entry empty (SPEC-0033 Behavior 1A, R-0132; user report 434).
+            self.player.loco.air_ok = who == 0 && self.equipment.entries[0][0].is_some();
             let stick_off = input.forward != 0.0 || input.side != 0.0;
             self.player.loco.stick_step = {
                 use neopets_sim::hero::StickStep::*;
@@ -28275,9 +28280,15 @@ impl Play {
                 self.effects.one_shot(&table, id, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
         }
-        // Landing: the hero leaves a jump or fall state onto the ground.
-        let airborne = |s: u8| (hero_states::JUMP..=hero_states::JUMP_RUN).contains(&s) || s == 11 || s == 12 || s == hero_states::LONG_FALL;
-        if airborne(self.last_state) && !airborne(state) && grounded {
+        // Landing: the hero leaves a jump or fall state onto the ground. The strafe jumps 43 to 46
+        // are jumps too: they share Behavior 50's landing phases, whose footstep cue plays
+        // (SPEC-0033 section 11), and without them here every tick of one was a new take-off,
+        // so the jump voice started again each time it ended (user report 431).
+        let airborne = |s: u8| (hero_states::JUMP..=hero_states::JUMP_RUN).contains(&s) || matches!(s, 11 | 12 | 43..=46) || s == hero_states::LONG_FALL;
+        // A strafe jump's moving landing (phase 7) returns to strafe state 32 while still up to
+        // 1.0 above the ground, and its footstep cue plays on that tick (SPEC-0033 Behavior 50).
+        let strafe_landing = (43..=46).contains(&self.last_state) && state == 32;
+        if airborne(self.last_state) && !airborne(state) && (grounded || strafe_landing) {
             if let Some(c) = code.and_then(landing_cue) {
                 self.sound.play(snd::MAIN, c, Play { emitter: Some(p), ..Default::default() });
             }

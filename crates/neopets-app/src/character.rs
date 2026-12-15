@@ -118,6 +118,11 @@ impl HeroAnim {
         self.look = point;
     }
 
+    /// Whether a head look is set for this tick (traces).
+    pub fn has_look(&self) -> bool {
+        self.look.is_some()
+    }
+
     /// The neck look for this tick: each listed joint turned about the up axis by its angle.
     pub fn set_neck(&mut self, neck: Option<(Vec<usize>, [f32; 6])>) {
         self.neck = neck;
@@ -530,6 +535,7 @@ impl HeroAnim {
         for ((d, s), k) in dst.joints.iter_mut().zip(&from.joints).zip(ratios) {
             *d = s.map(|(q, t)| (q, t.map(|v| v * k)));
         }
+        self.follow_look(src);
     }
 
     /// `follow_main` for a source whose main skeleton has the same joints under another header (Roberta's, 498, for a
@@ -558,6 +564,7 @@ impl HeroAnim {
         for (j, (d, s)) in dst.joints.iter_mut().zip(&from.joints).enumerate() {
             *d = s.map(|(q, t)| (q, if j == 0 { t.map(|v| v * root) } else { rest.get(j).copied().unwrap_or(t) }));
         }
+        self.follow_look(src);
     }
 
     /// Set the chain mode's chains. A link whose joint does not hang from its link joint in the
@@ -774,7 +781,8 @@ impl HeroAnim {
             .collect()
     }
 
-    pub fn skin_matrices(&self) -> Vec<Affine> {
+    /// The pose's skin matrices before the head look and the neck turns.
+    fn posed_matrices(&self) -> Vec<Affine> {
         fn family(f: &FamilyState) -> Family<'_> {
             Family {
                 def: &f.data.def,
@@ -785,7 +793,30 @@ impl HeroAnim {
         // A stand-in with no families (placeholder models) has no bones to pose.
         let Some(main) = self.families.first() else { return Vec::new() };
         let others: Vec<Family> = self.families.iter().skip(1).map(family).collect();
-        let mut m = anim::skin_matrices(&self.bones, &family(main), &others);
+        anim::skin_matrices(&self.bones, &family(main), &others)
+    }
+
+    /// The head's place in model space as the head look turns about it (`apply_look`'s origin).
+    fn look_origin(&self) -> Option<[f32; 3]> {
+        let m = self.posed_matrices();
+        m.get(HEAD_JOINT).map(|h| h.apply(self.bones.rest_position.get(HEAD_JOINT).copied().unwrap_or_default()))
+    }
+
+    /// The Play as mod: `src`'s head look, moved by the two heads' places, so this head looks the way `src`'s does.
+    /// The look point is made for `src`'s head; taken as it is, it swung a head at another place about as the hero
+    /// walked (Papa Hubert's 16 degrees side to side and 26 up and down to Tor's 4.5 and 8: the user's report 436).
+    fn follow_look(&mut self, src: &HeroAnim) {
+        self.look = match (src.look, src.look_origin(), self.look_origin()) {
+            (Some(p), Some(theirs), Some(mine)) => Some(std::array::from_fn(|i| p[i] + mine[i] - theirs[i])),
+            (look, ..) => look,
+        };
+    }
+
+    pub fn skin_matrices(&self) -> Vec<Affine> {
+        let mut m = self.posed_matrices();
+        if m.is_empty() {
+            return m;
+        }
         if let Some(p) = self.look {
             self.apply_look(&mut m, p);
         }
