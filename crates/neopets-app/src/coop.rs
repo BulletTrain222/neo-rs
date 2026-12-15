@@ -206,6 +206,15 @@ pub fn live_page(p: &crate::play::Play, flow: &crate::menus::Flow) -> bool {
     }
 }
 
+/// Whether this window's own controls work its open page and its own hero stands under it: player
+/// 1's page here, or any page on a joiner, whose own player is player 2 (bug reports 437 to 439:
+/// a joiner's page went to a local player 2's controller, which a joiner has not got, so its own
+/// keys and controller did nothing there but the mouse, and they walked its hero under the page
+/// instead). NEOPETS_NET_OWN_MENU=0 (diagnostic): the old rule.
+pub fn own_page(p: &crate::play::Play) -> bool {
+    p.menu_player == 0 || (p.net_follow && crate::envs::var("NEOPETS_NET_OWN_MENU").map_or(true, |v| v.trim() != "0"))
+}
+
 /// Each frame: starting and stopping, each player's controller, and the other players' input.
 #[allow(clippy::too_many_arguments)]
 pub fn read_coop(
@@ -340,7 +349,7 @@ pub fn read_coop(
     // A page open while the game plays on (`live_page`) keeps them apart too: its player's
     // controller works it (player 1's through the virtual pad, another's through its seat).
     let live = menu.as_ref().is_some_and(|m| live_page(&play.play, &m.flow));
-    let page_seat = if live { play.play.menu_player.checked_sub(1) } else { None };
+    let page_seat = if live && !own_page(&play.play) { play.play.menu_player.checked_sub(1) } else { None };
     *exclude = if in_play || live || apart {
         // Player 1 on the keyboard alone (report 344): no controller drives it.
         let mut others: Vec<Entity> = if choices[0] == crate::display::PAD_KEYBOARD { connected.clone() } else { coop.seats.iter().filter_map(|s| s.pad).collect() };
@@ -446,6 +455,7 @@ pub fn read_coop(
             r3_held: false,
             r3_pressed: false,
             mouse: [0.0; 2],
+            yaw: None,
         };
     }
 }

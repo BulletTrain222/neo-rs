@@ -335,7 +335,14 @@ impl Play {
                     let l = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt().max(1e-6);
                     [c[0] / l, c[1] / l, c[2] / l]
                 });
-                println!("HEADSWAY {} action {} look {} hero {:?} stand-in {:?}", self.ticks, action, self.player.hero.has_look(), fwd(&self.player.hero), fwd(&s.anim));
+                // (And each head's place in model space, and the stand-in's size against Tor's, for report 442.)
+                let at = |a: &crate::character::HeroAnim| a.bone_frames().get(crate::character::HEAD_JOINT).map(|f| f.t);
+                // Every joint's place in model space, for both (report 442).
+                if crate::envs::var_os("NEOPETS_TRACE_JOINTS").is_some() {
+                    let all = |a: &crate::character::HeroAnim| a.bone_frames().iter().map(|f| f.t.map(|v| (v * 1000.0).round() / 1000.0)).collect::<Vec<_>>();
+                    println!("JOINTS {} action {} hero {:?} stand-in {:?}", self.ticks, action, all(&self.player.hero), all(&s.anim));
+                }
+                println!("HEADSWAY {} action {} look {} hero {:?} stand-in {:?} at hero {:?} stand-in {:?}", self.ticks, action, self.player.hero.has_look(), fwd(&self.player.hero), fwd(&s.anim), at(&self.player.hero), at(&s.anim));
             }
             return;
         };

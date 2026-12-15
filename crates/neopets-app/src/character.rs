@@ -531,9 +531,31 @@ impl HeroAnim {
                 if a.abs() > 1e-6 { b / a } else { 1.0 }
             })
             .collect();
+        // NEOPETS_TRACE_HEADSWAY (diagnostic, report 442): the joints' size ratios once, with each joint's parent.
+        if crate::envs::var_os("NEOPETS_TRACE_HEADSWAY").is_some() {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            let parents = self.families[0].data.def.parents.clone();
+            ONCE.call_once(|| println!("FOLLOW ratios {:?} parents {:?}", ratios.iter().map(|r| (r * 1000.0).round() / 1000.0).collect::<Vec<_>>(), parents));
+        }
+        // Bug report 442: a joint's move away from its rest offset grows by the body's size (the root's ratio), not by
+        // the joint's own ratio. Papa Hubert's head joint is 2.3 times Tor's from his chest, but he is only 1.2 times
+        // Tor's size, so Tor's run, which moves the head joint itself, swung his head about twice as far for his size.
+        // Nothing changes at rest, or for a joint no longer than the body's ratio. NEOPETS_PLAY_AS_BOB=0: the old rule.
+        let body = ratios.first().copied().unwrap_or(1.0);
+        let damp = crate::envs::var("NEOPETS_PLAY_AS_BOB").map_or(true, |v| v.trim() != "0");
+        let rest = src.bones.rest_local.clone();
+        if crate::envs::var_os("NEOPETS_TRACE_HEADSWAY").is_some() {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            if N.fetch_add(1, Ordering::Relaxed) % 30 == 0 {
+                let j = HEAD_JOINT;
+                println!("FOLLOW head sampled {:?} rest {:?} own rest {:?} ratio {:.3} body {:.3}", from.joints.get(j).copied().flatten().map(|x| x.1), rest.get(j), self.bones.rest_local.get(j), ratios.get(j).copied().unwrap_or(1.0), body);
+            }
+        }
         let dst = &mut self.families[0];
-        for ((d, s), k) in dst.joints.iter_mut().zip(&from.joints).zip(ratios) {
-            *d = s.map(|(q, t)| (q, t.map(|v| v * k)));
+        for (j, ((d, s), k)) in dst.joints.iter_mut().zip(&from.joints).zip(ratios).enumerate() {
+            let r = rest.get(j).copied().filter(|_| damp && j > 0);
+            *d = s.map(|(q, t)| (q, follow_translation(t, k, body, r)));
         }
         self.follow_look(src);
     }
@@ -853,6 +875,16 @@ impl HeroAnim {
     }
 }
 
+/// The Play as mod's translation for one joint (`HeroAnim::follow_main`; bug report 442): `t` is the source's sampled
+/// translation, `k` the joint's own size ratio, `body` the root's. With the source's rest offset `rest`, the rest part
+/// grows by `k` and the move away from it by `body` when `k` is the larger; else (or with no rest) all of it by `k`.
+pub fn follow_translation(t: [f32; 3], k: f32, body: f32, rest: Option<[f32; 3]>) -> [f32; 3] {
+    match rest {
+        Some(r) if k > body => [0, 1, 2].map(|i| k * r[i] + body * (t[i] - r[i])),
+        _ => t.map(|v| v * k),
+    }
+}
+
 /// Skin one part: v' = Σ w_k S_(bone_k) v for positions; normals turn with the first bone's
 /// rotation only, as the vertex program does (SPEC-0004). The normal is renormalised here; the
 /// lit program uses it for lighting.
@@ -933,6 +965,19 @@ pub fn sound_cue(w: u32) -> Option<(i32, bool)> {
 #[cfg(test)]
 mod sound_word_tests {
     use super::*;
+
+    #[test]
+    fn a_long_joint_moves_by_the_body_size() {
+        // Report 442: the head joint is 2.3 times longer, the body 1.2 times: at rest the joint keeps its own length,
+        // and a move of 0.1 away from rest becomes 0.12, not 0.23.
+        let rest = [0.0, 0.2, 0.0];
+        assert_eq!(follow_translation(rest, 2.3, 1.2, Some(rest)), [0.0, 2.3 * 0.2, 0.0]);
+        let moved = follow_translation([0.1, 0.2, 0.0], 2.3, 1.2, Some(rest));
+        assert!((moved[0] - 0.12).abs() < 1e-6 && (moved[1] - 0.46).abs() < 1e-6, "{moved:?}");
+        // A joint no longer than the body, or with no rest offset, keeps its own ratio for all of it.
+        assert_eq!(follow_translation([0.1, 0.2, 0.0], 0.9, 1.2, Some(rest)), [0.1 * 0.9, 0.2 * 0.9, 0.0]);
+        assert_eq!(follow_translation([0.1, 0.2, 0.0], 2.0, 1.2, None), [0.2, 0.4, 0.0]);
+    }
 
     #[test]
     fn packed_sound_word() {

@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 45;
+const PROTOCOL: u16 = 46;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
@@ -3789,13 +3789,19 @@ mod tests {
     #[test]
     fn input_round_trips_with_ack() {
         let mut i = Input { generation: 4, ack: 99, story: 6, world: 2, side: 0.5, forward: -1.0, held: RUN | GUARD, right: [1, 255], jumps: 3, attacks: 4, squares: 5, dpad: [1, 2, 3, 4, 5], seen: 7, cmd: (2, 3, 1, 160), seq: 12_345, ..Input::default() };
-        i.earlier[0] = Step { seq: 12_343, side: -0.25, forward: 1.0, held: RUN, right: [9, 8], jumps: 2, attacks: 4, squares: 5 };
-        i.earlier[1] = Step { seq: 12_344, side: 0.0, forward: 0.5, held: 0, right: [128, 128], jumps: 3, attacks: 4, squares: 5 };
+        i.set_yaw(Some(-2.5));
+        i.earlier[0] = Step { seq: 12_343, side: -0.25, forward: 1.0, held: RUN | codec::YAW, right: [9, 8], jumps: 2, attacks: 4, squares: 5, yaw: codec::yaw_word(1.0) };
+        i.earlier[1] = Step { seq: 12_344, side: 0.0, forward: 0.5, held: 0, right: [128, 128], jumps: 3, attacks: 4, squares: 5, yaw: 0 };
         i.earlier_n = 2;
         let bytes = i.encode();
         let (kind, mut r) = Reader::open(&bytes).expect("header");
         assert_eq!(kind, INPUT);
         assert_eq!(Input::decode(&mut r), Some(i));
+        // The yaw comes back within a step of its word, and the host's camera pad has it.
+        let (_, pad) = i.to_hero(&i);
+        assert!(pad.yaw.is_some_and(|y| (y + 2.5).abs() < 1e-3), "{:?}", pad.yaw);
+        assert!((codec::word_yaw(codec::yaw_word(3.1)) - 3.1).abs() < 1e-3 && (codec::word_yaw(codec::yaw_word(-3.1)) + 3.1).abs() < 1e-3);
+        assert_eq!(i.with_step(&i.earlier[1]).to_hero(&i).1.yaw, None);
     }
 
     /// The host plays each tick of a joiner's controls once, in order, whatever order and

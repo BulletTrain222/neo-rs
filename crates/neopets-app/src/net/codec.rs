@@ -1133,6 +1133,8 @@ pub struct Step {
     pub jumps: u8,
     pub attacks: u8,
     pub squares: u8,
+    /// The joiner's camera's yaw after the tick (`yaw_word`), when `held` has YAW.
+    pub yaw: u16,
 }
 
 /// The joiner's controller for one tick: the held buttons and stick, the right stick, and press
@@ -1162,6 +1164,9 @@ pub struct Input {
     /// This input's number (the joiner's play tick): the host's state says which it applied,
     /// so the joiner's own moves (made at once on its side) are compared with the host's.
     pub seq: u32,
+    /// Where the joiner's own camera faced after this tick (`yaw_word`), when `held` has YAW (bug
+    /// reports 440 and 441).
+    pub yaw: u16,
     /// The ticks before this one (oldest first, `earlier_n` of them): the host plays each tick's
     /// controls once, in order (net/mod.rs `feed_inputs`).
     pub earlier: [Step; EARLIER],
@@ -1206,6 +1211,17 @@ pub(super) const ATTACK_HELD: u16 = 16;
 pub(super) const R2: u16 = 32;
 pub(super) const CIRCLE: u16 = 64;
 pub(super) const L2: u16 = 128;
+/// The step carries the joiner's camera's yaw.
+pub(super) const YAW: u16 = 256;
+
+/// A yaw in radians as 16 bits (a step of 2 pi / 65536), and back (-pi to pi).
+pub fn yaw_word(yaw: f32) -> u16 {
+    (yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * 65536.0).round() as u32 as u16
+}
+pub fn word_yaw(w: u16) -> f32 {
+    let a = w as f32 / 65536.0 * std::f32::consts::TAU;
+    if a > std::f32::consts::PI { a - std::f32::consts::TAU } else { a }
+}
 
 impl Input {
     pub fn from_hero(i: &HeroInput, pad: &CameraPad, generation: u32, counts: (u8, u8, u8), ack: (u32, u32)) -> Self {
@@ -1226,6 +1242,7 @@ impl Input {
             seen: 0,
             cmd: (0, 0, 0, 0),
             seq: 0,
+            yaw: 0,
             earlier: [Step::default(); EARLIER],
             earlier_n: 0,
         }
@@ -1233,12 +1250,22 @@ impl Input {
 
     /// This tick's controls as a step.
     pub fn step(&self) -> Step {
-        Step { seq: self.seq, side: self.side, forward: self.forward, held: self.held, right: self.right, jumps: self.jumps, attacks: self.attacks, squares: self.squares }
+        Step { seq: self.seq, side: self.side, forward: self.forward, held: self.held, right: self.right, jumps: self.jumps, attacks: self.attacks, squares: self.squares, yaw: self.yaw }
+    }
+
+    /// The joiner's camera's yaw after this tick (None: the host keeps its own).
+    pub fn set_yaw(&mut self, yaw: Option<f32>) {
+        self.held &= !YAW;
+        self.yaw = 0;
+        if let Some(y) = yaw.filter(|y| y.is_finite()) {
+            self.held |= YAW;
+            self.yaw = yaw_word(y);
+        }
     }
 
     /// This message with an earlier tick's controls in place of its own (no earlier steps).
     pub fn with_step(&self, s: &Step) -> Self {
-        Self { seq: s.seq, side: s.side, forward: s.forward, held: s.held, right: s.right, jumps: s.jumps, attacks: s.attacks, squares: s.squares, earlier_n: 0, ..*self }
+        Self { seq: s.seq, side: s.side, forward: s.forward, held: s.held, right: s.right, jumps: s.jumps, attacks: s.attacks, squares: s.squares, yaw: s.yaw, earlier_n: 0, ..*self }
     }
 
     /// The D-pad and Triangle presses since `last` (the counters last seen).
@@ -1265,7 +1292,7 @@ impl Input {
             cross_held: h(CROSS_HELD),
             l2: h(L2),
         };
-        (i, CameraPad { right_x: self.right[0], right_y: self.right[1], r3_held: false, r3_pressed: false, mouse: [0.0; 2] })
+        (i, CameraPad { right_x: self.right[0], right_y: self.right[1], r3_held: false, r3_pressed: false, mouse: [0.0; 2], yaw: h(YAW).then(|| word_yaw(self.yaw)) })
     }
 
     pub(super) fn encode(&self) -> Vec<u8> {
@@ -1289,6 +1316,7 @@ impl Input {
         w.u16(self.cmd.2);
         w.u16(self.cmd.3);
         w.u32(self.seq);
+        w.u16(self.yaw);
         let n = (self.earlier_n as usize).min(EARLIER);
         w.u8(n as u8);
         for s in &self.earlier[..n] {
@@ -1301,17 +1329,18 @@ impl Input {
             w.u8(s.jumps);
             w.u8(s.attacks);
             w.u8(s.squares);
+            w.u16(s.yaw);
         }
         w.0
     }
 
     pub(super) fn decode(r: &mut Reader) -> Option<Self> {
         // The stick reads within its range whatever the message says.
-        let mut i = Self { generation: r.u32()?, ack: r.u32()?, story: r.u32()?, world: r.u32()?, side: r.f32()?.clamp(-1.0, 1.0), forward: r.f32()?.clamp(-1.0, 1.0), held: r.u16()?, right: [r.u8()?, r.u8()?], jumps: r.u8()?, attacks: r.u8()?, squares: r.u8()?, dpad: [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?], seen: r.u32()?, cmd: (r.u8()?, r.u8()?, r.u16()?, r.u16()?), seq: r.u32()?, ..Self::default() };
+        let mut i = Self { generation: r.u32()?, ack: r.u32()?, story: r.u32()?, world: r.u32()?, side: r.f32()?.clamp(-1.0, 1.0), forward: r.f32()?.clamp(-1.0, 1.0), held: r.u16()?, right: [r.u8()?, r.u8()?], jumps: r.u8()?, attacks: r.u8()?, squares: r.u8()?, dpad: [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?], seen: r.u32()?, cmd: (r.u8()?, r.u8()?, r.u16()?, r.u16()?), seq: r.u32()?, yaw: r.u16()?, ..Self::default() };
         // The earlier ticks (at most EARLIER, whatever the message says).
         let n = (r.u8()? as usize).min(EARLIER);
         for k in 0..n {
-            i.earlier[k] = Step { seq: r.u32()?, side: r.f32()?.clamp(-1.0, 1.0), forward: r.f32()?.clamp(-1.0, 1.0), held: r.u16()?, right: [r.u8()?, r.u8()?], jumps: r.u8()?, attacks: r.u8()?, squares: r.u8()? };
+            i.earlier[k] = Step { seq: r.u32()?, side: r.f32()?.clamp(-1.0, 1.0), forward: r.f32()?.clamp(-1.0, 1.0), held: r.u16()?, right: [r.u8()?, r.u8()?], jumps: r.u8()?, attacks: r.u8()?, squares: r.u8()?, yaw: r.u16()? };
         }
         i.earlier_n = n as u8;
         Some(i)

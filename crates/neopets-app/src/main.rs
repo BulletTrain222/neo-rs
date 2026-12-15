@@ -2050,7 +2050,7 @@ fn step_sim(
                 if coop::live_page(&play.play, &m.flow) {
                     if ctx.game_over {
                         m.flow.set(&a.f, menus::PLAY);
-                    } else if let Some(s) = play.play.menu_player.checked_sub(1).and_then(|i| coop.seats.get_mut(i)) {
+                    } else if let Some(s) = play.play.menu_player.checked_sub(1).filter(|_| !coop::own_page(&play.play)).and_then(|i| coop.seats.get_mut(i)) {
                         m.flow.held = s.menu_held;
                         (edge, buttons) = std::mem::take(&mut s.menu);
                     }
@@ -2062,8 +2062,15 @@ fn step_sim(
                 }
                 // SPEC-0025 Clean-side mapping of the card jobs: the scans read the save file,
                 // the write job writes the whole file at once.
+                let page_before = m.flow.current;
                 let command = m.flow.tick(&a.f, std::mem::take(&mut edge), std::mem::take(&mut buttons), &ctx);
                 m.flow.animate(&a.f);
+                // NEOPETS_TRACE_PAGES (diagnostic, bug reports 437 to 439): each change of page, with
+                // this window's own hero's place (a joiner's is player 2's).
+                if m.flow.current != page_before && crate::envs::var_os("NEOPETS_TRACE_PAGES").is_some() {
+                    let own = if play.play.net_follow { play.play.others.first().map(|o| o.loco.position()) } else { Some(play.play.player.loco.position()) };
+                    println!("PAGES tick {} page {} -> {} live {} own at {:?}", play.play.ticks, page_before, m.flow.current, coop::live_page(&play.play, &m.flow), own.map(|p| p.map(|v| (v * 100.0).round() / 100.0)));
+                }
                 match command {
                     Some(menus::Command::Scan) => {
                         m.flow.scanned(read_save(&save_file_for(netr.following())));
@@ -2159,7 +2166,7 @@ fn step_sim(
                 let live = coop::live_page(&play.play, &m.flow);
                 let frozen = !matches!(m.flow.current, menus::PLAY | menus::GAME_OVER | menus::BOX_HOST) && !live;
                 // Player 1's own page open while the others play on: player 1's hero stands.
-                p1_page = live && play.play.menu_player == 0;
+                p1_page = live && coop::own_page(&play.play);
                 // SPEC-0023 section 4.1: opening the pause page clears the HUD timers and the
                 // monster bar timer, so the HUD stays hidden on return until a re-arm.
                 // SPEC-0023 section 8: opening the quest journal clears the notification.
@@ -2263,6 +2270,7 @@ fn step_sim(
                     let m = std::mem::take(&mut play.play.mouse_turn);
                     [if play.play.options.invert.0 { -m[0] } else { m[0] }, if play.play.options.invert.1 { -m[1] } else { m[1] }]
                 },
+                yaw: None,
             };
             // The autopilot (F7; this build's test tool) plays in the player's place.
             if !p1_page {
@@ -2279,6 +2287,17 @@ fn step_sim(
             if crate::envs::var_os("NEOPETS_DEV_SCRIPT").is_some() {
                 dev_script(&mut play.play, &mut input);
                 rope_script(&mut play.play, &mut input, &mut pad);
+                // NEOPETS_TRACE_MOUSE="a-b:r" (diagnostic, bug reports 440 and 441): a mouse turn of r
+                // radians each play tick from a to b, as the mouse's look gives one.
+                if let Some((a, b, r)) = crate::envs::var("NEOPETS_TRACE_MOUSE").ok().and_then(|v| {
+                    let (span, r) = v.split_once(':')?;
+                    let (a, b) = span.split_once('-')?;
+                    Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?, r.trim().parse::<f32>().ok()?))
+                }) {
+                    if (a..=b).contains(&play.play.ticks) {
+                        pad.mouse[0] += r;
+                    }
+                }
             }
             // NEOPETS_SHOT_CLOAK="on,off" (diagnostic): from play tick `on` the active hero wears
             // the Tattered Cloak; from tick `off` its removal sequence runs, as a hit starts it.
@@ -2766,7 +2785,15 @@ fn step_sim(
                 // landings, jump voice and warnings) are played at once, from its own view; the
                 // rest of its own game's sounds are not (the host's come as events).
                 let mine_from = play.play.sound.requests.len();
-                let _ = play.play.predict_own(&input, pad, seq);
+                let predicted = play.play.predict_own(&input, pad, seq);
+                // Where this side's own camera faces after the tick goes with the controls, and the
+                // host turns its copy of the camera to it (bug reports 440 and 441: the mouse's turns
+                // never reached the host, which walked the player the old way and pulled it back).
+                // NEOPETS_NET_YAW=0 (diagnostic): not sent, as before.
+                let yaw = play.play.others.first().filter(|_| predicted && crate::envs::var("NEOPETS_NET_YAW").map_or(true, |v| v.trim() != "0")).map(|o| o.camera.yaw());
+                if let Some(o) = netr.outgoing.as_mut() {
+                    o.set_yaw(yaw);
+                }
                 if own_sounds {
                     let (eye, forward, _, _) = play.play.view();
                     play.play.own_hero_sounds(net::listener_of(eye, forward));
@@ -9616,6 +9643,13 @@ fn play_trace(
                 }
             }
         }
+        // NEOPETS_TRACE_PENNED=n: every n ticks, the current world's Whinnies and the closest two penned ones (diagnostic,
+        // bug report 443).
+        if let Some(n) = crate::envs::var("NEOPETS_TRACE_PENNED").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
+            if play.ticks % n == 0 {
+                println!("PENNED tick {} {}", play.ticks, play.diag_whinnies());
+            }
+        }
         // NEOPETS_TRACE_MORTOGS=n: every n ticks, the current world's Mortog zone and each Mortog's state and horizontal
         // distance from its centre (diagnostic).
         if let Some(n) = crate::envs::var("NEOPETS_TRACE_MORTOGS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|&n| n > 0) {
@@ -11182,6 +11216,12 @@ fn rope_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput, 
 /// (on listed ticks) scripts, applied to this tick's input.
 fn dev_script(play: &mut play::Play, input: &mut neopets_sim::hero::HeroInput) {
     let t = play.ticks;
+    // NEOPETS_TRACE_RUN="a-b" (diagnostic, bug report 442): the run button (R1) held from play tick a to b.
+    if let Some((a, b)) = crate::envs::var("NEOPETS_TRACE_RUN").ok().as_deref().and_then(|v| v.split_once('-')).and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?))) {
+        if (a..=b).contains(&t) {
+            input.run = true;
+        }
+    }
     // NEOPETS_DEV_MASK="tick:word;...": the current world's display word set on those ticks, as
     // the prize wheel's mask writes do (diagnostic, user report 176).
     for (k, word) in crate::envs::var("NEOPETS_DEV_MASK").unwrap_or_default().split(';').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u32>().ok()?))) {

@@ -7419,6 +7419,11 @@ impl Play {
                             ((0..n.len()).map(|t| n.centroid(t)[0]).sum::<f32>() / k, (0..n.len()).map(|t| n.centroid(t)[2]).sum::<f32>() / k)
                         });
                         println!("      Whinny pen: point {point:?}; inner {inner} (kind, triangles, holds point) {:?} middle {:?}; entrance {entrance} {:?} middle {:?}", info(inner), mid(inner), info(entrance), mid(entrance));
+                        // The inner mesh's triangles (x, z), for bug report 443.
+                        if let Some(n) = m.get(inner) {
+                            let tris: Vec<Vec<(f32, f32)>> = n.triangles.iter().map(|t| t.iter().map(|v| ((v[0] * 10.0).round() / 10.0, (v[2] * 10.0).round() / 10.0)).collect()).collect();
+                            println!("      Whinny pen inner triangles {tris:?}");
+                        }
                     }
                 }
                 Action::PlaySound { cue, locator } | Action::PlaySoundNoRestart { cue, locator } | Action::LoopSound { cue, locator } | Action::VisitLoopSound { cue, locator } | Action::KillSound { cue, locator } => {
@@ -17475,11 +17480,32 @@ impl Play {
             members += 1;
             penned_now += c.whinny.as_ref().is_some_and(|w| w.penned()) as usize;
         }
+        // The penned Whinnies' spots (where each goes, or stands), which another penned with it keeps
+        // from when it picks its next (bug report 443: they stood inside each other in a small pen).
+        // NEOPETS_WHINNY_SPREAD=0 (diagnostic): the original's picks.
+        let spread = crate::envs::var("NEOPETS_WHINNY_SPREAD").map_or(true, |v| v.trim() != "0");
+        // Each penned Whinny's spot and where it stands now: a new spot keeps from both (a spot picked where two others
+        // were still walking through stood a third among them).
+        let mut spots: Vec<(u64, Option<usize>, [f32; 3])> = self
+            .characters
+            .iter()
+            .filter(|c| spread && c.pack == world.pack && !c.inactive)
+            .filter_map(|c| c.whinny.as_ref().filter(|w| w.penned()).map(|w| [(c.id, w.pen(), w.spot(c.position)), (c.id, w.pen(), c.position)]))
+            .flatten()
+            .collect();
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive && !ride_busy.contains(&c.id)) {
             let member = c.slot != DEV_SPAWN_SLOT && c.slot != race::RACE_SLOT;
             let (Some(wk), Some(wh)) = (c.walker.as_mut(), c.whinny.as_mut()) else { continue };
             let was = wh.penned();
-            let id = wh.tick(wk, &world.navmeshes, &mut world.pens, nearest(c.position), &mut self.rng);
+            // Bug report 443: a Whinny passes another walker on its own side (walker.rs look_ahead_sided).
+            wk.own_side = spread;
+            let others: Vec<[f32; 3]> = spots.iter().filter(|s| s.0 != c.id && s.1.is_some() && s.1 == wh.pen()).map(|s| s.2).collect();
+            let id = wh.tick_among(wk, &world.navmeshes, &mut world.pens, nearest(c.position), &others, &mut self.rng);
+            if spread && wh.penned() {
+                let at = wk.position();
+                spots.retain(|s| s.0 != c.id);
+                spots.extend([(c.id, wh.pen(), wh.spot(at)), (c.id, wh.pen(), at)]);
+            }
             if member {
                 penned_now = penned_now + wh.penned() as usize - was as usize;
                 neopets_sim::whinny::group_count(&mut self.state, members, penned_now);
@@ -26625,6 +26651,12 @@ impl Play {
             },
         );
         }
+        // Hosting (bug reports 440 and 441): a joiner's player's camera faces where the joiner's own
+        // camera faced after the same tick (sent with its controls), so the stick moves the player the
+        // same way on both sides; the mouse's turns never reached this copy before.
+        if let Some(y) = pad.yaw.filter(|_| !self.net_follow) {
+            self.player.camera.face_yaw(y);
+        }
     }
 
     /// Local co-op (docs/MULTIPLAYER.md step 2): player 2 joins two units to player 1's right, as
@@ -28027,6 +28059,21 @@ impl Play {
     /// Diagnostic: the placed records of `pack` from `a` to `b` that are active.
     /// Diagnostic: the current world's Mortog zone (its centre, its radius and this build's leash) and each Mortog's
     /// entity, state and horizontal distance from the centre, with the farthest.
+    /// The current world's Whinnies (entity, mode, place), and how near the closest two penned ones stand (diagnostic,
+    /// NEOPETS_TRACE_PENNED; bug report 443).
+    pub fn diag_whinnies(&self) -> String {
+        let w: Vec<(&Character, &neopets_sim::whinny::Whinny)> = self.characters.iter().filter(|c| c.pack == self.world.pack).filter_map(|c| c.whinny.as_ref().map(|w| (c, w))).collect();
+        let penned: Vec<[f32; 3]> = w.iter().filter(|(_, w)| w.penned()).map(|(c, _)| c.position).collect();
+        let mut closest = f32::INFINITY;
+        for (i, a) in penned.iter().enumerate() {
+            for b in &penned[i + 1..] {
+                closest = closest.min((a[0] - b[0]).hypot(a[2] - b[2]));
+            }
+        }
+        let each: Vec<String> = w.iter().map(|(c, w)| { let s = w.spot(c.position); format!("e{} {:?} ({:.1}, {:.1}) to ({:.1}, {:.1})", c.entity.map_or(-1, |e| e as i64), w.mode, c.position[0], c.position[2], s[0], s[2]) }).collect();
+        format!("penned {} closest {:.2} | {}", penned.len(), closest, each.join(" | "))
+    }
+
     pub fn diag_mortogs(&self) -> String {
         let pack = self.world.pack;
         let Some((_, z, _)) = self.mortog_zone.filter(|(p, _, _)| *p == pack) else { return "no zone".into() };

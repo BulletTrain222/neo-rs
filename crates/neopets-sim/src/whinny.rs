@@ -60,6 +60,47 @@ fn random_centroid(m: &NavMesh, rng: &mut Rng) -> Option<Vec3> {
     (!m.is_empty()).then(|| m.centroid(rng.index(m.len() as u32) as usize))
 }
 
+/// This build's (bug report 443): how far a penned Whinny's next spot keeps from the spots of the
+/// others in its pen, when the pen has room, and how many spots it tries for it.
+pub const PEN_ROOM: f32 = 3.0;
+const PEN_TRIES: usize = 8;
+
+/// A point drawn evenly over a uniformly drawn triangle of `m`.
+fn random_point(m: &NavMesh, rng: &mut Rng) -> Option<Vec3> {
+    if m.is_empty() {
+        return None;
+    }
+    let [a, b, c] = m.triangles[rng.index(m.len() as u32) as usize];
+    let (mut u, mut v) = (rng.range(0, 1000) as f32 / 1000.0, rng.range(0, 1000) as f32 / 1000.0);
+    if u + v > 1.0 {
+        (u, v) = (1.0 - u, 1.0 - v);
+    }
+    Some(std::array::from_fn(|k| a[k] + u * (b[k] - a[k]) + v * (c[k] - a[k])))
+}
+
+/// A penned Whinny's next spot away from the others' (bug report 443: three Whinnies in one pen
+/// drew their spots from the same few triangle middles, and on a small pen stood inside each other
+/// for seconds at a time): of up to PEN_TRIES points drawn over the pen, the first PEN_ROOM from
+/// every other spot, else the one with the most room. With no others, the original's triangle
+/// middle (SPEC-0029 Behavior 5).
+fn spread_spot(m: &NavMesh, others: &[Vec3], rng: &mut Rng) -> Option<Vec3> {
+    if others.is_empty() {
+        return random_centroid(m, rng);
+    }
+    let mut best: Option<(f32, Vec3)> = None;
+    for _ in 0..PEN_TRIES {
+        let Some(q) = random_point(m, rng) else { break };
+        let room = others.iter().map(|&o| hdist(o, q)).fold(f32::INFINITY, f32::min);
+        if best.is_none_or(|b| room > b.0) {
+            best = Some((room, q));
+        }
+        if room >= PEN_ROOM {
+            break;
+        }
+    }
+    best.map(|b| b.1)
+}
+
 impl Default for Whinny {
     fn default() -> Self {
         Self { mode: Mode::Wander, target: None, timer: 0, run: false, flee_step: 0, flee_ticks: 0, pen: None, started: false }
@@ -94,6 +135,23 @@ impl Whinny {
 
     /// One tick: picks the mode, steers the walker and returns the animation id to play.
     pub fn tick(&mut self, w: &mut Walker, meshes: &[NavMesh], pens: &mut [Pen], hero: Vec3, rng: &mut Rng) -> u32 {
+        self.tick_among(w, meshes, pens, hero, &[], rng)
+    }
+
+    /// The pen this Whinny is led to or penned in.
+    pub fn pen(&self) -> Option<usize> {
+        self.pen
+    }
+
+    /// Where it is going, or else where it stands (`at`): its spot, which the others in its pen
+    /// keep from (bug report 443).
+    pub fn spot(&self, at: Vec3) -> Vec3 {
+        self.target.unwrap_or(at)
+    }
+
+    /// `tick`, with the spots of the other Whinnies penned with it (`spot`), which its next spot in
+    /// the pen keeps from (bug report 443; none: the original's pick).
+    pub fn tick_among(&mut self, w: &mut Walker, meshes: &[NavMesh], pens: &mut [Pen], hero: Vec3, others: &[Vec3], rng: &mut Rng) -> u32 {
         let p = w.position();
         // Start: the first ground mesh (kind 1) holding the Whinny, once; no search later.
         if !self.started {
@@ -103,7 +161,7 @@ impl Whinny {
         }
         let d = hdist(p, hero);
         match self.mode {
-            Mode::Penned => self.penned_tick(w, meshes, pens, hero, rng),
+            Mode::Penned => self.penned_tick(w, meshes, pens, hero, others, rng),
             Mode::Lead => self.lead_tick(w, meshes, pens, hero),
             Mode::Flee => {
                 // An accepting pen's entrance turns the flight into a lead.
@@ -238,7 +296,7 @@ impl Whinny {
         }
     }
 
-    fn penned_tick(&mut self, w: &mut Walker, meshes: &[NavMesh], pens: &[Pen], hero: Vec3, rng: &mut Rng) -> u32 {
+    fn penned_tick(&mut self, w: &mut Walker, meshes: &[NavMesh], pens: &[Pen], hero: Vec3, others: &[Vec3], rng: &mut Rng) -> u32 {
         let Some(pen) = self.pen.and_then(|i| pens.get(i)).copied() else { return IDLE };
         let p = w.position();
         // SPEC-0029 Behavior 5 (Penned, corrected): the pause timer is drawn together with the
@@ -251,7 +309,7 @@ impl Whinny {
                 self.timer -= 1;
                 return IDLE;
             }
-            self.target = meshes.get(pen.inner).and_then(|m| random_centroid(m, rng));
+            self.target = meshes.get(pen.inner).and_then(|m| spread_spot(m, others, rng));
             self.timer = rng.range(120, 400);
             w.set_target();
         }
@@ -347,6 +405,30 @@ mod tests {
         for mode in [Mode::Lead, Mode::Penned] {
             wh.mode = mode;
             assert!(!wh.rideable(), "{mode:?}");
+        }
+    }
+
+    /// Bug report 443 (this build's): Whinnies penned together pick spots apart. With the others'
+    /// spots given, every pick in a 12 by 12 pen keeps PEN_ROOM from them; with none it is a
+    /// triangle middle, as the original.
+    #[test]
+    fn penned_whinnies_pick_spots_apart() {
+        let pen = NavMesh {
+            kind: 0,
+            triangles: vec![[[0.0, 0.0, 0.0], [12.0, 0.0, 0.0], [12.0, 0.0, 12.0]], [[0.0, 0.0, 0.0], [12.0, 0.0, 12.0], [0.0, 0.0, 12.0]]],
+            neighbours: vec![[-1, 1, -1], [0, -1, -1]],
+            table: vec![0],
+        };
+        let mut rng = Rng::seeded(7);
+        for _ in 0..200 {
+            let a = spread_spot(&pen, &[], &mut rng).expect("a spot");
+            assert!((0..2).any(|t| hdist(pen.centroid(t), a) < 1e-4));
+            let b = spread_spot(&pen, &[a], &mut rng).expect("a spot");
+            let c = spread_spot(&pen, &[a, b], &mut rng).expect("a spot");
+            assert!(hdist(a, b) >= PEN_ROOM - 1e-3 && hdist(a, c) >= PEN_ROOM - 1e-3 && hdist(b, c) >= PEN_ROOM - 1e-3, "{a:?} {b:?} {c:?}");
+            for q in [b, c] {
+                assert!((0.0..=12.0).contains(&q[0]) && (0.0..=12.0).contains(&q[2]));
+            }
         }
     }
 

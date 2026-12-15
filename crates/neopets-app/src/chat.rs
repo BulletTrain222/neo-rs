@@ -200,9 +200,10 @@ const LETTERS: [KeyCode; 26] = [
 ];
 
 /// NEOPETS_CHAT_KEYS="s:keys;s:keys" (diagnostic, for the chat checks): from s seconds of the run, each key of the
-/// comma-separated list (a letter, Space, Enter or Escape) is pressed on one frame and let go on the next, as the
+/// comma-separated list (a letter, Space, Enter, Escape or Tab) is pressed on one frame and let go on the next, as the
 /// window's own keyboard events, before Bevy's input step reads them; so the Chat key and the box's typing are
-/// tested as a player's keys reach them.
+/// tested as a player's keys reach them. A key written with a + after it ("W+") is pressed and kept down, one with a -
+/// ("W-") let go (bug reports 437 to 439: walking with a menu open).
 pub fn test_keys(
     mut out: MessageWriter<KeyboardInput>,
     window: Query<Entity, With<bevy::window::PrimaryWindow>>,
@@ -233,10 +234,19 @@ pub fn test_keys(
         (*entry, *key) = (*entry + 1, 0);
         return;
     };
-    let (code, logical) = match name.as_str() {
+    // "W+" presses and keeps it down, "W-" lets it go: one event, no release frame.
+    let (name, only) = match name.strip_suffix('+') {
+        Some(n) => (n, Some(bevy::input::ButtonState::Pressed)),
+        None => match name.strip_suffix('-').filter(|n| !n.is_empty()) {
+            Some(n) => (n, Some(bevy::input::ButtonState::Released)),
+            None => (name.as_str(), None),
+        },
+    };
+    let (code, logical) = match name {
         "Space" => (KeyCode::Space, Key::Space),
         "Enter" => (KeyCode::Enter, Key::Enter),
         "Escape" => (KeyCode::Escape, Key::Escape),
+        "Tab" => (KeyCode::Tab, Key::Tab),
         n => match n.chars().next().map(|c| c.to_ascii_lowercase()) {
             Some(c @ 'a'..='z') => (LETTERS[(c as u8 - b'a') as usize], Key::Character(c.to_string().into())),
             _ => {
@@ -245,6 +255,11 @@ pub fn test_keys(
             }
         },
     };
+    if let Some(state) = only {
+        out.write(KeyboardInput { key_code: code, logical_key: logical, state, text: None, repeat: false, window });
+        *key += 1;
+        return;
+    }
     let state = if *down { bevy::input::ButtonState::Released } else { bevy::input::ButtonState::Pressed };
     out.write(KeyboardInput { key_code: code, logical_key: logical, state, text: None, repeat: false, window });
     if *down {

@@ -6709,6 +6709,71 @@ SCENARIOS.append(("bug report 427: in Fyora's shrine garden (1398) a pen's plate
                    'NEOPETS_TRACE_WORDS_EVERY': '1'},
                   plate_held))
 
+def pen_apart(out):
+    """Bug report 443 (the user, on the farm 909: "The whinnys are merging together in the pen because they are all using
+    the same movements or something"). The farm has one pen, so all three Whinnies are penned together; its inner mesh
+    has two triangles, so the original's spot (a triangle's middle) put at least two on one spot, and two that touched
+    each took the other's hero side to walk round it, the same point for both, and went on together in step. Here the
+    three are put in the pen on tick 100 within 2.3 of each other (NEOPETS_TRACE_PUT) and NEOPETS_TRACE_PENNED gives
+    the closest two every 30 ticks. From tick 600: all three penned, 3.0 apart on average, the closest two under 1.5
+    apart (inside each other) in at most 10% of the samples and for no more than 20 samples (10 seconds) at a time
+    (this build: 7.4 apart, 22 samples, 12 at most, when two crossing the pen meet at the middle of its triangles'
+    shared edge, where the walker's route crosses; the original's rules, NEOPETS_WHINNY_SPREAD=0: 0.18 apart, inside each
+    other in all 380 samples)."""
+    rows = [(int(t), int(n), float(c)) for t, n, c in re.findall(r'^PENNED tick (\d+) penned (\d+) closest ([\d.]+|inf)', out, re.M)]
+    late = [r for r in rows if r[0] >= 600]
+    if len(late) < 300:
+        return f'only {len(late)} pen samples from tick 600'
+    if any(n != 3 for _, n, _ in late):
+        return f'not all three penned throughout ({sorted(set(n for _, n, _ in late))})'
+    inside = sum(c < 1.5 for _, _, c in late)
+    mean = sum(c for _, _, c in late) / len(late)
+    longest = run = 0
+    for _, _, c in late:
+        run = run + 1 if c < 1.5 else 0
+        longest = max(longest, run)
+    print(f'      {len(late)} samples: the closest two inside each other in {inside} ({longest} in a row at most), {mean:.2f} apart on average')
+    if inside > 0.10 * len(late) or longest > 20 or mean < 3.0:
+        return f'the closest two Whinnies were inside each other in {inside} of {len(late)} samples ({longest} in a row), {mean:.2f} apart on average'
+    return None
+
+
+SCENARIOS.append(("bug report 443: on the farm (909) the three Whinnies penned together keep apart",
+                  "this build's change to SPEC-0029 Behavior 5 (penned spots) and SPEC-0029 2a (passing another walker), after the user's report",
+                  12000, 909, [],
+                  {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_PUT': '100:5:-1839.6,1113.1;100:6:-1838.0,1111.5;100:7:-1841.0,1114.5',
+                   'NEOPETS_TRACE_PENNED': '30'},
+                  pen_apart))
+
+def wander_apart(out):
+    """Bug report 443, the same fault outside the pen: with the hero standing at the farm's start, the three wandering
+    Whinnies (NEOPETS_TRACE_PENNED gives their places every 30 ticks) are 3.0 apart on average from tick 600, inside
+    each other (under 1.5) in at most 15% of the samples and for no more than 20 samples at a time (this build: 10.2
+    apart, 43 samples, 11 at most; the original's rule, NEOPETS_WHINNY_SPREAD=0: 0.21 apart, inside each other in all
+    380 samples: two that touched took the same point to pass each other and walked on together)."""
+    rows = []
+    for t, rest in re.findall(r'^PENNED tick (\d+) (.*)$', out, re.M):
+        pts = [(float(x), float(z)) for x, z in re.findall(r'Wander \(([-\d.]+), ([-\d.]+)\)', rest)]
+        if int(t) >= 600 and len(pts) == 3:
+            rows.append(min(math.dist(pts[i], pts[j]) for i in range(3) for j in range(i + 1, 3)))
+    if len(rows) < 300:
+        return f'only {len(rows)} samples with all three wandering'
+    inside = sum(c < 1.5 for c in rows)
+    longest = run = 0
+    for c in rows:
+        run = run + 1 if c < 1.5 else 0
+        longest = max(longest, run)
+    mean = sum(rows) / len(rows)
+    print(f'      {len(rows)} samples: the closest two inside each other in {inside} ({longest} in a row at most), {mean:.2f} apart on average')
+    if inside > 0.15 * len(rows) or longest > 20 or mean < 3.0:
+        return f'the closest two wandering Whinnies were inside each other in {inside} of {len(rows)} samples ({longest} in a row), {mean:.2f} apart on average'
+    return None
+
+
+SCENARIOS.append(("bug report 443: on the farm (909) the three wandering Whinnies keep apart",
+                  "this build's change to SPEC-0029 2a (passing another walker) for Whinnies, after the user's report",
+                  12000, 909, [], {'NEOPETS_MOVIES': '0', 'NEOPETS_TRACE_PENNED': '30'}, wander_apart))
+
 # Bug report 424 (the user, in Fyora's shrine garden 1398 at stage 4: "There is no light here. There is supposed to be a
 # square of light that I get these guys to walk into to turn them yellow"): the square is scene part 0, still and additive
 # (ALPHA 0x48) with vertex alpha 38 of 128 at most, which the ordinary material's 0.5 mask cut away whole (and the mesh
@@ -11404,6 +11469,109 @@ PY_DRIVERS['menus_online'] = menus_online
 SCENARIOS.append(("bug reports 432 and 433: online with Menus set to Keep playing, the host's pause menu and the joiner's leave the game going",
                   "this build's own option (docs/MULTIPLAYER.md, Menus; coop.rs live_page)", 0, 909, ['--py', 'menus_online'], {}, None))
 
+def online_pair(name, port, host_env, join_env, host_args=(), join_args=(), wait=400, pack='934'):
+    """A host (934: no talk box at the start, which 909 has) and a joiner on this computer in hidden windows, each with its own settings; the logs
+    private/shots/NAME_host.log and NAME_join.log, returned as text. The host is started first and the joiner once it
+    hosts; only the windows started here are ended."""
+    import time
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    logs = [os.path.join('private', 'shots', f'{name}_{n}.log') for n in ('host', 'join')]
+    common = dict(NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_NET_PORT=port)
+    procs = []
+    try:
+        with open(logs[0], 'w') as f:
+            procs.append(subprocess.Popen([exe, '--play', '--pack', pack, *host_args], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          env=dict(common, NEOPETS_NET_HOST='1', **host_env)))
+        end = time.time() + 240
+        while time.time() < end and procs[0].poll() is None and 'net: hosting' not in open(logs[0], encoding='utf-8', errors='replace').read():
+            time.sleep(1)
+        with open(logs[1], 'w') as f:
+            procs.append(subprocess.Popen([exe, '--play', '--title', *join_args], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                          env=dict(common, NEOPETS_NET_JOIN='127.0.0.1:' + port, **join_env)))
+        for p in procs[::-1]:
+            p.wait(timeout=wait)
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+    return [open(l, encoding='utf-8', errors='replace').read() for l in logs]
+
+
+def joiner_menus(env):
+    """Online with Menus set to Keep playing, a joiner's own menus (user reports 437 to 439: "as a joiner I can open my menu
+    and still walk around. I can not close the pause menu unless I press resume game", "I can't even close my inventory
+    either", "only if I use my mouse and click on exit"). The joiner's keys are pressed as its window's own keyboard events
+    (NEOPETS_CHAT_KEYS): Tab (Start) opens the item screen, W is held for 3 seconds, Tab closes it; Esc (Select) opens the
+    pause menu, W is held again, T (Triangle) closes it; then W is held with no page open, which must walk the hero, and
+    Tab opens and closes the item screen once more. Each page must open and close by its key, and the joiner's hero
+    must stand while each is open (NEOPETS_TRACE_PAGES gives its place as each page opens and closes). In world 934: the
+    farm (909) starts with a talk box up, which takes the keys. With NEOPETS_NET_OWN_MENU=0 the old rule comes back: the
+    item screen never closes. The logs are private/shots/joiner_menus_host.log and joiner_menus_join.log."""
+    host, join = online_pair('joiner_menus', '47862', dict(env, NEOPETS_COOP_KEEP='1', NEOPETS_SHOT_TICK='4200', **STILL),
+                             dict(env, NEOPETS_COOP_KEEP='1', NEOPETS_BACKGROUND_INPUT='1', NEOPETS_TRACE_PAGES='1',
+                                  NEOPETS_CHAT_KEYS='45:Tab;46:W+;49:W-;50:Tab;53:Escape;54:W+;57:W-;58:T;60:W+;62:W-;63:Tab;64:Tab'),
+                             host_args=('--screenshot', os.path.join('private', 'shots', 'joiner_menus_host.png'), '--screenshot-at', '120'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'joiner_menus_join.png'), '--screenshot-at', '70'))
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    pages = [(int(a), int(b), m) for a, b, m in re.findall(r'^PAGES tick \d+ page (\d+) -> (\d+) live \w+ own at Some\(\[([^\]]*)\]\)', join, re.M)]
+    at = lambda m: [float(v) for v in m.split(',')]
+    moved = lambda a, b: math.hypot(at(a)[0] - at(b)[0], at(a)[2] - at(b)[2])
+    play = 9
+    # The pause page, then an item page: each opened from play and closed back to it.
+    opened = [k for k, (a, b, _) in enumerate(pages) if a == play and b != play]
+    if not opened:
+        return f'the joiner opened no page ({pages})'
+    for n, k in enumerate(opened[:2]):
+        close = next((j for j in range(k + 1, len(pages)) if pages[j][1] == play), None)
+        if close is None:
+            return f"the joiner's page {pages[k][1]} (opened on its key) did not close by its key ({pages[k:]})"
+        if moved(pages[k][2], pages[close][2]) > 0.3:
+            return f"the joiner's hero moved {moved(pages[k][2], pages[close][2]):.1f} with its page {pages[k][1]} open"
+    if len(opened) < 3:
+        return f'the joiner opened only {len(opened)} pages ({pages})'
+    # W held with no page open walks the hero (so the keys do reach play): from the second page's close to the third's open.
+    second_close = next(j for j in range(opened[1] + 1, len(pages)) if pages[j][1] == play)
+    if moved(pages[second_close][2], pages[opened[2]][2]) < 1.0:
+        return f"W held with no page open did not walk the joiner's hero ({pages[second_close][2]} to {pages[opened[2]][2]})"
+    return None
+
+
+PY_DRIVERS['joiner_menus'] = joiner_menus
+SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open and close its pause menu and item screen, and its hero stands while one is open",
+                  "this build's own option (docs/MULTIPLAYER.md, Menus; coop.rs own_page)", 0, 934, ['--py', 'joiner_menus'], {}, None))
+
+def joiner_turn(env):
+    """Online, a joiner walking while it turns its camera with the mouse (user reports 440 and 441: "if I start walking straight
+    and I move my camera, the walking will start to glitch out"; "I will randomly hit like a invisible object then start walking
+    sideways"). The joiner's stick is held forward from its tick 600 to 1300 (NEOPETS_DEV_SCRIPT, NEOPETS_TRACE_STICK) and a mouse
+    turn of 0.01 a tick is given from 750 to 1050 (NEOPETS_TRACE_MOUSE). Its own copy of its hero (moved at once) and the host's
+    must agree: on average no more than 0.1 and never more than 0.5 between the host's place and where the joiner had it (NEOPETS_TRACE_PREDICT), and no snap. Before
+    the fix the mouse's turns never reached the host, which walked the player the old way (NEOPETS_NET_YAW=0 brings that back).
+    The logs are private/shots/joiner_turn_host.log and joiner_turn_join.log."""
+    host, join = online_pair('joiner_turn', '47863', dict(env, NEOPETS_SHOT_TICK='3600', **STILL),
+                             dict(env, NEOPETS_DEV_SCRIPT='1', NEOPETS_TRACE_STICK='600:87.5,0;1300:0,0', NEOPETS_TRACE_MOUSE='750-1050:0.01',
+                                  NEOPETS_TRACE_PREDICT='1', NEOPETS_SHOT_TICK='1500'),
+                             host_args=('--screenshot', os.path.join('private', 'shots', 'joiner_turn_host.png'), '--screenshot-at', '100'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'joiner_turn_join.png'), '--screenshot-at', '60'))
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    offs = [(int(t), float(d)) for t, d in re.findall(r'^PREDICT tick (\d+) input \d+ off by ([\d.]+)', join, re.M)]
+    turning = [d for t, d in offs if 760 <= t <= 1200]
+    if len(turning) < 100:
+        return f'only {len(turning)} host states compared while turning ({len(offs)} in all)'
+    worst, mean = max(turning), sum(turning) / len(turning)
+    print(f'      turning: {len(turning)} host states, mean gap {mean:.3f}, worst {worst:.3f}')
+    # The old rule (NEOPETS_NET_YAW=0): mean 0.26, worst 1.10, half the states over 0.3.
+    if worst > 0.5 or mean > 0.1:
+        return f"the host's place for the joiner's hero was {mean:.2f} on average (worst {worst:.2f}) from the joiner's while it turned"
+    return None
+
+
+PY_DRIVERS['joiner_turn'] = joiner_turn
+SCENARIOS.append(("bug reports 440 and 441: online, a joiner turning its camera with the mouse as it walks moves the same way in the host's game",
+                  "this build's own online play (docs/MULTIPLAYER.md; play.rs camera_step, net/codec.rs Step yaw)", 0, 934, ['--py', 'joiner_turn'], {}, None))
+
 def apart_home(env):
     """Doors take Only you online (user report 435, "The whiinys ignore joiners"): a host and a joiner on this computer in
     hidden windows. On host tick 1800 player 2 is put just over the farm's edge on the road's (691's) ground, so it goes
@@ -11502,6 +11670,49 @@ def head_sway(env):
 PY_DRIVERS['head_sway'] = head_sway
 SCENARIOS.append(("bug report 436: Play as Papa Hubert, his head turns no more than Tor's as he walks (the head look aimed from his own head)",
                   "this build's own mod (play/play_as.rs, character.rs follow_look); SPEC-0040 Behavior 23A head look", 0, 934, ['--py', 'head_sway'], {}, None))
+
+
+def head_bob(env):
+    """Play as Papa Hubert (user report 442, "the papa head is still bobbing weirdly or too far"): in a hidden window in
+    934 the stick is held forward from tick 60 with the run button (NEOPETS_TRACE_RUN) to tick 700. NEOPETS_TRACE_HEADSWAY
+    prints where Tor's and the stand-in's heads are in their own model space each tick. While running, the stand-in's
+    head moves no further for his size than Tor's does, up and down and side to side, within 15% (before the fix: 38% and
+    68% of his head's height to Tor's 27% and 48%; Tor's run moves the head joint itself, and that move took Papa's
+    2.3-times longer head joint's ratio, not his body's 1.2). The log is private/shots/head_bob.log."""
+    os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
+    log = os.path.join('private', 'shots', 'head_bob.log')
+    e = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_PLAY_AS='hubert', NEOPETS_TRACE_HEADSWAY='1', NEOPETS_DEV_SCRIPT='1',
+             NEOPETS_TRACE_STICK='60:87.5,0;700:0,0', NEOPETS_TRACE_RUN='60-700', NEOPETS_SHOT_TICK='760')
+    with open(log, 'w') as f:
+        p = subprocess.Popen([exe, '--play', '--pack', '934', '--screenshot', os.path.join('private', 'shots', 'head_bob.png'), '--screenshot-at', '9'],
+                             stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=e)
+        try:
+            p.wait(timeout=300)
+        finally:
+            # Only the window started here is ended.
+            if p.poll() is None:
+                p.kill()
+    pat = re.compile(r'HEADSWAY (\d+) action 4 look \w+ hero Some\(\[[^\]]*\]\) stand-in Some\(\[[^\]]*\]\) at hero Some\(\[([^\]]*)\]\) stand-in Some\(\[([^\]]*)\]\)')
+    hero, stand = [], []
+    for m in pat.finditer(open(log, encoding='utf-8', errors='replace').read()):
+        if int(m.group(1)) > 120:
+            hero.append([float(v) for v in m.group(2).split(',')])
+            stand.append([float(v) for v in m.group(3).split(',')])
+    if len(hero) < 300:
+        return f'only {len(hero)} running ticks traced'
+    def sway(v):
+        h = sum(p[1] for p in v) / len(v)
+        return [(max(p[k] for p in v) - min(p[k] for p in v)) / h for k in (1, 0)]
+    (hy, hx), (sy, sx) = sway(hero), sway(stand)
+    print(f'      running: Tor\'s head moves {100 * hy:.1f}% of its height up and down and {100 * hx:.1f}% side to side; the stand-in\'s {100 * sy:.1f}% and {100 * sx:.1f}%')
+    if sy > 1.15 * hy or sx > 1.15 * hx:
+        return f"the stand-in's head moved {100 * sy:.1f}% and {100 * sx:.1f}% of its height to Tor's {100 * hy:.1f}% and {100 * hx:.1f}%"
+    return None
+
+
+PY_DRIVERS['head_bob'] = head_bob
+SCENARIOS.append(("bug report 442: Play as Papa Hubert, his head bobs no further for his size than Tor's as he runs",
+                  "this build's own mod (play/play_as.rs, character.rs follow_main and follow_translation); SPEC-0005 Per-bone translation scale", 0, 934, ['--py', 'head_bob'], {}, None))
 
 def main():
     words = sys.argv[1:]

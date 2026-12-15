@@ -72,7 +72,9 @@ player number). Two friends who are both away from the host do not see each othe
    `:47818`, or the friend sets the same port on their Port row and types the address alone.
 
 **Moving at once (joiners).** A joiner's own player moves as soon as the stick moves, from the
-joiner's own controller, with its camera; the host's game still decides attacks, hits,
+joiner's own controller, with its camera (each tick's controls carry where the joiner's camera faces,
+and the host turns its copy of that camera to it, so a turn of the mouse moves the player the same
+way on both sides; bug reports 440 and 441); the host's game still decides attacks, hits,
 knockbacks, falls, doors, scenes and talk, and the joiner's player is shown as the host has it
 during those. Each of the host's messages says which of the joiner's moves it had; the two
 places are compared and a small difference eased away (a large one put right at once). If the
@@ -152,7 +154,7 @@ button opens the difficulty chart.
 | Port | 47817 (default) | The UDP port to host on, and to join on when the address has none; type it or step it with Left and Right |
 | Stay together | On (recommended), Off | On: the other players are brought back beside player 1 when further away than the Teleport distance, so no one is lost. Off: each goes where they like in the area; doors and loads still take both |
 | Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
-| Menus | Pause the game, Keep playing | A player's menu pauses everyone, or lets the others play on (the player with it open stands still). Online: the item screen, journal, map, pause menu and settings. Split screen on one computer: the item screen, journal and map (the pause menu and settings cover the whole window, so they still pause) |
+| Menus | Pause the game, Keep playing | A player's menu pauses everyone, or lets the others play on (the player with it open stands still). Online: the item screen, journal, map, pause menu and settings; a joiner's own keys and controller work its menus, and its hero stands under them (bug reports 437 to 439). Split screen on one computer: the item screen, journal and map (the pause menu and settings cover the whole window, so they still pause) |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world (player 2 stepping back onto player 1's ground at once meets player 1 again within a second). Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
 | Difficulty | Easy, Normal (default), 2 players, 3 players, 4 players, Auto | Optional: Easy gives hostile enemies and bosses 70% health and 90% damage; the others give them more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
 

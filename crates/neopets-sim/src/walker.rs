@@ -51,7 +51,15 @@ pub enum Probe {
 /// relative to it, by R + 5.0, on the mesh, or else w. While the mesh search of the first side is still going on, w is
 /// kept for the tick. `own`: the walker's own entry, skipped (SPEC-0029 2a: no follow-pair exemption; R-0304 (c)). Also
 /// returns the obstacle met, for the debug line.
-pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], own: u32, mut probe: impl FnMut(Vec3) -> Probe) -> (Vec3, Option<Obstacle>) {
+pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], own: u32, probe: impl FnMut(Vec3) -> Probe) -> (Vec3, Option<Obstacle>) {
+    look_ahead_sided(p, w, hero, avoid, own, false, probe)
+}
+
+/// `look_ahead`; with `own_side` (this build's, bug report 443), another walker is passed on the side of it where this
+/// walker already stands, not the hero's side of it. Two walkers that touch each other each took the other's hero side,
+/// the same point for both, and walked on together in step without parting: the three Whinnies of the farm's pen stood
+/// inside each other for minutes. On one spot, the walker with the lower id takes the other side.
+pub fn look_ahead_sided(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], own: u32, own_side: bool, mut probe: impl FnMut(Vec3) -> Probe) -> (Vec3, Option<Obstacle>) {
     let (dx, dz) = (w[0] - p[0], w[2] - p[2]);
     let l = dx.hypot(dz);
     if l <= 1e-6 {
@@ -68,7 +76,13 @@ pub fn look_ahead(p: Vec3, w: Vec3, hero: Vec3, avoid: &[Obstacle], own: u32, mu
     let Some(&o) = hit else { return (w, None) };
     let (ux, uz) = (o.point[0] - hero[0], o.point[2] - hero[2]);
     let m = ux.hypot(uz).max(1e-6);
-    let n = [-uz / m, 0.0, ux / m];
+    let mut n = [-uz / m, 0.0, ux / m];
+    if own_side && o.owner != 0 {
+        let s = (p[0] - o.point[0]) * n[0] + (p[2] - o.point[2]) * n[2];
+        if if s.abs() > 0.05 { s < 0.0 } else { own < o.owner } {
+            n = [-n[0], 0.0, -n[2]];
+        }
+    }
     let d = o.radius + 5.0;
     let first = [o.point[0] + d * n[0], w[1], o.point[2] + d * n[2]];
     let second = [o.point[0] - d * n[0], w[1], o.point[2] - d * n[2]];
@@ -128,6 +142,8 @@ pub struct Walker {
     /// The obstacles of the steering look-ahead this tick (the host's list), and its own id there.
     pub avoid: std::sync::Arc<Vec<Obstacle>>,
     pub avoid_id: u32,
+    /// Another walker is passed on this walker's own side of it (`look_ahead_sided`; this build's, the Whinnies').
+    pub own_side: bool,
     /// Navigation-mesh index (None: no mesh) and the triangles of the step.
     pub mesh: Option<usize>,
     current: Option<usize>,
@@ -201,6 +217,7 @@ impl Walker {
             id,
             avoid: Default::default(),
             avoid_id: id,
+            own_side: false,
         }
     }
 
@@ -345,7 +362,7 @@ impl Walker {
             return Gait::Move;
         };
         let (cached, mut cursor) = (self.t0, self.probe_cursor);
-        let (aside, met) = look_ahead(p, w, hero, &self.avoid, self.avoid_id, |q| probe_locate(m, cached, &mut cursor, q));
+        let (aside, met) = look_ahead_sided(p, w, hero, &self.avoid, self.avoid_id, self.own_side, |q| probe_locate(m, cached, &mut cursor, q));
         (self.probe_cursor, self.met) = (cursor, met);
         let (t, g) = self.goal(m, w, aside);
         let Some(t) = t else { return Gait::Idle };
@@ -714,6 +731,25 @@ mod tests {
         assert_eq!(look_ahead(p, [0.0, 0.0, 3.0], hero, &[o(0.0, 2.0, 3)], 1, |_| Probe::On).0, [0.0, 0.0, 3.0]);
         let high = Obstacle { point: [0.0, 30.0, 10.0], radius: 5.0, length: 20.0, owner: 2, both_lanes: true };
         assert_eq!(look(&[high], 1, &|_| Probe::On), w);
+    }
+
+    #[test]
+    fn touching_walkers_part_on_their_own_sides() {
+        // Bug report 443: walkers 1 and 2 touch, each heading past the other; the hero's side of either is -x for both.
+        let o = |x: f32, owner: u32| Obstacle { point: [x, 0.0, 0.0], radius: OBSTACLE_RADIUS, length: OBSTACLE_LENGTH, owner, both_lanes: true };
+        let (a, b, hero) = ([-0.2, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.0, -40.0]);
+        let go = |p: Vec3, them: Obstacle, own: u32, sided: bool| look_ahead_sided(p, [p[0], 0.0, 30.0], hero, &[them], own, sided, |_| Probe::On).0;
+        // The spec's rule: both make for a point on the same side (-x), 5 past the other.
+        let (ga, gb) = (go(a, o(b[0], 2), 1, false), go(b, o(a[0], 1), 2, false));
+        assert!(ga[0] < -5.0 && gb[0] < -5.0, "{ga:?} {gb:?}");
+        // Own side: each keeps to its own, so they part.
+        let (ga, gb) = (go(a, o(b[0], 2), 1, true), go(b, o(a[0], 1), 2, true));
+        assert!(ga[0] < -5.0 && gb[0] > 5.0, "{ga:?} {gb:?}");
+        // On one spot: the lower id takes the other side.
+        let (ga, gb) = (go([0.0; 3], o(0.0, 2), 1, true), go([0.0; 3], o(0.0, 1), 2, true));
+        assert!(ga[0] * gb[0] < 0.0, "{ga:?} {gb:?}");
+        // Not a walker (owner 0): the hero's side, as the spec, for b too.
+        assert!(go(b, o(a[0], 0), 2, true)[0] < -5.0);
     }
 
     /// SPEC-0018 test vectors: 120 triangles, 50 a call.

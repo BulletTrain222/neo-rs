@@ -142,11 +142,16 @@ pub struct CameraPad {
     /// the hero moves, until a recentre. Signs as the right stick's: positive yaw as the stick
     /// pushed left, positive elevation as the stick pushed up.
     pub mouse: [f32; 2],
+    /// Online (this build's; bug reports 440 and 441): where an online joiner's own camera faced
+    /// after its tick, as `Camera::face_yaw`'s yaw. The host turns that player's camera to it after
+    /// the update, so both sides move the player the same way (the joiner's mouse turns never
+    /// reached the host's copy of its camera). None: the camera as it is.
+    pub yaw: Option<f32>,
 }
 
 impl Default for CameraPad {
     fn default() -> Self {
-        Self { right_x: 128, right_y: 128, r3_held: false, r3_pressed: false, mouse: [0.0; 2] }
+        Self { right_x: 128, right_y: 128, r3_held: false, r3_pressed: false, mouse: [0.0; 2], yaw: None }
     }
 }
 
@@ -729,6 +734,24 @@ impl FollowCamera {
     }
 
     /// The view rows: forward from the eye to the focus, and the row R = up × forward.
+    /// The camera's yaw: the polar angle of the eye about the focus (`polar`'s second part).
+    pub fn yaw(&self) -> f32 {
+        let b = sub(self.eye, self.focus);
+        b[2].atan2(b[0])
+    }
+
+    /// Online (bug reports 440 and 441): the eye turned about the focus to `yaw` (as `yaw` gives
+    /// it), its distance across and its height kept, with the yaw the next tick starts from.
+    pub fn face_yaw(&mut self, yaw: f32) {
+        let b = sub(self.eye, self.focus);
+        let r = b[0].hypot(b[2]);
+        if !yaw.is_finite() || r < 1e-4 {
+            return;
+        }
+        self.eye = [self.focus[0] + r * yaw.cos(), self.eye[1], self.focus[2] + r * yaw.sin()];
+        self.current[1] = yaw;
+    }
+
     pub fn rows(&self) -> (Vec3, Vec3) {
         let v = sub(self.focus, self.eye);
         let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(f32::MIN_POSITIVE);
@@ -869,6 +892,22 @@ mod tests {
             assert!((p[0] - r).abs() < 2e-3 && (p[2] - e).abs() < 2e-3, "tick {t}: {p:?} vs ({r}, {e})");
         }
         assert!((c.eye[1] - 3.9357).abs() < 2e-3 && (c.eye[2] + 9.5493).abs() < 2e-3, "{:?}", c.eye);
+    }
+
+    /// Online (bug reports 440 and 441): the host's copy of a joiner's camera turned to the yaw the
+    /// joiner's own camera has faces the same way, at the same distance and height.
+    #[test]
+    fn face_yaw_turns_the_eye_about_the_focus() {
+        let hero = still(2.0);
+        let mut c = camera_at([0.0, 3.9357, -9.5493], &hero);
+        let (eye, focus) = (c.eye, c.focus);
+        let across = (eye[0] - focus[0]).hypot(eye[2] - focus[2]);
+        c.face_yaw(1.0);
+        assert!((c.yaw() - 1.0).abs() < 1e-5, "{}", c.yaw());
+        assert!(((c.eye[0] - c.focus[0]).hypot(c.eye[2] - c.focus[2]) - across).abs() < 1e-4);
+        assert_eq!((c.eye[1], c.focus), (eye[1], focus));
+        let (forward, _) = c.rows();
+        assert!((forward[2].atan2(forward[0]) - (1.0 - std::f32::consts::PI)).abs() < 1e-4);
     }
 
     #[test]
