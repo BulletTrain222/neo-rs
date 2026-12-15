@@ -71,6 +71,11 @@ player number). Two friends who are both away from the host do not see each othe
    Change the **Port** row (for example to 47818). The address to give your friend then ends in
    `:47818`, or the friend sets the same port on their Port row and types the address alone.
 
+**The multiplayer sweep (scripts/mp_sweep.py, 2026-12-15).** Plays the same key presses alone, as an online joiner and
+as the host's copy of that joiner, and prints what differs, for a person to look into. Round 1 covered moving, the
+camera, a fight, the Strafe lock-on mod, hits and the quick panel, the menus and a talk box, and found two joiner bugs
+(the map shortcut in its own open quick panel, and a jump drawn with its own panel open). STATUS has the details.
+
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each
 part of a split screen, draws its own player's arrow in that player's colour.

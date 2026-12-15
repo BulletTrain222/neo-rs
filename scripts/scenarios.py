@@ -11589,6 +11589,42 @@ def joiner_menus(env):
 
 
 PY_DRIVERS['joiner_menus'] = joiner_menus
+
+
+def joiner_panels(env):
+    """Online, the joiner's own quick item panel (found by the multiplayer sweep, scripts/mp_sweep.py): the joiner's
+    window gets Up (opens its quick panel), Left and Space as its own keyboard events, from its play tick 240 (its own
+    moves are its own from tick 150). Its own open panel must take Left (no map page; the map shortcut looked at the
+    host's player 1's panels) and Space (it uses the item; no jump drawn on the joiner, the host's copy never jumped).
+    NEOPETS_TRACE_SELF gives the joiner's drawn player every 5 ticks. With NEOPETS_NET_OWN_PANELS=0 and
+    NEOPETS_NET_PREDICT_PANELS=0 the old rules come back."""
+    host, join = online_pair('joiner_panels', '47863', dict(env, NEOPETS_COOP_KEEP='1', NEOPETS_TRACE_SELF='5', **STILL),
+                             dict(env, NEOPETS_COOP_KEEP='1', NEOPETS_BACKGROUND_INPUT='1', NEOPETS_TRACE_PAGES='1', NEOPETS_TRACE_SELF='5',
+                                  NEOPETS_KEYS_FROM_PLAY='240', NEOPETS_CHAT_KEYS='1:Up;2:Left;3:Space'),
+                             host_args=('--screenshot', os.path.join('private', 'shots', 'joiner_panels_host.png'), '--screenshot-at', '110'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'joiner_panels_join.png'), '--screenshot-at', '75'))
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    keys = re.findall(r'^KEY tick (\d+) (\w+) (\w+)', join, re.M)
+    if len(keys) < 6:
+        return f'the joiner pressed {len(keys)} of 6 key events ({keys})'
+    first, space = int(keys[0][0]), int(keys[4][0])
+    rows = [(int(t), int(s), p) for t, s, p in re.findall(r'^SELF join tick (\d+) P2 at \([^)]*\) state (\d+) .* panels (\d\d)$', join, re.M) if int(t) >= first]
+    before = [p for t, _, p in rows if t < space]
+    if not before or before[-1][0] != '1':
+        return f"the joiner's quick panel was not open when Space was pressed (tick {space}; panels {before[-3:]})"
+    jumped = [t for t, s, _ in rows if s in (7, 8, 9, 10)]
+    if jumped:
+        return f"the joiner drew its hero jumping on ticks {jumped[:6]} with its own quick panel open"
+    pages = [(int(t), a, b) for t, a, b in re.findall(r'^PAGES tick (\d+) page (\d+) -> (\d+)', join, re.M) if int(t) >= first]
+    if pages:
+        return f"a page opened on the joiner ({pages}): Left in its own open quick panel opened the map"
+    return None
+
+
+PY_DRIVERS['joiner_panels'] = joiner_panels
+SCENARIOS.append(("multiplayer sweep: online, the joiner's own open quick panel takes Space (no jump drawn) and Left (no map page)",
+                  "this build's own (docs/MULTIPLAYER.md; main.rs map shortcut, play.rs predict_step)", 0, 934, ['--py', 'joiner_panels'], {}, None))
 SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open and close its pause menu and item screen, and its hero stands while one is open",
                   "this build's own option (docs/MULTIPLAYER.md, Menus; coop.rs own_page)", 0, 934, ['--py', 'joiner_menus'], {}, None))
 

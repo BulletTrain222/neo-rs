@@ -27032,7 +27032,12 @@ impl Play {
         // Tor's swings start here at once too (the host's game decides what they hit): with a
         // weapon, not stunned. Roberta's attacks and the air attacks stay the host's.
         let swings = who == 0 && self.weapon.is_some() && !self.player.statuses.active(neopets_sim::status::STUN) && crate::envs::var("NEOPETS_NET_PREDICT_ATTACK").map_or(true, |v| v.trim() != "0");
-        let mv = HeroInput { side: input.side, forward: input.forward, run: input.run, jump: input.jump, cross_held: input.cross_held, guard: input.guard, l2: input.l2, attack: input.attack && swings, attack_held: input.attack_held && swings, ..HeroInput::default() };
+        // Its own open quick item or Mote panel takes Cross and the attack, and a stun the jump, as the host's step
+        // does (found by the multiplayer sweep: a joiner's Space in its own open panel drew a jump the host never
+        // made). NEOPETS_NET_PREDICT_PANELS=0 (diagnostic): not, as before.
+        let held = crate::envs::var("NEOPETS_NET_PREDICT_PANELS").map_or(true, |v| v.trim() != "0")
+            && (self.player.quick.open || self.player.mote_panel.open || self.player.statuses.active(neopets_sim::status::STUN));
+        let mv = HeroInput { side: input.side, forward: input.forward, run: input.run, jump: input.jump && !held, cross_held: input.cross_held, guard: input.guard, l2: input.l2, attack: input.attack && swings && !held, attack_held: input.attack_held && swings && !held, ..HeroInput::default() };
         self.camera_step(pad);
         let (forward, left) = self.player.camera.rows();
         self.player.l1_held = mv.guard;
@@ -28137,15 +28142,18 @@ impl Play {
     /// The current world's Whinnies (entity, mode, place), and how near the closest two penned ones stand (diagnostic,
     /// NEOPETS_TRACE_PENNED; bug report 443).
     /// NEOPETS_TRACE_SELF (diagnostic, the multiplayer sweep): one player's line: place, state, facing and camera
-    /// yaws, health, magic, swing, lock and hero. Player 0 is `player`, i is `others[i - 1]`.
+    /// yaws, health, magic, swing, the game's lock, hero, the Strafe lock-on mod's target and whether its quick item and
+    /// Mote panels are open. Player 0 is `player`, i is `others[i - 1]`.
     pub fn diag_player(&self, i: usize) -> Option<String> {
         let p = if i == 0 { &self.player } else { self.others.get(i - 1)? };
         let q = p.loco.position();
         let f = p.loco.facing;
         Some(format!(
-            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {}",
+            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {} target {:?} panels {}{}",
             q[0], q[1], q[2], p.loco.state, f[0].atan2(f[2]), p.camera.yaw(), p.hero_hp, p.hero_max, p.hero_mp, p.hero_mp_max,
-            p.attack.as_ref().map(|a| (a.sub, a.f)), p.lock, p.who
+            p.attack.as_ref().map(|a| (a.sub, a.f)), p.lock, p.who, p.lock_on.target,
+            // Player 1's panels are the game's own fields; another player's are its own.
+            if i == 0 { self.quick.open } else { p.quick.open } as u8, if i == 0 { self.mote_panel.open } else { p.mote_panel.open } as u8
         ))
     }
 

@@ -213,13 +213,14 @@ pub fn test_keys(
     play: Option<Res<crate::PlayState>>,
     mut start: Local<Option<f64>>,
 ) {
-    // NEOPETS_KEYS_FROM_PLAY (diagnostic, the multiplayer sweep): the times count from the first frame with a game
-    // 60 ticks in (a window alone and a joiner then press at the same point of their games), and each press
-    // prints "KEY tick T name Pressed/Released" with the play tick.
-    let from_play = crate::envs::var_os("NEOPETS_KEYS_FROM_PLAY").is_some();
+    // NEOPETS_KEYS_FROM_PLAY=n (diagnostic, the multiplayer sweep): the times count from the first frame with a game
+    // n ticks in (60 if not a number; a window alone and a joiner then press at the same point of their games; a
+    // joiner's own moves are its own from tick 150, play.rs PREDICT_SETTLE), and each press prints
+    // "KEY tick T name Pressed/Released" with the play tick.
+    let from_play = crate::envs::var("NEOPETS_KEYS_FROM_PLAY").ok().map(|v| v.trim().parse::<u64>().unwrap_or(60));
     let tick = play.as_ref().map(|p| p.play.ticks);
-    if from_play && start.is_none() {
-        if tick.is_some_and(|t| t >= 60) {
+    if let Some(n) = from_play.filter(|_| start.is_none()) {
+        if tick.is_some_and(|t| t >= n) {
             *start = Some(time.elapsed_secs_f64());
         } else {
             return;
@@ -276,7 +277,7 @@ pub fn test_keys(
         },
     };
     let say = |state: bevy::input::ButtonState| {
-        if from_play {
+        if from_play.is_some() {
             println!("KEY tick {} {name} {state:?}", tick.unwrap_or(0));
         }
     };

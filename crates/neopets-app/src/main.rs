@@ -2025,10 +2025,15 @@ fn step_sim(
                 // SPEC-0035 section 6: the map and journal shortcuts take the D-pad's Left and
                 // Right edges while no quick panel is open or opening and no box is up.
                 let l = play.play.panel_latch;
+                // A joiner's own quick item and Mote panels are its player's (player 2's, as the host sends them),
+                // not player 1's (found by the multiplayer sweep: a joiner's Left in its own open panel opened the
+                // map). NEOPETS_NET_OWN_PANELS=0 (diagnostic): player 1's, as before.
+                let own = play.play.others.first().filter(|_| play.play.net_follow && crate::envs::var("NEOPETS_NET_OWN_PANELS").map_or(true, |v| v.trim() != "0"));
+                let panels_open = own.map_or(play.play.quick.open || play.play.mote_panel.open, |o| o.quick.open || o.mote_panel.open);
                 let ctx = menus::Ctx {
                     game_over: play.play.death.page.is_some() || play.play.death.flag_e,
                     dpad: if l.left { menus::LEFT } else { 0 } | if l.right { menus::RIGHT } else { 0 },
-                    shortcuts: !play.play.quick.open && !play.play.mote_panel.open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy() && !play.play.gallery_on(),
+                    shortcuts: !panels_open && !l.up && !l.down && !play.play.dialogue_open && !play.play.race_busy() && !play.play.gallery_on(),
                     book_gate: play.play.books.gate(),
                     book_index: play.play.books.index(),
                     box_busy: play.play.dialogue_open && play.play.textbox.open,
