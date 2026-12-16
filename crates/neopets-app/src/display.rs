@@ -43,7 +43,7 @@ pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
 pub const SOUND_PAGE: u8 = 3;
 /// The rows on the Gameplay page, which shares the Display page's window and settings file; the
 /// other rows are the Display page's.
-pub const GAMEPLAY_ROWS: [usize; 8] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, OPENING_ROW, DEV_MODE_ROW];
+pub const GAMEPLAY_ROWS: [usize; 8] = [17, OPENING_ROW, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DEV_MODE_ROW];
 /// The Multiplayer page's Difficulty row, on its Players tab (on the Gameplay page until
 /// 2026-12-07, when the user moved it: "I think most people would only use that there"): this
 /// build's optional co-op difficulty scaling (the user's request of 2026-12-05;
@@ -2530,7 +2530,7 @@ mod tests {
     fn viewport_fits_the_aspect() {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
-        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, 104, 90]);
+        assert_eq!(page_rows(1), [17, 104, 18, 19, 20, 44, 63, 90]);
         // The Camera turning row: Free by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Free");
