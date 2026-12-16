@@ -83,7 +83,9 @@ key online. A save point stays player 1's (the host's save). Round 3 found press
 press area and the near test answering player 1 only; any player works them now. Round 4: a joiner now sees its own
 Square caption in words (Buy, Examine, a press area's words). Round 6: player 2 on a dig site digs it (player 1 is
 brought over to dig), and player 2 coming near a boss starts its fight for both. Round 7: a joiner follows the host
-into a house of the user's (its welcome used to put it back outside, asking again every few seconds). STATUS has the details.
+into a house of the user's (its welcome used to put it back outside, asking again every few seconds). Round 8: an
+event area's hurt, heal, status, kill and drop act on the player who walked in (a kill knocks another player down).
+STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

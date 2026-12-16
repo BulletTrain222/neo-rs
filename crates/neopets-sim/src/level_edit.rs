@@ -1015,6 +1015,10 @@ pub enum Action {
     Choose,
     /// `or`: in a `choose`, where one part ends and the next begins.
     Or,
+    /// Never written in a level (the runner's own mark, this build's multiplayer): the hero actions after it (heal,
+    /// hurt, status, kill, drop) act on player N's hero, 0 being player 1's; put before the actions of an event a
+    /// player set off by walking (the multiplayer sweep, 2026-12-16: they all fell on player 1).
+    Player(u8),
     /// `pick LIST` (part 88): list piece `LIST` picks one of its pieces again, each as likely; until the next pick,
     /// actions and tests that name the list mean that piece.
     Pick(u32),
@@ -6916,6 +6920,8 @@ pub fn action_text(a: &Action) -> String {
         Action::Random { name, lo, hi } => format!("random {name} {lo} {hi}"),
         Action::Choose => "choose".into(),
         Action::Or => "or".into(),
+        // Never in a level; shown as a comment where a queue is listed.
+        Action::Player(k) => format!("# player {}", *k as u32 + 1),
         Action::Pick(id) => format!("pick {id}"),
         Action::Best(name) => format!("best {name}"),
         Action::Finish { id, won } => format!("mode {id} {}", if *won { "win" } else { "lose" }),
@@ -13168,6 +13174,8 @@ cut 4 at 900 0 900 size 2 2 2
             Action::Random { .. } => 80,
             Action::Choose => 81,
             Action::Or => 82,
+            // The runner's own mark, never in a level: no form, outside the counted kinds.
+            Action::Player(_) => ACTION_KINDS,
             Action::Pick(_) => 83,
             Action::Best(_) => 84,
             Action::Finish { .. } => 85,

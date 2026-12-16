@@ -116,6 +116,10 @@ CASES = {
               "a door into a house of the user's (an interior) by Square, then walking there (Doors take: Only you)"),
     'house_both': ('909', dict(world('house'), NEOPETS_NET_ALONE='0', NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;3:E;7:W+;8:W-;9:S+;10:S-', 13,
                    "the same house door with Doors take: Both"),
+    # Round 8.
+    'heroev': ('909', dict(world('heroev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.45:W-;3:W+;3.4:W-;5:W+;5.4:W-', 11,
+               "walking into a trap area that hurts 40, a spring area that heals 20 and an area that drops the hero on a point"),
+    'killev': ('909', dict(world('killev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.45:W-', 9, "walking into an area whose action kills the hero"),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
 }
 
@@ -170,6 +174,11 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_talk'): {'909': GO, '91000': f'name "Talk"\nstart at 0 0 0\nadd 4 character 724 0 at {L} 0 8.5\ntalk 5 4\nnode 5 1 "Oscar" "Hello there" do money 10'},
     os.path.join(LEVELS, 'sweep_house'): {'909': GO, '91000': f'name "Yard"\nstart at 0 0 0\ndoor 1 go 91001 2 at {L} 0 7 size 3 4 1',
                                           '91001': 'name "House"\ninterior\nstart at 0 0 0\npoint 2 at 0 0 0'},
+    os.path.join(LEVELS, 'sweep_heroev'): {'909': GO, '91000': f'name "Traps"\nstart at 0 0 0\npoint 4 at {L} 3 30\n'
+                                                                f'event 1 box at {L} 0 6 size 3 2 2 once do hurt 40\n'
+                                                                f'event 2 box at {L} 0 9 size 3 2 2 once do heal 20\n'
+                                                                f'event 3 box at {L} 0 12 size 3 2 2 once do drop 4'},
+    os.path.join(LEVELS, 'sweep_killev'): {'909': GO, '91000': f'name "Kill"\nstart at 0 0 0\nevent 1 box at {L} 0 6 size 3 2 2 once do kill'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }

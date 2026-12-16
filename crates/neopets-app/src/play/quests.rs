@@ -703,7 +703,17 @@ impl Play {
                     // Part 89: a gone, pickup or defeat of a copy: the piece's id in its actions means the copy (part 90:
                     // a touch's or hit's piece means the thing that touched or was hit).
                     let actions = self.named_as(id, &e.trigger, le::closed(&e.actions));
+                    // Another player walked in or out: the hero actions are its hero's (the multiplayer sweep,
+                    // 2026-12-16: a trap's hurt or a spring's heal fell on player 1). NEOPETS_COOP_LEVEL=0 (diagnostic):
+                    // player 1's, as before.
+                    let mark = by > 0 && crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+                    if mark {
+                        self.event_queue.push_back(Do::Player(by.min(u8::MAX as usize) as u8));
+                    }
                     self.event_queue.extend(actions);
+                    if mark {
+                        self.event_queue.push_back(Do::Player(0));
+                    }
                     if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         // (Who walked in or out, for the walk's triggers: part 57.)
                         let who = if matches!(e.trigger, Trigger::Area | Trigger::Leave) { format!(" by player {}", by + 1) } else { String::new() };
@@ -758,6 +768,7 @@ impl Play {
         if self.lane_cuts != cuts {
             self.event_queue.clear();
             self.event_lanes.clear();
+            self.event_hero = 0;
         } else {
             kept.append(&mut self.event_lanes);
             self.event_lanes = kept;
@@ -768,6 +779,7 @@ impl Play {
     fn lane_swap(&mut self, lane: EventLane) -> EventLane {
         EventLane {
             queue: std::mem::replace(&mut self.event_queue, lane.queue),
+            hero: std::mem::replace(&mut self.event_hero, lane.hero),
             wait: std::mem::replace(&mut self.event_wait, lane.wait),
             walk: std::mem::replace(&mut self.event_walk, lane.walk),
             anim: std::mem::replace(&mut self.event_anim, lane.anim),
@@ -778,6 +790,7 @@ impl Play {
     fn cut_lanes(&mut self) {
         self.event_queue.clear();
         self.event_lanes.clear();
+        self.event_hero = 0;
         self.lane_cuts = self.lane_cuts.wrapping_add(1);
     }
 
@@ -847,12 +860,18 @@ impl Play {
                     continue;
                 }
                 Do::Or => continue,
+                // Whose hero the hero actions after it act on (the runner's own mark).
+                Do::Player(k) => {
+                    self.event_hero = *k as usize;
+                    continue;
+                }
                 Do::Meanwhile => {
                     let queue = le::take_block(&mut self.event_queue);
                     if trace {
                         println!("      EVENT LANE on tick {}: {queue:?}", self.ticks);
                     }
-                    self.event_lanes.push(EventLane { queue, ..Default::default() });
+                    // A lane acts on the same player's hero as the actions it came from.
+                    self.event_lanes.push(EventLane { queue, hero: self.event_hero, ..Default::default() });
                     continue;
                 }
                 Do::Else | Do::End => continue,
@@ -1117,6 +1136,28 @@ impl Play {
         self.user_shot = false;
     }
 
+    /// Runs `f` with the hero the running actions' hero actions act on (`event_hero`) as `player`: another player is
+    /// swapped in for it, as a strike on it is (its hero, weapon and shield), with its co-op step's rules (at 0 HP it
+    /// goes down). Player 1 runs as it is; for a player down or gone they do nothing.
+    fn as_event_hero(&mut self, f: impl FnOnce(&mut Self)) {
+        let Some(k) = self.event_hero.checked_sub(1).filter(|&k| k < self.others.len() && !self.coop_running && self.others[k].down.is_none()) else {
+            if self.event_hero == 0 || self.coop_running {
+                f(self);
+            }
+            return;
+        };
+        self.swap_player(k);
+        let saved = (self.hero_index, self.weapon, self.shield, self.coop_seat);
+        let who = self.player.who.min(1);
+        (self.hero_index, self.weapon, self.shield) = (who, self.equipment.entries[0][who], self.equipment.entries[1][who]);
+        self.coop_running = true;
+        self.coop_seat = k;
+        f(self);
+        (self.hero_index, self.weapon, self.shield, self.coop_seat) = saved;
+        self.coop_running = false;
+        self.swap_player(k);
+    }
+
     /// One event action.
     fn event_action(&mut self, a: Do) {
         // Part 88: a list named means its pick.
@@ -1377,30 +1418,31 @@ impl Play {
             Do::Save => {
                 self.save_open = true;
             }
-            Do::Heal => {
-                self.player.hero_hp = self.player.hero_max;
-                self.player.hero_mp = self.player.hero_mp_max;
-            }
+            // The hero actions act on `event_hero`'s hero (`as_event_hero`).
+            Do::Heal => self.as_event_hero(|p| {
+                p.player.hero_hp = p.player.hero_max;
+                p.player.hero_mp = p.player.hero_mp_max;
+            }),
             // Part 34: the hero's health and statuses, his death, control, start pose and falls, and the hazards.
-            Do::HealBy(n) => {
-                if self.player.loco.state != hero_states::DEAD {
-                    self.player.hero_hp = (self.player.hero_hp + n as i32).min(self.player.hero_max);
+            Do::HealBy(n) => self.as_event_hero(|p| {
+                if p.player.loco.state != hero_states::DEAD {
+                    p.player.hero_hp = (p.player.hero_hp + n as i32).min(p.player.hero_max);
                 }
-            }
-            Do::Hurt { n, knock, from } => {
-                let at = from.and_then(|id| self.user_place(id));
+            }),
+            Do::Hurt { n, knock, from } => self.as_event_hero(|p| {
+                let at = from.and_then(|id| p.user_place(id));
                 let away = match at {
-                    Some(p) => self.away_from(p),
+                    Some(x) => p.away_from(x),
                     None => {
-                        let f = self.player.loco.facing;
+                        let f = p.player.loco.facing;
                         [-f[0], 0.0, -f[2]]
                     }
                 };
-                self.hero_hit(n as f32, knock, false, away, "a hurt action".into());
-            }
-            Do::Status { code, seconds } => {
-                self.hero_status(code as i32, seconds);
-            }
+                p.hero_hit(n as f32, knock, false, away, "a hurt action".into());
+            }),
+            Do::Status { code, seconds } => self.as_event_hero(|p| {
+                p.hero_status(code as i32, seconds);
+            }),
             // Part 47: the hero, the party and Motes.
             Do::Switch { hero, effects, fade } => self.user_switch(hero, effects, fade),
             Do::Swap(mode) => {
@@ -1412,22 +1454,27 @@ impl Play {
             }
             Do::Equip { mote, word, hero } => self.user_equip(mote, word, hero),
             Do::Charge { mote, word, n } => self.user_charge(mote, word, n),
-            Do::Kill => {
-                if self.player.loco.state != hero_states::DEAD {
-                    self.default_death();
+            // Another player's kill is its fall (it goes down, as at 0 HP), not the game's death.
+            Do::Kill => self.as_event_hero(|p| {
+                if p.coop_running {
+                    p.player_falls();
+                } else if p.player.loco.state != hero_states::DEAD {
+                    p.default_death();
                 }
-            }
+            }),
             Do::Control(on) => self.world.user_lock = !on,
             Do::Checkpoint(p) => {
                 if let Some(pose) = self.point_pose(p) {
                     self.world.user_start = Some(pose);
                 }
             }
-            Do::Drop(p) => {
-                self.drop_hero(p);
-            }
+            Do::Drop(point) => self.as_event_hero(|p| {
+                p.drop_hero(point);
+            }),
             // Part 35's block words are taken by the runner (`lane_run`) before they get here.
             Do::If(_) | Do::Else | Do::End | Do::Repeat(_) | Do::Meanwhile | Do::Choose | Do::Or => {}
+            // (Taken by the runner too; here when one comes another way.)
+            Do::Player(k) => self.event_hero = k as usize,
             // Part 39: the HUD clock, a minigame started or stopped.
             Do::Clock(d) => self.clock_do(d),
             Do::Game { id, on } => self.game_do(id, on),
@@ -2623,6 +2670,7 @@ impl Play {
         self.event_queue.clear();
         self.event_lanes.clear();
         self.event_wait = 0;
+        self.event_hero = 0;
         match (point, at) {
             (_, Some((p, yaw))) => {
                 let r = yaw.to_radians();
@@ -2855,6 +2903,8 @@ pub(super) const USER_RESPAWN: u8 = 0xFE;
 #[derive(Default)]
 pub(super) struct EventLane {
     queue: std::collections::VecDeque<le::Action>,
+    /// Whose hero its hero actions act on (`Play::event_hero`).
+    hero: usize,
     wait: u32,
     walk: Option<(u64, u32)>,
     anim: Option<(u64, u32, u32)>,

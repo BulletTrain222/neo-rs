@@ -3646,6 +3646,9 @@ pub struct Play {
     /// The level editor's event actions waiting to run, in order (a text waits for its box to close), and a warp one
     /// asked for: world pack and entry record (main.rs carries it out).
     event_queue: std::collections::VecDeque<neopets_sim::level_edit::Action>,
+    /// The player whose hero the running actions' hero actions (heal, hurt, status, kill, drop) act on: 0 player 1, k
+    /// `others[k - 1]`; set by the runner's `player` marks round the actions of an event a player set off by walking.
+    event_hero: usize,
     pub edit_warp: Option<(u32, u32)>,
     /// A `go` action to another world: its pack and entry point (main.rs makes the trip).
     pub edit_go: Option<(u32, u32)>,
@@ -4704,6 +4707,7 @@ impl Play {
             dev_spawns: Vec::new(),
             added_here: HashMap::new(),
             event_queue: Default::default(),
+            event_hero: 0,
             edit_warp: None,
             edit_go: None,
             land_trip: None,
@@ -20917,6 +20921,27 @@ impl Play {
     /// so no block; no armour, Motes or petpet; status scale 1), Taking a hit (the dialogue box
     /// discards hits; a dead hero takes none; Tor's charge sub-states 1 and 10 are busy), the
     /// deduct and the default death, and the knockback. Returns whether the hero died.
+    /// Local co-op and online: the player in `player` at 0 HP goes down (its death clip; revived in `coop_step`), with
+    /// no game over; with Revive off another player's fall ends the game.
+    pub(super) fn player_falls(&mut self) {
+        self.player.hero_hp = 0;
+        // Revive off (Multiplayer page): another player's fall ends the game.
+        if self.coop_running && !self.coop_revive {
+            self.coop_lost = true;
+        }
+        if self.player.down.is_none() {
+            self.player.down = Some(0);
+            self.player.revive = 0;
+            self.player.attack = None;
+            self.player.r_attack = None;
+            self.player.loco.state = hero_states::DEAD;
+            // A player who goes down on a ladder or other hold drops (reports 322 to 324).
+            self.player.loco.body.no_gravity = false;
+            self.player.loco.body.no_snap = false;
+            self.player.loco.set_death_clip(neopets_sim::death::death_clip(None).0);
+        }
+    }
+
     fn hero_hit(&mut self, damage: f32, knockback: f32, blocked: bool, attacker_facing: [f32; 3], what: String) -> bool {
         // A joiner (net.rs) takes no hits of its own: the host's health comes with each state.
         // (Part 91: nor while a minigame's end screen is up.)
@@ -20992,22 +21017,7 @@ impl Play {
         // with no game over.
         let partner_up = self.coop_revive && !self.coop_running && (self.others.iter().any(|o| o.down.is_none()) || self.net_apart);
         if self.player.hero_hp <= 0 && (self.coop_running || partner_up) {
-            self.player.hero_hp = 0;
-            // Revive off (Multiplayer page): another player's fall ends the game.
-            if self.coop_running && !self.coop_revive {
-                self.coop_lost = true;
-            }
-            if self.player.down.is_none() {
-                self.player.down = Some(0);
-                self.player.revive = 0;
-                self.player.attack = None;
-                self.player.r_attack = None;
-                self.player.loco.state = hero_states::DEAD;
-                // A player who goes down on a ladder or other hold drops (reports 322 to 324).
-                self.player.loco.body.no_gravity = false;
-                self.player.loco.body.no_snap = false;
-                self.player.loco.set_death_clip(neopets_sim::death::death_clip(None).0);
-            }
+            self.player_falls();
             return false;
         }
         if self.player.hero_hp <= 0 {

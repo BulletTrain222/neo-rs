@@ -11753,6 +11753,17 @@ def sweep_level_pieces(case):
             # Round 6: player 2 coming within a boss's reach starts its fight (Juppie's, in 1217) for both.
             w = (sweep_last(host, 'world'), sweep_last(join, 'world'))
             return None if w == (1217, 1217) else f"player 2 near the boss left the worlds at {w} (host, joiner), not the fight's 1217"
+        if case == 'heroev':
+            # Round 8: event areas player 2 walks into whose actions act on the hero: hurt 40, heal 20, drop on a point
+            # 30 along the lane. They are player 2's (before, player 1 lost and gained the health and was dropped).
+            rows = m.parse(os.path.join(m.OUT, 'heroev_host.log'))[1]
+            p1, p2 = rows.get('P1', []), rows.get('P2', [])
+            if not p1 or not p2:
+                return 'no player lines on the host'
+            hp = (min(r['hp'] for r in p2), p2[-1]['hp'], min(r['hp'] for r in p1))
+            far = (max(r['at'][2] for r in p1), p2[-1]['at'][2])
+            ok = hp == (110, 130, 150) and far[0] < 2.0 and far[1] > 28.0
+            return None if ok else f"player 2's hurt, heal and drop: lowest and last health of player 2 and lowest of player 1 {hp} (not (110, 130, 150)), farthest player 1 and last player 2 along the lane {far} (not under 2 and past 28)"
         if case == 'house_both':
             # Round 7: a house of the user's (an interior) with Doors take Both: both windows end inside (the joiner's
             # welcome used to put it back outside the door, and it asked again every few seconds).
@@ -11783,7 +11794,8 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('sign', 'player 2\'s Square at a sign of the user\'s opens its words'),
                     ('dig', 'player 2 on a dig site of the user\'s, its map held, digs it up (player 1 brought over to dig)'),
                     ('boss', 'player 2 coming near a boss of the user\'s starts its fight for both'),
-                    ('house_both', 'player 2 takes a door into a house of the user\'s with Doors take Both, and the joiner comes in too')):
+                    ('house_both', 'player 2 takes a door into a house of the user\'s with Doors take Both, and the joiner comes in too'),
+                    ('heroev', 'event areas player 2 walks into hurt, heal and drop player 2, not player 1')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

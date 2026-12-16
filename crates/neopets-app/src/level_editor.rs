@@ -5688,6 +5688,8 @@ impl DoKind {
             EvAction::Pick(_) => DoKind::Pick,
             EvAction::Choose => DoKind::Choose,
             EvAction::Or => DoKind::Or,
+            // The runner's own mark, never in a level (never listed).
+            EvAction::Player(_) => DoKind::Or,
             // Part 91.
             EvAction::Finish { .. } => DoKind::Finish,
             EvAction::SpawnCopy(_) => DoKind::SpawnCopy,
