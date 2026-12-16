@@ -102,6 +102,8 @@ CASES = {
     'pickupev': ('909', world('pickupev'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, 'picking up an added item with a pickup event (gives 10)'),
     'brokenev': ('909', world('brokenev'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;5.5:F;6.5:F;7:F', 10, 'breaking an added crate with a broken event (gives 10)'),
     'water': ('909', world('water'), '1:W+;2:W-', 9, 'walking into deep water (back to point 2 near the start)'),
+    'climbwall': ('909', world('climbwall'), '1:W+;4:W-;5:S+;6:S-', 9, 'walking onto a climbing wall and climbing it'),
+    'wade': ('909', world('wade'), '1:W+;3:W-', 6, 'walking through wading water'),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
 }
 
@@ -145,6 +147,8 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_pickupev'): {'909': GO, '91000': f'name "Pickup"\nstart at 0 0 0\nadd 1 item 54 at {L} 0 6.5\nevent 2 pickup 1 do money 10'},
     os.path.join(LEVELS, 'sweep_brokenev'): {'909': GO, '91000': f'name "Broken"\nstart at 0 0 0\nbreakable 1 909 3 at {L} 0 8.5\nevent 2 broken 1 do money 10\nevent 9 enter once do give 98 1'},
     os.path.join(LEVELS, 'sweep_water'): {'909': GO, '91000': f'name "Water"\nstart at 0 0 0\npoint 2 at {L} 0 2\nwater 1 deep back 2 at {L} 0 10 size 6 2 6'},
+    os.path.join(LEVELS, 'sweep_climbwall'): {'909': GO, '91000': f'name "Climb"\nstart at 0 0 0\nclimbwall 1 solid at {L} 0 8 turn 180 0 0 size 4 8 0.5'},
+    os.path.join(LEVELS, 'sweep_wade'): {'909': GO, '91000': f'name "Wade"\nstart at 0 0 0\nwater 1 wade at {L} 0 10 size 6 1 10'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }

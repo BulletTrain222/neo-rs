@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 48;
+const PROTOCOL: u16 = 49;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at

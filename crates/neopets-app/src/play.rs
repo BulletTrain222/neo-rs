@@ -28264,17 +28264,24 @@ impl Play {
     /// NEOPETS_TRACE_PENNED; bug report 443).
     /// NEOPETS_TRACE_SELF (diagnostic, the multiplayer sweep): one player's line: place, state, facing and camera
     /// yaws, health, magic, swing, the game's lock, hero, the Strafe lock-on mod's target and whether its quick item and
-    /// Mote panels are open. Player 0 is `player`, i is `others[i - 1]`.
+    /// Mote panels are open, and its Square caption's words. Player 0 is `player`, i is `others[i - 1]`.
     pub fn diag_player(&self, i: usize) -> Option<String> {
         let p = if i == 0 { &self.player } else { self.others.get(i - 1)? };
+        // Another player's: its words (Buy, a sign's, a press area's), else its talk or door prompt's label.
+        let words = if i == 0 {
+            self.square_caption().map(<[u8]>::to_vec)
+        } else {
+            p.captions.4.clone().or_else(|| (if p.captions.1 { Some(8) } else { p.captions.0 }).and_then(|id| self.labels.get(id as usize).cloned()))
+        };
         let q = p.loco.position();
         let f = p.loco.facing;
         Some(format!(
-            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {} target {:?} panels {}{}",
+            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {} target {:?} panels {}{} words {:?}",
             q[0], q[1], q[2], p.loco.state, f[0].atan2(f[2]), p.camera.yaw(), p.hero_hp, p.hero_max, p.hero_mp, p.hero_mp_max,
             p.attack.as_ref().map(|a| (a.sub, a.f)), p.lock, p.who, p.lock_on.target,
             // Player 1's panels are the game's own fields; another player's are its own.
-            if i == 0 { self.quick.open } else { p.quick.open } as u8, if i == 0 { self.mote_panel.open } else { p.mote_panel.open } as u8
+            if i == 0 { self.quick.open } else { p.quick.open } as u8, if i == 0 { self.mote_panel.open } else { p.mote_panel.open } as u8,
+            words.map(|w| String::from_utf8_lossy(&w).into_owned())
         ))
     }
 

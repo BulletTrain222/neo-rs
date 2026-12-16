@@ -11609,7 +11609,7 @@ def joiner_panels(env):
     if len(keys) < 6:
         return f'the joiner pressed {len(keys)} of 6 key events ({keys})'
     first, space = int(keys[0][0]), int(keys[4][0])
-    rows = [(int(t), int(s), p) for t, s, p in re.findall(r'^SELF join tick (\d+) P2 at \([^)]*\) state (\d+) .* panels (\d\d)$', join, re.M) if int(t) >= first]
+    rows = [(int(t), int(s), p) for t, s, p in re.findall(r'^SELF join tick (\d+) P2 at \([^)]*\) state (\d+) .* panels (\d\d)(?: words .*)?$', join, re.M) if int(t) >= first]
     before = [p for t, _, p in rows if t < space]
     if not before or before[-1][0] != '1':
         return f"the joiner's quick panel was not open when Space was pressed (tick {space}; panels {before[-3:]})"
@@ -11682,11 +11682,11 @@ SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open an
 def sweep_pair(case, env):
     """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
     windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
-    NEOPETS_COOP_LEVEL and NEOPETS_NET_ADDED_KEYS go to both windows when set."""
+    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS and NEOPETS_NET_CAPTIONS go to both windows when set."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mp_sweep
     mp_sweep.write_levels()
-    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS') if k in env}
+    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS') if k in env}
     mp_sweep.run(exe, case, 'pair', add)
     read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
     return mp_sweep, read('host'), read('join')
@@ -11771,6 +11771,25 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))
+
+
+def joiner_captions(env):
+    """Online, the joiner's own Square caption in words (found by the multiplayer sweep round 4, 2026-12-16): the host
+    sent player 2's prompt numbers only, so a joiner never saw Buy and the item, a sign's Examine or a press area's own
+    words, which player 1 and a split-screen player 2 see. The host now sends them (net/codec.rs `p2_caption`). The
+    sweep's press case: the joiner walks into an event's press area with the words "Pull"; its own player's traced
+    words (NEOPETS_TRACE_SELF) must show them. NEOPETS_NET_CAPTIONS=0 sends none, as before."""
+    m, host, join = sweep_pair('press', env)
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    words = set(re.findall(r'^SELF \w+ tick \d+ P2 at .* words (Some\(".*?"\))', re.compile(r"\x1b\[[0-9;]*m").sub('', join), re.M))
+    return None if 'Some("Pull")' in words else f"the joiner's own caption never showed the press area's words (its words {sorted(words)})"
+
+
+PY_DRIVERS['joiner_captions'] = joiner_captions
+SCENARIOS.append(("multiplayer sweep: online, the joiner sees its own Square caption's words (a press area's)",
+                  "this build's own (docs/MULTIPLAYER.md; net/codec.rs p2_caption)", 0, 909, ['--py', 'joiner_captions'],
+                  {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_press'))}, None))
 
 
 def joiner_turn(env):

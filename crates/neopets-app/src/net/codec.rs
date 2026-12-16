@@ -204,6 +204,9 @@ pub struct State {
     pub panels: (bool, [i32; 4], u8, i32, bool, u8),
     /// Player 2's door prompt (its Square caption) for the joiner's HUD.
     pub p2_prompt: Option<u16>,
+    /// Player 2's Square caption in words (Buy and a price, a sign's Examine, a press area's own words), for the
+    /// joiner's HUD (before, a joiner saw none of these: found by the multiplayer sweep, 2026-12-16).
+    pub p2_caption: Option<Vec<u8>>,
     /// The world's breakables and items (revision counted up at each change; carried until the
     /// joiner acknowledges it), and the moving dropped items' places every tick.
     pub world_rev: u32,
@@ -959,6 +962,13 @@ impl State {
         w.i32(pn.3);
         w.u8(pn.5);
         w.u16(self.p2_prompt.map_or(u16::MAX, |p| p));
+        match &self.p2_caption {
+            Some(b) => {
+                w.u8(1);
+                w.bytes(b);
+            }
+            None => w.u8(0),
+        }
         w.u32(self.world_rev);
         match &self.world {
             Some(ws) => {
@@ -1084,6 +1094,7 @@ impl State {
         let entries = [r.i32()?, r.i32()?, r.i32()?, r.i32()?];
         let panels = (bits & 1 != 0, entries, r.u8()?, r.i32()?, bits & 2 != 0, r.u8()?);
         let p2_prompt = Some(r.u16()?).filter(|&p| p != u16::MAX);
+        let p2_caption = if r.u8()? == 1 { Some(r.bytes()?.to_vec()) } else { None };
         let world_rev = r.u32()?;
         let world = match r.u8()? {
             1 => Some(WorldSync::read(r)?),
@@ -1129,7 +1140,7 @@ impl State {
         let blocks = (0..n).map(|_| Some((r.u16()?, r.v3()?))).collect::<Option<Vec<_>>>()?;
         let colours = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
         let pings = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
-        Some(Self { tick, generation, pack, heroes, more, eye, focus, characters, flags, items, neopoints, talk, cut, events, shots, show, story, has_story, panels, p2_prompt, world_rev, world, moving, anim_times, page, difficulty, seat, rtt, cmd_ack, input_seq, input_extra, equip, pet, blocks, colours, pings })
+        Some(Self { tick, generation, pack, heroes, more, eye, focus, characters, flags, items, neopoints, talk, cut, events, shots, show, story, has_story, panels, p2_prompt, p2_caption, world_rev, world, moving, anim_times, page, difficulty, seat, rtt, cmd_ack, input_seq, input_extra, equip, pet, blocks, colours, pings })
     }
 }
 

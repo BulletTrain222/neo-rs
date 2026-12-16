@@ -67,6 +67,8 @@ impl crate::play::Play {
             // The joiner's Square caption: its talk prompt (label 8) over its door prompt, as
             // player 1's chooser shows them (a joiner's player can talk now).
             p2_prompt: p2.and_then(|o| if o.captions.1 { Some(8) } else { o.captions.0 }),
+            // NEOPETS_NET_CAPTIONS=0 (diagnostic): none sent, as before.
+            p2_caption: p2.and_then(|o| o.captions.4.clone()).filter(|_| !crate::envs::var("NEOPETS_NET_CAPTIONS").is_ok_and(|v| v.trim() == "0")),
             world_rev: 0,
             world: Some(WorldSync {
                 pack: self.world.pack,
@@ -273,6 +275,7 @@ impl crate::play::Play {
             (o.quick.open, o.quick.entries, o.quick.selection, o.quick.marker) = (pn.0, pn.1, pn.2 as usize, pn.3);
             (o.mote_panel.open, o.mote_panel.selection) = (pn.4, pn.5);
             o.captions.0 = s.p2_prompt;
+            o.captions.4 = s.p2_caption.clone();
         }
         self.net_seat = s.seat as usize;
         self.player_colours = s.colours;
