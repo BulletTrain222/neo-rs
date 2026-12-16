@@ -361,7 +361,9 @@ fn load_game_with(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
     for f in by_init {
         play.state.flags.insert(f);
     }
-    // The level editor's quests kept with this save (play/quests.rs), and the user's world it was saved in.
+    // The level editor's quests kept with this save (play/quests.rs), and the user's world it was saved in (a joiner's
+    // welcome brings the host's: only a welcome passes it).
+    let welcome = progress.is_some();
     play.progress = match progress {
         Some(p) => p,
         None => {
@@ -371,7 +373,7 @@ fn load_game_with(disc: &mut Disc, index: &ArchiveIndex, old: &play::Play, slot:
     };
     // The once-per-area items gained in the user's worlds, kept with the progress (part 48).
     play.once_from_progress();
-    play.return_to_user_world();
+    play.return_to_user_world(welcome);
     if let Some(trip) = play.land_trip.take() {
         play = land(disc, index, &play, trip)?;
     }

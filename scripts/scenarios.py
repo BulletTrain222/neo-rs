@@ -11682,11 +11682,11 @@ SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open an
 def sweep_pair(case, env):
     """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
     windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
-    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS and NEOPETS_NET_CAPTIONS go to both windows when set."""
+    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS and NEOPETS_NET_HOUSES go to both windows when set."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mp_sweep
     mp_sweep.write_levels()
-    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS') if k in env}
+    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES') if k in env}
     mp_sweep.run(exe, case, 'pair', add)
     read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
     return mp_sweep, read('host'), read('join')
@@ -11753,6 +11753,11 @@ def sweep_level_pieces(case):
             # Round 6: player 2 coming within a boss's reach starts its fight (Juppie's, in 1217) for both.
             w = (sweep_last(host, 'world'), sweep_last(join, 'world'))
             return None if w == (1217, 1217) else f"player 2 near the boss left the worlds at {w} (host, joiner), not the fight's 1217"
+        if case == 'house_both':
+            # Round 7: a house of the user's (an interior) with Doors take Both: both windows end inside (the joiner's
+            # welcome used to put it back outside the door, and it asked again every few seconds).
+            w = (sweep_last(host, 'world'), sweep_last(join, 'world'))
+            return None if w == (91001, 91001) else f"with Doors take Both, player 2's house door left the worlds at {w} (host, joiner), not both in the house 91001"
         if case == 'sign':
             boxes = [h for h in m.parse(os.path.join(m.OUT, 'sign_host.log'))[2].values() if h[0] == 91000 and h[4] == 1]
             return None if boxes else "player 2's Square at the sign never opened its words on the host"
@@ -11777,7 +11782,8 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('near', 'a near test holds with player 2 near the point'),
                     ('sign', 'player 2\'s Square at a sign of the user\'s opens its words'),
                     ('dig', 'player 2 on a dig site of the user\'s, its map held, digs it up (player 1 brought over to dig)'),
-                    ('boss', 'player 2 coming near a boss of the user\'s starts its fight for both')):
+                    ('boss', 'player 2 coming near a boss of the user\'s starts its fight for both'),
+                    ('house_both', 'player 2 takes a door into a house of the user\'s with Doors take Both, and the joiner comes in too')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

@@ -2649,14 +2649,19 @@ impl Play {
         Some((pack, p, f[0].atan2(f[2]).to_degrees()))
     }
 
-    /// A loaded game that was saved in one of the user's worlds goes back there, to the saved place.
-    pub fn return_to_user_world(&mut self) {
+    /// A loaded game that was saved in one of the user's worlds goes back there, to the saved place. `welcome`: the
+    /// game is an online joiner's welcome (the host's game as it is now), which stays inside one of the user's
+    /// interiors where the host is (the multiplayer sweep, 2026-12-16: put back outside, the joiner's world differed
+    /// from the host's and it asked for a welcome again every few seconds, never coming in; NEOPETS_NET_HOUSES=0 is
+    /// the old rule).
+    pub fn return_to_user_world(&mut self, welcome: bool) {
         let Some((pack, at, yaw)) = self.progress.world else { return };
         if !is_user_world(pack) || (pack != super::race::RACE_WORLD && !crate::level_editor::has_level(pack)) {
             return;
         }
+        let stay = welcome && !crate::envs::var("NEOPETS_NET_HOUSES").is_ok_and(|v| v.trim() == "0");
         // Part 104: saved in one of the user's interiors, back outside the door he came in by.
-        if self.return_outside(pack) {
+        if !stay && self.return_outside(pack) {
             return;
         }
         if let Some(base) = crate::level_editor::stored(pack).level.as_ref().and_then(|l| l.base) {

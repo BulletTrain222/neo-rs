@@ -112,6 +112,10 @@ CASES = {
     'boss': ('909', dict(world('boss'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.9:W-', 16, 'walking near a boss of the user\'s (its fight starts)'),
     # Round 7.
     'talk': ('909', dict(world('talk'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;4:E;6:E', 9, "talking by Square to a character of the user's (its line gives 10)"),
+    'house': ('909', dict(world('house'), NEOPETS_NET_ALONE='1', NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;3:E;7:W+;8:W-;9:S+;10:S-', 13,
+              "a door into a house of the user's (an interior) by Square, then walking there (Doors take: Only you)"),
+    'house_both': ('909', dict(world('house'), NEOPETS_NET_ALONE='0', NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;3:E;7:W+;8:W-;9:S+;10:S-', 13,
+                   "the same house door with Doors take: Both"),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
 }
 
@@ -164,6 +168,8 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_dig'): {'909': GO, '91000': f'name "Dig"\nstart at 0 0 0\ndig 1 699 0 money 30 at {L} 0 7\nevent 9 enter once do map 1'},
     os.path.join(LEVELS, 'sweep_boss'): {'909': GO, '91000': f'name "Boss"\nstart at 0 0 0\nboss 1 juppie1 near 6 at {L} 0 14'},
     os.path.join(LEVELS, 'sweep_talk'): {'909': GO, '91000': f'name "Talk"\nstart at 0 0 0\nadd 4 character 724 0 at {L} 0 8.5\ntalk 5 4\nnode 5 1 "Oscar" "Hello there" do money 10'},
+    os.path.join(LEVELS, 'sweep_house'): {'909': GO, '91000': f'name "Yard"\nstart at 0 0 0\ndoor 1 go 91001 2 at {L} 0 7 size 3 4 1',
+                                          '91001': 'name "House"\ninterior\nstart at 0 0 0\npoint 2 at 0 0 0'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }
