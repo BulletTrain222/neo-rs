@@ -297,6 +297,9 @@ pub struct World {
     pub visit_tick: u64,
     pub user_hits: std::collections::BTreeSet<u32>,
     pub held_hits: std::collections::BTreeSet<u32>,
+    /// The player (0 player 1) whose blow or Square set off a `hit` or `press` event since the events last ran, for
+    /// its hero actions (`Play::event_hero`; the multiplayer sweep, 2026-12-16).
+    pub event_setter: std::collections::BTreeMap<u32, usize>,
     /// The hit areas the hero's melee attack under way has met (an attack meets each once), by player (part 57: 0
     /// player 1, else 1 and its seat).
     pub blow_hits: std::collections::BTreeSet<(usize, u32)>,
@@ -646,6 +649,7 @@ impl World {
             effect_plays: Default::default(),
             visit_tick: 0,
             user_hits: Default::default(),
+            event_setter: Default::default(),
             held_hits: Default::default(),
             blow_hits: Default::default(),
             event_feet: Vec::new(),
@@ -896,6 +900,7 @@ impl World {
             effect_plays: Default::default(),
             visit_tick: 0,
             user_hits: Default::default(),
+            event_setter: Default::default(),
             held_hits: Default::default(),
             blow_hits: Default::default(),
             event_feet: Vec::new(),

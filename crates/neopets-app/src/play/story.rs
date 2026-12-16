@@ -157,6 +157,9 @@ impl Play {
                     println!("      PRESS {id} on tick {}", self.ticks);
                 }
                 self.happened.push(Happening::Press(id));
+                // Whose Square it was (player 2's chooser runs this too), for the event's hero actions.
+                let who = self.stepping();
+                self.world.event_setter.insert(id, who);
             }
             return true;
         }

@@ -546,8 +546,11 @@ impl Play {
             .map(|(&id, _)| id)
             .collect();
         let who = self.stepping();
-        let met = met.into_iter().filter(|id| !melee || self.world.blow_hits.insert((who, *id)));
-        self.world.user_hits.extend(met.collect::<Vec<_>>());
+        let met: Vec<u32> = met.into_iter().filter(|id| !melee || self.world.blow_hits.insert((who, *id))).collect();
+        for id in met {
+            self.world.user_hits.insert(id);
+            self.world.event_setter.insert(id, who);
+        }
     }
 
     /// Who is playing this step (part 57): 0 player 1, else 1 and the seat of the other player whose step runs (co-op).
@@ -697,6 +700,8 @@ impl Play {
                 self.world.user_events = events;
                 for (id, by) in ids {
                     let Some(e) = self.world.user_events.get(&id) else { continue };
+                    // A hit or press event: the player whose blow or Square set it off (none walks).
+                    let by = if by == 0 && matches!(e.trigger, Trigger::Hit | Trigger::Press(_)) { self.world.event_setter.get(&id).copied().unwrap_or(0) } else { by };
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }
@@ -717,7 +722,7 @@ impl Play {
                     if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                         // (Who walked in or out, for the walk's triggers: part 57.)
                         let who = if matches!(e.trigger, Trigger::Area | Trigger::Leave) { format!(" by player {}", by + 1) } else { String::new() };
-                        println!("      EVENT {id} of {} ran on tick {} at {:?}{who}: {:?}", self.edit_pack(), self.ticks, all_feet[by], e.actions);
+                        println!("      EVENT {id} of {} ran on tick {} at {:?}{who}: {:?}", self.edit_pack(), self.ticks, all_feet.get(by), e.actions);
                     }
                     let line = if by > 0 { format!("event {id} ran ({}, player {})", le::trigger_text(&e.trigger), by + 1) } else { format!("event {id} ran ({})", le::trigger_text(&e.trigger)) };
                     self.test_note(line);
@@ -725,6 +730,10 @@ impl Play {
                 // Part 89: the copies this tick's events were by are let go (part 90: and the things touched or hit).
                 self.world.spawn_by.clear();
                 self.world.event_by.clear();
+                // (A text box holds the hits for later, with who struck them.)
+                if !self.dialogue_open {
+                    self.world.event_setter.clear();
+                }
             }
         }
         self.lanes_step();
@@ -1444,7 +1453,15 @@ impl Play {
                 p.hero_status(code as i32, seconds);
             }),
             // Part 47: the hero, the party and Motes.
-            Do::Switch { hero, effects, fade } => self.user_switch(hero, effects, fade),
+            // Another player's event switches its own hero (as it switches on its own), not player 1's.
+            Do::Switch { hero, effects, fade } => match self.event_hero.checked_sub(1).filter(|&k| k < self.others.len()) {
+                Some(k) => {
+                    if self.others[k].down.is_none() {
+                        self.set_player_hero(k, hero as usize);
+                    }
+                }
+                None => self.user_switch(hero, effects, fade),
+            },
             Do::Swap(mode) => {
                 self.swap_mode = mode;
                 self.last_swap = format!("level: swap mode {mode} on tick {}", self.ticks);

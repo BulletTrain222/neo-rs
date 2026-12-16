@@ -11764,6 +11764,16 @@ def sweep_level_pieces(case):
             far = (max(r['at'][2] for r in p1), p2[-1]['at'][2])
             ok = hp == (110, 130, 150) and far[0] < 2.0 and far[1] > 28.0
             return None if ok else f"player 2's hurt, heal and drop: lowest and last health of player 2 and lowest of player 1 {hp} (not (110, 130, 150)), farthest player 1 and last player 2 along the lane {far} (not under 2 and past 28)"
+        if case in ('hitev', 'pressev'):
+            # Round 9: player 2's blow at a hit area, or its Square in a press area, whose action hurts the hero: player
+            # 2 is hurt (30, 25), not player 1 (before, player 1 was).
+            rows = m.parse(os.path.join(m.OUT, f'{case}_host.log'))[1]
+            p1, p2 = rows.get('P1', []), rows.get('P2', [])
+            if not p1 or not p2:
+                return 'no player lines on the host'
+            hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
+            want = (120 if case == 'hitev' else 125, 150)
+            return None if hp == want else f"player 2's {case}: lowest health of player 2 and player 1 {hp}, not {want}"
         if case == 'house_both':
             # Round 7: a house of the user's (an interior) with Doors take Both: both windows end inside (the joiner's
             # welcome used to put it back outside the door, and it asked again every few seconds).
@@ -11795,7 +11805,9 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('dig', 'player 2 on a dig site of the user\'s, its map held, digs it up (player 1 brought over to dig)'),
                     ('boss', 'player 2 coming near a boss of the user\'s starts its fight for both'),
                     ('house_both', 'player 2 takes a door into a house of the user\'s with Doors take Both, and the joiner comes in too'),
-                    ('heroev', 'event areas player 2 walks into hurt, heal and drop player 2, not player 1')):
+                    ('heroev', 'event areas player 2 walks into hurt, heal and drop player 2, not player 1'),
+                    ('hitev', 'player 2\'s blow at a hit area whose action hurts hurts player 2, not player 1'),
+                    ('pressev', 'player 2\'s Square in a press area whose action hurts hurts player 2, not player 1')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

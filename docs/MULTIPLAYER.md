@@ -85,6 +85,7 @@ Square caption in words (Buy, Examine, a press area's words). Round 6: player 2 
 brought over to dig), and player 2 coming near a boss starts its fight for both. Round 7: a joiner follows the host
 into a house of the user's (its welcome used to put it back outside, asking again every few seconds). Round 8: an
 event area's hurt, heal, status, kill and drop act on the player who walked in (a kill knocks another player down).
+Round 9: so do those of a hit area a player's blow meets and a press area a player's Square sets off.
 STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice

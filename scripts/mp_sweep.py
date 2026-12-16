@@ -120,6 +120,9 @@ CASES = {
     'heroev': ('909', dict(world('heroev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.45:W-;3:W+;3.4:W-;5:W+;5.4:W-', 11,
                "walking into a trap area that hurts 40, a spring area that heals 20 and an area that drops the hero on a point"),
     'killev': ('909', dict(world('killev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.45:W-', 9, "walking into an area whose action kills the hero"),
+    # Round 9.
+    'hitev': ('909', dict(world('hitev'), NEOPETS_TRACE_EVENTS='1'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;6:F', 9, "a blow meeting a hit area whose action hurts the hero 30"),
+    'pressev': ('909', dict(world('pressev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, "Square in a press area whose action hurts the hero 25"),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
 }
 
@@ -179,6 +182,8 @@ LEVEL_FILES = {
                                                                 f'event 2 box at {L} 0 9 size 3 2 2 once do heal 20\n'
                                                                 f'event 3 box at {L} 0 12 size 3 2 2 once do drop 4'},
     os.path.join(LEVELS, 'sweep_killev'): {'909': GO, '91000': f'name "Kill"\nstart at 0 0 0\nevent 1 box at {L} 0 6 size 3 2 2 once do kill'},
+    os.path.join(LEVELS, 'sweep_hitev'): {'909': GO, '91000': f'name "Hit trap"\nstart at 0 0 0\nevent 1 hit box at {L} 0 8 size 3 3 3 once do hurt 30\nevent 9 enter once do give 98 1'},
+    os.path.join(LEVELS, 'sweep_pressev'): {'909': GO, '91000': f'name "Press trap"\nstart at 0 0 0\nevent 1 press "Rest" box at {L} 0 7 size 3 3 3 once do hurt 25'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }
