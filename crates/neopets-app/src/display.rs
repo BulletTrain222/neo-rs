@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 104;
+pub const ROWS: usize = 105;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -43,7 +43,7 @@ pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
 pub const SOUND_PAGE: u8 = 3;
 /// The rows on the Gameplay page, which shares the Display page's window and settings file; the
 /// other rows are the Display page's.
-pub const GAMEPLAY_ROWS: [usize; 7] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, DEV_MODE_ROW];
+pub const GAMEPLAY_ROWS: [usize; 8] = [17, 18, 19, 20, ATTACK_TURN_ROW, CAMERA_TURN_ROW, OPENING_ROW, DEV_MODE_ROW];
 /// The Multiplayer page's Difficulty row, on its Players tab (on the Gameplay page until
 /// 2026-12-07, when the user moved it: "I think most people would only use that there"): this
 /// build's optional co-op difficulty scaling (the user's request of 2026-12-05;
@@ -66,6 +66,12 @@ pub const PLAYERS_TAB: u8 = 2;
 /// the developer tools' keys work (README "Developer tools": F1 and the pad chord, F2 to F9 and
 /// F12); off (the default), they do nothing. End's bug report works either way.
 pub const DEV_MODE_ROW: usize = 90;
+/// The Gameplay page's Opening movies row (this build's option, the user's request of 2026-12-16: "skips only the
+/// first cutscenes when you open the game"): Play, the default, plays the two movies the start-up's attract queues
+/// before the title (SPEC-0026 Attract, its first visit), as the original does; Skip goes on to the title without them
+/// (and without the first visit's wait before them). The game's own movies and the attract's later visits (the title
+/// left idle) play either way.
+pub const OPENING_ROW: usize = 104;
 /// The Gameplay page's Attack turn row (this build's option).
 pub const ATTACK_TURN_ROW: usize = 44;
 /// The Gameplay page's Camera turning row (this build's option).
@@ -558,6 +564,9 @@ pub struct DisplaySettings {
     /// The Gameplay page's Dev mode (`DEV_MODE_ROW`; off by default). NEOPETS_DEV_MODE=1 turns
     /// it on for a run (diagnostic).
     pub dev_mode: bool,
+    /// The Gameplay page's Opening movies (`OPENING_ROW`): true skips them (off by default).
+    /// NEOPETS_SKIP_OPENING=1 turns it on for a run (diagnostic).
+    pub skip_opening: bool,
     /// The Gameplay page's Difficulty (`DIFFICULTY_ROW`; neopets_sim::difficulty's levels,
     /// Normal by default). NEOPETS_DIFFICULTY (normal, 2 players, 3 players, 4 players or auto)
     /// sets it for a run (diagnostic, coop.rs).
@@ -571,7 +580,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, skip_opening: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -634,6 +643,7 @@ impl DisplaySettings {
                 "attack turn" => s.steady_turn = v != "original",
                 "camera turning" => s.camera_waits = v != "original",
                 "dev mode" => s.dev_mode = v == "on",
+                "opening movies" => s.skip_opening = v == "skip",
                 "difficulty" => s.difficulty = neopets_sim::difficulty::parse(v).unwrap_or(s.difficulty),
                 "field of view" => s.fov = v.parse::<u8>().map_or(s.fov, |d| d.clamp(FOV_RANGE.0, FOV_RANGE.1)),
                 "monitor" => s.monitor = (!v.is_empty() && v != "current").then(|| v.to_string()),
@@ -716,6 +726,7 @@ impl DisplaySettings {
             self.monitor.as_deref().unwrap_or("current")
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
             + if self.dev_mode { "dev mode = on\n" } else { "dev mode = off\n" }
+            + if self.skip_opening { "opening movies = skip\n" } else { "opening movies = play\n" }
             + &format!("difficulty = {}\n", neopets_sim::difficulty::key(self.difficulty))
     }
 
@@ -724,6 +735,10 @@ impl DisplaySettings {
         // NEOPETS_DEV_MODE=1: Dev mode on for this run (diagnostic; not saved unless changed).
         if crate::envs::var("NEOPETS_DEV_MODE").is_ok_and(|v| v.trim() == "1") {
             s.dev_mode = true;
+        }
+        // NEOPETS_SKIP_OPENING=1: Opening movies set to Skip for this run (diagnostic; not saved unless changed).
+        if crate::envs::var("NEOPETS_SKIP_OPENING").is_ok_and(|v| v.trim() == "1") {
+            s.skip_opening = true;
         }
         // NEOPETS_GFX="aa,textures,bloom,colour,ao[,foliage]" (0/1 for the switches): the graphics options
         // for this run (diagnostic, for screenshot comparisons; not saved unless changed).
@@ -948,6 +963,7 @@ impl DisplaySettings {
             ("Controller when joining".into(), if self.coop_join_pad == 0 { "As player 1".into() } else { pad_name(self.coop_join_pad) }),
             // Strafe lock-on (lock_on.rs; its value from mod_manager.rs).
             ("Strafe lock-on".into(), String::new()),
+            ("Opening movies".into(), if self.skip_opening { "Skip".into() } else { "Play".into() }),
         ]
     }
 
@@ -1018,6 +1034,7 @@ impl DisplaySettings {
             ATTACK_TURN_ROW => self.steady_turn = !self.steady_turn,
             CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
             DEV_MODE_ROW => self.dev_mode = !self.dev_mode,
+            OPENING_ROW => self.skip_opening = !self.skip_opening,
             DIFFICULTY_ROW => self.difficulty = neopets_sim::difficulty::step(self.difficulty, delta),
             // The chart button opens the chart (take_requests); it changes no setting.
             CHART_ROW => {}
@@ -1738,6 +1755,7 @@ const HELP: [&str; ROWS + 1] = [
     "Split screen on one computer: how loud players 2, 3 and 4 are, all together: their footsteps, landings, sword swings and what they hit, jump grunt, hurt grunt and low-health beep. Player 1 stays at the Sound page's levels. Not in the original game.",
     "The controller a window that joins a game plays with: As player 1 (the Player 1 controller row), or Controller 1 to 4. Two windows on one computer, each with its own controller: set this to Controller 2, and the joining window plays with controller 2 alone while the hosting window on Auto leaves it to it. While online with this set, each window reads its own controller even when it is not the window in front. Each open window keeps its own copy of the setting: set it before opening the second window, or in both. Not in the original game.",
     "On: holding L2 (strafe) locks onto the enemy nearest the middle of your view, within about 25 steps, and an arrow over its head shows which. While you hold L2 you face it, strafing circles it, your attacks turn to it and the camera swings behind you to keep it in view. Let go to drop it; let go and press L2 again within a second to move to the next enemy. In co-op each player has their own lock and arrow, in their colour; online the host's choice counts. A built-in mod. Not in the original game.",
+    "Play: when the game starts, its two opening movies play before the title screen, as in the original game. Skip: the game goes straight on to the title after the company logo. The movies in the game itself still play, and so do the opening movies when the title is left alone for a while. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -2512,7 +2530,7 @@ mod tests {
     fn viewport_fits_the_aspect() {
         assert_eq!(viewport(1920.0, 1080.0, None), (0.0, 0.0, 1920.0, 1080.0));
         // The two pages share the rows between them.
-        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, 90]);
+        assert_eq!(page_rows(1), [17, 18, 19, 20, 44, 63, 104, 90]);
         // The Camera turning row: Free by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.camera_waits && c.rows()[CAMERA_TURN_ROW].1 == "Free");
@@ -2527,6 +2545,11 @@ mod tests {
         assert!(c.dev_mode && c.rows()[DEV_MODE_ROW].0 == "Dev mode" && c.rows()[DEV_MODE_ROW].1 == "On");
         assert!(DisplaySettings::parse(&c.text()).dev_mode, "the choice is saved");
         assert!(!HELP[DEV_MODE_ROW].is_empty() && HELP[ROWS] == "Back to Options.");
+        // Opening movies: Play by default, Skip saved.
+        assert!(!c.skip_opening && c.rows()[OPENING_ROW] == ("Opening movies".to_string(), "Play".to_string()));
+        c.change(OPENING_ROW, 1, &[]);
+        assert!(c.skip_opening && c.rows()[OPENING_ROW].1 == "Skip" && DisplaySettings::parse(&c.text()).skip_opening);
+        assert!(!DisplaySettings::parse("opening movies = play\n").skip_opening && HELP[OPENING_ROW].starts_with("Play: when the game starts"));
         // The Difficulty row: Normal by default (and in a settings file from before it), steps
         // through the levels and Auto, kept; the chart row is a button.
         use neopets_sim::difficulty as dif;

@@ -342,6 +342,9 @@ pub struct Flow {
     pub pass: u32,
     pub focus: usize,
     attract_visits: u32,
+    /// The Gameplay page's Opening movies set to Skip (`display::OPENING_ROW`; set each frame by main.rs): the
+    /// attract's first visit goes on to the title without its wait and its two movies.
+    pub skip_opening: bool,
     idle: u32,
     pub picker: Picker,
     pub rows: RowWords,
@@ -542,7 +545,7 @@ pub fn start_options() -> neopets_sim::options::Options {
 impl Flow {
     /// Front-end start-up: a direct set of record 0 (the card state).
     pub fn new(fe: &Frontend) -> Self {
-        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false, game_on: false,
+        let mut f = Self { current: CARD, movies: Vec::new(), stack: vec![CARD], pass: 0, focus: 0, attract_visits: 0, skip_opening: false, idle: 0, picker: Picker::default(), rows: RowWords::default(), card: None, quit_box: false, messages: Vec::new(), slots: Vec::new(), busy_hold: 120, sounds: Vec::new(), came_from: None, options: start_options(), held: 0, title_seen: false, bank_override: None, credit_rows: Vec::new(), credit_colours: Vec::new(), credit_words: None, roll: None, credits_shown: Vec::new(), credits_pending: false, item_tab: 0, item_cursor: 0, charm_cursor: 0, quest_cursor: 0, grid_ids: [-1; 20], view: ItemView::default(), map_data: MapData::default(), map_view: MapView::default(), map: MapState::default(), book: None, book_words: (1.2, 0.12), page_words: None, style_masks: Vec::new(), display_focus: 0, display_page: 0, display_mods: 0, slots_shown: SLOTS_SHOWN, display_tab: 0, display_players: 2, display_found: 0, display_requests: Vec::new(), display_listen: None, display_chart: false, controls_request: false, display_back: false, pointer: None, pointer_press: false, pointed_mote: false, sprite_anim: std::collections::HashMap::new(), sprite_shown: std::collections::HashMap::new(), anim_record: usize::MAX, anim_reset: false, game_on: false,
             campaign_name: None,
             campaign_on: false,
             credit_game: None,
@@ -1320,11 +1323,15 @@ impl Flow {
             0 => result = Some(LOGO),
             29 if self.pass >= 300 => result = Some(ATTRACT),
             1 => {
-                let wait = if self.attract_visits == 0 { 300 } else { 1 };
+                // Opening movies set to Skip (this build's option): the start-up's visit plays neither.
+                let skip = self.skip_opening && self.attract_visits == 0;
+                let wait = if self.attract_visits == 0 && !skip { 300 } else { 1 };
                 if self.pass + 1 >= wait {
                     self.attract_visits += 1;
                     // Movie 0 (the first ACT1 movie), then 86 (the title movie), both appended.
-                    self.movies.extend([0, 86]);
+                    if !skip {
+                        self.movies.extend([0, 86]);
+                    }
                     result = Some(TITLE);
                 }
             }
@@ -3258,6 +3265,30 @@ mod tests {
         }
         // Card 1 pass, logo 301 passes, attract 300 passes on the first visit.
         assert_eq!(ticks, 1 + 301 + 300);
+        assert_eq!(flow.movies, [0, 86]);
+    }
+
+    #[test]
+    fn opening_movies_skipped_reach_the_title_without_them_at_start_up_only() {
+        let f = fe();
+        let mut flow = Flow::new(&f);
+        flow.skip_opening = true;
+        let ctx = Ctx::default();
+        let mut ticks = 0;
+        while flow.current != TITLE && ticks < 1000 {
+            flow.tick(&f, 0, 0, &ctx);
+            ticks += 1;
+        }
+        // Card 1 pass, logo 301 passes, the attract's one pass: no wait and no movies.
+        assert_eq!((ticks, flow.movies.len()), (1 + 301 + 1, 0));
+        // The title left idle comes back through the logo and the attract, whose movies play.
+        flow.set(&f, LOGO);
+        let mut ticks = 0;
+        while flow.current != TITLE && ticks < 1000 {
+            flow.tick(&f, 0, 0, &ctx);
+            ticks += 1;
+        }
+        assert_eq!(flow.movies, [0, 86]);
     }
 
     #[test]

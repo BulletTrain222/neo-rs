@@ -1686,7 +1686,7 @@ fn step_sim(
     mut commands: Commands,
     mut dev: ResMut<dev_menu::DevMenu>,
     mut movies: Option<ResMut<movie_view::Movies>>,
-    (exclude, mut coop, menu_pads, mut netr, mut movie_frames): (Res<bindings::PadExclude>, ResMut<coop::Coop>, Query<&Gamepad>, ResMut<net::Net>, Local<u32>),
+    (exclude, mut coop, menu_pads, mut netr, mut movie_frames, display_settings): (Res<bindings::PadExclude>, ResMut<coop::Coop>, Query<&Gamepad>, ResMut<net::Net>, Local<u32>, Res<display::DisplaySettings>),
 ) {
     let _span = crate::perf::span("step_sim");
     let mut elapsed = time.delta().as_nanos().min(u64::MAX as u128) as u64;
@@ -2075,6 +2075,8 @@ fn step_sim(
                 // SPEC-0025 Clean-side mapping of the card jobs: the scans read the save file,
                 // the write job writes the whole file at once.
                 let page_before = m.flow.current;
+                // The Gameplay page's Opening movies (display::OPENING_ROW).
+                m.flow.skip_opening = display_settings.skip_opening;
                 let command = m.flow.tick(&a.f, std::mem::take(&mut edge), std::mem::take(&mut buttons), &ctx);
                 m.flow.animate(&a.f);
                 // NEOPETS_TRACE_PAGES (diagnostic, bug reports 437 to 439): each change of page, with

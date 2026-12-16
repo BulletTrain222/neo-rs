@@ -221,7 +221,10 @@ pub fn collect(mut movies: Option<ResMut<Movies>>, mut play: Option<ResMut<crate
     // NEOPETS_NO_MOVIES (diagnostic): movies are skipped, as with the Display page's option off.
     mv.off = !settings.movies || crate::envs::var_os("NEOPETS_NO_MOVIES").is_some();
     if let Some(m) = menu.as_deref_mut() {
-        mv.queue.extend(m.flow.movies.drain(..));
+        for k in m.flow.movies.drain(..) {
+            info!("movie {k} queued by the front end{}", if mv.off { " (movies off: skipped)" } else { "" });
+            mv.queue.push_back(k);
+        }
     }
     if let Some(p) = play.as_deref_mut() {
         for m in p.play.state.movie_queue.drain(..) {
