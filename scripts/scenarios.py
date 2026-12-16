@@ -11774,6 +11774,22 @@ def sweep_level_pieces(case):
             hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
             want = (120 if case == 'hitev' else 125, 150)
             return None if hp == want else f"player 2's {case}: lowest health of player 2 and player 1 {hp}, not {want}"
+        if case in ('useitem', 'p1died'):
+            # Round 12 (round 11's fixes where it didn't look): useitem, the joiner's item screen using item 51 (its
+            # command), whose `used ... instead` event hurts 20, hurts player 2 and not player 1; p1died, the host's player
+            # 1 killed by a hazard while player 2 is up is spared by the world's `died spare` event, healed and dropped on
+            # point 5 at (4, 20), not down.
+            rows = m.parse(os.path.join(m.OUT, f'{case}_host.log'))[1]
+            p1, p2 = rows.get('P1', []), rows.get('P2', [])
+            if not p1 or not p2:
+                return 'no player lines on the host'
+            if case == 'useitem':
+                hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
+                return None if hp == (130, 150) else f"player 2's item-screen use: lowest health of player 2 and player 1 {hp}, not (130, 150)"
+            down = [r['t'] for r in p1 if r['state'] in (16, 17)]
+            last = p1[-1]['at']
+            ok = not down and abs(last[0] - 4.0) < 0.5 and abs(last[2] - 20.0) < 0.5
+            return None if ok else f"player 1 killed with player 2 up: down on ticks {down[:3]} (none wanted), last at ({last[0]:.1f}, {last[2]:.1f}) (not point 5 at (4, 20))"
         if case in ('usedev', 'lockedev', 'diedev'):
             # Round 11: the hero's own event triggers set off by player 2. usedev: its quick panel's use taken by a `used
             # ... instead` event that hurts 20 hurts player 2 (before, player 1). lockedev: Square three times at a chest
@@ -11853,7 +11869,9 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('roberta', 'an area player 2 walks into that switches to Roberta switches player 2, whose shots use its own magic'),
                     ('usedev', 'player 2\'s item use taken by a used event that hurts hurts player 2, not player 1'),
                     ('lockedev', 'player 2\'s Square at a locked chest runs its locked event without moving player 1'),
-                    ('diedev', 'a died event that spares spares player 2 killed by a hazard, instead of it going down')):
+                    ('diedev', 'a died event that spares spares player 2 killed by a hazard, instead of it going down'),
+                    ('useitem', 'player 2\'s item-screen use taken by a used event that hurts hurts player 2, not player 1'),
+                    ('p1died', 'a died event that spares spares player 1 killed by a hazard while player 2 is up')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

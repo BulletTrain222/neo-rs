@@ -136,6 +136,11 @@ CASES = {
                  "Square at a chest locked with a key not held (its locked event gives 7)"),
     'diedev': ('909', dict(world('diedev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-', 12,
                "walking into a hazard that kills, the world's `died spare` event healing the hero and dropping it on a point"),
+    # Round 12.
+    'useitem': ('909', dict(world('usedev'), NEOPETS_TRACE_EVENTS='1', NEOPETS_NET_ITEMCMD='500:1:51:0'), '1:W+;1.3:W-', 9,
+                "the item screen's use of item 51 (the joiner's command on its play tick 500; the window alone uses none), a `used ... instead` event hurting the hero 20"),
+    'p1died': ('909', dict(world('p1died'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.3:W-', 14,
+               "the host's player 1 (standing still at the middle) killed by a hazard a timer turns on 8 seconds in, the world's `died spare` event healing it and dropping it on a point"),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
@@ -218,6 +223,8 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_lockedev'): {'909': GO, '91000': f'name "Locked"\nstart at 0 0 0\nchest 1 790 1 money 50 key 70 at {L} 0 6\nevent 2 locked 1 do money 7'},
     os.path.join(LEVELS, 'sweep_diedev'): {'909': GO, '91000': f'name "Died"\nstart at 0 0 0\npoint 4 at {L} 0 24\nhazard 1 cylinder hurt 400 wait 0.3 at {L} 0 8 size 4 2 4\n'
                                                                 'event 2 died spare do heal; drop 4'},
+    os.path.join(LEVELS, 'sweep_p1died'): {'909': GO, '91000': 'name "Player 1 dies"\nstart at 0 0 0\npoint 5 at 4 0 20\nhazard 1 cylinder hurt 400 wait 0.3 off at 0 0 0 size 2 2 2\n'
+                                                                'event 2 died spare do heal; drop 5\nevent 3 enter once do timer boom 8\nevent 4 timer boom once do hazard 1'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }
