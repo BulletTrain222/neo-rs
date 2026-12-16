@@ -81,7 +81,8 @@ shop item, opens a user's chest (player 1 is brought over to open it, as for the
 hazards and starts spawners; a joiner now draws a spawner's enemies, and each added or spawned character has its own
 key online. A save point stays player 1's (the host's save). Round 3 found pressure plates, statues, signs, an event's
 press area and the near test answering player 1 only; any player works them now. Round 4: a joiner now sees its own
-Square caption in words (Buy, Examine, a press area's words). STATUS has the details.
+Square caption in words (Buy, Examine, a press area's words). Round 6: player 2 on a dig site digs it (player 1 is
+brought over to dig), and player 2 coming near a boss starts its fight for both. STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

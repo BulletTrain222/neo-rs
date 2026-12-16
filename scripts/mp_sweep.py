@@ -105,6 +105,13 @@ CASES = {
     'climbwall': ('909', world('climbwall'), '1:W+;4:W-;5:S+;6:S-', 9, 'walking onto a climbing wall and climbing it'),
     'wade': ('909', world('wade'), '1:W+;3:W-', 6, 'walking through wading water'),
     'mover': ('909', world('mover'), '1:W+;1.45:W-', 12, 'stepping onto a moving platform and riding it'),
+    # Round 6.
+    'ledge': ('909', world('ledge'), '1:W+;1.4:W-;2:W+;2.15:Space;3.5:W-;5:W+;6:W-', 9, 'jumping up to a ledge, hanging and climbing up'),
+    'grabline': ('909', world('grabline'), '1:W+;1.3:W-;2:Space;3:W+;5:W-;6:Space', 9, 'jumping up to a grab line overhead and going along it'),
+    'dig': ('909', dict(world('dig'), NEOPETS_TRACE_EVENTS='1'), '1:E;2:E;3:E;4:W+;4.5:W-;6:E;8:E;10:E', 13, 'walking onto a dig site with its map (gives 30)'),
+    'boss': ('909', dict(world('boss'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.9:W-', 16, 'walking near a boss of the user\'s (its fight starts)'),
+    # Round 7.
+    'talk': ('909', dict(world('talk'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;4:E;6:E', 9, "talking by Square to a character of the user's (its line gives 10)"),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
 }
 
@@ -152,6 +159,11 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_wade'): {'909': GO, '91000': f'name "Wade"\nstart at 0 0 0\nwater 1 wade at {L} 0 10 size 6 1 10'},
     os.path.join(LEVELS, 'sweep_mover'): {'909': GO, '91000': f'name "Mover"\nstart at 0 0 0\nadd 1 model 1078 58 at {L} 0 6\n'
                                                                f'mover 2 slide 0 0 10 4 loop pause 1 things 1 at {L} 0 6'},
+    os.path.join(LEVELS, 'sweep_ledge'): {'909': GO, '91000': f'name "Ledge"\nstart at 0 0 0\nsolid 1 box at {L} 0 10 size 6 2.5 4\nledge 2 at {L} 2.5 8 size 6 0.3 0.5'},
+    os.path.join(LEVELS, 'sweep_grabline'): {'909': GO, '91000': f'name "Line"\nstart at 0 0 0\ngrabline 1 at {L} 3 12 size 0.3 0.3 14'},
+    os.path.join(LEVELS, 'sweep_dig'): {'909': GO, '91000': f'name "Dig"\nstart at 0 0 0\ndig 1 699 0 money 30 at {L} 0 7\nevent 9 enter once do map 1'},
+    os.path.join(LEVELS, 'sweep_boss'): {'909': GO, '91000': f'name "Boss"\nstart at 0 0 0\nboss 1 juppie1 near 6 at {L} 0 14'},
+    os.path.join(LEVELS, 'sweep_talk'): {'909': GO, '91000': f'name "Talk"\nstart at 0 0 0\nadd 4 character 724 0 at {L} 0 8.5\ntalk 5 4\nnode 5 1 "Oscar" "Hello there" do money 10'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }
@@ -188,7 +200,12 @@ def start_of(path):
     keys, rows, _, _ = parse(path)
     if not keys:
         return None
-    before = [r for r in rows.get('P2', []) if r['t'] < keys[0][0]]
+    # In file order up to the first key: a joiner's ticks count again from 0 after a new welcome (a fight's world).
+    before = []
+    for r in rows.get('P2', []):
+        if r['t'] >= keys[0][0]:
+            break
+        before.append(r)
     if not before:
         return None
     x, y, z = before[-1]['at']

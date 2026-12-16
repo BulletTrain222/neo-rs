@@ -198,14 +198,19 @@ impl Play {
 
     /// The user's dig sites a tick on, after the hero's update (SPEC-0051 section 10, When a dig starts): the hero's
     /// body in a site's sphere for a second tick running, with its map held, not dug and no dig under way, starts the
-    /// dig. No button, prompt or hero state is asked for; a text box holds it.
+    /// dig. No button, prompt or hero state is asked for; a text box holds it. In co-op, any standing player's body
+    /// counts (the multiplayer sweep, 2026-12-16: player 2 on a site did nothing), and player 1 is brought to dig it, as
+    /// at a user's chest player 2 opens; NEOPETS_COOP_LEVEL=0 is the old rule (player 1's only).
     pub(super) fn user_dig_step(&mut self) {
         if self.world.user_digs.is_empty() {
             self.treasure.contact.clear();
             return;
         }
         let pack = self.edit_pack();
-        let feet = self.player.loco.position();
+        let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+        let feet: Vec<[f32; 3]> = std::iter::once(self.player.loco.position())
+            .chain(self.others.iter().filter(|o| coop_level && o.down.is_none()).map(|o| o.loco.position()))
+            .collect();
         let digs: Vec<(u32, le::Dig)> = self.world.user_digs.iter().map(|(&id, d)| (id, *d)).collect();
         self.treasure.contact.retain(|id, _| digs.iter().any(|(k, _)| k == id));
         for (id, d) in digs {
@@ -215,7 +220,8 @@ impl Play {
                 let (p, f) = src.locator(&d);
                 println!("      DIG {id} of {pack}: sphere at {centre:?} radius {radius}, dug from {:?} facing {f:?}", [p[0] - 2.2 * f[0], p[1], p[2] - 2.2 * f[2]]);
             }
-            let touching = neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre, radius } }.touches(feet);
+            let sphere = neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre, radius } };
+            let touching = feet.iter().any(|&f| sphere.touches(f));
             let n = self.treasure.contact.entry(id).or_default();
             *n = if touching { n.saturating_add(1) } else { 0 };
             if *n < 2 || self.progress.ran.contains(&(pack, id)) || self.treasure.open.contains_key(&(pack, id)) || !self.progress.maps.contains(&(pack, id)) || self.dialogue_open {

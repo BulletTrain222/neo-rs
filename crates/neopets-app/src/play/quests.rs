@@ -4960,14 +4960,19 @@ impl Play {
 
     /// The current world's boss pieces, each tick: a beaten boss is gone, a standing one stays still, and the hero
     /// coming within a boss's reach starts its fight (not arriving within it, as with the event areas; coming in while
-    /// something holds him counts once it lets go). Then the boss fight, if this game is one (`boss_trip_step`).
+    /// something holds him counts once it lets go). Then the boss fight, if this game is one (`boss_trip_step`). In
+    /// co-op, any standing player coming within reach starts it for everyone (the multiplayer sweep, 2026-12-16:
+    /// player 2 walked up to a boss and nothing started); NEOPETS_COOP_LEVEL=0 is the old rule (player 1's only).
     pub(super) fn user_bosses_step(&mut self) {
         self.boss_trip_step();
         if self.world.user_bosses.is_empty() {
             return;
         }
         let pack = self.edit_pack();
-        let p = self.player.loco.position();
+        let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+        let feet: Vec<[f32; 3]> = std::iter::once(self.player.loco.position())
+            .chain(self.others.iter().filter(|o| coop_level && o.down.is_none()).map(|o| o.loco.position()))
+            .collect();
         let mut inside = std::collections::BTreeSet::new();
         let bosses: Vec<(u32, le::Boss)> = self.world.user_bosses.iter().map(|(&id, b)| (id, *b)).collect();
         for (id, b) in bosses {
@@ -4984,8 +4989,8 @@ impl Play {
                 }
             }
             let hidden = b.hidden || self.world.added.get(&id).is_some_and(|a| a.hidden);
-            let d = (p[0] - b.place.at[0]).hypot(p[2] - b.place.at[2]);
-            if !hidden && b.near > 0.0 && d <= b.near && (p[1] - b.place.at[1]).abs() <= b.near.max(BOSS_REACH_UP) {
+            let near = |p: &[f32; 3]| (p[0] - b.place.at[0]).hypot(p[2] - b.place.at[2]) <= b.near && (p[1] - b.place.at[1]).abs() <= b.near.max(BOSS_REACH_UP);
+            if !hidden && b.near > 0.0 && feet.iter().any(near) {
                 inside.insert(id);
             }
         }
