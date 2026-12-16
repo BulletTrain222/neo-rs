@@ -8,6 +8,14 @@ use neopets_sim::level_edit::{self as le, Happening};
 /// The characters slot spawned enemies are bound in (no region of the world: no entity id, so none of the game's
 /// own kill memory).
 pub(super) const SPAWN_SLOT: u8 = 247;
+/// The mark of a spawned enemy's own key online (`spawn_key`; an added character's is 0x8000_0000).
+const SPAWN_KEY: u32 = 0x4000_0000;
+
+/// A spawned enemy's own key online: its spawner and its count on the host (the record's ordinal, as before, gave all of
+/// one spawner's enemies one key).
+fn spawn_key(spawner: u32, serial: u32) -> u32 {
+    SPAWN_KEY | (spawner & 0x3FFF) << 16 | serial & 0xFFFF
+}
 
 /// A spawner's state this visit.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,8 +65,9 @@ impl Play {
         }
     }
 
-    /// Each tick, before the events: each spawner of the current world starts when the hero first walks into its
-    /// area this visit (unless it waits for a `spawn` action), brings its next enemy when the gap has passed and
+    /// Each tick, before the events: each spawner of the current world starts when the hero (or, in co-op and online,
+    /// any player standing; found by the multiplayer sweep, 2026-12-15: player 2 walked in and nothing came) first
+    /// walks into its area this visit (unless it waits for a `spawn` action), brings its next enemy when the gap has passed and
     /// fewer than its most stand, and tells each wave cleared; and the fallen spawned enemies drop their things.
     pub(super) fn spawner_step(&mut self, happened: &mut Vec<Happening>) {
         self.spawned_falls_step();
@@ -68,6 +77,9 @@ impl Play {
         let pack = self.world.pack;
         let memory = self.memory_pack(pack);
         let feet = self.player.loco.position();
+        // NEOPETS_COOP_LEVEL=0 (diagnostic): the old rule, player 1 alone.
+        let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+        let others: Vec<[f32; 3]> = self.others.iter().filter(|o| coop_level && o.down.is_none()).map(|o| o.loco.position()).collect();
         let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
         let ids: Vec<u32> = self.world.user_spawners.keys().copied().collect();
         for id in ids {
@@ -77,7 +89,7 @@ impl Play {
                 run.done = true;
                 run.on = false;
             }
-            if !run.on && !run.done && run.wave == 0 && !x.off && x.contains(feet) {
+            if !run.on && !run.done && run.wave == 0 && !x.off && (x.contains(feet) || others.iter().any(|&f| x.contains(f))) {
                 run.on = true;
             }
             run.live.retain(|h| self.characters.iter().any(|c| c.id == *h && !Self::has_fallen(c)));
@@ -159,7 +171,56 @@ impl Play {
             }
         }
         self.spawned_by.insert(id, (self.world.pack, spawner));
+        self.spawn_serial = self.spawn_serial.wrapping_add(1);
+        self.spawn_keys.retain(|h, _| self.characters.iter().any(|c| c.id == *h));
+        self.spawn_keys.insert(id, spawn_key(spawner, self.spawn_serial));
         Some(id)
+    }
+
+    /// Joiner, on each host state: an enemy one of the host's spawners made (this side runs no spawner) is made here
+    /// too, from the same spawner's record (asked for first when this side hasn't loaded it), where the host has it;
+    /// the state's own loop moves and animates it from then on by its key. Before, a joiner never drew them, and the
+    /// enemies it couldn't see hurt it (found by the multiplayer sweep, 2026-12-15). NEOPETS_NET_ADDED_KEYS=0
+    /// (diagnostic): not, as before.
+    pub(crate) fn net_spawned(&mut self, s: &crate::net::State) {
+        if crate::envs::var("NEOPETS_NET_ADDED_KEYS").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        let pack = self.world.pack;
+        self.spawn_keys.retain(|h, _| self.characters.iter().any(|c| c.id == *h));
+        for h in s.characters.iter().filter(|h| h.pack == pack && h.slot == SPAWN_SLOT && h.ordinal & SPAWN_KEY != 0 && !h.dead) {
+            if self.spawn_keys.values().any(|&k| k == h.ordinal) {
+                continue;
+            }
+            let spawner = (h.ordinal >> 16) & 0x3FFF;
+            let Some(x) = self.world.user_spawners.get(&spawner).cloned() else { continue };
+            let Some((mut pl, model, anim, row, tuning)) = self.world.spawn_kits.get(&(x.region, x.ordinal)).cloned() else {
+                let run = self.world.spawn_runs.entry(spawner).or_default();
+                if !run.asked {
+                    run.asked = true;
+                    self.region_wanted.push((pack, SPAWN_SLOT, x.region));
+                }
+                continue;
+            };
+            pl.position = h.position;
+            pl.facing = h.facing;
+            pl.summon = false;
+            pl.ai_code = 0;
+            pl.emerge_distance = 0.0;
+            pl.words = [u32::MAX, 0, 0, 0, 0, 0, 0, 0];
+            pl.alarm = x.fight.alarm.unwrap_or(0xFF);
+            pl.drop = -1;
+            let id = self.bind_character(pack, SPAWN_SLOT, u32::MAX, pl, (model, anim, row, tuning), None);
+            if let Some(c) = self.characters.iter_mut().find(|c| c.id == id) {
+                c.inactive = h.inactive;
+                c.deactivated = false;
+                c.position = h.position;
+                c.facing = h.facing;
+                c.hp = h.hp;
+                c.anim.pin(h.clip, h.rate);
+            }
+            self.spawn_keys.insert(id, h.ordinal);
+        }
     }
 
     /// Where spawner `x`'s next enemy comes: the best of up to 24 random places in its area (`spot_rank`): on the

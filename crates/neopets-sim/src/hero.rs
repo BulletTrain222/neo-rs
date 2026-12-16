@@ -264,7 +264,17 @@ pub fn basis(facing: Vec3) -> [Vec3; 3] {
 
 /// Facing turn while moving (speed value above 0.01): c = max(d, 0.95) and the new facing is
 /// c f + √|1 − c²| u, flattened and normalised: at most 18.19° per pass (SPEC-0033 Behavior 2).
+/// This build's own: with u straight behind (d below −0.99: a keyboard's back key after its
+/// forward key) 0.1 times the side axis is added to u first, as the steering's turn picks a side
+/// (SPEC-0056), so the hero turns round in about a quarter of a second; before, the formula gave
+/// f again and he stood facing ahead (found by the multiplayer sweep, 2026-12-15).
 pub fn turn_moving(f: Vec3, u: Vec3) -> Vec3 {
+    let u = if dot(f, u) < -0.99 {
+        let side = basis(f)[0];
+        flatten(std::array::from_fn(|k| u[k] + 0.1 * side[k]))
+    } else {
+        u
+    };
     let d = dot(f, u).min(1.0);
     let c = d.max(0.95);
     let s = (1.0 - c * c).abs().sqrt();
@@ -2043,6 +2053,19 @@ mod tests {
             f = turn_moving(f, u);
             assert!((angle(f, u) - want).abs() < 0.05, "{} vs {want}", angle(f, u));
         }
+    }
+
+    #[test]
+    fn moving_turn_from_straight_behind_turns_round() {
+        // This build's own (a keyboard's back key after its forward key): the turn picks a side.
+        let u = [0.0, 0.0, -1.0];
+        let mut f = turn_moving([0.0, 0.0, 1.0], u);
+        assert!((angle(f, u) - 177.22).abs() < 0.05, "{}", angle(f, u));
+        assert!(f[0] > 0.0, "to the side axis's side: {f:?}");
+        for _ in 1..15 {
+            f = turn_moving(f, u);
+        }
+        assert!(angle(f, u) < 20.0, "{}", angle(f, u));
     }
 
     #[test]

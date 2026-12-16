@@ -74,7 +74,12 @@ player number). Two friends who are both away from the host do not see each othe
 **The multiplayer sweep (scripts/mp_sweep.py, 2026-12-15).** Plays the same key presses alone, as an online joiner and
 as the host's copy of that joiner, and prints what differs, for a person to look into. Round 1 covered moving, the
 camera, a fight, the Strafe lock-on mod, hits and the quick panel, the menus and a talk box, and found two joiner bugs
-(the map shortcut in its own open quick panel, and a jump drawn with its own panel open). STATUS has the details.
+(the map shortcut in its own open quick panel, and a jump drawn with its own panel open). Round 2 covered the level
+editor's pieces and found them answering player 1 only: player 2 (a joiner or a split-screen player) now buys from a
+shop item, opens a user's chest (player 1 is brought over to open it, as for the game's chests), takes a user's door
+(with Doors take Only you online, a door to another world sends it off alone as the game's doors do), is hurt by
+hazards and starts spawners; a joiner now draws a spawner's enemies, and each added or spawned character has its own
+key online. A save point stays player 1's (the host's save). STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

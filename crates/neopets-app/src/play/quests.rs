@@ -2709,6 +2709,21 @@ pub struct TalkRun {
 }
 
 /// An angle in degrees put in -180 to 180, rounded to a tenth.
+/// Whether feet at `feet` are at a user's chest (`user_chest_step`): in its disc chest's trigger sphere moved with it,
+/// or, with none, within 4 across of its first object.
+fn user_chest_reach(src: &ChestSource, c: &le::Chest, feet: [f32; 3]) -> bool {
+    let frame = src.frame(&c.place);
+    let at = |p: [f32; 3]| frame.transform_point3(p.into()).to_array();
+    let scale = c.place.size.iter().copied().fold(0.0f32, f32::max).max(0.01);
+    match src.sphere {
+        Some((centre, radius)) => neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre: at(centre), radius: radius * scale } }.touches(feet),
+        None => {
+            let o = at(src.objects.first().map_or([0.0; 3], |(_, m)| [m[12], m[13], m[14]]));
+            (o[0] - feet[0]).hypot(o[2] - feet[2]) < 4.0
+        }
+    }
+}
+
 fn wrap_yaw(d: f32) -> f32 {
     let d = (d + 180.0).rem_euclid(360.0) - 180.0;
     (d * 10.0).round() / 10.0
@@ -2877,6 +2892,44 @@ impl Play {
                 self.hazard_hit(id, &h, tick, hit);
             }
         }
+    }
+
+    /// The level's hazards (part 34) for another player (co-op and online; docs/MULTIPLAYER.md), swapped in as `player`
+    /// for its co-op step: each hazard's visit runs on that player's own records (`Player::hazard_runs`), a hit hurts
+    /// it (at 0 it goes down, as a player but player 1 does) and gives its status, and a kill or a move (`kill POINT`,
+    /// `drop`) returns true: it is put beside player 1 with the respawn penalty, as on deadly ground (one player's fall
+    /// is not the game's death). Before, only player 1 was hurt (found by the multiplayer sweep, 2026-12-15).
+    pub(super) fn other_hazards_step(&mut self) -> bool {
+        if self.world.user_hazards.is_empty() || (self.net_follow && !self.net_apart) {
+            return false;
+        }
+        // The visit tick of this tick's `hazards_step`.
+        let tick = self.world.hazard_tick.saturating_sub(1);
+        let feet = self.player.loco.position();
+        let hazards: Vec<(u32, le::Hazard)> = self.world.user_hazards.iter().map(|(&id, h)| (id, *h)).collect();
+        self.player.hazard_runs.retain(|id, _| hazards.iter().any(|(h, _)| h == id));
+        let mut back = false;
+        for (id, h) in hazards {
+            let on = !self.world.hazards_off.contains(&id) && h.working(tick);
+            let inside = h.contains(tick, feet);
+            let mut run = self.player.hazard_runs.remove(&id).unwrap_or_default();
+            let hit = run.step(&h, tick, inside, on);
+            self.player.hazard_runs.insert(id, run);
+            let Some(hit) = hit else { continue };
+            if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+                println!("      HAZARD {id} on tick {} (visit tick {tick}) for another player: {hit:?}, hp {}", self.ticks, self.player.hero_hp);
+            }
+            if hit.hurt > 0 {
+                let mid = h.swung(&h.place, tick).point([0.0, h.place.size[1] * 0.5, 0.0]);
+                let away = self.away_from(mid);
+                self.hero_hit(hit.hurt as f32, hit.knock, false, away, format!("hazard {id}"));
+            }
+            if let Some((code, seconds)) = hit.status {
+                self.hero_status(code as i32, seconds);
+            }
+            back |= hit.kill || hit.moved.is_some() || hit.drop.is_some();
+        }
+        back && self.player.down.is_none()
     }
 
     /// What a hazard's run does to the hero.
@@ -3116,8 +3169,50 @@ impl Play {
     /// level's own doors: standing in one shows "Enter" (or "Exit") until Square confirms, then the screen fades out
     /// and the trip starts (`door_trip_step`).
     pub(super) fn user_door_step(&mut self) {
+        if let Some((id, door)) = self.user_door_fires() {
+            self.door_go(door.to, Some(id));
+        }
+    }
+
+    /// Another player's user's door with Doors take Only you online (co-op step, that player swapped in as `player`,
+    /// with its own walk-in latch): a door within this world moves it alone, here; a door elsewhere is handed to the
+    /// joiner's own game (the apart door number returned, `USER_DOOR_APART` and up; `take_door`). Before, the user's
+    /// doors did nothing for it in this mode (found by the multiplayer sweep, 2026-12-15).
+    pub(super) fn other_user_door_apart(&mut self) -> Option<usize> {
+        let armed = std::mem::replace(&mut self.world.touch_armed, self.player.touch_armed);
+        let mut out = None;
+        if let Some((id, door)) = self.user_door_fires() {
+            match door.to {
+                Do::Go { pack, point } | Do::Exit { pack, point } if pack == self.edit_pack() => {
+                    if point == 0 {
+                        self.arrive_start();
+                    } else {
+                        self.arrive_point(point);
+                    }
+                    self.world.touch_armed = false;
+                    self.last_door = format!("player 2's door {id}: within this world, alone, to point {point}");
+                }
+                _ if (id as usize) < WALKED_APART_USER_SPAN => out = Some(USER_DOOR_APART + id as usize),
+                _ => {}
+            }
+        }
+        self.player.touch_armed = std::mem::replace(&mut self.world.touch_armed, armed);
+        out
+    }
+
+    /// The user's door `id` taken now (a joiner going apart through it, `take_door`). Whether there is one.
+    pub(super) fn take_user_door(&mut self, id: u32) -> bool {
+        let Some(door) = self.world.user_doors.get(&id).cloned() else { return false };
+        self.world.touch_armed = false;
+        self.door_go(door.to, Some(id));
+        true
+    }
+
+    /// The user's door the hero takes now (`user_door_step`): a walk-in one as he walks in (once armed), else the one
+    /// he stands at once its prompt was confirmed; its prompt is put up meanwhile.
+    fn user_door_fires(&mut self) -> Option<(u32, le::Door)> {
         if self.job.is_some() || self.door_trip.is_some() || self.load_trip.is_some() || self.house_trip_running() || self.door_prompt.is_some() || self.world.user_doors.is_empty() {
-            return;
+            return None;
         }
         let p = self.player.loco.position();
         let found = self.world.user_doors.iter().find(|(_, d)| door_slab(&door_plane(&d.place), p, 1.5, 3.0 * contact::HERO_RADIUS)).map(|(&id, d)| (id, d.clone()));
@@ -3131,18 +3226,16 @@ impl Play {
         };
         let touch = |d: &le::Door| d.touch || context(d) == Some(0);
         let armed = std::mem::replace(&mut self.world.touch_armed, !found.as_ref().is_some_and(|(_, d)| touch(d)));
-        let Some((id, door)) = found else { return };
+        let (id, door) = found?;
         if touch(&door) {
-            if armed {
-                self.door_go(door.to, Some(id));
-            }
-            return;
+            return armed.then_some((id, door));
         }
         if self.confirm {
             self.confirm = false;
-            self.door_go(door.to, Some(id));
+            Some((id, door))
         } else {
             self.door_prompt = Some(context(&door).unwrap_or(if door.exit { 26 } else { 13 }));
+            None
         }
     }
 
@@ -3224,6 +3317,14 @@ impl Play {
         }
         // Arrived in an area exit: it doesn't send him back until he has left it (part 51).
         self.world.touch_armed = false;
+        // Every player comes through (docs/MULTIPLAYER.md: either player's door moves both), unless online doors take
+        // only the one who goes.
+        if !(self.coop_remote && self.coop_doors_alone && self.net_apart_ok) {
+            self.coop_regroup = true;
+            for o in self.others.iter_mut() {
+                o.touch_armed = false;
+            }
+        }
     }
 
     /// Whether a trip to world `pack` loads it as the game's doors load another world: one of the disc's worlds other
@@ -4160,7 +4261,7 @@ impl Play {
     /// locator, the open clip, effect 790 and cue 142, the hero's animation 162, then the reward at the drop point,
     /// with the chest's shot: camera 0 at the open and camera 1 a second after the reward (steps 5 and 7;
     /// `user_chest_shots`).
-    fn user_chest_step(&mut self) {
+    pub(super) fn user_chest_step(&mut self) {
         let pack = self.edit_pack();
         self.world.user_cylinders.clear();
         let chests: Vec<(u32, le::Chest)> = self.world.user_chests.iter().map(|(&id, c)| (id, *c)).collect();
@@ -4181,13 +4282,7 @@ impl Play {
             // match the seal (E_t not 0 and not E_a) and 30 otherwise (SPEC-0048 Element gate, Prompt thread; the
             // prompt isn't put away after a Square press here).
             let sealed = src.seal.map(|s| s.1 as i32);
-            let near = match src.sphere {
-                Some((centre, radius)) => neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre: at(centre), radius: radius * scale } }.touches(feet),
-                None => {
-                    let o = at(src.objects.first().map_or([0.0; 3], |(_, m)| [m[12], m[13], m[14]]));
-                    (o[0] - feet[0]).hypot(o[2] - feet[2]) < 4.0
-                }
-            };
+            let near = user_chest_reach(&src, &c, feet);
             if !near || self.door_prompt.is_some() || self.talk_prompt || self.save_prompt || self.dialogue_open || hero_states::busy_state(self.player.loco.state) {
                 continue;
             }
@@ -4258,6 +4353,31 @@ impl Play {
                 println!("      CHEST {id} of {pack} opened on tick {}: hero at {x:?} facing {d:?}, reward {:?}", self.ticks, c.reward);
             }
         }
+    }
+
+    /// Another player's user's chest (co-op and online; docs/MULTIPLAYER.md), swapped in as `player` for its co-op step:
+    /// the unopened chest it stands at as `user_chest_step` finds player 1's, and its prompt (6, or a seal's 29 or 30).
+    pub(super) fn user_chest_near(&self) -> Option<(u32, u16)> {
+        if self.world.user_chests.is_empty() || self.door_prompt.is_some() || self.talk_prompt || self.dialogue_open || hero_states::busy_state(self.player.loco.state) {
+            return None;
+        }
+        let pack = self.edit_pack();
+        let feet = self.player.loco.position();
+        for (&id, c) in &self.world.user_chests {
+            let Some(Some(src)) = self.chest_sources.get(&(c.pack, c.group)) else { continue };
+            if self.chest_open.contains_key(&(pack, id)) || self.progress.ran.contains(&(pack, id)) || !user_chest_reach(src, c, feet) {
+                continue;
+            }
+            let prompt = match src.seal {
+                Some(s) => {
+                    let (e_t, e_a) = (s.1 as i32, neopets_sim::mote::element(self.equipment.motes[0][2]));
+                    if e_t != 0 && e_a != e_t { 29 } else { 30 }
+                }
+                None => 6,
+            };
+            return Some((id, prompt));
+        }
+        None
     }
 
     /// A user's chest's cameras 0 and 1 for its open, as tracks put after the world's own (slots 1 and 2 of

@@ -11625,8 +11625,141 @@ def joiner_panels(env):
 PY_DRIVERS['joiner_panels'] = joiner_panels
 SCENARIOS.append(("multiplayer sweep: online, the joiner's own open quick panel takes Space (no jump drawn) and Left (no map page)",
                   "this build's own (docs/MULTIPLAYER.md; main.rs map shortcut, play.rs predict_step)", 0, 934, ['--py', 'joiner_panels'], {}, None))
+
+
+def joiner_added_enemies(env):
+    """Online in a level of the user's with three added enemies of one record (found by the multiplayer sweep round 2,
+    scripts/mp_sweep.py): every added character of one record had the same key online (its world, the added slot and
+    its record), so a joiner drew all three where the host's first stood and its Strafe lock-on arrow stayed over that
+    one. An added character's key is now its added number (play.rs `net_ordinals`). The host stands still with the
+    Strafe lock-on mod on; the joiner's window presses Z (L2) from its play tick 240, lets go and presses it again
+    quickly (the next enemy), twice. Each window prints its standing enemies every 60 ticks (NEOPETS_TRACE_CHARS) and
+    the joiner its own player's lock (NEOPETS_TRACE_SELF). The joiner's three must stand apart, each where one of the
+    host's stands, and its lock must move."""
+    host, join = online_pair('joiner_added', '47864', dict(env, NEOPETS_LOCK_ON='1', NEOPETS_TRACE_SELF='5', NEOPETS_TRACE_CHARS='every:60', **STILL),
+                             dict(env, NEOPETS_BACKGROUND_INPUT='1', NEOPETS_TRACE_CHARS='every:60', NEOPETS_TRACE_SELF='5',
+                                  NEOPETS_KEYS_FROM_PLAY='240', NEOPETS_CHAT_KEYS='1:Z+;2:Z-;2.3:Z+;3.3:Z-;3.6:Z+;4.6:Z-'),
+                             host_args=('--screenshot', os.path.join('private', 'shots', 'joiner_added_host.png'), '--screenshot-at', '70'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'joiner_added_join.png'), '--screenshot-at', '45'), pack='909', wait=120)
+    if 'panicked' in host + join:
+        return 'a window panicked'
+
+    def standing(text):
+        blocks, cur = [], None
+        for line in text.splitlines():
+            if line.startswith('CHARS tick'):
+                cur = []
+                blocks.append(cur)
+            m = re.match(r'^\s+char .*? \d+ entity .* at \(([-\d.]+), ([-\d.]+), ([-\d.]+)\) inactive false .* enemy true .* dead false', line)
+            if m and cur is not None:
+                cur.append((float(m.group(1)), float(m.group(3))))
+        return [b for b in blocks if b]
+    hb, jb = standing(host), standing(join)
+    if not hb or not jb:
+        return f'no enemies traced (host {len(hb)} blocks, joiner {len(jb)})'
+    last = jb[-1]
+    if len(last) != 3:
+        return f'the joiner drew {len(last)} enemies, not 3 ({last})'
+    if len({(round(x), round(z)) for x, z in last}) < 3:
+        return f'the joiner drew its three enemies in fewer than three places ({last}): the old shared key'
+    # The two windows' ticks differ: the host's moment nearest the joiner's last.
+    off = min(max(min(math.hypot(x - a, z - b) for a, b in h) for x, z in last) for h in hb if len(h) == 3)
+    if off > 1.0:
+        return f"a joiner's enemy stood {off:.1f} from every one of the host's at any moment ({last})"
+    targets = [t for t in re.findall(r'^SELF join tick \d+ P2 at .* target (Some\(\d+\)) panels', join, re.M)]
+    if len(set(targets)) < 2:
+        return f"the joiner's lock never moved to another enemy ({sorted(set(targets))})"
+    return None
+
+
+PY_DRIVERS['joiner_added'] = joiner_added_enemies
+SCENARIOS.append(("multiplayer sweep: online in a level with three added enemies of one record, the joiner draws each where the host has it and its lock moves on a second press",
+                  "this build's own (docs/MULTIPLAYER.md; play.rs net_ordinals, net/sync.rs)", 0, 909, ['--py', 'joiner_added'],
+                  {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join(LEVELS, 'lockon'))}, None))
 SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open and close its pause menu and item screen, and its hero stands while one is open",
                   "this build's own option (docs/MULTIPLAYER.md, Menus; coop.rs own_page)", 0, 934, ['--py', 'joiner_menus'], {}, None))
+
+def sweep_pair(case, env):
+    """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
+    windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
+    NEOPETS_COOP_LEVEL and NEOPETS_NET_ADDED_KEYS go to both windows when set."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import mp_sweep
+    mp_sweep.write_levels()
+    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS') if k in env}
+    mp_sweep.run(exe, case, 'pair', add)
+    read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
+    return mp_sweep, read('host'), read('join')
+
+
+def sweep_last(text, what):
+    """The last SELF head's world, np or items in a log (in the order written: a joiner's ticks start again after a
+    welcome)."""
+    heads = re.findall(r'^SELF \w+ tick \d+ world (\d+) np (-?\d+) items (\d+)', re.compile(r"\x1b\[[0-9;]*m").sub('', text), re.M)
+    return int(heads[-1][('world', 'np', 'items').index(what)]) if heads else None
+
+
+def sweep_level_pieces(case):
+    """Online in a level of the user's (multiplayer sweep round 2, 2026-12-15): the level editor's pieces answered player 1
+    only, so a joiner (and a split-screen player 2) couldn't buy, open a chest or take a door, a hazard never hurt it, a
+    spawner didn't start for it, and the enemies a spawner made never showed on a joiner. Each check runs the sweep's
+    case of that name as a host and a joiner (the joiner's keys; the host stands still) and looks at the outcome.
+    NEOPETS_COOP_LEVEL=0 brings the old rule back for the pieces, NEOPETS_NET_ADDED_KEYS=0 for the spawned enemies."""
+    def drive(env):
+        m, host, join = sweep_pair(case, env)
+        if 'panicked' in host + join:
+            return 'a window panicked'
+        if case == 'shop':
+            np = (sweep_last(host, 'np'), sweep_last(join, 'np'))
+            # Its presses buy both of the stock of 2, as one window's do (the level's event gives 200).
+            return None if np == (140, 140) else f"player 2's Squares at the item for 30 (stock 2) left the Neopoints at {np} (host, joiner), not 140 of 200"
+        if case == 'chest':
+            np = (sweep_last(host, 'np'), sweep_last(join, 'np'))
+            return None if np == (50, 50) else f"player 2's Square at the user's chest of 50 Neopoints left them at {np} (host, joiner)"
+        if case == 'door':
+            w = (sweep_last(host, 'world'), sweep_last(join, 'world'))
+            return None if w == (91000, 91001) else f"with Doors take Only you, player 2's door left the worlds at {w} (host, joiner), not (91000, 91001)"
+        if case == 'door_both':
+            w = (sweep_last(host, 'world'), sweep_last(join, 'world'))
+            return None if w == (91001, 91001) else f"with Doors take Both, player 2's door left the worlds at {w} (host, joiner), not both 91001"
+        if case == 'down':
+            rows = m.parse(os.path.join(m.OUT, 'down_host.log'))[1].get('P2', [])
+            low = min((r['hp'] for r in rows), default=150)
+            fell = any(r['state'] in (16, 17) for r in rows)
+            over = any(p[2] == 23 for p in m.parse(os.path.join(m.OUT, 'down_host.log'))[3])
+            if low >= 150 or not fell:
+                return f'the hazard never took player 2 down (its lowest health {low}, went down {fell})'
+            return 'player 2 going down ended the host\'s game' if over else None
+        if case == 'spawner':
+            hb, jb = m.chars(os.path.join(m.OUT, 'spawner_host.log')), m.chars(os.path.join(m.OUT, 'spawner_join.log'))
+            hmax, jmax = max((len(v) for v in hb.values()), default=0), max((len(v) for v in jb.values()), default=0)
+            if hmax == 0:
+                return "player 2 walked into the spawner's area and the host made no enemies"
+            if jmax == 0:
+                return f'the host made {hmax} enemies and the joiner drew none'
+            # Each of the joiner's, at the host's moment nearest it: within 1.5 of one of the host's.
+            full = [v for v in jb.values() if v]
+            off = max(min(max(min(math.hypot(a[0] - b[0], a[2] - b[2]) for _, b in h) for _, a in v) for h in hb.values() if h) for v in full)
+            return None if off <= 1.5 else f"a joiner's spawned enemy stood {off:.1f} from every one of the host's"
+        if case == 'motes':
+            rows = m.parse(os.path.join(m.OUT, 'motes_host.log'))[1].get('P2', [])
+            bad = [r['t'] for r in rows if r['motes'] and r['state'] == 13]
+            return f"player 2 attacked with its Mote panel open (host ticks {bad[:3]})" if bad else None
+        return f'no check for {case}'
+    return drive
+
+
+for case, about in (('shop', 'player 2 buys an item for sale in a level of the user\'s'),
+                    ('chest', 'player 2\'s Square opens a chest of the user\'s (player 1 brought over to open it)'),
+                    ('door', 'player 2 takes a door of the user\'s to another world with Doors take Only you (it goes off alone)'),
+                    ('door_both', 'player 2 takes a door of the user\'s to another world with Doors take Both (both players go)'),
+                    ('down', 'a hazard of the user\'s hurts player 2 and takes it down, and the host\'s game goes on'),
+                    ('spawner', 'player 2 walks into a spawner\'s area: the host makes its enemies and the joiner draws them where the host has them'),
+                    ('motes', 'a held attack button does nothing while player 2\'s Mote panel is open, as player 1\'s')):
+    PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
+    SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
+                      ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))
+
 
 def joiner_turn(env):
     """Online, a joiner walking while it turns its camera with the mouse (user reports 440 and 441: "if I start walking straight

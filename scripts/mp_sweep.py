@@ -15,8 +15,13 @@ how far the joiner's drawn player was from the host's copy, and the world, Neopo
 
     python -I scripts/mp_sweep.py [--exe PATH] [--list] [case ...]
 
-Logs: private/sweep/<case>_alone.log, _host.log, _join.log. Opens hidden game windows; only those it starts are
-ended. Not a pass or fail check: it prints what differs, for a person to look into.
+The pair runs first; the window alone then puts its player where the joiner stood before its first key
+(NEOPETS_NET_AT, its camera behind it as a joiner's is), so both walk the same line. Round 2 cases play in small test
+worlds of their own (a chest, a door, a ladder, pickups, a shop, a save point, a hazard, a spawner, Motes) laid on that
+line, and with NEOPETS_TRACE_CHARS the enemies the joiner draws are compared with the host's.
+
+Logs: private/sweep/<case>_alone.log, _host.log, _join.log; saves go to private/sweep, not the user's. Opens hidden game
+windows; only those it starts are ended. Not a pass or fail check: it prints what differs, for a person to look into.
 """
 import argparse
 import math
@@ -29,14 +34,23 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'private', 'sweep')
 ANSI = re.compile(r'\x1b\[[0-9;]*m')
-LOCKON_LEVELS = os.path.join(ROOT, 'private', 'scen_levels', 'lockon')
+LEVELS = os.path.join(ROOT, 'private', 'scen_levels')
+LOCKON_LEVELS = os.path.join(LEVELS, 'lockon')
 # An empty flat world (909 sends the game to world 91000 with nothing in it), so walking finds no exit or enemy.
-FLAT_LEVELS = os.path.join(ROOT, 'private', 'scen_levels', 'sweepflat')
+FLAT_LEVELS = os.path.join(LEVELS, 'sweepflat')
 FLAT = {'NEOPETS_LEVELS_DIR': FLAT_LEVELS}
 
-# name: (pack, extra env for every window, key script "seconds:keys;...", seconds to run after play starts, what it covers
-# [, extra env for the window alone]). A joiner starts 2.35 to the left of the host's player: where enemies stand in
-# front, the window alone puts its player there too (NEOPETS_NET_AT="tick:x,z,y"), so both walk the same line.
+
+def world(name):
+    """A round 2 test world's folder (LEVEL_FILES), with its enemies traced."""
+    return {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'sweep_' + name), 'NEOPETS_TRACE_CHARS': 'every:30'}
+
+
+# The joiner starts 2.35 to the left of the host's player, at (-2.35, 0, 0) facing +z: round 2's things stand on x = -2.35.
+LANE = -2.35
+
+# name: (pack, extra env for every window, key script "seconds:keys;...", seconds to run after play starts, what it covers).
+# The window alone starts where the joiner did (`run`).
 CASES = {
     'move': ('909', FLAT, '1:W+;4:W-;5:A+;6.5:A-;7.5:D+;9:D-;10:S+;11.5:S-;12.5:Shift+,W+;15:W-,Shift-;16:Space;18:W+;18.5:Space;20:W-', 24,
              'walking each way, running, a standing jump and a running jump'),
@@ -44,29 +58,65 @@ CASES = {
                'the camera keys (J, L, I, K), the recentre (R) and walking the camera\'s way'),
     'fight': ('909', {'NEOPETS_LEVELS_DIR': LOCKON_LEVELS, 'NEOPETS_TRACE_GOD': '1'},
               '1:W+;2.5:W-;3:F;3.4:F;3.8:F;5:F+;6.5:F-;7.5:Q+;9.5:Q-;10:Z+;10.2:A+;12:A-;12.2:D+;14:D-;14.2:Z-;15:F;15.4:F', 19,
-              'walking up to three skeletons, a three-swing combo, a held attack, guard, strafing both ways, two more swings',
-              {'NEOPETS_NET_AT': '30:-2.35,0,0'}),
-    'lockon': ('909', {'NEOPETS_LEVELS_DIR': LOCKON_LEVELS, 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_LOCK_ON': '1'},
+              'walking up to three skeletons, a three-swing combo, a held attack, guard, strafing both ways, two more swings'),
+    'lockon': ('909', {'NEOPETS_LEVELS_DIR': LOCKON_LEVELS, 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_LOCK_ON': '1', 'NEOPETS_TRACE_CHARS': 'every:30'},
                '1:Z+;1.3:A+;4:A-;4.5:Z-;5:Z+;5.5:Z-;6:Z+;6.3:D+;8:D-;8.5:F;8.9:F;9.5:Z-', 12,
-               'the Strafe lock-on mod: lock, strafe round, next, swing at the lock', {'NEOPETS_NET_AT': '30:-2.35,0,0'}),
+               'the Strafe lock-on mod: lock, strafe round, next, swing at the lock'),
     'hurt': ('909', {'NEOPETS_LEVELS_DIR': LOCKON_LEVELS, 'NEOPETS_NET_AT': '30:0,-25,0'},
              '1:W+;3.5:W-;12:Up;13:Space;14:Up;15:Space;16.5:Down;17.5:Space', 20,
-             "hits taken from three skeletons (the host's own player is 25 back with the joiner, which walks up), then the quick panel",
-             {'NEOPETS_NET_AT': '30:-2.35,-25,0'}),
+             "hits taken from three skeletons (the host's own player is 25 back with the joiner, which walks up), then the quick panel"),
     'menus': ('909', FLAT, '1:Tab;2.5:Tab;3.5:Escape;5:T;6:Up;7:Up;8:Down;9.5:Down;10.5:Left;11.5:Right;12.5:X;14:W+;15:W-', 17,
               'the item screen (Tab), the pause page (Esc, closed by T), the D-pad keys (arrows), the HUD key (X), then walking'),
     'talk': ('909', {}, '2:E;3.5:E;5:E;6.5:E;8:E;9.5:E;11:E;12.5:E;14:W+;16:W-', 18,
              'the farm\'s first talk box moved on by Square (E), then walking'),
+    # Round 2.
+    'pickups': ('909', world('pickups'), '1:W+;1.4:W-;2:E;3:E;3.5:W+;3.8:W-;4.5:E;5.5:E;6:W+;6.3:W-;7:E;8:E;8.5:F;9:F;9.5:F;10.5:F;11:F;11.5:F;12.5:W+;13:W-;13.5:A+;13.8:A-;14:D+;14.6:D-', 17,
+                'walking over three items (Square for their boxes), then swinging at a crate with Neopoints in it and walking over them'),
+    'chest': ('909', world('chest'), '1:W+;1.4:W-;2:E;3:E;4:E;5:E;6:E;7:W+;7.5:W-', 10,
+              'opening a chest with 50 Neopoints by Square, its boxes, then walking'),
+    'door': ('909', dict(world('door'), NEOPETS_NET_ALONE='1'), '1:W+;1.5:W-;2:E;3:E;7:W+;8:W-;9:S+;10:S-', 13,
+             "a door's Enter prompt taken by Square into another world, then walking there (Doors take: Only you)"),
+    'door_both': ('909', dict(world('door'), NEOPETS_NET_ALONE='0'), '1:W+;1.5:W-;2:E;3:E;7:W+;8:W-;9:S+;10:S-', 13,
+                  "the same door with Doors take: Both (player 2's door takes both players)"),
+    'ladder': ('909', world('ladder'), '1:W+;5:W-;6:W+;7:W-;8:S+;8.6:S-', 11,
+               'walking onto a ladder, climbing it onto a box, walking on the box and down off it'),
+    'shop': ('909', world('shop'), '1:W+;1.3:W-;2:E;3:E;4:E;5:E;6:E;7:W+;7.25:W-;8:E;9:E;10:E;11:E', 13,
+             'buying an item for sale by Square, then trying one that can never be afforded'),
+    'savepoint': ('909', world('savepoint'), '1:W+;1.3:W-;2:E;3.5:E;5:Down;6:E;7.5:E;9:Escape;10.5:W+;11:W-', 13,
+                  'Square at a save point and its pages'),
+    'down': ('909', world('down'), '1:W+;1.5:W-;16:W+;17:W-', 22,
+             'walking into a hazard that takes all of the health (the window alone ends; a joiner goes down and is revived beside player 1)'),
+    'spawner': ('909', dict(world('spawner'), NEOPETS_TRACE_GOD='1'), '1:W+;2.2:W-;4:F;4.4:F;4.8:F;6:F;6.4:F;8:S+;8.5:S-', 12,
+                'a spawner making three skeletons in front: the joiner should draw each where the host has it'),
+    'motes': ('909', world('motes'), '1:E;2:E;3:E;4:E;5:F+;7:F-;9:Down;10:Down;11:Space;12.5:Down;13.5:Up;14.5:Space;16:F+;18:F-', 20,
+              'a power attack with the Rock Mote held in the weapon, the Mote panel (D-pad down) and a second power attack'),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
 
-# The test worlds' files (written each run, as scenarios.py's TEST_LEVELS are).
+# The test worlds' files (written each run, as scenarios.py's TEST_LEVELS are). 909 (the farm) sends the game to 91000.
+GO = 'event 1 enter once ever do go 91000 0'
+L = LANE
 LEVEL_FILES = {
-    FLAT_LEVELS: {'909': 'event 1 enter once ever do go 91000 0', '91000': 'name "Flat"\nstart at 0 0 0'},
-    LOCKON_LEVELS: {'909': 'event 1 enter once ever do go 91000 0',
+    FLAT_LEVELS: {'909': GO, '91000': 'name "Flat"\nstart at 0 0 0'},
+    LOCKON_LEVELS: {'909': GO,
                     '91000': 'name "Lock"\nstart at 0 0 0\nadd 1 character 754 0 at -5 0 12\nadd 2 character 754 0 at 0 0 15\n'
                              'add 3 character 754 0 at 6 0 12'},
+    os.path.join(LEVELS, 'sweep_pickups'): {'909': GO, '91000': f'name "Pickups"\nstart at 0 0 0\nadd 1 item 54 at {L} 0 6\n'
+                                                                 f'add 2 item 51 at {L} 0 10\nadd 3 item 54 at {L} 0 14\nbreakable 4 909 3 money 20 once at {L} 0 20'},
+    os.path.join(LEVELS, 'sweep_chest'): {'909': GO, '91000': f'name "Chests"\nstart at 0 0 0\nchest 1 790 1 money 50 at {L} 0 6'},
+    os.path.join(LEVELS, 'sweep_door'): {'909': GO, '91000': f'name "Door"\nstart at 0 0 0\ndoor 1 go 91001 2 at {L} 0 7 size 3 4 1',
+                                         '91001': 'name "Beyond"\nstart at 0 0 0\npoint 2 at 0 0 0'},
+    os.path.join(LEVELS, 'sweep_ladder'): {'909': GO, '91000': f'name "Ladder"\nstart at 0 0 0\nsolid 1 box at {L} 0 12 size 8 6 4\n'
+                                                                f'ladder 2 at {L} 0 9.75 turn 180 0 0 size 1.6 7.2 0.5'},
+    os.path.join(LEVELS, 'sweep_shop'): {'909': GO, '91000': f'name "Shop"\nstart at 0 0 0\nadd 1 item 54 at {L} 0 5 price 30 stock 2\n'
+                                                              f'add 2 item 51 at {L} 0 9 price never\nevent 3 enter once do money 200'},
+    os.path.join(LEVELS, 'sweep_savepoint'): {'909': GO, '91000': f'name "Save"\nstart at 0 0 0\nsavepoint 1 at {L} 0 5'},
+    os.path.join(LEVELS, 'sweep_down'): {'909': GO, '91000': f'name "Down"\nstart at 0 0 0\nhazard 1 cylinder hurt 60 wait 0.3 at {L} 0 8 size 4 2 4'},
+    os.path.join(LEVELS, 'sweep_spawner'): {'909': GO, '91000': f'name "Spawner"\nstart at 0 0 0\n'
+                                                                 f'spawner 1 character 754 0 count 3 alive 3 every 1 at {L} 0 18 size 8 4 6'},
+    os.path.join(LEVELS, 'sweep_motes'): {'909': GO, '91000': 'name "Motes"\nstart at 0 0 0\n'
+                                                             'event 2 enter once do give 98 1; give 163 100; give 165 100; equip 165 weapon'},
 }
 
 
@@ -76,6 +126,36 @@ def write_levels():
         for name, body in files.items():
             with open(os.path.join(folder, f'{name}.txt'), 'w', encoding='utf-8', newline='\n') as f:
                 f.write('neo-rs level 1\n' + body + '\n')
+
+
+def chars(path):
+    """NEOPETS_TRACE_CHARS blocks: {tick: [(name, (x, y, z)) of each enemy standing, not dead or put away]}."""
+    out, t = {}, None
+    if not os.path.exists(path):
+        return out
+    for line in open(path, encoding='utf-8', errors='replace'):
+        line = ANSI.sub('', line).rstrip()
+        m = re.match(r'^CHARS tick (\d+) world (\d+)', line)
+        if m:
+            t = int(m.group(1))
+            out[t] = []
+            continue
+        m = re.match(r'^\s+char (.*?) \d+ entity .* at \(([-\d.]+), ([-\d.]+), ([-\d.]+)\) inactive (\w+) .* enemy true .* dead (\w+)', line)
+        if m and t is not None and m.group(5) == 'false' and m.group(6) == 'false':
+            out[t].append((m.group(1), (float(m.group(2)), float(m.group(3)), float(m.group(4)))))
+    return out
+
+
+def start_of(path):
+    """The joiner's own player's place on the last sample before its first key: "x,z,y" for NEOPETS_NET_AT."""
+    keys, rows, _, _ = parse(path)
+    if not keys:
+        return None
+    before = [r for r in rows.get('P2', []) if r['t'] < keys[0][0]]
+    if not before:
+        return None
+    x, y, z = before[-1]['at']
+    return f'{x},{z},{y}'
 
 
 def parse(path):
@@ -180,15 +260,22 @@ def differences(a, j):
     return notes
 
 
-def run(exe, case, which):
+def run(exe, case, which, env_add=None):
+    """One run of a case: 'alone' (one window) or else the host and joiner pair; `env_add` more settings for every
+    window (a scenario's old-rule switches)."""
     pack, extra, keys, secs = CASES[case][:4]
-    if which == 'alone' and len(CASES[case]) > 5:
-        extra = dict(extra, **CASES[case][5])
+    extra = dict(extra, **(env_add or {}))
     os.makedirs(OUT, exist_ok=True)
-    common = dict(os.environ, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_BACKGROUND_INPUT='1',
-                  NEOPETS_TRACE_SELF='5', NEOPETS_TRACE_PAGES='1', **extra)
-    common = {k: v for k, v in common.items() if not (k.startswith('NEOPETS_') and k not in extra and k not in (
-        'NEOPETS_HIDDEN_WINDOW', 'NEOPETS_NO_MOVIES', 'NEOPETS_BACKGROUND_INPUT', 'NEOPETS_TRACE_SELF', 'NEOPETS_TRACE_PAGES'))}
+    if which == 'alone':
+        # Where the joiner stood before its first key (the pair runs first), on tick 200, before the keys (tick 300 on).
+        at = start_of(os.path.join(OUT, f'{case}_join.log'))
+        if at:
+            extra = dict(extra, NEOPETS_NET_AT='200:' + at)
+    # Saves (a save point, the co-op save a joiner keeps) go here, not to the user's files.
+    extra = dict(extra, NEOPETS_SAVE_FILE=os.path.join(OUT, f'{case}_{which}.sav'), NEOPETS_COOP_SAVE_FILE=os.path.join(OUT, f'{case}_{which}_coop.sav'))
+    common = {k: v for k, v in os.environ.items() if not k.startswith('NEOPETS_')}
+    common.update(NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_BACKGROUND_INPUT='1', NEOPETS_TRACE_SELF='5',
+                  NEOPETS_TRACE_PAGES='1', **extra)
     # From tick 240: a joiner's own moves are drawn from the host's states for its first 150 ticks (play.rs PREDICT_SETTLE).
     keyed = dict(NEOPETS_CHAT_KEYS=keys, NEOPETS_KEYS_FROM_PLAY='240')
     procs = []
@@ -276,6 +363,32 @@ def report(case):
         last_j, last_h = hj[max(hj)], hh[max(hh)]
         if last_j[:4] != last_h[:4]:
             print(f'   world, Neopoints, items, flags at the end: joiner {last_j[:4]}, host {last_h[:4]}')
+    if ha and hj:
+        first_a, last_a, first_j, last_j = ha[min(ha)], ha[max(ha)], hj[min(hj)], hj[max(hj)]
+        if last_a[:3] != last_j[:3]:
+            print(f'   world, Neopoints, items at the end: alone {last_a[:3]}, joined {last_j[:3]} (at the start {first_a[:3]}, {first_j[:3]})')
+    # The enemies the joiner draws against the host's (NEOPETS_TRACE_CHARS): for each joiner block, the host block with
+    # as many enemies whose places are nearest; the worst a joiner's enemy stood from any of that block's.
+    cj, ch = chars(os.path.join(OUT, f'{case}_join.log')), chars(os.path.join(OUT, f'{case}_host.log'))
+    if cj and ch:
+        worst, counts = 0.0, set()
+        for t, js in cj.items():
+            if not js:
+                continue
+            best = None
+            for hs in ch.values():
+                if len(hs) != len(js):
+                    continue
+                far = max(min(math.dist(j[1], h[1]) for h in hs) for j in js)
+                best = far if best is None else min(best, far)
+            if best is None:
+                counts.add(len(js))
+            else:
+                worst = max(worst, best)
+        same = [t for t, js in cj.items() if len(js) > 1 and len({(round(p[0], 1), round(p[2], 1)) for _, p in js}) == 1]
+        print(f"   enemies: joiner draws up to {max(len(v) for v in cj.values())}, host has up to {max(len(v) for v in ch.values())}; "
+              f"worst place off {worst:.1f}" + (f"; joiner counts the host never had {sorted(counts)}" if counts else '')
+              + (f"; all in one spot on {len(same)} joiner samples" if same else ''))
     if found == 0:
         print('   alone and joined matched in every stretch')
 
@@ -291,12 +404,13 @@ def main():
         for k, v in CASES.items():
             print(f'{k}: {v[4]}')
         return
+    a.exe = os.path.abspath(a.exe)
     cases = a.cases or list(CASES)
     write_levels()
     for c in cases:
         if not a.report:
-            run(a.exe, c, 'alone')
             run(a.exe, c, 'pair')
+            run(a.exe, c, 'alone')
         report(c)
         sys.stdout.flush()
 

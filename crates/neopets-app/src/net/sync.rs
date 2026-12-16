@@ -7,6 +7,9 @@ impl crate::play::Play {
     /// Host: what the joiner in `seat` (its hero is `others[seat]`) draws after this tick: player
     /// 1, its own hero, then the other joiners'.
     pub fn net_state(&self, generation: u32, seat: usize) -> State {
+        // Each character's key (`Play::net_ordinals`).
+        let ords = self.net_ordinals();
+        let ord = |c: &crate::play::Character| ords.get(&c.id).copied().unwrap_or(c.ordinal as u32);
         let hero = |p: &crate::play::Player, who: usize| HeroState {
             who: who as u8,
             position: p.loco.position(),
@@ -22,7 +25,7 @@ impl crate::play::Play {
             rate: p.loco.rate * p.loco.haste_rate(),
             drawn: p.weapon_drawn,
             raised: p.shield_raised,
-            lock: p.lock_on.target.and_then(|id| self.characters.iter().find(|c| c.id == id)).map(|c| (c.pack, c.slot, c.ordinal as u32)),
+            lock: p.lock_on.target.and_then(|id| self.characters.iter().find(|c| c.id == id)).map(|c| (c.pack, c.slot, ord(c))),
         };
         let p2 = self.others.get(seat);
         let mut items: Vec<(u16, u32)> = self.state.items.iter().map(|(&k, &v)| (k, v)).collect();
@@ -39,7 +42,7 @@ impl crate::play::Play {
             characters: self
                 .characters
                 .iter()
-                .map(|c| CharState { pack: c.pack, slot: c.slot, ordinal: c.ordinal as u32, position: c.position, facing: c.facing, clip: c.anim.clip_state().action, rate: c.anim.rate(), hp: c.hp, dead: c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead()), inactive: c.inactive })
+                .map(|c| CharState { pack: c.pack, slot: c.slot, ordinal: ord(c), position: c.position, facing: c.facing, clip: c.anim.clip_state().action, rate: c.anim.rate(), hp: c.hp, dead: c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead()), inactive: c.inactive })
                 .collect(),
             flags: self.state.flags.iter().copied().collect(),
             items,
@@ -83,7 +86,7 @@ impl crate::play::Play {
                     v
                 },
                 chars: {
-                    let mut c: Vec<(u32, u8, u32)> = self.characters.iter().map(|c| (c.pack, c.slot, c.ordinal as u32)).collect();
+                    let mut c: Vec<(u32, u8, u32)> = self.characters.iter().map(|c| (c.pack, c.slot, ord(c))).collect();
                     c.sort_unstable();
                     c
                 },
@@ -172,9 +175,12 @@ impl crate::play::Play {
         if self.others.is_empty() {
             self.add_player();
         }
+        // Each character's key as the host makes it (`Play::net_ordinals`).
+        let ords = self.net_ordinals();
+        let ord = |c: &crate::play::Character| ords.get(&c.id).copied().unwrap_or(c.ordinal as u32);
         // Each player's Strafe lock-on enemy as the host has it, as this side's character (its
         // arrow; this side's own strafe faces it in `predict_own`).
-        let lock_of = |h: &HeroState| h.lock.and_then(|(pack, slot, ordinal)| self.characters.iter().find(|c| c.pack == pack && c.slot == slot && c.ordinal as u32 == ordinal).map(|c| c.id));
+        let lock_of = |h: &HeroState| h.lock.and_then(|(pack, slot, ordinal)| self.characters.iter().find(|c| c.pack == pack && c.slot == slot && ord(c) == ordinal).map(|c| c.id));
         let locks: Vec<Option<u64>> = s.heroes.iter().chain(&s.more).map(lock_of).collect();
         self.player.lock_on.target = locks[0];
         if let Some(o) = self.others.first_mut() {
@@ -323,8 +329,9 @@ impl crate::play::Play {
         for c in self.characters.iter_mut() {
             // States carry only the characters that changed (and a few in turn); a character the
             // host's set lacks (made by this side's own game) is hidden.
-            let Some(h) = s.characters.iter().find(|h| h.pack == c.pack && h.slot == c.slot && h.ordinal as usize == c.ordinal) else {
-                let known = s.world.as_ref().is_none_or(|w| w.chars.binary_search(&(c.pack, c.slot, c.ordinal as u32)).is_ok());
+            let o = ords.get(&c.id).copied().unwrap_or(c.ordinal as u32);
+            let Some(h) = s.characters.iter().find(|h| h.pack == c.pack && h.slot == c.slot && h.ordinal == o) else {
+                let known = s.world.as_ref().is_none_or(|w| w.chars.binary_search(&(c.pack, c.slot, o)).is_ok());
                 if !known && Some(c.id) != self.pet_char {
                     c.inactive = true;
                 }
@@ -347,6 +354,8 @@ impl crate::play::Play {
                 }
             }
         }
+        // The enemies the host's spawners made, made here too (`net_spawned`).
+        self.net_spawned(s);
         // The host's talk box in place of this side's own, and its scripted camera.
         match &s.talk {
             Some(t) => {

@@ -2624,19 +2624,15 @@ fn step_sim(
                 }
             }
             // NEOPETS_NET_P2AT="T:x,z,y" (diagnostic, hosting): player 2 put there on play tick T;
-            // NEOPETS_NET_AT="T:x,z,y" (not following): player 1 the same.
+            // NEOPETS_NET_AT="T:x,z,y" (not following): player 1 the same. Its camera is put behind
+            // it, as a joining player's is.
             for (key, p2) in [("NEOPETS_NET_P2AT", true), ("NEOPETS_NET_AT", false)] {
                 if let Some((t, at)) = crate::envs::var(key).ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| {
                     let n: Vec<f32> = b.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                     Some((a.trim().parse::<u64>().ok()?, [*n.first()?, *n.get(2)?, *n.get(1)?]))
                 }) {
-                    if t == play.play.ticks && !play.play.net_follow {
-                        let who = if p2 { play.play.others.first_mut() } else { Some(&mut play.play.player) };
-                        if let Some(o) = who {
-                            let f = o.loco.facing;
-                            o.loco.teleport(at, f);
-                            info!("net: {} put at {at:?} on tick {t}", if p2 { "player 2" } else { "player 1" });
-                        }
+                    if t == play.play.ticks && !play.play.net_follow && play.play.diag_put(p2 as usize, at) {
+                        info!("net: {} put at {at:?} on tick {t}", if p2 { "player 2" } else { "player 1" });
                     }
                 }
             }
@@ -11250,6 +11246,20 @@ fn trace_self(play: &play::Play, role: &str) {
     for i in 0..=play.others.len() {
         if let Some(l) = play.diag_player(i) {
             println!("SELF {role} tick {} P{} {l}", play.ticks, i + 1);
+        }
+    }
+    // With NEOPETS_TRACE_CHARS="every:m" too (m a multiple of n), every m ticks each character of the world, as the
+    // headless trace prints them (the sweep compares the enemies a joiner draws with the host's).
+    if let Some(m) = crate::envs::var("NEOPETS_TRACE_CHARS").ok().and_then(|v| v.strip_prefix("every:").and_then(|n| n.trim().parse::<u64>().ok())).filter(|&m| m > 0) {
+        if play.ticks % m == 0 {
+            println!("CHARS tick {} world {}", play.ticks, play.world.pack);
+            for c in play.characters.iter().filter(|c| c.pack == play.world.pack) {
+                println!(
+                    "      char {} {} entity {:?} at ({:.1}, {:.1}, {:.1}) inactive {} deactivated {} enemy {}{}",
+                    c.name, c.pack, c.entity, c.position[0], c.position[1], c.position[2], c.inactive, c.deactivated, c.enemy.is_some(),
+                    c.enemy.as_ref().map_or(String::new(), |e| format!(" state {} visible {} dead {}", e.state, e.visible, e.is_dead()))
+                );
+            }
         }
     }
 }

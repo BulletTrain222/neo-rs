@@ -2794,6 +2794,10 @@ pub struct Player {
     /// 1 has (they stay off here; the HUD swap trades them in). And the door's confirm latch.
     pub captions: (Option<u16>, bool, bool, bool, Option<Vec<u8>>),
     pub door_confirm: bool,
+    /// This player's own visit records of the level's hazards (co-op, not player 1, whose are `World::hazard_runs`;
+    /// `other_hazards_step`), and its own latch for the level's walk-in doors (`World::touch_armed` is player 1's).
+    pub hazard_runs: std::collections::BTreeMap<u32, neopets_sim::level_edit::HazardRun>,
+    pub touch_armed: bool,
     /// This player's rumble manager (SPEC-0033 Behavior 1C) and the motor send of its last tick
     /// (player 1's goes to `Play::motor`).
     pub rumble: neopets_sim::rumble::Rumble,
@@ -3075,6 +3079,11 @@ pub struct Play {
     pub menu_player: usize,
     /// Player 2's Square use waiting for player 1 (chest group or usize::MAX, trigger, routine).
     coop_use: Option<(usize, u16, Option<u8>)>,
+    /// Another player's Square at a user's chest, waiting for player 1 to be brought over (`coop_use_step`).
+    coop_user_chest: Option<u32>,
+    /// A user's door trip landed: every other player is put beside player 1 at the next co-op step, as after a world
+    /// change (docs/MULTIPLAYER.md: either player's door moves both).
+    pub(crate) coop_regroup: bool,
     /// A scripted scene ran at the last co-op step (its end puts player 2 beside player 1).
     coop_cut: bool,
     /// SPEC-0028 section 11: the atmosphere zone selection and this frame's output (the blend
@@ -3648,6 +3657,10 @@ pub struct Play {
     pub choice_labels: Option<(Vec<u8>, Vec<u8>)>,
     /// The spawners' enemies standing, with their world and spawner (their drops when they fall).
     spawned_by: HashMap<u64, (u32, u32)>,
+    /// Online: each spawner's enemy's own key (`encounter::spawn_key`; made on the host, copied on a joiner).
+    pub(crate) spawn_keys: HashMap<u64, u32>,
+    /// The host's count of spawned enemies (their keys).
+    spawn_serial: u32,
     /// Ticks left of a `wait` action.
     event_wait: u32,
     /// A user's door being taken: where it goes and the dark passes so far (play/quests.rs).
@@ -4395,6 +4408,8 @@ impl Play {
                 dpad: Default::default(),
                 captions: Default::default(),
                 door_confirm: false,
+                hazard_runs: Default::default(),
+                touch_armed: false,
                 rumble: Default::default(),
                 overlay: None,
                 posted_height: None,
@@ -4521,6 +4536,8 @@ impl Play {
             net_fx: HashMap::new(),
             coop_pack: 0,
             coop_use: None,
+            coop_user_chest: None,
+            coop_regroup: false,
             coop_cut: false,
             menu_player: 0,
             atmos_sel: Default::default(),
@@ -4693,6 +4710,8 @@ impl Play {
             talk_run: None,
             choice_labels: None,
             spawned_by: HashMap::new(),
+            spawn_keys: HashMap::new(),
+            spawn_serial: 0,
             event_wait: 0,
             door_trip: None,
             house_trip: None,
@@ -7863,6 +7882,18 @@ impl Play {
             }
         }
         true
+    }
+
+    /// Another player's shop items (co-op and online; docs/MULTIPLAYER.md), swapped in as `player` for its co-op step: as
+    /// player 1's chooser has them (`buy_step`), the item it faces offers Buy on its own half (`Player::captions`,
+    /// traded in for its HUD) and its Square buys. Player 1's caption, pick and balance line are kept. Whether it
+    /// claimed the press.
+    fn other_buy_step(&mut self) -> bool {
+        let saved = (self.buy_caption.take(), self.buyable.take(), self.price_lines[1]);
+        let claimed = self.buy_step();
+        self.player.captions.4 = self.buy_caption.take();
+        (self.buy_caption, self.buyable, self.price_lines[1]) = saved;
+        claimed
     }
 
     /// SPEC-0050 section 3, the buy action on pool item i: the buy hook's line (handled 0, so
@@ -16162,6 +16193,11 @@ impl Play {
 
     /// Take door `n` of the current world now, as the door step does once it fires.
     pub fn take_door(&mut self, n: usize) {
+        // A user's door handed over (`other_user_door_apart`).
+        if (USER_DOOR_APART..USER_DOOR_APART + WALKED_APART_USER_SPAN).contains(&n) {
+            self.take_user_door((n - USER_DOOR_APART) as u32);
+            return;
+        }
         if self.world.scripted_doors {
             let actions = level::on_teleport(self.script_pack(self.world.pack), n, &mut self.state);
             self.apply(&actions);
@@ -26761,6 +26797,7 @@ impl Play {
         p.hero_flash = 0;
         p.hero_trail = None;
         (p.quick, p.mote_panel, p.dpad, p.captions, p.door_confirm) = Default::default();
+        (p.hazard_runs, p.touch_armed) = Default::default();
         (p.rumble, p.motor) = Default::default();
         self.place_seat(&mut p, seat);
         p.extra = true;
@@ -27125,7 +27162,7 @@ impl Play {
             }
         }
         let pack = self.world.pack;
-        let moved_world = std::mem::replace(&mut self.coop_pack, pack) != pack;
+        let moved_world = std::mem::replace(&mut self.coop_pack, pack) != pack || std::mem::take(&mut self.coop_regroup);
         // A scripted scene that just ended (docs/MULTIPLAYER.md, Default): player 2 more than 8
         // units from player 1 is put beside it (the scene may have moved player 1).
         let cut_now = self.cut.is_some_and(|c| c.state != 0);
@@ -27298,8 +27335,11 @@ impl Play {
                 input.square = false;
             }
             // The attack press, its repeat while held with the weapon out (SPEC-0022 chooser
-            // step 3), none without a weapon or while stunned, dead, hurt or falling.
-            let mut repeat = input.attack_held && !input.attack && !input.square && self.player.weapon_drawn;
+            // step 3), none without a weapon or while stunned, dead, hurt or falling, nor while its quick-item or Mote
+            // panel is open, as player 1's (found by the multiplayer sweep, 2026-12-15: a held attack button repeated
+            // into attacks with player 2's Mote panel open). NEOPETS_COOP_LEVEL=0 (diagnostic): as before.
+            let panel_holds = (quick_busy || mote_busy) && crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+            let mut repeat = input.attack_held && !input.attack && !input.square && self.player.weapon_drawn && !panel_holds;
             if self.player.statuses.active(neopets_sim::status::STUN) {
                 input.jump = false;
                 input.attack = false;
@@ -27359,6 +27399,12 @@ impl Play {
             let air_before = self.player.loco.air_sub;
             let clip = self.player.hero.clip_state();
             self.player.loco.update(&input, forward, left, clip);
+            // The level's hazards hurt it too, on its own visit records (found by the multiplayer sweep: only player 1
+            // was hurt); a kill or a move puts it beside player 1 after its step, as deadly ground does.
+            // NEOPETS_COOP_LEVEL=0 (diagnostic): the old rule, the level's hazards, doors, chests and shop items
+            // player 1's alone.
+            let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+            let hazard_back = coop_level && self.player.down.is_none() && self.other_hazards_step();
             self.plunge_sound();
             if air_before == 0 && self.player.loco.air_sub != 0 {
                 self.player.hit_list.clear();
@@ -27417,7 +27463,14 @@ impl Play {
             // before the doors. Online too: a joiner's player talks through the host's game,
             // whose box goes to every joiner with its states (a viewer's report of 2026-12-01:
             // "textboxes not appearing in co-op"; before, a joiner's Square started no talk).
-            let talked = free && {
+            // Its shop items (the game's and the user's; found by the multiplayer sweep: only player 1 could buy), as
+            // player 1's chooser has them: the item it faces shows Buy on its own half, and its Square buys (a buy
+            // beats a talk).
+            let bought = free && coop_level && self.other_buy_step();
+            if !bought {
+                self.player.captions.4 = None;
+            }
+            let talked = free && !bought && {
                 let saved = (std::mem::replace(&mut self.talker, self.player.talker), std::mem::take(&mut self.talk_prompt));
                 // The level's talk events and conversations too (part 57), before the game's own talks, as player 1's.
                 let claimed = self.edit_talk_step() || self.talk_step();
@@ -27434,7 +27487,7 @@ impl Play {
             if !talked {
                 self.player.captions.1 = false;
             }
-            if free && !talked {
+            if free && !talked && !bought {
                 // Doors take Only you, online: a door player 2 is about to take is not taken
                 // here; the joiner's own game takes it (net.rs, apart).
                 if self.coop_remote && self.coop_doors_alone && self.net_apart_ok {
@@ -27446,8 +27499,22 @@ impl Play {
                     if let Some(n) = fired.filter(|_| self.apart_door.is_none()) {
                         self.apart_door = Some((i, n));
                     }
+                    // The user's doors too (`other_user_door_apart`).
+                    if coop_level && fired.is_none() {
+                        if let Some(n) = self.other_user_door_apart().filter(|_| self.apart_door.is_none()) {
+                            self.apart_door = Some((i, n));
+                        }
+                    }
                 } else {
                     self.door_step();
+                    // The user's doors (found by the multiplayer sweep: only player 1 could take them), with its own
+                    // walk-in latch: its prompt on its own half and its Square takes the door; the trip brings every
+                    // player (`coop_regroup`).
+                    if coop_level {
+                        let armed = std::mem::replace(&mut self.world.touch_armed, self.player.touch_armed);
+                        self.user_door_step();
+                        self.player.touch_armed = std::mem::replace(&mut self.world.touch_armed, armed);
+                    }
                 }
                 // Player 2's Square rows as player 1's (SPEC-0022 Square chooser): stop climbing
                 // a ladder or panel, let go of an edge, a ledge or a block, grab a block.
@@ -27459,6 +27526,17 @@ impl Play {
                 // Only while player 1 can be brought over: standing, not held by a scene, no load.
                 let p1_free = self.others[i].down.is_none() && self.others[i].loco.state != hero_states::DEAD && self.cut.is_none_or(|c| c.state == 0) && self.job.is_none();
                 self.coop_square_step(input.square && p1_free, p1);
+                // The user's chests (found by the multiplayer sweep: only player 1 could open them): the prompt on its
+                // own half, and its Square brings player 1 over to open it, as the game's chests (`coop_use_step`).
+                if let Some((id, prompt)) = self.user_chest_near().filter(|_| coop_level) {
+                    if self.door_prompt.is_none() {
+                        self.door_prompt = Some(prompt);
+                    }
+                    let on_floor = self.player.loco.body.floor || self.player.loco.body.gap < 0.1;
+                    if prompt == 6 && input.square && p1_free && on_floor {
+                        self.coop_user_chest = Some(id);
+                    }
+                }
             }
             self.player.door_confirm = self.confirm;
             self.player.captions.0 = self.door_prompt.take().filter(|_| free);
@@ -27546,6 +27624,14 @@ impl Play {
                 self.others[i] = o;
                 self.coop_pack = self.world.pack;
                 self.last_door = format!("player 2's door: player 1 brought to ({:.1}, {:.1}, {:.1}) in {}", at[0], at[1], at[2], self.world.pack);
+            }
+            if hazard_back {
+                let mut o = std::mem::replace(&mut self.others[i], self.player.clone());
+                o.hero_hp -= neopets_sim::death::respawn_penalty(o.hero_hp);
+                o.hero_flash = HIT_FLASH;
+                self.place_seat(&mut o, i);
+                self.last_hurt = format!("player {} was put back by a hazard on tick {}: beside player 1, hp {}", i + 2, self.ticks, o.hero_hp);
+                self.others[i] = o;
             }
             self.coop_use_step(i);
         }
@@ -27678,6 +27764,18 @@ impl Play {
     /// is put at player 2's place facing its way, player 2 beside, and the chest's press or the
     /// routine's Square call runs for player 1.
     fn coop_use_step(&mut self, i: usize) {
+        // Another player's Square at a user's chest: player 1 brought over (as below) opens it with a Square of its own.
+        if let Some(id) = self.coop_user_chest.take() {
+            let (at, facing) = (self.others[i].loco.position(), self.others[i].loco.facing);
+            self.player.loco.teleport(at, facing);
+            let mut o = std::mem::replace(&mut self.others[i], self.player.clone());
+            self.place_seat(&mut o, i);
+            self.others[i] = o;
+            let saved = (self.door_prompt.take(), std::mem::take(&mut self.talk_prompt), std::mem::take(&mut self.save_prompt), std::mem::replace(&mut self.square_now, true));
+            self.user_chest_step();
+            (self.door_prompt, self.talk_prompt, self.save_prompt, self.square_now) = saved;
+            self.last_door = format!("player {}'s Square at the user's chest {id}: player 1 brought to ({:.1}, {:.1}, {:.1})", i + 2, at[0], at[1], at[2]);
+        }
         let Some((g, trigger, routine)) = self.coop_use.take() else { return };
         let (at, facing) = (self.others[i].loco.position(), self.others[i].loco.facing);
         self.player.loco.teleport(at, facing);
@@ -28155,6 +28253,48 @@ impl Play {
             // Player 1's panels are the game's own fields; another player's are its own.
             if i == 0 { self.quick.open } else { p.quick.open } as u8, if i == 0 { self.mote_panel.open } else { p.mote_panel.open } as u8
         ))
+    }
+
+    /// NEOPETS_NET_AT and NEOPETS_NET_P2AT (diagnostics): player `i` (0 is `player`, i is `others[i - 1]`) put at `at`,
+    /// facing as it was, with its camera put behind it as a joining player's is (`place_seat`), so a window alone
+    /// starts the way a joiner does (the multiplayer sweep). False when there is no such player.
+    pub fn diag_put(&mut self, i: usize, at: [f32; 3]) -> bool {
+        let Some(p) = (if i == 0 { Some(&mut self.player) } else { self.others.get_mut(i - 1) }) else { return false };
+        let f = p.loco.facing;
+        p.loco.teleport(at, f);
+        p.loco.body.velocity = [0.0; 3];
+        let p = if i == 0 { &self.player } else { &self.others[i - 1] };
+        let fol = followed(&p.loco, &self.world);
+        let trunks = self.near_trunks(p.camera.eye);
+        let world = &self.world;
+        let p = if i == 0 { &mut self.player } else { &mut self.others[i - 1] };
+        p.camera.place_behind(&fol, |x, z, c| world.probe(x, z, c).height, |e| clip_eye(world, &trunks, fol.focus(), e));
+        true
+    }
+
+    /// Online (docs/MULTIPLAYER.md): the number in each character's key (its world, slot and this number) that the host
+    /// and a joiner know it by, by character id; a character not in the list goes by its record. A world's own
+    /// characters go by their records. A level editor's added character goes by its added number: every added
+    /// character of one record has that record, so by it a joiner put all of them where the first stood and its
+    /// Strafe lock-on arrow always over the first (found by the multiplayer sweep, 2026-12-15). Another character in
+    /// the added slot (a user's boss) goes by its record with the top bit set, apart from the added numbers.
+    /// NEOPETS_NET_ADDED_KEYS=0 (diagnostic): the old rule, every character by its record.
+    pub(crate) fn net_ordinals(&self) -> HashMap<u64, u32> {
+        if crate::envs::var("NEOPETS_NET_ADDED_KEYS").is_ok_and(|v| v.trim() == "0") {
+            return HashMap::new();
+        }
+        let mut out: HashMap<u64, u32> =
+            self.added_here.iter().filter_map(|(k, s)| if let AddedState::Here(neopets_sim::level_edit::Thing::Character { .. }, h, _) = s { Some((*h, k.1)) } else { None }).collect();
+        for c in self.characters.iter().filter(|c| c.slot == EDIT_SLOT) {
+            out.entry(c.id).or_insert(c.ordinal as u32 | 0x8000_0000);
+        }
+        // The spawners' enemies (all of one spawner had its record's ordinal), by their own keys.
+        for c in self.characters.iter().filter(|c| c.slot == encounter::SPAWN_SLOT) {
+            if let Some(&k) = self.spawn_keys.get(&c.id) {
+                out.insert(c.id, k);
+            }
+        }
+        out
     }
 
     pub fn diag_whinnies(&self) -> String {
@@ -31444,6 +31584,10 @@ pub const LIVES_GRACE: u32 = 60;
 const DOOR_THREAD: u16 = 0x7000;
 /// `apart_door` when player 2 walked into the next area (no door).
 pub const WALKED_APART: usize = usize::MAX;
+/// `apart_door` for the user's door of id n: this plus n, n below `WALKED_APART_USER_SPAN` (sent as 16 bits, below the
+/// walk's 0xFFFF; a world's own doors number far fewer).
+pub const USER_DOOR_APART: usize = 0xC000;
+pub const WALKED_APART_USER_SPAN: usize = 0x3FFF;
 pub const FLASH_COLOUR: [[f32; 3]; 15] = [[1.5, 0.5, 0.5]; 15];
 
 /// The Cloud Beast's drawn body (cloud_view; `Play::golem_view`).
