@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 49;
+const PROTOCOL: u16 = 50;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
@@ -301,7 +301,7 @@ pub struct Net {
     spare_avg: f64,
     pub loaded: u32,
     pub counts: (u8, u8, u8),
-    pub dpad: [u8; 5],
+    pub dpad: [u8; 6],
     pub outgoing: Option<Input>,
     /// Host: events waiting for the joiner's acknowledgement, the next event's number and the
     /// last number acknowledged. Joiner: the last event played, and the events received but not
@@ -3163,6 +3163,8 @@ fn session_step(net: &mut Net, ready: Vec<(Vec<u8>, SocketAddr)>, now: Instant, 
             let pl = i.to_panel(&net.seen);
             let q = &mut coop.seats[net.seat].panel;
             (q.up, q.left, q.right, q.down, q.triangle) = (q.up | pl.up, q.left | pl.left, q.right | pl.right, q.down | pl.down, q.triangle | pl.triangle);
+            // The joiner's Switch hero press: its player switches as with the L1 and R1 chord.
+            coop.seats[net.seat].switch |= i.switched(&net.seen);
             net.seen = i;
         }
     }
@@ -3788,7 +3790,7 @@ mod tests {
 
     #[test]
     fn input_round_trips_with_ack() {
-        let mut i = Input { generation: 4, ack: 99, story: 6, world: 2, side: 0.5, forward: -1.0, held: RUN | GUARD, right: [1, 255], jumps: 3, attacks: 4, squares: 5, dpad: [1, 2, 3, 4, 5], seen: 7, cmd: (2, 3, 1, 160), seq: 12_345, ..Input::default() };
+        let mut i = Input { generation: 4, ack: 99, story: 6, world: 2, side: 0.5, forward: -1.0, held: RUN | GUARD, right: [1, 255], jumps: 3, attacks: 4, squares: 5, dpad: [1, 2, 3, 4, 5, 6], seen: 7, cmd: (2, 3, 1, 160), seq: 12_345, ..Input::default() };
         i.set_yaw(Some(-2.5));
         i.earlier[0] = Step { seq: 12_343, side: -0.25, forward: 1.0, held: RUN | codec::YAW, right: [9, 8], jumps: 2, attacks: 4, squares: 5, yaw: codec::yaw_word(1.0) };
         i.earlier[1] = Step { seq: 12_344, side: 0.0, forward: 0.5, held: 0, right: [128, 128], jumps: 3, attacks: 4, squares: 5, yaw: 0 };

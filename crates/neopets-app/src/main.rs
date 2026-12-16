@@ -2715,6 +2715,13 @@ fn step_sim(
                 for (k, on) in [pl.up, pl.left, pl.right, pl.down, pl.triangle].into_iter().enumerate() {
                     netr.dpad[k] = netr.dpad[k].wrapping_add(on as u8);
                 }
+                // This side's Switch hero press goes to the host for this side's own player; this side's tick (with
+                // no input of its own) took it as player 1's and started a swap of the host's hero here, put back by
+                // the next state, and the host never heard of it (the multiplayer sweep, 2026-12-16).
+                // NEOPETS_NET_SWITCH=0 (diagnostic): the old rule.
+                if crate::envs::var("NEOPETS_NET_SWITCH").map_or(true, |v| v.trim() != "0") {
+                    netr.dpad[5] = netr.dpad[5].wrapping_add(std::mem::take(&mut play.play.switch_latch) as u8);
+                }
                 let c = &mut netr.counts;
                 c.0 = c.0.wrapping_add(input.jump as u8);
                 // NEOPETS_TRACE_NETINPUT (diagnostic): each jump press as it leaves this side.
@@ -3086,6 +3093,7 @@ fn step_sim(
                         }
                     }
                     for (i, o) in play.play.others.iter_mut().enumerate() {
+                        o.switch_press |= coop.seats.get_mut(i).is_some_and(|s| std::mem::take(&mut s.switch));
                         let pl = coop.seats.get_mut(i).map(|s| std::mem::take(&mut s.panel)).unwrap_or_default();
                         let q = &mut o.dpad;
                         (q.up, q.left, q.right, q.down, q.triangle) = (q.up | pl.up, q.left | pl.left, q.right | pl.right, q.down | pl.down, q.triangle | pl.triangle);

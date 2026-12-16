@@ -124,9 +124,29 @@ CASES = {
     'hitev': ('909', dict(world('hitev'), NEOPETS_TRACE_EVENTS='1'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;6:F', 9, "a blow meeting a hit area whose action hurts the hero 30"),
     'pressev': ('909', dict(world('pressev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, "Square in a press area whose action hurts the hero 25"),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
+    # Round 10: Roberta.
+    'roberta': ('909', dict(world('roberta'), NEOPETS_TRACE_EVENTS='1', NEOPETS_TRACE_GOD='1'), '1:W+;1.35:W-;5:F;5.6:F;6.2:F;7:F;7.6:F;8.2:F;9:F', 12,
+                "walking into an area that switches the hero to Roberta, then her shots at a skeleton ahead"),
+    'switchkey': ('909', dict(world('switchkey'), NEOPETS_TRACE_EVENTS='1'), '4:Switch;8:Switch;10:W+;10.4:W-', 13,
+                  "the Switch hero key twice (the controls file's), Roberta already in the party, the swap mode free"),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
+
+
+def switch_keys(keys):
+    """A key script's Switch (the Switch hero input) as the key it is on in the controls file the windows read
+    (private/controls.txt's `key 24`, the first of its two; H when none)."""
+    key = 'H'
+    try:
+        for line in open(os.path.join(ROOT, 'private', 'controls.txt'), encoding='utf-8'):
+            name, _, value = line.partition('=')
+            if name.strip() == 'key 24':
+                first = value.split('|')[0].strip()
+                key = first if len(first) == 1 and first.isalpha() else key
+    except OSError:
+        pass
+    return re.sub(r'(?<=:)Switch(?=$|;)', key, keys)
 
 # The test worlds' files (written each run, as scenarios.py's TEST_LEVELS are). 909 (the farm) sends the game to 91000.
 GO = 'event 1 enter once ever do go 91000 0'
@@ -184,6 +204,9 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_killev'): {'909': GO, '91000': f'name "Kill"\nstart at 0 0 0\nevent 1 box at {L} 0 6 size 3 2 2 once do kill'},
     os.path.join(LEVELS, 'sweep_hitev'): {'909': GO, '91000': f'name "Hit trap"\nstart at 0 0 0\nevent 1 hit box at {L} 0 8 size 3 3 3 once do hurt 30\nevent 9 enter once do give 98 1'},
     os.path.join(LEVELS, 'sweep_pressev'): {'909': GO, '91000': f'name "Press trap"\nstart at 0 0 0\nevent 1 press "Rest" box at {L} 0 7 size 3 3 3 once do hurt 25'},
+    os.path.join(LEVELS, 'sweep_roberta'): {'909': GO, '91000': f'name "Roberta"\nstart at 0 0 0\nevent 1 box at {L} 0 4 size 3 2 2 once do give 111 1; swap free; switch roberta effects fade\n'
+                                                                 f'add 2 character 754 0 at {L} 0 17'},
+    os.path.join(LEVELS, 'sweep_switchkey'): {'909': GO, '91000': 'name "Switch"\nstart at 0 0 0\nevent 1 enter once do swap free; switch roberta'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }
@@ -251,7 +274,7 @@ def parse(path):
         if m:
             g = m.groups()
             rows.setdefault(g[1], []).append(dict(t=int(g[0]), at=(float(g[2]), float(g[3]), float(g[4])), state=int(g[5]),
-                                                  face=float(g[6]), cam=float(g[7]), hp=int(g[8]), mp=int(g[10]),
+                                                  face=float(g[6]), cam=float(g[7]), hp=int(g[8]), hp_max=int(g[9]), mp=int(g[10]),
                                                   swing=g[12] != 'None', lock=g[13] != 'None', hero=int(g[14]),
                                                   target=g[15] != 'None', quick=g[16] == '1', motes=g[17] == '1'))
             continue
@@ -351,7 +374,7 @@ def run(exe, case, which, env_add=None):
     common.update(NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_BACKGROUND_INPUT='1', NEOPETS_TRACE_SELF='5',
                   NEOPETS_TRACE_PAGES='1', **extra)
     # From tick 240: a joiner's own moves are drawn from the host's states for its first 150 ticks (play.rs PREDICT_SETTLE).
-    keyed = dict(NEOPETS_CHAT_KEYS=keys, NEOPETS_KEYS_FROM_PLAY='240')
+    keyed = dict(NEOPETS_CHAT_KEYS=switch_keys(keys), NEOPETS_KEYS_FROM_PLAY='240')
     procs = []
     try:
         if which == 'alone':

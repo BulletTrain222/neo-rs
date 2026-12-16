@@ -35,6 +35,8 @@ pub struct Seat {
     pub square: bool,
     /// The D-pad and Triangle presses for its quick-item and Mote panels.
     pub panel: neopets_sim::quick::PanelInput,
+    /// Online, a joiner's Switch hero press (this build's one-button switch), kept until a tick takes it.
+    pub switch: bool,
     /// While its own page is open and the game plays on (`live_page`): its menu presses (the
     /// rising-edge and button-only words of menus.rs, kept until a tick takes them) and its held
     /// directions.

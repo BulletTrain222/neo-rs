@@ -13,7 +13,7 @@ co-op again takes them out. A controller press never starts it. Each other playe
 health and magic bars, item panel (D-pad up), Mote panel (D-pad down), camera and rumble; their
 Start opens their own item screen in their part of the screen (the party's shared items, their
 hero's Motes, and an item used goes to them). Every player starts as Tor and switches between Tor and Roberta with L1 and R1
-together, as in a one-player game: whenever the story lets that hero switch, each player on
+together, or this build's Switch hero key, as in a one-player game: whenever the story lets that hero switch, each player on
 their own (two players may be the same hero). Local co-op is off while you host or join online.
 What a player picks up shows on their own part of the screen: the item popup, its sparkles,
 the Neopoints gained, and an item's pose and text box are theirs: the others play on while they
@@ -86,7 +86,9 @@ brought over to dig), and player 2 coming near a boss starts its fight for both.
 into a house of the user's (its welcome used to put it back outside, asking again every few seconds). Round 8: an
 event area's hurt, heal, status, kill and drop act on the player who walked in (a kill knocks another player down).
 Round 9: so do those of a hit area a player's blow meets and a press area a player's Square sets off.
-STATUS has the details.
+Round 10 (Roberta): a joiner's Switch hero key now switches its own hero (the host never heard it, and the joiner's
+window began switching player 1's for a moment); an event's switch set off by player 2 switches player 2 only, and
+Roberta's shots, magic and knockback match one window's. STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

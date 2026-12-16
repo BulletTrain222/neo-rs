@@ -2823,6 +2823,8 @@ pub struct Player {
     pub down_line: Option<Vec<u8>>,
     /// L1 and R1 both held last tick (another player's hero switch takes a new press of both).
     pub switch_held: bool,
+    /// Online, its Switch hero press (this build's one-button switch) from its window, kept until a tick takes it.
+    pub switch_press: bool,
     /// Another player's place on the last foliage step and its weapon point there (its bush
     /// bend speed and reed cut launch; player 1's are `Play::bend_last` and `reed_point`).
     pub foliage_last: Option<[f32; 3]>,
@@ -4428,6 +4430,7 @@ impl Play {
                 area_cool: 0,
                 down_line: None,
                 switch_held: false,
+                switch_press: false,
                 foliage_last: None,
                 foliage_point: None,
                 outfit: 0,
@@ -27200,7 +27203,7 @@ impl Play {
             // other hero on its own, where the story lets that hero be switched from, standing
             // on the ground with no box up (the user's choice: every player switches freely).
             let chord = input.guard && input.run;
-            let switch = chord && !self.others[i].switch_held;
+            let switch = (chord && !self.others[i].switch_held) | std::mem::take(&mut self.others[i].switch_press);
             self.others[i].switch_held = chord;
             if switch {
                 let o = &self.others[i];

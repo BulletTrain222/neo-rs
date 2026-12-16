@@ -11682,11 +11682,11 @@ SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open an
 def sweep_pair(case, env):
     """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
     windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
-    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS and NEOPETS_NET_HOUSES go to both windows when set."""
+    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS, NEOPETS_NET_HOUSES and NEOPETS_NET_SWITCH go to both windows when set."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mp_sweep
     mp_sweep.write_levels()
-    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES') if k in env}
+    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES', 'NEOPETS_NET_SWITCH') if k in env}
     mp_sweep.run(exe, case, 'pair', add)
     read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
     return mp_sweep, read('host'), read('join')
@@ -11774,6 +11774,24 @@ def sweep_level_pieces(case):
             hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
             want = (120 if case == 'hitev' else 125, 150)
             return None if hp == want else f"player 2's {case}: lowest health of player 2 and player 1 {hp}, not {want}"
+        if case in ('switchkey', 'roberta'):
+            # Round 10: player 2's own hero. switchkey: Roberta in the party (player 1 switched to her as the world
+            # starts), the joiner's Switch hero key twice switches player 2 to Roberta and back; player 1 stays Roberta
+            # on the host and in the joiner's window (before, the host never heard the key and the joiner's window
+            # began a switch of player 1). roberta: an area player 2 walks into switches player 2 to Roberta (round
+            # 9's event switch), player 1 stays Tor, and her shots use player 2's magic.
+            hrows = m.parse(os.path.join(m.OUT, f'{case}_host.log'))[1]
+            jrows = m.parse(os.path.join(m.OUT, f'{case}_join.log'))[1]
+            p2 = [r['hero'] for r in hrows.get('P2', [])]
+            seq = [h for k, h in enumerate(p2) if k == 0 or h != p2[k - 1]]
+            p1 = {r['hp_max'] for r in hrows.get('P1', []) if r['t'] > 30}
+            jp1 = {r['hp_max'] for r in jrows.get('P1', []) if r['t'] > 30}
+            if case == 'switchkey':
+                ok = seq == [0, 1, 0] and p1 == {120} and jp1 == {120}
+                return None if ok else f"player 2's heroes in turn {seq} (not [0, 1, 0]), player 1's health limits on the host {sorted(p1)} and in the joiner's window {sorted(jp1)} (not Roberta's 120 alone)"
+            magic = min((r['mp'] for r in hrows.get('P2', []) if r['hero'] == 1), default=None)
+            ok = seq == [0, 1] and p1 == {150} and magic is not None and magic < 150
+            return None if ok else f"player 2's heroes in turn {seq} (not [0, 1]), player 1's health limits {sorted(p1)} (not Tor's 150), player 2's lowest magic as Roberta {magic} (not under 150)"
         if case == 'house_both':
             # Round 7: a house of the user's (an interior) with Doors take Both: both windows end inside (the joiner's
             # welcome used to put it back outside the door, and it asked again every few seconds).
@@ -11807,7 +11825,9 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('house_both', 'player 2 takes a door into a house of the user\'s with Doors take Both, and the joiner comes in too'),
                     ('heroev', 'event areas player 2 walks into hurt, heal and drop player 2, not player 1'),
                     ('hitev', 'player 2\'s blow at a hit area whose action hurts hurts player 2, not player 1'),
-                    ('pressev', 'player 2\'s Square in a press area whose action hurts hurts player 2, not player 1')):
+                    ('pressev', 'player 2\'s Square in a press area whose action hurts hurts player 2, not player 1'),
+                    ('switchkey', 'the joiner\'s Switch hero key switches player 2\'s hero, not player 1\'s'),
+                    ('roberta', 'an area player 2 walks into that switches to Roberta switches player 2, whose shots use its own magic')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

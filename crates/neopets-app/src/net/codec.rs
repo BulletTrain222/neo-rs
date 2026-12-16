@@ -1181,8 +1181,10 @@ pub struct Input {
     pub jumps: u8,
     pub attacks: u8,
     pub squares: u8,
-    /// Press counters of the D-pad (up, left, right, down) and Triangle, for player 2's panels.
-    pub dpad: [u8; 5],
+    /// Press counters of the D-pad (up, left, right, down) and Triangle, for player 2's panels,
+    /// then of this build's Switch hero input (the multiplayer sweep, 2026-12-16: a joiner's
+    /// one-button switch never reached the host).
+    pub dpad: [u8; 6],
     /// The last host state tick received here (the host times the round trip by it).
     pub seen: u32,
     /// The item-screen command waiting for the host (number, kind, two values; `ItemCmd`),
@@ -1265,7 +1267,7 @@ impl Input {
             jumps: counts.0,
             attacks: counts.1,
             squares: counts.2,
-            dpad: [0; 5],
+            dpad: [0; 6],
             seen: 0,
             cmd: (0, 0, 0, 0),
             seq: 0,
@@ -1299,6 +1301,11 @@ impl Input {
     pub fn to_panel(&self, last: &Input) -> neopets_sim::quick::PanelInput {
         let p = |k: usize| self.dpad[k] != last.dpad[k];
         neopets_sim::quick::PanelInput { up: p(0), left: p(1), right: p(2), down: p(3), triangle: p(4), ..Default::default() }
+    }
+
+    /// A Switch hero press since `last` (the counters last seen).
+    pub fn switched(&self, last: &Input) -> bool {
+        self.dpad[5] != last.dpad[5]
     }
 
     /// The hero input and camera pad, with the presses since `last` (the counters last seen).
@@ -1363,7 +1370,7 @@ impl Input {
 
     pub(super) fn decode(r: &mut Reader) -> Option<Self> {
         // The stick reads within its range whatever the message says.
-        let mut i = Self { generation: r.u32()?, ack: r.u32()?, story: r.u32()?, world: r.u32()?, side: r.f32()?.clamp(-1.0, 1.0), forward: r.f32()?.clamp(-1.0, 1.0), held: r.u16()?, right: [r.u8()?, r.u8()?], jumps: r.u8()?, attacks: r.u8()?, squares: r.u8()?, dpad: [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?], seen: r.u32()?, cmd: (r.u8()?, r.u8()?, r.u16()?, r.u16()?), seq: r.u32()?, yaw: r.u16()?, ..Self::default() };
+        let mut i = Self { generation: r.u32()?, ack: r.u32()?, story: r.u32()?, world: r.u32()?, side: r.f32()?.clamp(-1.0, 1.0), forward: r.f32()?.clamp(-1.0, 1.0), held: r.u16()?, right: [r.u8()?, r.u8()?], jumps: r.u8()?, attacks: r.u8()?, squares: r.u8()?, dpad: [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?], seen: r.u32()?, cmd: (r.u8()?, r.u8()?, r.u16()?, r.u16()?), seq: r.u32()?, yaw: r.u16()?, ..Self::default() };
         // The earlier ticks (at most EARLIER, whatever the message says).
         let n = (r.u8()? as usize).min(EARLIER);
         for k in 0..n {
