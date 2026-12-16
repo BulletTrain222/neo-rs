@@ -3303,6 +3303,12 @@ fn step_sim(
                     }
                 }
             }
+            // NEOPETS_P1_SWITCH_AT=n (diagnostic, reports 449 to 452): on play tick n the story
+            // switches player 1 to the other hero, in a window that is not a joiner's.
+            if !play.play.net_follow && crate::envs::var("NEOPETS_P1_SWITCH_AT").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
+                play.play.diag_story_switch();
+                info!("P1 switch on tick {}: {}", play.play.ticks, play.play.last_swap);
+            }
             // NEOPETS_TRACE_QUITBOX=n: the pause page with its quit box open on play tick n
             // (diagnostic, for a screenshot).
             if crate::envs::var("NEOPETS_TRACE_QUITBOX").ok().and_then(|v| v.trim().parse::<u64>().ok()) == Some(play.play.ticks) {
@@ -3382,6 +3388,20 @@ fn step_sim(
                     (Ok(Some(m)), Ok(Some(a))) => {
                         info!("Outfit {want} for hero {h}");
                         play.play.set_outfit(want, m, a);
+                    }
+                    _ => {
+                        error!("Outfit {want} could not be loaded");
+                        play.play.outfits[h] = want;
+                    }
+                }
+            }
+            // The waiting hero's outfit too, for a co-op partner playing it (user reports 451 and
+            // 452; play.rs `parked_outfit_wanted`).
+            if let Some((h, want)) = play.play.parked_outfit_wanted() {
+                match (archive_view::model(&mut archive.disc, &archive.index, want), archive_view::hero(&mut archive.disc, &archive.index, want)) {
+                    (Ok(Some(m)), Ok(Some(a))) => {
+                        info!("Outfit {want} for the waiting hero {h}");
+                        play.play.set_parked_outfit(want, m, a);
                     }
                     _ => {
                         error!("Outfit {want} could not be loaded");
@@ -11186,7 +11206,7 @@ fn sync_fade(
             commands.spawn((node, BackgroundColor(Color::BLACK), Visibility::Hidden, GlobalZIndex(4), LetterBar));
         }
     }
-    let h = state.play.bars.height() / 448.0 * 100.0;
+    let h = state.play.bars_drawn() / 448.0 * 100.0;
     // Written only on change: a changed node makes Bevy lay out the whole UI again.
     for (mut node, mut vis) in &mut bars {
         if node.height != Val::Percent(h) {
@@ -11254,7 +11274,20 @@ fn trace_self(play: &play::Play, role: &str) {
     let s = &play.state;
     let items: u32 = s.items.values().sum();
     let flags = s.flags.len();
-    println!("SELF {role} tick {} world {} np {} items {items} flags {flags} box {}", play.ticks, play.world.pack, s.neopoints, play.textbox.open as u8);
+    // `box`: a box drawn in this window (another window's talk is not, report 448); `holds`: whether it holds players 1
+    // and 2; `bars`: the film bars drawn here, in lines of the 448.
+    let holds = play.diag_holds();
+    println!(
+        "SELF {role} tick {} world {} np {} items {items} flags {flags} box {} show {:?} holds {}{} bars {:.0}",
+        play.ticks,
+        play.world.pack,
+        s.neopoints,
+        (play.textbox.open && !play.talk_elsewhere()) as u8,
+        play.showcase_item().map(|s| s.0),
+        holds.0 as u8,
+        holds.1 as u8,
+        play.bars_drawn()
+    );
     for i in 0..=play.others.len() {
         if let Some(l) = play.diag_player(i) {
             println!("SELF {role} tick {} P{} {l}", play.ticks, i + 1);

@@ -2716,6 +2716,9 @@ struct Thread {
     /// frozen: its sleep does not count down and it resumes where it stopped when its world is
     /// current again.
     free: bool,
+    /// A talk's routine (`talk_step`): the player who talked (None player 1, Some(i) `others[i]`),
+    /// for the Talk boxes option (`own_talk`).
+    talk: Option<Option<usize>>,
 }
 
 /// What a blocking script call waits for.
@@ -3005,6 +3008,11 @@ pub struct Play {
     /// The Multiplayer page's Menus set to Keep playing (split screen, and online): a
     /// player's own pages leave the game running for the others (`coop::live_page`).
     pub coop_keep_playing: bool,
+    /// The Multiplayer page's Talk boxes set to Only the talker (online; `own_talk`).
+    pub coop_talk_own: bool,
+    /// The player whose talk is starting a script thread (`talk_step`; None player 1, Some(i)
+    /// `others[i]`): the thread keeps it (`Thread::talk`).
+    talk_starting: Option<Option<usize>>,
     /// The Multiplayer page's Doors take (Both by default): Only you lets an online player 2 go
     /// through a door alone, into a world of its own (`apart_door`; docs/MULTIPLAYER.md, Plan:
     /// players in separate worlds, phase 1).
@@ -3170,6 +3178,9 @@ pub struct Play {
     /// The shared dialogue box is open (SPEC-0022: it closes only on a Square press; the hero
     /// stays in the talking state meanwhile).
     pub dialogue_open: bool,
+    /// Joiner: the host's floating showcase item (id, pack, angle, owner's player number), drawn
+    /// over that player here (user report 447: a joiner saw no item over its hero at a pickup).
+    pub net_showcase: Option<(u16, u32, f32, u8)>,
     /// Scene staging (SPEC-0052): the script threads, the camera play, the screen fade, the
     /// hero's scripted walk (target, final facing, last distance), the script hold, and the
     /// region loads the loader still has out.
@@ -3261,6 +3272,9 @@ pub struct Play {
     /// The box host's last state and whether the bars up are its own (SPEC-0035 state 23).
     box_was_up: bool,
     box_bars: bool,
+    /// The talk whose box put the bars up (`own_talk` then; None for everyone's): with Talk boxes set to Only the
+    /// talker, the bars of a talk box show in the talker's window alone (report 448; `bars_drawn`, net/sync.rs).
+    pub(crate) bars_owner: Option<Option<usize>>,
     /// The monster table and the colour presets (the Minion Wizard's re-pick; SPEC-0029, SPEC-0040).
     monster_table: Option<neopets_data::monster::MonsterTable>,
     colour_presets: Vec<[[f32; 3]; 15]>,
@@ -4525,6 +4539,8 @@ impl Play {
             coop_together: true,
             coop_range: 60.0,
             coop_keep_playing: false,
+            coop_talk_own: false,
+            talk_starting: None,
             coop_doors_alone: false,
             net_apart_ok: false,
             net_seat: 0,
@@ -4595,6 +4611,7 @@ impl Play {
             talk_face: None,
             scene_talkers: Vec::new(),
             dialogue_open: false,
+            net_showcase: None,
             threads: Vec::new(),
             cut: None,
             cut_target: None,
@@ -4693,6 +4710,7 @@ impl Play {
             rope_aim: None,
             box_was_up: false,
             box_bars: false,
+            bars_owner: None,
             monster_table,
             colour_presets,
             weapon: None,
@@ -6005,7 +6023,7 @@ impl Play {
         if crate::envs::var_os("NEOPETS_TRACE_THREADSTART").is_some() {
             println!("THREADSTART tick {} pack {} trigger {trigger:?} free {free} held {} cut {:?} job {:?}: {:?}", self.ticks, self.world.pack, self.held, self.cut.map(|c| (c.track, c.state)), self.job_pack(), actions.iter().take(8).collect::<Vec<_>>());
         }
-        self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None, trigger, free });
+        self.threads.push(Thread { pack: self.world.pack, calls: actions.iter().copied().collect(), wait: None, trigger, free, talk: self.talk_starting });
         let i = self.threads.len() - 1;
         self.step_thread(i);
     }
@@ -8083,7 +8101,9 @@ impl Play {
                 self.state.talk_roll = self.rng.range(1, 3);
                 let script = self.talk_script(&self.characters[i]);
                 let actions = level::on_talk(script, routine, &mut self.state);
+                self.talk_starting = Some(self.running_seat());
                 self.apply(&actions);
+                self.talk_starting = None;
             }
         }
         true
@@ -9209,6 +9229,34 @@ impl Play {
         base + k as u32
     }
 
+    /// The waiting (parked) hero's outfit when it is not the one its model wears: (hero, outfit
+    /// resource). User reports 451 and 452: only the active hero's outfit was loaded, so the
+    /// waiting hero kept the outfit of the game's start (or of its last turn as player 1), and a
+    /// co-op partner playing it (a joiner's Tor while the host plays Roberta, after the joiner's
+    /// welcome) wore the rags while its armour showed on the item screen. NEOPETS_PARKED_OUTFIT=0
+    /// gives the old rule (diagnostic).
+    pub fn parked_outfit_wanted(&self) -> Option<(usize, u32)> {
+        self.parked.as_ref()?;
+        if crate::envs::var("NEOPETS_PARKED_OUTFIT").is_ok_and(|v| v.trim() == "0") {
+            return None;
+        }
+        let h = 1 - self.hero_index.min(1);
+        let want = self.wanted_outfit(h);
+        (want != self.outfits[h]).then_some((h, want))
+    }
+
+    /// The waiting hero's outfit model replaced (`parked_outfit_wanted`): its model and rig, its
+    /// clip kept; the players playing it take it too (`same_hero_outfits`).
+    pub fn set_parked_outfit(&mut self, resource: u32, model: ModelData, mut anim: HeroAnim) {
+        let h = 1 - self.hero_index.min(1);
+        let Some(pk) = self.parked.as_mut() else { return };
+        anim.play(pk.anim.clip_state().action);
+        pk.model = model;
+        pk.anim = anim;
+        self.outfits[h] = resource;
+        self.same_hero_outfits();
+    }
+
     /// The active hero's outfit model replaced (a body item or the cloak changed it): the model
     /// and the animation rig of the new outfit, the animation's clip kept playing; the renderer
     /// re-spawns the hero.
@@ -9221,7 +9269,7 @@ impl Play {
         self.spawned = false;
     }
 
-    fn exchange_heroes(&mut self) {
+    pub(crate) fn exchange_heroes(&mut self) {
         let Some(mut p) = self.parked.take() else { return };
         std::mem::swap(&mut self.player.hero, &mut p.anim);
         std::mem::swap(&mut self.player.model, &mut p.model);
@@ -9250,10 +9298,12 @@ impl Play {
             if let Some(pk) = self.parked.as_ref() {
                 let (anim, model, stats) = (pk.anim.clone(), pk.model.clone(), (pk.hp, pk.hp_max, pk.mp, pk.mp_max));
                 let other = 1 - self.hero_index.min(1);
+                let outfit = self.outfits[other];
                 for o in self.others.iter_mut().filter(|o| o.who.min(1) != other) {
                     o.who = other;
                     o.hero = anim.clone();
                     o.model = model.clone();
+                    o.outfit = outfit;
                     (o.hero_hp, o.hero_max, o.hero_mp, o.hero_mp_max) = stats;
                     o.attack = None;
                     o.r_attack = None;
@@ -11816,7 +11866,41 @@ impl Play {
     /// who picked the item up; the others play on (the user's report: nobody could move while
     /// one player looked at the bucket). Only its holder's presses work the box.
     fn box_holds(&self, seat: Option<usize>) -> bool {
-        self.dialogue_open && self.showcase.as_ref().is_none_or(|s| s.opened.is_none() || s.seat == seat)
+        self.dialogue_open && self.showcase.as_ref().is_none_or(|s| s.opened.is_none() || s.seat == seat) && self.own_talk().is_none_or(|t| t == seat)
+    }
+
+    /// The Talk boxes option set to Only the talker, hosting online (user report 448: "only the player [who] activates
+    /// [a talk] sees it"): the player whose talk the open box belongs to (None player 1, Some(i) `others[i]`): a game
+    /// character's talk routine (`Thread::talk`) or a conversation of the user's (`TalkRun::by`). Its box holds that
+    /// player alone, the other players play on, and only that player's window shows it (net/sync.rs, hud_view.rs).
+    /// None for any other box (a story scene's, a sign's): every player sees it and waits, as before.
+    pub(crate) fn own_talk(&self) -> Option<Option<usize>> {
+        if !(self.coop_talk_own && self.coop_remote && self.dialogue_open) {
+            return None;
+        }
+        if let Some(r) = self.talk_run.as_ref() {
+            return Some(r.by);
+        }
+        self.threads.iter().find_map(|t| t.talk)
+    }
+
+    /// The open talk box is another window's (`own_talk`): this one does not draw it.
+    pub fn talk_elsewhere(&self) -> bool {
+        self.own_talk().is_some_and(|t| t.is_some())
+    }
+
+    /// The film bars' height in this window: none while they are up for another window's talk box (`bars_owner`).
+    pub fn bars_drawn(&self) -> f32 {
+        if matches!(self.bars_owner, Some(Some(_))) {
+            0.0
+        } else {
+            self.bars.height()
+        }
+    }
+
+    /// Diagnostic (the SELF trace): whether the open box holds player 1 and player 2.
+    pub fn diag_holds(&self) -> (bool, bool) {
+        (self.box_holds(None), self.box_holds(Some(0)))
     }
 
     /// The full-showcase task, each tick: the pose re-requested (code 0xA3 with text holds 1.0 s
@@ -11976,6 +12060,14 @@ impl Play {
     }
 
     pub fn showcase_item(&self) -> Option<(u16, u32, [f32; 3], f32)> {
+        if self.net_follow {
+            // The host's (user report 447), over its owner as drawn here: player 1, this side's
+            // own player or another joiner's, by player number.
+            let (id, pack, angle, owner) = self.net_showcase?;
+            let loco = if owner <= 1 { &self.player.loco } else { &self.others.get((0..self.others.len()).find(|&i| self.player_number(i) == owner as usize)?)?.loco };
+            let (p, f) = (loco.position(), loco.facing);
+            return Some((id, pack, [p[0] + 1.1 * f[0], p[1] + 2.8, p[2] + 1.1 * f[2]], angle));
+        }
         let s = self.showcase.as_ref().filter(|s| s.floating)?;
         // Over its owner (co-op: the player who picked it up).
         let owner = match s.seat {
@@ -16511,6 +16603,7 @@ impl Play {
             if !self.bars.held {
                 self.bars.on(10);
                 self.box_bars = true;
+                self.bars_owner = self.own_talk();
             }
         } else if !box_up && self.box_was_up && self.box_bars {
             self.bars.off(10);
@@ -16519,6 +16612,9 @@ impl Play {
         self.box_was_up = box_up;
         // SPEC-0052 Screen effect: the bars' and the fade's per-pass update.
         self.bars.update();
+        if !self.box_bars && self.bars.height() <= 0.0 {
+            self.bars_owner = None;
+        }
         self.fade.update();
         // SPEC-0055: the game-state pass runs the timers before the world update; while the
         // game-over page is up the world is frozen and only the page's exit test runs.
@@ -17691,7 +17787,8 @@ impl Play {
             };
             // A busy dialogue box closes both quick panels as the box host takes over (SPEC-0035
             // 6, correction answered 2026-11-28).
-            if self.dialogue_open {
+            // (Not under another window's talk box, report 448: player 1 plays on.)
+            if self.dialogue_open && !self.talk_elsewhere() {
                 self.quick.open = false;
                 self.mote_panel.open = false;
             }
@@ -26882,7 +26979,7 @@ impl Play {
                 p.hero = r.anim.clone();
                 p.model = r.model.clone();
                 (p.hero_hp, p.hero_max, p.hero_mp, p.hero_mp_max) = (r.hp, r.hp_max, r.mp, r.mp_max);
-                p.outfit = 0;
+                p.outfit = self.outfits[0];
             }
         }
         let _ = seat;
@@ -27012,7 +27109,7 @@ impl Play {
             (self.player.hero.clone(), self.player.model.clone(), self.player.hero_max, self.player.hero_mp_max, self.outfits[who])
         } else {
             let Some(pk) = self.parked.as_ref() else { return false };
-            (pk.anim.clone(), pk.model.clone(), pk.hp_max, pk.mp_max, 0)
+            (pk.anim.clone(), pk.model.clone(), pk.hp_max, pk.mp_max, self.outfits[who])
         };
         let Some(o) = self.others.get_mut(k) else { return false };
         let action = o.hero.clip_state().action;
@@ -27056,6 +27153,18 @@ impl Play {
             (o.hero, o.model) = (self.player.hero.clone(), self.player.model.clone());
             o.hero.play(action);
             o.outfit = outfit;
+        }
+        // The players of the waiting hero wear its outfit as it is now (user reports 451 and
+        // 452; `parked_outfit_wanted`).
+        let other = 1 - h;
+        let outfit = self.outfits[other];
+        if let Some(pk) = self.parked.as_ref() {
+            for o in self.others.iter_mut().filter(|o| o.who.min(1) == other && o.outfit != outfit) {
+                let action = o.hero.clip_state().action;
+                (o.hero, o.model) = (pk.anim.clone(), pk.model.clone());
+                o.hero.play(action);
+                o.outfit = outfit;
+            }
         }
     }
 
@@ -28362,12 +28471,14 @@ impl Play {
         let q = p.loco.position();
         let f = p.loco.facing;
         Some(format!(
-            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {} target {:?} panels {}{} words {:?}",
+            "at ({:.2}, {:.2}, {:.2}) state {} face {:.3} cam {:.3} hp {}/{} mp {}/{} swing {:?} lock {:?} hero {} target {:?} panels {}{} words {:?} outfit {}",
             q[0], q[1], q[2], p.loco.state, f[0].atan2(f[2]), p.camera.yaw(), p.hero_hp, p.hero_max, p.hero_mp, p.hero_mp_max,
-            p.attack.as_ref().map(|a| (a.sub, a.f)), p.lock, p.who, p.lock_on.target,
+            // Player 1's hero is the game's hero index (its `who` is not kept).
+            p.attack.as_ref().map(|a| (a.sub, a.f)), p.lock, if i == 0 { self.hero_index } else { p.who }, p.lock_on.target,
             // Player 1's panels are the game's own fields; another player's are its own.
             if i == 0 { self.quick.open } else { p.quick.open } as u8, if i == 0 { self.mote_panel.open } else { p.mote_panel.open } as u8,
-            words.map(|w| String::from_utf8_lossy(&w).into_owned())
+            words.map(|w| String::from_utf8_lossy(&w).into_owned()),
+            if i == 0 { self.outfits[self.hero_index.min(1)] } else { p.outfit }
         ))
     }
 

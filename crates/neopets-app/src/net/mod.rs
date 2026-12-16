@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 50;
+const PROTOCOL: u16 = 51;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
@@ -3649,6 +3649,11 @@ mod tests {
         let (_, mut r) = Reader::open(&b).unwrap();
         let d = State::decode(&mut r).unwrap();
         let h = &d.heroes[1];
+        assert_eq!(d.showcase, None, "no showcase item unless one floats");
+        s.showcase = Some((54, 91000, 1.25, 2));
+        let b = s.encode();
+        let (_, mut r) = Reader::open(&b).unwrap();
+        assert_eq!(State::decode(&mut r).unwrap().showcase, Some((54, 91000, 1.25, 2)), "the floating item and its owner travel (report 447)");
         assert_eq!((h.who, h.down, h.position, h.state, h.clip, h.hp, h.hp_max, h.mp, h.flash), (1, true, [1234.5, -3.25, 99.0], 7, 70_000, 150, 32_767, -3, 2));
         assert_eq!((h.drawn, h.raised), (true, false), "the held items' flags travel");
         assert!((0..3).all(|k| (h.facing[k] - s.heroes[1].facing[k]).abs() <= 1.0 / 32767.0));

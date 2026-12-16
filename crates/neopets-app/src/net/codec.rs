@@ -246,6 +246,10 @@ pub struct State {
     /// Each player's ping (round trip to the host, ms) by player number, for the F3 view:
     /// player 1 (the host) 0, a player not in u16::MAX.
     pub pings: [u16; 4],
+    /// The full showcase's floating item (SPEC-0021 Item showcase, mode 4): id, pack, angle and
+    /// its owner's player number (1 the host), drawn over that player on the joiner (user report
+    /// 447: a joiner saw no item over its hero as it picked it up).
+    pub showcase: Option<(u16, u32, f32, u8)>,
 }
 
 /// The breakables of the current world (their states) and the live items of each resident world
@@ -1028,6 +1032,16 @@ impl State {
         for p in self.pings {
             w.u16(p);
         }
+        match self.showcase {
+            Some((id, pack, angle, owner)) => {
+                w.u8(1);
+                w.u16(id);
+                w.u32(pack);
+                w.f32(angle);
+                w.u8(owner);
+            }
+            None => w.u8(0),
+        }
         w.0
     }
 
@@ -1140,7 +1154,11 @@ impl State {
         let blocks = (0..n).map(|_| Some((r.u16()?, r.v3()?))).collect::<Option<Vec<_>>>()?;
         let colours = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
         let pings = [r.u16()?, r.u16()?, r.u16()?, r.u16()?];
-        Some(Self { tick, generation, pack, heroes, more, eye, focus, characters, flags, items, neopoints, talk, cut, events, shots, show, story, has_story, panels, p2_prompt, p2_caption, world_rev, world, moving, anim_times, page, difficulty, seat, rtt, cmd_ack, input_seq, input_extra, equip, pet, blocks, colours, pings })
+        let showcase = match r.u8()? {
+            0 => None,
+            _ => Some((r.u16()?, r.u32()?, r.f32()?, r.u8()?)),
+        };
+        Some(Self { tick, generation, pack, heroes, more, eye, focus, characters, flags, items, neopoints, talk, cut, events, shots, show, story, has_story, panels, p2_prompt, p2_caption, world_rev, world, moving, anim_times, page, difficulty, seat, rtt, cmd_ack, input_seq, input_extra, equip, pet, blocks, colours, pings, showcase })
     }
 }
 

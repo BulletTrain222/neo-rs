@@ -2090,7 +2090,7 @@ impl Play {
         if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
             println!("      TALK {id} starts on tick {}", self.ticks);
         }
-        self.talk_run = Some(TalkRun { talk: id, node: first, partner: Some(partner), shown: false, pick: None, marks: Vec::new(), stick: 0, answer: None });
+        self.talk_run = Some(TalkRun { talk: id, node: first, partner: Some(partner), shown: false, pick: None, marks: Vec::new(), stick: 0, answer: None, by: self.coop_running.then_some(self.coop_seat) });
     }
 
     /// Each tick (`events_step`, before the actions): the conversation shows its node (its line, with the choices it
@@ -2797,6 +2797,8 @@ pub struct TalkRun {
     pub stick: i8,
     /// The choice made, by its place in the node's list.
     pub answer: Option<usize>,
+    /// The player who started it (None player 1, Some(i) `others[i]`), for the Talk boxes option (`Play::own_talk`).
+    pub by: Option<usize>,
 }
 
 /// An angle in degrees put in -180 to 180, rounded to a tenth.

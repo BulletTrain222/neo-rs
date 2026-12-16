@@ -157,6 +157,17 @@ CASES = {
     'defeat': ('909', dict(world('defeat'), NEOPETS_TRACE_CHARS='every:30', NEOPETS_TRACE_EVENTS='1', NEOPETS_DEV_SCRIPT='1', NEOPETS_TRACE_CHEATS='god,onehit'),
                '1:W+;1.4:W-;2:F;2.5:F;3:F', 12,
                "walking up to a Dumb Skeleton that comes up and swinging at it (one-hit kills, no one hurt: the developer cheats; it drops a potion and 20 Neopoints), the world's defeat event giving 3 more and dropping the hero on a point"),
+    # User reports 447 to 452 (2026-12-16, all from a joiner's window).
+    'p1switch': ('909', dict(world('p1switch'), NEOPETS_P1_SWITCH_AT='1100', NEOPETS_OUTFIT='5'), '1:W+;1.3:W-', 14,
+                 "the host's player 1 switching to Roberta (NEOPETS_P1_SWITCH_AT) while the joiner is in, Tor in the Gilded Plate"),
+    'rejoin': ('909', dict(world('rejoin'), NEOPETS_OUTFIT='5'), '1:W+;1.3:W-', 8,
+               "a joiner's welcome while the host plays Roberta (switched as the world starts) and Tor wears the Gilded Plate"),
+    'showfloat': ('909', world('showfloat'), '1:W+;1.4:W-;2:E;3:E', 9, "picking up an item whose first pickup floats it over the hero"),
+    'talkown': ('909', dict(world('talkown'), NEOPETS_COOP_TALK_OWN='1'), '1:W+;1.2:W-;2:E', 8,
+                "talking to a guard of the user's with Talk boxes set to Only the talker (the box left open)"),
+    'talkgame': ('909', dict(world('talkgame'), NEOPETS_COOP_TALK_OWN='1', HOST_KEYS='1:E'), '2:E;2.6:E;3.2:E', 8,
+                 "talking to one of the game's own characters (Old Man Boggs, world 934; the host closes the world's arrival box) "
+                 "with Talk boxes set to Only the talker (he wanders: some runs he is out of reach)"),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
@@ -235,6 +246,13 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_roberta'): {'909': GO, '91000': f'name "Roberta"\nstart at 0 0 0\nevent 1 box at {L} 0 4 size 3 2 2 once do give 111 1; swap free; switch roberta effects fade\n'
                                                                  f'add 2 character 754 0 at {L} 0 17'},
     os.path.join(LEVELS, 'sweep_switchkey'): {'909': GO, '91000': 'name "Switch"\nstart at 0 0 0\nevent 1 enter once do swap free; switch roberta'},
+    os.path.join(LEVELS, 'sweep_p1switch'): {'909': GO, '91000': 'name "Switch"\nstart at 0 0 0\nevent 1 enter once do swap free'},
+    os.path.join(LEVELS, 'sweep_rejoin'): {'909': GO, '91000': 'name "Switch"\nstart at 0 0 0\nevent 1 enter once do swap free; switch roberta'},
+    os.path.join(LEVELS, 'sweep_showfloat'): {'909': GO, '91000': f'name "Pickup"\nstart at 0 0 0\nadd 1 item 54 at {L} 0 6'},
+    # Both players put beside Old Man Boggs in world 934 (he wanders round (-1084, 57, 1258)).
+    os.path.join(LEVELS, 'sweep_talkgame'): {'909': 'event 1 enter once ever do go 934 1', '934': 'point 1 at -1081.6 57 1255'},
+    os.path.join(LEVELS, 'sweep_talkown'): {'909': GO, '91000': f'name "Talk"\nstart at 0 0 0\nadd 1 character 1026 3 at {L} 0 5.5 turn 180 0 0\n'
+                                                                'talk 2 1\nnode 2 1 "Guard" "Hello there."'},
     os.path.join(LEVELS, 'sweep_usedev'): {'909': GO, '91000': 'name "Use"\nstart at 0 0 0\nevent 9 enter once do give 51 2\nevent 1 used 51 instead do hurt 20'},
     os.path.join(LEVELS, 'sweep_lockedev'): {'909': GO, '91000': f'name "Locked"\nstart at 0 0 0\nchest 1 790 1 money 50 key 70 at {L} 0 6\nevent 2 locked 1 do money 7'},
     os.path.join(LEVELS, 'sweep_diedev'): {'909': GO, '91000': f'name "Died"\nstart at 0 0 0\npoint 4 at {L} 0 24\nhazard 1 cylinder hurt 400 wait 0.3 at {L} 0 8 size 4 2 4\n'
@@ -407,6 +425,9 @@ def run(exe, case, which, env_add=None):
     window (a scenario's old-rule switches)."""
     pack, extra, keys, secs = CASES[case][:4]
     extra = dict(extra, **(env_add or {}))
+    # HOST_KEYS: the host's own key script (from its play tick 240), e.g. to close a world's arrival box.
+    host_keys = extra.pop('HOST_KEYS', None)
+    host_keyed = dict(NEOPETS_CHAT_KEYS=switch_keys(host_keys), NEOPETS_KEYS_FROM_PLAY='240') if host_keys else {}
     os.makedirs(OUT, exist_ok=True)
     if which == 'alone' and case not in OWN_PLACE:
         # Where the joiner stood before its first key (the pair runs first), on tick 200, before the keys (tick 300 on).
@@ -435,7 +456,7 @@ def run(exe, case, which, env_add=None):
             net = dict(NEOPETS_NET_PORT=port)
             with open(logs[0], 'w') as f:
                 procs.append(subprocess.Popen([exe, '--play', '--pack', pack], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                              env=dict(common, NEOPETS_NET_HOST='1', **net)))
+                                              env=dict(common, NEOPETS_NET_HOST='1', **net, **host_keyed)))
             wait_for(logs[0], procs[0], r'net: hosting', 240)
             with open(logs[1], 'w') as f:
                 procs.append(subprocess.Popen([exe, '--play', '--title'], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

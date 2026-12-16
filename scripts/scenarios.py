@@ -11765,11 +11765,13 @@ SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open an
 def sweep_pair(case, env):
     """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
     windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
-    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS, NEOPETS_NET_HOUSES, NEOPETS_NET_SWITCH and NEOPETS_COOP_TARGET go to both windows when set."""
+    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS, NEOPETS_NET_HOUSES, NEOPETS_NET_SWITCH, NEOPETS_COOP_TARGET, NEOPETS_NET_P1_SWITCH, NEOPETS_PARKED_OUTFIT,
+    NEOPETS_NET_SHOWCASE and NEOPETS_COOP_TALK_OWN go to both windows when set."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mp_sweep
     mp_sweep.write_levels()
-    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES', 'NEOPETS_NET_SWITCH', 'NEOPETS_COOP_TARGET') if k in env}
+    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES', 'NEOPETS_NET_SWITCH', 'NEOPETS_COOP_TARGET',
+                               'NEOPETS_NET_P1_SWITCH', 'NEOPETS_PARKED_OUTFIT', 'NEOPETS_NET_SHOWCASE', 'NEOPETS_COOP_TALK_OWN') if k in env}
     mp_sweep.run(exe, case, 'pair', add)
     read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
     return mp_sweep, read('host'), read('join')
@@ -11965,8 +11967,65 @@ def sweep_level_pieces(case):
             rows = m.parse(os.path.join(m.OUT, 'motes_host.log'))[1].get('P2', [])
             bad = [r['t'] for r in rows if r['motes'] and r['state'] == 13]
             return f"player 2 attacked with its Mote panel open (host ticks {bad[:3]})" if bad else None
+        if case in ('p1switch', 'rejoin', 'showfloat', 'talkown', 'talkgame'):
+            return sweep_reports_447(m, case, host, join)
         return f'no check for {case}'
     return drive
+
+
+def sweep_reports_447(m, case, host, join):
+    """User reports 447 to 452 (2026-12-16, all made in a joiner's window). Each player's SELF row now ends with its outfit
+    and player 1's hero is the game's hero index; the SELF head shows the floating showcase item, whether a box is drawn
+    in that window and whether the box holds players 1 and 2.
+    p1switch (449, 450): the host's player 1 switches to Roberta while the joiner is in: the joiner's player 1 must
+    switch too (it stayed Tor until the joiner joined again). NEOPETS_NET_P1_SWITCH=0 old rule.
+    rejoin (451, 452): the joiner joins while the host plays Roberta and Tor wears the Gilded Plate (outfit 509): the
+    joiner's Tor must wear it on both sides (only the active hero's outfit was loaded, so the waiting Tor the joiner
+    plays wore the rags). NEOPETS_PARKED_OUTFIT=0 old rule.
+    showfloat (447): the joiner picks up an item whose first pickup floats it over the hero: its window must draw it
+    too (the host sent nothing of it). NEOPETS_NET_SHOWCASE=0 old rule.
+    talkown (448): with Talk boxes set to Only the talker the joiner talks to a guard: the joiner's window shows the
+    box and its film bars, the host's shows neither, and the box holds the joiner alone (player 1 free).
+    NEOPETS_COOP_TALK_OWN=0 old rule. talkgame (448, the sweep's case, not a scenario: Old Man Boggs wanders, so the
+    joiner reaches him in some runs only): the same with one of the game's own characters; the host's rows count from
+    the join."""
+    strip = lambda t: re.compile(r"\x1b\[[0-9;]*m").sub('', t)
+    def rows(text):
+        out = {}
+        for g in re.findall(r'^SELF \w+ tick (\d+) (P\d) .* hero (\d+) target .* outfit (\d+)$', strip(text), re.M):
+            out.setdefault(g[1], []).append((int(g[0]), int(g[2]), int(g[3])))
+        return out
+    def heads(text, role=r'\w+'):
+        return [(int(g[0]), int(g[1]), g[2], g[3]) for g in re.findall(r'^SELF ' + role + r' tick (\d+) world \d+ .* box (\d) show (\S+) holds (\d\d)', strip(text), re.M)]
+    def bars(text, role=r'\w+'):
+        return [int(g) for g in re.findall(r'^SELF ' + role + r' tick \d+ world \d+ .* holds \d\d bars (\d+)', strip(text), re.M)]
+    if case == 'p1switch':
+        h, j = rows(host).get('P1', []), rows(join).get('P1', [])
+        hseq = [r[1] for k, r in enumerate(h) if k == 0 or r[1] != h[k - 1][1]]
+        jseq = [r[1] for k, r in enumerate(j) if k == 0 or r[1] != j[k - 1][1]]
+        ok = hseq == [0, 1] and jseq == [0, 1]
+        return None if ok else f"player 1's heroes in turn on the host {hseq} and in the joiner's window {jseq} (both [0, 1] wanted)"
+    if case == 'rejoin':
+        h = [r[2] for r in rows(host).get('P2', []) if r[0] > 60]
+        j = [r[2] for r in rows(join).get('P2', []) if r[0] > 60]
+        hero = {r[1] for r in rows(join).get('P2', [])}
+        ok = bool(h) and bool(j) and set(h[-5:]) == {509} and set(j[-5:]) == {509} and hero == {0}
+        return None if ok else f"the joiner's Tor (heroes {sorted(hero)}) wore outfits {sorted(set(h))} on the host and {sorted(set(j))} in its window (509, the Gilded Plate, wanted at the end on both)"
+    if case == 'showfloat':
+        hs = {s for _, _, s, _ in heads(host) if s != 'None'}
+        js = {s for _, _, s, _ in heads(join) if s != 'None'}
+        ok = hs == {'Some(54)'} and js == {'Some(54)'}
+        return None if ok else f"the floating item on the host {sorted(hs)} and in the joiner's window {sorted(js)} (Some(54) on both wanted)"
+    if case in ('talkown', 'talkgame'):
+        jb = [t for t, b, _, _ in heads(join) if b == 1]
+        hb = [t for t, b, _, _ in heads(host, 'host') if b == 1]
+        hh = {hd for _, _, _, hd in heads(host, 'host') if hd != '00'}
+        jbars, hbars = max(bars(join), default=0), max(bars(host, 'host'), default=0)
+        ok = bool(jb) and not hb and hh == {'01'} and jbars > 0 and hbars == 0
+        return None if ok else (f"the joiner's talk box drawn on the joiner at {len(jb)} samples (some wanted) and on the host at {len(hb)} (none wanted); "
+                                f"the host's holds while a box was up {sorted(hh)} (only 01: player 2 held, player 1 free); the film bars at most {jbars} on the joiner "
+                                f"(some wanted) and {hbars} on the host (none wanted)")
+    return f'no check for {case}'
 
 
 for case, about in (('shop', 'player 2 buys an item for sale in a level of the user\'s'),
@@ -11995,7 +12054,11 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('useitem', 'player 2\'s item-screen use taken by a used event that hurts hurts player 2, not player 1'),
                     ('p1died', 'a died event that spares spares player 1 killed by a hazard while player 2 is up'),
                     ('poison', 'an enemy biting player 2 keeps after player 2 through its flinch, not player 1 further off'),
-                    ('defeat', 'an enemy player 2 strikes down runs its defeat event on player 2')):
+                    ('defeat', 'an enemy player 2 strikes down runs its defeat event on player 2'),
+                    ('p1switch', 'player 1 switching to Roberta on the host switches player 1 in the joiner\'s window too (user reports 449 and 450)'),
+                    ('rejoin', 'a joiner\'s Tor, while the host plays Roberta, wears the armour Tor has on (user reports 451 and 452)'),
+                    ('showfloat', 'a joiner picking up an item sees it float over its hero (user report 447)'),
+                    ('talkown', 'with Talk boxes set to Only the talker, a joiner\'s talk box shows in its window alone and the host plays on (user report 448)')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

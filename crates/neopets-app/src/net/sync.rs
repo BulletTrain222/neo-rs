@@ -57,8 +57,11 @@ impl crate::play::Play {
                 speaker: self.speaker.0.clone(),
                 colour: self.speaker.1,
                 labels: self.box_labels.clone(),
-            }),
-            cut: self.cut.filter(|c| c.state != 0 && c.last.is_some()).map(|_| self.view()),
+            })
+            // Talk boxes set to Only the talker (report 448): another player's talk, and the camera it moves, are not
+            // sent; this joiner plays on.
+            .filter(|_| self.own_talk().is_none_or(|t| t == Some(seat))),
+            cut: self.cut.filter(|c| c.state != 0 && c.last.is_some() && self.own_talk().is_none_or(|t| t == Some(seat))).map(|_| self.view()),
             events: Vec::new(),
             shots: self.shots.slots.iter().enumerate().filter_map(|(i, s)| Some((i as u8, (*s)?))).collect(),
             story: 0,
@@ -106,7 +109,11 @@ impl crate::play::Play {
                 bank: (self.bank_music.playing, self.bank_music.volume, self.bank_music.started),
                 intensity: (self.intensity.register2, self.intensity.excite),
                 fade: (self.fade.colour, self.fade.alpha, self.fade.target, self.fade.step),
-                bars: (self.bars.progress, self.bars.target, self.bars.step, self.bars.done, self.bars.held),
+                // Bars up for another player's talk box (Talk boxes set to Only the talker, report 448) are not sent.
+                bars: {
+                    let b = if self.bars_owner.is_some_and(|t| t != Some(seat)) { Default::default() } else { self.bars };
+                    (b.progress, b.target, b.step, b.done, b.held)
+                },
                 monster: self.monster_bar.target.map(|t| {
                     let m = &self.monster_bar;
                     (m.t, t, m.name.as_bytes().to_vec(), m.name_width, m.frame, m.fill)
@@ -124,6 +131,8 @@ impl crate::play::Play {
             pet: self.petpet.as_ref().map(|p| (p.type_id, p.t, p.f)),
             colours: self.player_colours,
             pings: [0, u16::MAX, u16::MAX, u16::MAX],
+            // The floating showcase item and its owner's player number (user report 447).
+            showcase: self.showcase.as_ref().filter(|s| s.floating && !crate::envs::var("NEOPETS_NET_SHOWCASE").is_ok_and(|v| v.trim() == "0")).map(|s| (s.id, s.pack, s.angle, s.seat.map_or(1, |i| i + 2).min(255) as u8)),
             // Moved blocks: the moving ones every state, all the moved ones every half second.
             blocks: self
                 .world
@@ -150,6 +159,7 @@ impl crate::play::Play {
             o.outfit = self.outfits[who];
         } else if let Some(r) = self.parked.as_ref() {
             (o.hero, o.model) = (r.anim.clone(), r.model.clone());
+            o.outfit = self.outfits[who];
         }
         o.who = who;
     }
@@ -173,10 +183,19 @@ impl crate::play::Play {
             // The joiner is not sent the timer: "Down" alone.
             p.down_line = h.down.then(|| b"Down".to_vec());
         };
+        // User reports 449 and 450: the host's own hero switch (player 1 to Roberta or back) is
+        // made here too, as the host made it (before, this side drew player 1 as the hero of its
+        // welcome until it next joined). NEOPETS_NET_P1_SWITCH=0 gives the old rule (diagnostic).
+        if (s.heroes[0].who as usize).min(1) != self.hero_index.min(1) && self.parked.is_some() && !crate::envs::var("NEOPETS_NET_P1_SWITCH").is_ok_and(|v| v.trim() == "0") {
+            self.exchange_heroes();
+            info!("net: player 1 switched heroes on the host: {}", self.last_swap);
+        }
         put(&mut self.player, &s.heroes[0]);
         if self.others.is_empty() {
             self.add_player();
         }
+        // The host's floating showcase item (user report 447).
+        self.net_showcase = s.showcase;
         // Each character's key as the host makes it (`Play::net_ordinals`).
         let ords = self.net_ordinals();
         let ord = |c: &crate::play::Character| ords.get(&c.id).copied().unwrap_or(c.ordinal as u32);

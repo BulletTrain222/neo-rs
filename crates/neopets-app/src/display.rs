@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 105;
+pub const ROWS: usize = 106;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -78,7 +78,7 @@ pub const ATTACK_TURN_ROW: usize = 44;
 pub const CAMERA_TURN_ROW: usize = 63;
 /// The rows on the Multiplayer page (docs/MULTIPLAYER.md; this build's feature), in the order
 /// shown: the tabs' rows in turn (This computer, Online, Players).
-pub const MULTI_ROWS: [usize; 34] = [COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, JOIN_PAD_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
+pub const MULTI_ROWS: [usize; 35] = [COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3], HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, JOIN_PAD_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, TALK_ROW, COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW];
 /// A page's tabs: each tab's name and its rows, in the order shown.
 pub type Tabs = [(&'static str, &'static [usize])];
 /// The Display page's tabs: the window and speed; the preset and the picture; shadows and how far
@@ -91,7 +91,7 @@ pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
 /// The Multiplayer page's tabs.
 pub static MULTI_TABS: [(&str, &[usize]); 3] = [
     ("This computer", &[COOP_ROW, PLAYERS_ROW, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, CUTSCENE_ROW, PAD_ROWS[0], PAD_ROWS[1], PAD_ROWS[2], PAD_ROWS[3]]),
-    ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, JOIN_PAD_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW]),
+    ("Online", &[HOST_ROW, REMOVE_ROW, UPNP_ROW, GAME_ROWS[0], GAME_ROWS[1], GAME_ROWS[2], GAME_ROWS[3], ADDRESS_ROW, JOIN_ROW, JOIN_PAD_ROW, PASSWORD_ROW, PORT_ROW, DOORS_ROW, TALK_ROW]),
     ("Players", &[COLOUR_ROWS[0], COLOUR_ROWS[1], COLOUR_ROWS[2], COLOUR_ROWS[3], TAGS_ROW, 25, TOGETHER_ROW, RANGE_ROW, KEEP_PLAYING_ROW, BUMP_ROW, DIFFICULTY_ROW]),
 ];
 /// The most tabs a page has (the tab bar's chips).
@@ -213,6 +213,11 @@ pub const PORT_ROW: usize = 34;
 pub const TOGETHER_ROW: usize = 35;
 /// Online: a door takes both players, or only the one who goes through it.
 pub const DOORS_ROW: usize = 36;
+/// The Multiplayer page's Talk boxes row (this build's option, the user's report 448: "only the player [who] activates
+/// [a talk] sees it"): Everyone, the default, shows a talk box in every window and holds every player until it closes,
+/// as before; Only the talker shows it in the window of the player who talked alone, and the other players play on
+/// meanwhile (play.rs `own_talk`). Online only; the host's choice counts.
+pub const TALK_ROW: usize = 105;
 /// Co-op: how far another player may get from player 1 before Stay together brings it back
 /// (this build's option; the user's request).
 pub const RANGE_ROW: usize = 61;
@@ -519,6 +524,9 @@ pub struct DisplaySettings {
     pub coop_together: bool,
     /// Online: a door takes only the player who goes through it (off by default: both).
     pub coop_doors_alone: bool,
+    /// Online: a talk box only in the talker's window, the others playing on (`TALK_ROW`; off by default).
+    /// NEOPETS_COOP_TALK_OWN=1 turns it on for a run (diagnostic, coop.rs).
+    pub coop_talk_own: bool,
     /// Co-op: Stay together's distance (`RANGES`; 60 by default).
     pub coop_range: u16,
     /// Co-op on one PC, split screen: a player's own pages (item screen, journal, map) leave
@@ -580,7 +588,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, skip_opening: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_talk_own: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, skip_opening: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -633,6 +641,7 @@ impl DisplaySettings {
                 "upnp" => s.upnp = v == "true",
                 "coop together" => s.coop_together = v == "true",
                 "coop doors alone" => s.coop_doors_alone = v == "true",
+                "coop talk boxes" => s.coop_talk_own = v == "only the talker",
                 "coop together distance" => s.coop_range = v.parse::<u16>().ok().filter(|d| RANGES.contains(d)).unwrap_or(s.coop_range),
                 "coop item screens" => s.coop_keep_playing = v == "keep playing",
                 "coop bump" => s.coop_bump = v == "true",
@@ -727,6 +736,7 @@ impl DisplaySettings {
         ) + &SoundLevels::NAMES.iter().enumerate().map(|(k, n)| format!("{} = {}\n", n.0, self.sound.get(k))).collect::<String>()
             + if self.dev_mode { "dev mode = on\n" } else { "dev mode = off\n" }
             + if self.skip_opening { "opening movies = skip\n" } else { "opening movies = play\n" }
+            + if self.coop_talk_own { "coop talk boxes = only the talker\n" } else { "coop talk boxes = everyone\n" }
             + &format!("difficulty = {}\n", neopets_sim::difficulty::key(self.difficulty))
     }
 
@@ -964,6 +974,7 @@ impl DisplaySettings {
             // Strafe lock-on (lock_on.rs; its value from mod_manager.rs).
             ("Strafe lock-on".into(), String::new()),
             ("Opening movies".into(), if self.skip_opening { "Skip".into() } else { "Play".into() }),
+            ("Talk boxes".into(), if self.coop_talk_own { "Only the talker".into() } else { "Everyone".into() }),
         ]
     }
 
@@ -1035,6 +1046,7 @@ impl DisplaySettings {
             CAMERA_TURN_ROW => self.camera_waits = !self.camera_waits,
             DEV_MODE_ROW => self.dev_mode = !self.dev_mode,
             OPENING_ROW => self.skip_opening = !self.skip_opening,
+            TALK_ROW => self.coop_talk_own = !self.coop_talk_own,
             DIFFICULTY_ROW => self.difficulty = neopets_sim::difficulty::step(self.difficulty, delta),
             // The chart button opens the chart (take_requests); it changes no setting.
             CHART_ROW => {}
@@ -1756,6 +1768,7 @@ const HELP: [&str; ROWS + 1] = [
     "The controller a window that joins a game plays with: As player 1 (the Player 1 controller row), or Controller 1 to 4. Two windows on one computer, each with its own controller: set this to Controller 2, and the joining window plays with controller 2 alone while the hosting window on Auto leaves it to it. While online with this set, each window reads its own controller even when it is not the window in front. Each open window keeps its own copy of the setting: set it before opening the second window, or in both. Not in the original game.",
     "On: holding L2 (strafe) locks onto the enemy nearest the middle of your view, within about 25 steps, and an arrow over its head shows which. While you hold L2 you face it, strafing circles it, your attacks turn to it and the camera swings behind you to keep it in view. Let go to drop it; let go and press L2 again within a second to move to the next enemy. In co-op each player has their own lock and arrow, in their colour; online the host's choice counts. A built-in mod. Not in the original game.",
     "Play: when the game starts, its two opening movies play before the title screen, as in the original game. Skip: the game goes straight on to the title after the company logo. The movies in the game itself still play, and so do the opening movies when the title is left alone for a while. Not in the original game.",
+    "Online: who sees a talk box. Everyone: every window shows it and every player waits until it is read, as in one player's game. Only the talker: only the window of the player who talked to someone shows it, and the other players play on meanwhile. Story scenes show for everyone either way. The host's choice counts. Not in the original game.",
     "Back to Options.",
 ];
 
@@ -2588,7 +2601,13 @@ mod tests {
         assert_eq!(party_size(None, true, 3), 3);
         assert_eq!(party_size(None, false, 3), 1);
         assert_eq!(chart_pct(dif::health(true, 4)), "355%");
-        assert_eq!(page_rows(2), [37, 38, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, JOIN_PAD_ROW, 32, 34, 36, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
+        assert_eq!(page_rows(2), [37, 38, 26, SPLIT_SOUND_ROW, OTHERS_VOLUME_ROW, 65, 39, 40, 41, 42, 28, 31, 33, 49, 50, 51, 52, 29, 30, JOIN_PAD_ROW, 32, 34, 36, TALK_ROW, 45, 46, 47, 48, 43, 25, 35, 61, 62, 64, DIFFICULTY_ROW]);
+        // Talk boxes (report 448): Everyone by default, Only the talker kept in the settings file.
+        let mut c = DisplaySettings::default();
+        assert!(!c.coop_talk_own && c.rows()[TALK_ROW] == ("Talk boxes".to_string(), "Everyone".to_string()));
+        c.change(TALK_ROW, 1, &[]);
+        assert!(c.coop_talk_own && c.rows()[TALK_ROW].1 == "Only the talker" && DisplaySettings::parse(&c.text()).coop_talk_own);
+        assert!(!DisplaySettings::parse("coop talk boxes = everyone\n").coop_talk_own && HELP[TALK_ROW].starts_with("Online: who sees a talk box"));
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.coop_scene_full && c.rows()[CUTSCENE_ROW].1 == "Full screen");

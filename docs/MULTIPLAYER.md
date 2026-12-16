@@ -184,10 +184,11 @@ button opens the difficulty chart.
 | Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
 | Menus | Pause the game, Keep playing | A player's menu pauses everyone, or lets the others play on (the player with it open stands still). Online: the item screen, journal, map, pause menu and settings; a joiner's own keys and controller work its menus, and its hero stands under them (bug reports 437 to 439). Split screen on one computer: the item screen, journal and map (the pause menu and settings cover the whole window, so they still pause) |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world (player 2 stepping back onto player 1's ground at once meets player 1 again within a second). Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
+| Talk boxes | Everyone (default), Only the talker | Online: Only the talker shows a talk box only in the window of the player who talked to someone, and the others play on meanwhile (user report 448). Everyone: every window shows it and every player waits, as before. Story scenes show for everyone either way |
 | Difficulty | Easy, Normal (default), 2 players, 3 players, 4 players, Auto | Optional: Easy gives hostile enemies and bosses 70% health and 90% damage; the others give them more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the
-enemies, talk boxes (either player's Square moves a box on; only player 1 answers questions,
+enemies, talk boxes (unless Talk boxes is Only the talker; either player's Square moves a box on; only player 1 answers questions,
 talks to people and shops) and cutscenes. Either player's door takes both. Either player can
 open a chest or pull a lever; when player 2 does, player 1 is brought over to play the scene.
 Bosses go after whichever standing player is nearer. Each player has their own hero, health,

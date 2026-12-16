@@ -731,7 +731,7 @@ fn hud_pass<const VIEW: u8>(
     };
     // SPEC-0035 9c slot 62 (the busy test of SPEC-0023 section 4.1: the letterbox or a screen
     // fade is up).
-    let busy = p.bars.height() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
+    let busy = p.bars_drawn() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
     let hint_ok = !p.quick.open && !(mb.t != 0 && !p.quick.open) && !busy;
     // On the item screens the bars are laid out from the live values (user reports 201 and
     // 212: a new game's item screen showed empty bars until a health change).
@@ -1031,7 +1031,7 @@ fn hud_pass<const VIEW: u8>(
         // flag is set. The Gameplay page's D-pad HUD Off hides both (this build's option; the
         // user's report: the quest symbol kept flashing with the D-pad picture off).
         if in_journal || in_dpad {
-            let busy = p.bars.height() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
+            let busy = p.bars_drawn() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
             ok &= !p.quick.open && !p.mote_panel.open && !busy && (!in_journal || hud.journal) && settings.dpad_hud;
         }
         let top = if in_mote {
@@ -1819,7 +1819,8 @@ pub fn sync_textbox(
             };
             (&c.text, &[][..], c.colour, prompt)
         }
-        None if p.dialogue_open && p.textbox.open && !p.menu_open => {
+        // Talk boxes set to Only the talker (report 448): another window's talk is not drawn here.
+        None if p.dialogue_open && p.textbox.open && !p.menu_open && !p.talk_elsewhere() => {
             let (name, colour) = p.box_speaker();
             // SPEC-0022 Prompt row: a LevelPrompt's last page shows no "Finish" but the two
             // choices, Circle and Triangle, with the table-13 labels 0x21 "Yes" and 0x22 "No"
