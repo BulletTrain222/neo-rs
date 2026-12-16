@@ -129,6 +129,13 @@ CASES = {
                 "walking into an area that switches the hero to Roberta, then her shots at a skeleton ahead"),
     'switchkey': ('909', dict(world('switchkey'), NEOPETS_TRACE_EVENTS='1'), '4:Switch;8:Switch;10:W+;10.4:W-', 13,
                   "the Switch hero key twice (the controls file's), Roberta already in the party, the swap mode free"),
+    # Round 11: the hero's own event triggers.
+    'usedev': ('909', dict(world('usedev'), NEOPETS_TRACE_EVENTS='1'), '2:Up;2.5:Left;3:Space;4:Up;4.5:Space;5.5:Up;6:Down;6.5:Space;7.5:Up;8:Right;8.5:Space', 11,
+               "the quick panel opened four times, an item picked each way and Cross (one way holds the item), a `used ... instead` event taking the use and hurting the hero 20"),
+    'lockedev': ('909', dict(world('lockedev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.4:W-;2:E;3:E;4:E', 7,
+                 "Square at a chest locked with a key not held (its locked event gives 7)"),
+    'diedev': ('909', dict(world('diedev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-', 12,
+               "walking into a hazard that kills, the world's `died spare` event healing the hero and dropping it on a point"),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
@@ -207,6 +214,10 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_roberta'): {'909': GO, '91000': f'name "Roberta"\nstart at 0 0 0\nevent 1 box at {L} 0 4 size 3 2 2 once do give 111 1; swap free; switch roberta effects fade\n'
                                                                  f'add 2 character 754 0 at {L} 0 17'},
     os.path.join(LEVELS, 'sweep_switchkey'): {'909': GO, '91000': 'name "Switch"\nstart at 0 0 0\nevent 1 enter once do swap free; switch roberta'},
+    os.path.join(LEVELS, 'sweep_usedev'): {'909': GO, '91000': 'name "Use"\nstart at 0 0 0\nevent 9 enter once do give 51 2\nevent 1 used 51 instead do hurt 20'},
+    os.path.join(LEVELS, 'sweep_lockedev'): {'909': GO, '91000': f'name "Locked"\nstart at 0 0 0\nchest 1 790 1 money 50 key 70 at {L} 0 6\nevent 2 locked 1 do money 7'},
+    os.path.join(LEVELS, 'sweep_diedev'): {'909': GO, '91000': f'name "Died"\nstart at 0 0 0\npoint 4 at {L} 0 24\nhazard 1 cylinder hurt 400 wait 0.3 at {L} 0 8 size 4 2 4\n'
+                                                                'event 2 died spare do heal; drop 4'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }

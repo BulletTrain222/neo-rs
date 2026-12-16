@@ -11774,6 +11774,29 @@ def sweep_level_pieces(case):
             hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
             want = (120 if case == 'hitev' else 125, 150)
             return None if hp == want else f"player 2's {case}: lowest health of player 2 and player 1 {hp}, not {want}"
+        if case in ('usedev', 'lockedev', 'diedev'):
+            # Round 11: the hero's own event triggers set off by player 2. usedev: its quick panel's use taken by a `used
+            # ... instead` event that hurts 20 hurts player 2 (before, player 1). lockedev: Square three times at a chest
+            # locked with a key not held runs its locked event (7 each) and moves no one (before, each Square put player 1
+            # at the chest and pushed player 2 two aside). diedev: player 2 killed by a hazard in a world with a `died
+            # spare` event that heals and drops on point 4 (24 along the lane) is spared there, not down (before, no died
+            # event ran while another player was up).
+            rows = m.parse(os.path.join(m.OUT, f'{case}_host.log'))[1]
+            p1, p2 = rows.get('P1', []), rows.get('P2', [])
+            if not p1 or not p2:
+                return 'no player lines on the host'
+            if case == 'usedev':
+                hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
+                return None if hp == (130, 150) else f"player 2's use: lowest health of player 2 and player 1 {hp}, not (130, 150)"
+            if case == 'lockedev':
+                np = sweep_last(host, 'np')
+                p1_moved = max(math.hypot(r['at'][0], r['at'][2]) for r in p1)
+                p2_side = max(abs(r['at'][0] - m.LANE) for r in p2)
+                ok = np == 21 and p1_moved < 1.0 and p2_side < 0.5
+                return None if ok else f"player 2's Squares at the locked chest: Neopoints {np} (not 21), player 1 moved up to {p1_moved:.1f} (not under 1), player 2 pushed up to {p2_side:.1f} off its lane (not under 0.5)"
+            down = [r['t'] for r in p2 if r['state'] in (16, 17)]
+            last = p2[-1]['at'][2]
+            return None if not down and last > 20.0 else f"player 2 killed by the hazard: down on host ticks {down[:3]} (none wanted), last along the lane {last:.1f} (not past 20, point 4)"
         if case in ('switchkey', 'roberta'):
             # Round 10: player 2's own hero. switchkey: Roberta in the party (player 1 switched to her as the world
             # starts), the joiner's Switch hero key twice switches player 2 to Roberta and back; player 1 stays Roberta
@@ -11827,7 +11850,10 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('hitev', 'player 2\'s blow at a hit area whose action hurts hurts player 2, not player 1'),
                     ('pressev', 'player 2\'s Square in a press area whose action hurts hurts player 2, not player 1'),
                     ('switchkey', 'the joiner\'s Switch hero key switches player 2\'s hero, not player 1\'s'),
-                    ('roberta', 'an area player 2 walks into that switches to Roberta switches player 2, whose shots use its own magic')):
+                    ('roberta', 'an area player 2 walks into that switches to Roberta switches player 2, whose shots use its own magic'),
+                    ('usedev', 'player 2\'s item use taken by a used event that hurts hurts player 2, not player 1'),
+                    ('lockedev', 'player 2\'s Square at a locked chest runs its locked event without moving player 1'),
+                    ('diedev', 'a died event that spares spares player 2 killed by a hazard, instead of it going down')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

@@ -88,7 +88,10 @@ event area's hurt, heal, status, kill and drop act on the player who walked in (
 Round 9: so do those of a hit area a player's blow meets and a press area a player's Square sets off.
 Round 10 (Roberta): a joiner's Switch hero key now switches its own hero (the host never heard it, and the joiner's
 window began switching player 1's for a moment); an event's switch set off by player 2 switches player 2 only, and
-Roberta's shots, magic and knockback match one window's. STATUS has the details.
+Roberta's shots, magic and knockback match one window's. Round 11: an item another player uses sets off the level's
+`used` events on that player; its Square at a chest locked with a key no one holds runs the chest's `locked` events
+without bringing player 1 over; and the level's `died` events run for a player who falls in co-op or online (before,
+none ran while another player was up), acting on that player, with `spare` keeping it standing. STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

@@ -3084,6 +3084,9 @@ pub struct Play {
     /// Who opened the pause page on one PC (0 player 1, 1 player 2): the item screen shows and
     /// works on that player (docs/MULTIPLAYER.md, Default).
     pub menu_player: usize,
+    /// The seat (k + 1) whose item screen `as_menu_player` has swapped in as `player` while its work runs, else 0 (for the
+    /// player an item use is by: `item_user`).
+    pub menu_running: usize,
     /// Player 2's Square use waiting for player 1 (chest group or usize::MAX, trigger, routine).
     coop_use: Option<(usize, u16, Option<u8>)>,
     /// Another player's Square at a user's chest, waiting for player 1 to be brought over (`coop_use_step`).
@@ -4551,6 +4554,7 @@ impl Play {
             coop_regroup: false,
             coop_cut: false,
             menu_player: 0,
+            menu_running: 0,
             atmos_sel: Default::default(),
             atmos_out: Default::default(),
             boot,
@@ -20310,6 +20314,7 @@ impl Play {
         // Part 47: a level's `used ... instead` event that can run takes the use as a use hook does (nothing is used or
         // taken) and runs; a use that goes through (one taken) sets its plain `used` events off.
         if self.user_use_hooked(id) {
+            self.used_by(id, self.item_user());
             self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: true });
             self.last_pickup = format!("use of item {id} taken by a used event of {} on tick {}", self.world.pack, self.ticks);
             if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
@@ -20342,6 +20347,7 @@ impl Play {
                     println!("      USE EFFECT {fx} of item {id} at ({:.1}, {:.1}, {:.1}) on tick {}: object {h}, {all} emitters", at[0], at[1], at[2], self.ticks);
                 }
             }
+            self.used_by(id, self.item_user());
             self.happened.push(neopets_sim::level_edit::Happening::Used { item: id as u32, instead: false });
             if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      USED item {id} on tick {}: {left} left", self.ticks);
@@ -21025,6 +21031,16 @@ impl Play {
         // with no game over.
         let partner_up = self.coop_revive && !self.coop_running && (self.others.iter().any(|o| o.down.is_none()) || self.net_apart);
         if self.player.hero_hp <= 0 && (self.coop_running || partner_up) {
+            // The level's died events (part 34) run for a player who falls in co-op or online too, acting on that player;
+            // one with `spare` keeps it standing at 0 HP for its actions to heal and move, as in a one-player game (the
+            // multiplayer sweep round 11, 2026-12-16: none ran while another player was up). NEOPETS_COOP_LEVEL=0
+            // (diagnostic): none, as before.
+            let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+            if coop_level && !self.world.user_events.is_empty() && self.user_died(self.stepping()) {
+                self.player.hero_hp = 0;
+                self.last_fx = format!("a died event spared player {} on tick {}", self.stepping() + 1, self.ticks);
+                return false;
+            }
             self.player_falls();
             return false;
         }
@@ -21068,7 +21084,7 @@ impl Play {
             }
             // The level's died events (docs/EDITOR-ROADMAP.md part 34), as the area's death callback: one with
             // `spare` (the callback's flag 1) skips the default death.
-            if self.user_died() {
+            if self.user_died(self.stepping()) {
                 self.last_fx = format!("a died event spared the hero on tick {}", self.ticks);
                 return;
             }
@@ -27575,7 +27591,10 @@ impl Play {
                     }
                     let on_floor = self.player.loco.body.floor || self.player.loco.body.gap < 0.1;
                     if prompt == 6 && input.square && p1_free && on_floor {
-                        self.coop_user_chest = Some(id);
+                        let who = self.stepping();
+                        if !self.user_chest_locked(id, who) {
+                            self.coop_user_chest = Some(id);
+                        }
                     }
                 }
             }
@@ -30743,6 +30762,7 @@ impl Play {
             return f(self);
         }
         self.swap_player(seat);
+        self.menu_running = seat + 1;
         let saved = (self.hero_index, self.weapon, self.shield);
         let who = self.player.who.min(1);
         self.hero_index = who;
@@ -30756,6 +30776,7 @@ impl Play {
         std::mem::swap(&mut self.mote_panel, &mut self.player.mote_panel);
         std::mem::swap(&mut self.hud, &mut self.player.hud);
         (self.hero_index, self.weapon, self.shield) = saved;
+        self.menu_running = 0;
         self.swap_player(seat);
         r
     }

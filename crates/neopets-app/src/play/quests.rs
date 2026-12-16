@@ -558,6 +558,24 @@ impl Play {
         if self.coop_running { self.coop_seat + 1 } else { 0 }
     }
 
+    /// The player using an item (0 player 1, as `stepping`): the one stepping, or the one whose item screen is swapped in
+    /// (`Play::as_menu_player`).
+    pub(super) fn item_user(&self) -> usize {
+        if self.coop_running { self.coop_seat + 1 } else { self.menu_running }
+    }
+
+    /// The `used` events item `id`'s use sets off are the player `who`'s (the multiplayer sweep round 11, 2026-12-16:
+    /// another player's use hurt or healed player 1). NEOPETS_COOP_LEVEL=0 (diagnostic): player 1's, as before.
+    pub(super) fn used_by(&mut self, id: u16, who: usize) {
+        if who == 0 || crate::envs::var("NEOPETS_COOP_LEVEL").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        let ids: Vec<u32> = self.world.user_events.iter().filter(|(_, e)| matches!(e.trigger, Trigger::Used { item, .. } if item.is_none_or(|i| i == id as u32))).map(|(&e, _)| e).collect();
+        for e in ids {
+            self.world.event_setter.insert(e, who);
+        }
+    }
+
     /// Each player's melee blow over (part 57: their own): the areas and targets it met may be met again by its next.
     pub(super) fn blows_over(&mut self) {
         let attacking: Vec<bool> = std::iter::once(&self.player).chain(&self.others).map(|p| p.attack.is_some() || p.r_attack.is_some()).collect();
@@ -700,8 +718,8 @@ impl Play {
                 self.world.user_events = events;
                 for (id, by) in ids {
                     let Some(e) = self.world.user_events.get(&id) else { continue };
-                    // A hit or press event: the player whose blow or Square set it off (none walks).
-                    let by = if by == 0 && matches!(e.trigger, Trigger::Hit | Trigger::Press(_)) { self.world.event_setter.get(&id).copied().unwrap_or(0) } else { by };
+                    // A hit, press, locked or used event: the player whose blow, Square or use set it off (none walks).
+                    let by = if by == 0 && matches!(e.trigger, Trigger::Hit | Trigger::Press(_) | Trigger::Locked(_) | Trigger::Used { .. }) { self.world.event_setter.get(&id).copied().unwrap_or(0) } else { by };
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }
@@ -3103,8 +3121,9 @@ impl Play {
     }
 
     /// The hero died (part 34; SPEC-0055 section 5): the level's died events start as the area's death callback does,
-    /// their actions queued (they run while he is down). Returns whether one spares him.
-    pub(super) fn user_died(&mut self) -> bool {
+    /// their actions queued (they run while he is down). Returns whether one spares him. `by` is the player who died (0
+    /// player 1, as `stepping`): another player's events act on its own hero (the multiplayer sweep round 11).
+    pub(super) fn user_died(&mut self, by: usize) -> bool {
         let events = std::mem::take(&mut self.world.user_events);
         let mut run = std::mem::take(&mut self.world.event_run);
         let (ids, spare) = run.died(events.iter().map(|(&id, e)| (id, e)), &self.world.dying, |id, e| self.event_ok(id, e));
@@ -3114,9 +3133,16 @@ impl Play {
             if e.once == Once::Ever {
                 self.progress.ran.insert((self.edit_pack(), *id));
             }
+            if by > 0 {
+                self.event_queue.push_back(Do::Player(by.min(u8::MAX as usize) as u8));
+            }
             self.event_queue.extend(le::closed(&e.actions));
+            if by > 0 {
+                self.event_queue.push_back(Do::Player(0));
+            }
             if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
-                println!("      EVENT {id} of {} ran on tick {} (the hero died; spare {spare}): {:?}", self.edit_pack(), self.ticks, e.actions);
+                let who = if by == 0 { "the hero".to_string() } else { format!("player {}", by + 1) };
+                println!("      EVENT {id} of {} ran on tick {} ({who} died; spare {spare}): {:?}", self.edit_pack(), self.ticks, e.actions);
             }
         }
         if !ids.is_empty() {
@@ -4428,6 +4454,32 @@ impl Play {
                 println!("      CHEST {id} of {pack} opened on tick {}: hero at {x:?} facing {d:?}, reward {:?}", self.ticks, c.reward);
             }
         }
+    }
+
+    /// Another player's Square at user's chest `id` locked with a key that isn't carried (the multiplayer sweep round 11,
+    /// 2026-12-16): the chest stays shut and its `locked` events run, acting on that player (`who`, as `stepping`), as
+    /// `user_chest_step` has them for player 1; player 1 isn't brought over (before, each Square put player 1 at the
+    /// chest and pushed the player aside). False when the chest opens (its key is carried, or it has none).
+    pub(super) fn user_chest_locked(&mut self, id: u32, who: usize) -> bool {
+        let Some(c) = self.world.user_chests.get(&id).copied() else { return false };
+        let key = u16::try_from(c.key).unwrap_or(u16::MAX);
+        if c.key == 0 || self.state.has_item(key) || crate::envs::var("NEOPETS_COOP_LEVEL").is_ok_and(|v| v.trim() == "0") {
+            return false;
+        }
+        let events: Vec<u32> = self.world.user_events.iter().filter(|(_, e)| e.trigger == Trigger::Locked(id)).map(|(&e, _)| e).collect();
+        if events.is_empty() {
+            let name = self.item_label(key);
+            self.event_action(le::Action::Text(format!("It's locked. It opens with the {name}.")));
+        } else {
+            for e in events {
+                self.world.event_setter.insert(e, who);
+            }
+            self.happened.push(Happening::Locked(id));
+        }
+        if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
+            println!("      CHEST {id} of {} locked on tick {} for player {}: key {key} not carried", self.edit_pack(), self.ticks, who + 1);
+        }
+        true
     }
 
     /// Another player's user's chest (co-op and online; docs/MULTIPLAYER.md), swapped in as `player` for its co-op step:
