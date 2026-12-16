@@ -273,9 +273,12 @@ impl Play {
             Test::Hp { id, op, n } => op.holds(self.added_hp(*id), *n),
             // Part 35.
             Test::HeroHp { op, n } => op.holds(self.player.hero_hp, *n),
+            // Any standing player's feet (co-op and online, as the event areas; found by the multiplayer sweep,
+            // 2026-12-15: only player 1's counted). NEOPETS_COOP_LEVEL=0 (diagnostic): the hero's alone, as before.
             Test::Near { id, r } => {
-                let feet = self.player.loco.position();
-                self.user_place(*id).is_some_and(|p| (0..3).map(|k| (p[k] - feet[k]).powi(2)).sum::<f32>().sqrt() <= *r)
+                let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+                let feet: Vec<[f32; 3]> = std::iter::once(self.player.loco.position()).chain(self.others.iter().filter(|o| coop_level && o.down.is_none()).map(|o| o.loco.position())).collect();
+                self.user_place(*id).is_some_and(|p| feet.iter().any(|f| (0..3).map(|k| (p[k] - f[k]).powi(2)).sum::<f32>().sqrt() <= *r))
             }
             Test::Hero(h) => self.hero_index as u32 == *h,
             Test::Chance(n) => self.chance(*n),

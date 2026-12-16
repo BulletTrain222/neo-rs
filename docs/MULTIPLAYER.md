@@ -79,7 +79,8 @@ editor's pieces and found them answering player 1 only: player 2 (a joiner or a 
 shop item, opens a user's chest (player 1 is brought over to open it, as for the game's chests), takes a user's door
 (with Doors take Only you online, a door to another world sends it off alone as the game's doors do), is hurt by
 hazards and starts spawners; a joiner now draws a spawner's enemies, and each added or spawned character has its own
-key online. A save point stays player 1's (the host's save). STATUS has the details.
+key online. A save point stays player 1's (the host's save). Round 3 found pressure plates, statues, signs, an event's
+press area and the near test answering player 1 only; any player works them now. STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

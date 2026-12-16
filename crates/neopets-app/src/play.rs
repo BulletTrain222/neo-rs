@@ -7884,6 +7884,18 @@ impl Play {
         true
     }
 
+    /// Another player's press areas and signs (`story_square_step`; co-op and online), swapped in as `player` for its
+    /// co-op step: its caption on its own half (`Player::captions`), player 1's kept. Whether it claimed the press.
+    fn other_story_step(&mut self) -> bool {
+        let saved = self.story.caption.take();
+        let claimed = self.story_square_step();
+        if claimed {
+            self.player.captions.4 = self.story.caption.take();
+        }
+        self.story.caption = saved;
+        claimed
+    }
+
     /// Another player's shop items (co-op and online; docs/MULTIPLAYER.md), swapped in as `player` for its co-op step: as
     /// player 1's chooser has them (`buy_step`), the item it faces offers Buy on its own half (`Player::captions`,
     /// traded in for its HUD) and its Square buys. Player 1's caption, pick and balance line are kept. Whether it
@@ -27470,6 +27482,10 @@ impl Play {
             if !bought {
                 self.player.captions.4 = None;
             }
+            // A level's press area or sign (found by the multiplayer sweep round 3: only player 1 could press or read
+            // one), as player 1's chooser has them: its caption on its own half, and its Square sets the press off or
+            // opens the sign's words.
+            let bought = bought || (free && coop_level && self.other_story_step());
             let talked = free && !bought && {
                 let saved = (std::mem::replace(&mut self.talker, self.player.talker), std::mem::take(&mut self.talk_prompt));
                 // The level's talk events and conversations too (part 57), before the game's own talks, as player 1's.
@@ -27522,6 +27538,13 @@ impl Play {
                     println!("COOPSQUARE tick {}: player 2's Square rows: input {} square_now {} state {}", self.ticks, input.square, self.square_now, self.player.loco.state);
                 }
                 self.block_step();
+                // A statue (found by the multiplayer sweep round 3: only player 1 could turn one): its prompt and its
+                // Square turn it, as player 1's chooser has them; player 2 isn't held through the turn (player 1's
+                // hold is the world's, and would hold player 1).
+                if coop_level && self.world.puzzles.holding.is_none() {
+                    self.statue_step();
+                    self.world.puzzles.holding = None;
+                }
                 let p1 = self.others[i].loco.position();
                 // Only while player 1 can be brought over: standing, not held by a scene, no load.
                 let p1_free = self.others[i].down.is_none() && self.others[i].loco.state != hero_states::DEAD && self.cut.is_none_or(|c| c.state == 0) && self.job.is_none();

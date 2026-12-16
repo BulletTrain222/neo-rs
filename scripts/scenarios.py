@@ -11741,6 +11741,13 @@ def sweep_level_pieces(case):
             full = [v for v in jb.values() if v]
             off = max(min(max(min(math.hypot(a[0] - b[0], a[2] - b[2]) for _, b in h) for _, a in v) for h in hb.values() if h) for v in full)
             return None if off <= 1.5 else f"a joiner's spawned enemy stood {off:.1f} from every one of the host's"
+        if case in ('plate', 'statue', 'press', 'near'):
+            # Round 3: each piece's event gives 10 when player 2 works it (the host's player stands away from it).
+            np = (sweep_last(host, 'np'), sweep_last(join, 'np'))
+            return None if np == (10, 10) else f"player 2 at the {case} left the Neopoints at {np} (host, joiner), not 10"
+        if case == 'sign':
+            boxes = [h for h in m.parse(os.path.join(m.OUT, 'sign_host.log'))[2].values() if h[0] == 91000 and h[4] == 1]
+            return None if boxes else "player 2's Square at the sign never opened its words on the host"
         if case == 'motes':
             rows = m.parse(os.path.join(m.OUT, 'motes_host.log'))[1].get('P2', [])
             bad = [r['t'] for r in rows if r['motes'] and r['state'] == 13]
@@ -11755,7 +11762,12 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('door_both', 'player 2 takes a door of the user\'s to another world with Doors take Both (both players go)'),
                     ('down', 'a hazard of the user\'s hurts player 2 and takes it down, and the host\'s game goes on'),
                     ('spawner', 'player 2 walks into a spawner\'s area: the host makes its enemies and the joiner draws them where the host has them'),
-                    ('motes', 'a held attack button does nothing while player 2\'s Mote panel is open, as player 1\'s')):
+                    ('motes', 'a held attack button does nothing while player 2\'s Mote panel is open, as player 1\'s'),
+                    ('plate', 'player 2 standing on a pressure plate of the user\'s turns it on'),
+                    ('statue', 'player 2\'s Square turns a statue of the user\'s'),
+                    ('press', 'player 2\'s Square in an event\'s press area sets it off'),
+                    ('near', 'a near test holds with player 2 near the point'),
+                    ('sign', 'player 2\'s Square at a sign of the user\'s opens its words')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

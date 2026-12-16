@@ -156,11 +156,16 @@ impl Play {
         }
         let pieces = self.world.puzzles.pieces.clone();
         let feet = self.player.loco.position();
+        // Every standing player's feet press a plate (co-op and online; found by the multiplayer sweep, 2026-12-15: only
+        // player 1's did). NEOPETS_COOP_LEVEL=0 (diagnostic): player 1's alone, as before.
+        let coop_level = crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+        let others: Vec<[f32; 3]> = self.others.iter().filter(|o| coop_level && o.down.is_none()).map(|o| o.loco.position()).collect();
         let mut changed: Vec<(u32, bool, &'static str)> = Vec::new();
         for (&id, x) in &pieces {
             match &x.kind {
                 PuzzleKind::Plate { by, stays } => {
-                    let pressed = pz::plate_pressed(&pz::plate_volume(&x.place), *by, Some(feet), &self.world.blocks);
+                    let vol = pz::plate_volume(&x.place);
+                    let pressed = std::iter::once(feet).chain(others.iter().copied()).any(|f| pz::plate_pressed(&vol, *by, Some(f), &self.world.blocks));
                     let p = self.world.puzzles.plates.entry(id).or_default();
                     if p.step(pressed, *stays) {
                         changed.push((id, p.on, if p.on { "pressed" } else { "let go" }));

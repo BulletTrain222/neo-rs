@@ -90,6 +90,19 @@ CASES = {
                 'a spawner making three skeletons in front: the joiner should draw each where the host has it'),
     'motes': ('909', world('motes'), '1:E;2:E;3:E;4:E;5:F+;7:F-;9:Down;10:Down;11:Space;12.5:Down;13.5:Up;14.5:Space;16:F+;18:F-', 20,
               'a power attack with the Rock Mote held in the weapon, the Mote panel (D-pad down) and a second power attack'),
+    # Round 3: the level editor's switches and events; each gives Neopoints when it works (the heads' np).
+    'plate': ('909', world('plate'), '1:W+;1.5:W-', 7, 'standing on a pressure plate (its switched event gives 10)'),
+    'hitswitch': ('909', world('hitswitch'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;6:F;6.5:F', 10, 'swinging at a hit switch (its switched event gives 10)'),
+    'statue': ('909', world('statue'), '1:W+;1.5:W-;2:E;3.5:E;5:E;6.5:E', 10, 'turning a statue by Square (facing 90 gives 10)'),
+    'sign': ('909', world('sign'), '1:W+;1.5:W-;2:E;4:E;6:E', 9, 'reading a sign by Square (its box)'),
+    'area': ('909', world('area'), '1:W+;1.5:W-;3:W+;3.5:W-', 7, 'walking into and out of an event area (10 in, 5 out)'),
+    'press': ('909', world('press'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, "an event area's own Square prompt (gives 10)"),
+    'hitarea': ('909', world('hitarea'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;6:F', 9, "a blow meeting an event's hit area (gives 10)"),
+    'near': ('909', world('near'), '1:W+;1.5:W-', 6, 'a when event with a near test (the hero within 2 of a point gives 10)'),
+    'pickupev': ('909', world('pickupev'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, 'picking up an added item with a pickup event (gives 10)'),
+    'brokenev': ('909', world('brokenev'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;5.5:F;6.5:F;7:F', 10, 'breaking an added crate with a broken event (gives 10)'),
+    'water': ('909', world('water'), '1:W+;2:W-', 9, 'walking into deep water (back to point 2 near the start)'),
+    'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
@@ -117,6 +130,23 @@ LEVEL_FILES = {
                                                                  f'spawner 1 character 754 0 count 3 alive 3 every 1 at {L} 0 18 size 8 4 6'},
     os.path.join(LEVELS, 'sweep_motes'): {'909': GO, '91000': 'name "Motes"\nstart at 0 0 0\n'
                                                              'event 2 enter once do give 98 1; give 163 100; give 165 100; equip 165 weapon'},
+    os.path.join(LEVELS, 'sweep_plate'): {'909': GO, '91000': f'name "Plate"\nstart at 0 0 0\nplate 1 at {L} 0 6.5 size 2.5 0.3 2.5\n'
+                                                               'event 2 switched 1 on once do money 10'},
+    os.path.join(LEVELS, 'sweep_hitswitch'): {'909': GO, '91000': f'name "Hit"\nstart at 0 0 0\nhitswitch 1 at {L} 0 8.5\n'
+                                                                   'event 2 switched 1 on once do money 10\nevent 9 enter once do give 98 1'},
+    os.path.join(LEVELS, 'sweep_statue'): {'909': GO, '91000': f'name "Statue"\nstart at 0 0 0\nstatue 1 step 90 at {L} 0 8.5\n'
+                                                                'event 2 when once if facing 1 90 do money 10'},
+    os.path.join(LEVELS, 'sweep_sign'): {'909': GO, '91000': f'name "Sign"\nstart at 0 0 0\nsign 1 "Hello there" at {L} 0 8.5'},
+    os.path.join(LEVELS, 'sweep_area'): {'909': GO, '91000': f'name "Area"\nstart at 0 0 0\nevent 1 box at {L} 0 6.5 size 3 2 3 once do money 10\n'
+                                                              f'event 2 leave box at {L} 0 6.5 size 3 2 3 once do money 5'},
+    os.path.join(LEVELS, 'sweep_press'): {'909': GO, '91000': f'name "Press"\nstart at 0 0 0\nevent 1 press "Pull" box at {L} 0 7 size 3 3 3 once do money 10'},
+    os.path.join(LEVELS, 'sweep_hitarea'): {'909': GO, '91000': f'name "Hit area"\nstart at 0 0 0\nevent 1 hit box at {L} 1 8.5 size 2 2 2 once do money 10\nevent 9 enter once do give 98 1'},
+    os.path.join(LEVELS, 'sweep_near'): {'909': GO, '91000': f'name "Near"\nstart at 0 0 0\npoint 2 at {L} 0 6.5\nevent 3 when once if near 2 2 do money 10'},
+    os.path.join(LEVELS, 'sweep_pickupev'): {'909': GO, '91000': f'name "Pickup"\nstart at 0 0 0\nadd 1 item 54 at {L} 0 6.5\nevent 2 pickup 1 do money 10'},
+    os.path.join(LEVELS, 'sweep_brokenev'): {'909': GO, '91000': f'name "Broken"\nstart at 0 0 0\nbreakable 1 909 3 at {L} 0 8.5\nevent 2 broken 1 do money 10\nevent 9 enter once do give 98 1'},
+    os.path.join(LEVELS, 'sweep_water'): {'909': GO, '91000': f'name "Water"\nstart at 0 0 0\npoint 2 at {L} 0 2\nwater 1 deep back 2 at {L} 0 10 size 6 2 6'},
+    os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
+                                                               'event 3 switched 2 on once do money 10'},
 }
 
 
