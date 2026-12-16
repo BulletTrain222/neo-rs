@@ -97,7 +97,7 @@ CASES = {
     'sign': ('909', world('sign'), '1:W+;1.5:W-;2:E;4:E;6:E', 9, 'reading a sign by Square (its box)'),
     'area': ('909', world('area'), '1:W+;1.5:W-;3:W+;3.5:W-', 7, 'walking into and out of an event area (10 in, 5 out)'),
     'press': ('909', world('press'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, "an event area's own Square prompt (gives 10)"),
-    'hitarea': ('909', world('hitarea'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;6:F', 9, "a blow meeting an event's hit area (gives 10)"),
+    'hitarea': ('909', dict(world('hitarea'), NEOPETS_TRACE_EVENTS='1'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;6:F', 9, "a blow meeting an event's hit area (gives 10)"),
     'near': ('909', world('near'), '1:W+;1.5:W-', 6, 'a when event with a near test (the hero within 2 of a point gives 10)'),
     'pickupev': ('909', world('pickupev'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, 'picking up an added item with a pickup event (gives 10)'),
     'brokenev': ('909', world('brokenev'), '1:E;2:E;3:W+;3.5:W-;4:F;4.5:F;5:F;5.5:F;6.5:F;7:F', 10, 'breaking an added crate with a broken event (gives 10)'),
@@ -158,7 +158,7 @@ LEVEL_FILES = {
     os.path.join(LEVELS, 'sweep_area'): {'909': GO, '91000': f'name "Area"\nstart at 0 0 0\nevent 1 box at {L} 0 6.5 size 3 2 3 once do money 10\n'
                                                               f'event 2 leave box at {L} 0 6.5 size 3 2 3 once do money 5'},
     os.path.join(LEVELS, 'sweep_press'): {'909': GO, '91000': f'name "Press"\nstart at 0 0 0\nevent 1 press "Pull" box at {L} 0 7 size 3 3 3 once do money 10'},
-    os.path.join(LEVELS, 'sweep_hitarea'): {'909': GO, '91000': f'name "Hit area"\nstart at 0 0 0\nevent 1 hit box at {L} 1 8.5 size 2 2 2 once do money 10\nevent 9 enter once do give 98 1'},
+    os.path.join(LEVELS, 'sweep_hitarea'): {'909': GO, '91000': f'name "Hit area"\nstart at 0 0 0\nevent 1 hit box at {L} 0 8 size 3 3 3 once do money 10\nevent 9 enter once do give 98 1'},
     os.path.join(LEVELS, 'sweep_near'): {'909': GO, '91000': f'name "Near"\nstart at 0 0 0\npoint 2 at {L} 0 6.5\nevent 3 when once if near 2 2 do money 10'},
     os.path.join(LEVELS, 'sweep_pickupev'): {'909': GO, '91000': f'name "Pickup"\nstart at 0 0 0\nadd 1 item 54 at {L} 0 6.5\nevent 2 pickup 1 do money 10'},
     os.path.join(LEVELS, 'sweep_brokenev'): {'909': GO, '91000': f'name "Broken"\nstart at 0 0 0\nbreakable 1 909 3 at {L} 0 8.5\nevent 2 broken 1 do money 10\nevent 9 enter once do give 98 1'},
