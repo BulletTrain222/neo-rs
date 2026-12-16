@@ -718,8 +718,8 @@ impl Play {
                 self.world.user_events = events;
                 for (id, by) in ids {
                     let Some(e) = self.world.user_events.get(&id) else { continue };
-                    // A hit, press, locked or used event: the player whose blow, Square or use set it off (none walks).
-                    let by = if by == 0 && matches!(e.trigger, Trigger::Hit | Trigger::Press(_) | Trigger::Locked(_) | Trigger::Used { .. }) { self.world.event_setter.get(&id).copied().unwrap_or(0) } else { by };
+                    // A hit, press, locked, used or defeat event: the player whose blow, Square or use set it off (none walks).
+                    let by = if by == 0 && matches!(e.trigger, Trigger::Hit | Trigger::Press(_) | Trigger::Locked(_) | Trigger::Used { .. } | Trigger::Defeat(_)) { self.world.event_setter.get(&id).copied().unwrap_or(0) } else { by };
                     if e.once == Once::Ever {
                         self.progress.ran.insert((self.edit_pack(), id));
                     }

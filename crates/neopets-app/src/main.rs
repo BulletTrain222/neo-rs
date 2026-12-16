@@ -11269,7 +11269,7 @@ fn trace_self(play: &play::Play, role: &str) {
                 println!(
                     "      char {} {} entity {:?} at ({:.1}, {:.1}, {:.1}) inactive {} deactivated {} enemy {}{}",
                     c.name, c.pack, c.entity, c.position[0], c.position[1], c.position[2], c.inactive, c.deactivated, c.enemy.is_some(),
-                    c.enemy.as_ref().map_or(String::new(), |e| format!(" state {} visible {} dead {}", e.state, e.visible, e.is_dead()))
+                    c.enemy.as_ref().map_or(String::new(), |e| format!(" state {} visible {} dead {} aims P{}", e.state, e.visible, e.is_dead(), c.aims + 1))
                 );
             }
         }

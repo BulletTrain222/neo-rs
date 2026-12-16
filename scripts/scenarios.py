@@ -11682,11 +11682,11 @@ SCENARIOS.append(("bug reports 437 to 439: online, the joiner's own keys open an
 def sweep_pair(case, env):
     """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
     windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
-    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS, NEOPETS_NET_HOUSES and NEOPETS_NET_SWITCH go to both windows when set."""
+    NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS, NEOPETS_NET_HOUSES, NEOPETS_NET_SWITCH and NEOPETS_COOP_TARGET go to both windows when set."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mp_sweep
     mp_sweep.write_levels()
-    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES', 'NEOPETS_NET_SWITCH') if k in env}
+    add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES', 'NEOPETS_NET_SWITCH', 'NEOPETS_COOP_TARGET') if k in env}
     mp_sweep.run(exe, case, 'pair', add)
     read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
     return mp_sweep, read('host'), read('join')
@@ -11774,6 +11774,45 @@ def sweep_level_pieces(case):
             hp = (min(r['hp'] for r in p2), min(r['hp'] for r in p1))
             want = (120 if case == 'hitev' else 125, 150)
             return None if hp == want else f"player 2's {case}: lowest health of player 2 and player 1 {hp}, not {want}"
+        if case == 'defeat':
+            # Round 13: a skeleton player 2 strikes down (one-hit kills) runs the world's defeat event on player 2, who
+            # is dropped on point 5 at (4, 20), and player 1 stays at the middle (before, player 1 was dropped there).
+            rows = m.parse(os.path.join(m.OUT, 'defeat_host.log'))[1]
+            p1, p2 = rows.get('P1', []), rows.get('P2', [])
+            if not p1 or not p2:
+                return 'no player lines on the host'
+            a, b = p2[-1]['at'], p1[-1]['at']
+            ok = abs(a[0] - 4.0) < 0.5 and abs(a[2] - 20.0) < 0.5 and math.hypot(b[0], b[2]) < 1.0
+            return None if ok else f"player 2's kill: player 2 last at ({a[0]:.1f}, {a[2]:.1f}) (not point 5 at (4, 20)), player 1 at ({b[0]:.1f}, {b[2]:.1f}) (not the middle)"
+        if case == 'poison':
+            # Round 13: a Poison Spyder that comes up as player 2 walks near bites player 2 again and again, as it bites
+            # one hero alone (it waits out the hero's flinch), while player 1 stands about 20 behind (before, after each
+            # bite it turned to player 1, which wasn't flinching: player 2 lost 11, player 1 59, with player 1 9 off).
+            # The character trace's aim (every 10 ticks): none on player 1 while player 2, up, is the nearer.
+            path = os.path.join(m.OUT, 'poison_host.log')
+            rows = m.parse(path)[1]
+            p1, p2 = rows.get('P1', []), rows.get('P2', [])
+            if not p1 or not p2:
+                return 'no player lines on the host'
+            at = {k: {r['t']: r for r in rs} for k, rs in (('P1', p1), ('P2', p2))}
+            t, aims, wrong = None, 0, []
+            for line in open(path, encoding='utf-8', errors='replace'):
+                g = re.match(r'^CHARS tick (\d+)', line)
+                if g:
+                    t = int(g.group(1))
+                    continue
+                g = re.match(r'^\s+char Poison Spyder \d+ .* at \(([-\d.]+), [-\d.]+, ([-\d.]+)\) .* state (\d+) .* dead false aims P(\d)', line)
+                if not g or t not in at['P1'] or t not in at['P2'] or g.group(3) == '8':
+                    continue
+                s = (float(g.group(1)), float(g.group(2)))
+                d = {k: math.hypot(at[k][t]['at'][0] - s[0], at[k][t]['at'][2] - s[1]) for k in at}
+                aims += 1
+                # Player 2 down (state 16) is passed over; flinching (17) it is still the one.
+                if g.group(4) == '1' and d['P2'] < d['P1'] and at['P2'][t]['state'] != 16:
+                    wrong.append(t)
+            lost = 150 - min(r['hp'] for r in p2)
+            ok = aims >= 20 and not wrong and lost >= 40
+            return None if ok else f"the Spyder up on {aims} samples: aimed at player 1 while player 2 was nearer on ticks {wrong[:5]} (none wanted); player 2 lost {lost} (at least 40 wanted)"
         if case in ('useitem', 'p1died'):
             # Round 12 (round 11's fixes where it didn't look): useitem, the joiner's item screen using item 51 (its
             # command), whose `used ... instead` event hurts 20, hurts player 2 and not player 1; p1died, the host's player
@@ -11871,7 +11910,9 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('lockedev', 'player 2\'s Square at a locked chest runs its locked event without moving player 1'),
                     ('diedev', 'a died event that spares spares player 2 killed by a hazard, instead of it going down'),
                     ('useitem', 'player 2\'s item-screen use taken by a used event that hurts hurts player 2, not player 1'),
-                    ('p1died', 'a died event that spares spares player 1 killed by a hazard while player 2 is up')):
+                    ('p1died', 'a died event that spares spares player 1 killed by a hazard while player 2 is up'),
+                    ('poison', 'an enemy biting player 2 keeps after player 2 through its flinch, not player 1 further off'),
+                    ('defeat', 'an enemy player 2 strikes down runs its defeat event on player 2')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))

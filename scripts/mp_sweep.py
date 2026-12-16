@@ -125,7 +125,7 @@ CASES = {
     'pressev': ('909', dict(world('pressev'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.5:W-;2:E;3:E;4:E', 7, "Square in a press area whose action hurts the hero 25"),
     'block': ('909', world('block'), '1:W+;1.4:W-;2:E;2.5:W+;5:W-', 9, 'grabbing a block by Square and pushing it onto a plate for blocks (gives 10)'),
     # Round 10: Roberta.
-    'roberta': ('909', dict(world('roberta'), NEOPETS_TRACE_EVENTS='1', NEOPETS_TRACE_GOD='1'), '1:W+;1.35:W-;5:F;5.6:F;6.2:F;7:F;7.6:F;8.2:F;9:F', 12,
+    'roberta': ('909', dict(world('roberta'), NEOPETS_TRACE_EVENTS='1', NEOPETS_DEV_SCRIPT='1', NEOPETS_TRACE_CHEATS='god,onehit'), '1:W+;1.35:W-;5:F;5.6:F;6.2:F;7:F;7.6:F;8.2:F;9:F', 12,
                 "walking into an area that switches the hero to Roberta, then her shots at a skeleton ahead"),
     'switchkey': ('909', dict(world('switchkey'), NEOPETS_TRACE_EVENTS='1'), '4:Switch;8:Switch;10:W+;10.4:W-', 13,
                   "the Switch hero key twice (the controls file's), Roberta already in the party, the swap mode free"),
@@ -141,6 +141,22 @@ CASES = {
                 "the item screen's use of item 51 (the joiner's command on its play tick 500; the window alone uses none), a `used ... instead` event hurting the hero 20"),
     'p1died': ('909', dict(world('p1died'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.3:W-', 14,
                "the host's player 1 (standing still at the middle) killed by a hazard a timer turns on 8 seconds in, the world's `died spare` event healing it and dropping it on a point"),
+    # Round 13: what enemies do to player 2. Each waits underground (`emerge D`, its own ways: `own`) until a player
+    # comes within D; the host's own player stands at the middle, out of reach.
+    'archer': ('909', dict(world('archer'), NEOPETS_TRACE_CHARS='every:30'), '1:W+;2:W-', 16,
+               "walking to about 9 from a Skeleton Archer waiting underground and standing there (it comes up; its arrows)"),
+    'magician': ('909', dict(world('magician'), NEOPETS_TRACE_CHARS='every:30'), '1:W+;2:W-', 16,
+                 "walking to about 9 from a Minion Magician waiting underground and standing there (it comes up; its spells)"),
+    'poison': ('909', dict(world('poison'), NEOPETS_TRACE_CHARS='every:10'), '1:W+;3.2:W-', 16,
+               "walking to about 5 from a Poison Spyder waiting underground 22 ahead and standing there (it comes up; its bites and poison), player 1 about 20 behind"),
+    'bossfight': ('909', dict(world('bossfight'), NEOPETS_TRACE_EVENTS='1', NEOPETS_DEV_SCRIPT='1', NEOPETS_TRACE_CHEATS='god,onehit'),
+                  '1:W+;1.9:W-;' + ';'.join(f'{6 + 0.5 * k:.1f}:F' for k in range(30)), 26,
+                  "walking near the Black Knight of the user's (its fight starts), then swinging every half second (one-hit kills, no one hurt: the developer cheats)"),
+    'cure': ('909', dict(world('cure'), NEOPETS_TRACE_EVENTS='1'), '1:W+;1.4:W-;3:Up;3.5:Left;4:Space;5:Up;5.5:Space;6.5:Up;7:Down;7.5:Space;8.5:Up;9:Right;9.5:Space', 14,
+             "walking into a poison trap, then the quick panel opened four times, an item picked each way and Cross (one way holds a cure)"),
+    'defeat': ('909', dict(world('defeat'), NEOPETS_TRACE_CHARS='every:30', NEOPETS_TRACE_EVENTS='1', NEOPETS_DEV_SCRIPT='1', NEOPETS_TRACE_CHEATS='god,onehit'),
+               '1:W+;1.4:W-;2:F;2.5:F;3:F', 12,
+               "walking up to a Dumb Skeleton that comes up and swinging at it (one-hit kills, no one hurt: the developer cheats; it drops a potion and 20 Neopoints), the world's defeat event giving 3 more and dropping the hero on a point"),
 }
 
 CONTROLLED = {'alone': 'P1', 'join': 'P2', 'host': 'P2'}
@@ -225,6 +241,12 @@ LEVEL_FILES = {
                                                                 'event 2 died spare do heal; drop 4'},
     os.path.join(LEVELS, 'sweep_p1died'): {'909': GO, '91000': 'name "Player 1 dies"\nstart at 0 0 0\npoint 5 at 4 0 20\nhazard 1 cylinder hurt 400 wait 0.3 off at 0 0 0 size 2 2 2\n'
                                                                 'event 2 died spare do heal; drop 5\nevent 3 enter once do timer boom 8\nevent 4 timer boom once do hazard 1'},
+    os.path.join(LEVELS, 'sweep_bossfight'): {'909': GO, '91000': f'name "Boss fight"\nstart at 0 0 0\nboss 1 knight near 6 at {L} 0 14\nevent 2 enter once do give 98 1\nevent 3 defeat 1 do money 9'},
+    os.path.join(LEVELS, 'sweep_cure'): {'909': GO, '91000': f'name "Cure"\nstart at 0 0 0\nevent 9 enter once do give 54 2\nhazard 1 status poison 30 once cylinder at {L} 0 3 size 2 2 2'},
+    os.path.join(LEVELS, 'sweep_defeat'): {'909': GO, '91000': f'name "Defeat"\nstart at 0 0 0\nadd 1 character 754 0 at {L} 0 6 emerge 4 own drop 51 money 20\npoint 5 at 4 0 20\nevent 2 defeat 1 do money 3; drop 5\nevent 3 enter once do give 98 1'},
+    os.path.join(LEVELS, 'sweep_archer'): {'909': GO, '91000': f'name "Archer"\nstart at 0 0 0\nadd 1 character 990 7 at {L} 0 16 emerge 10 own'},
+    os.path.join(LEVELS, 'sweep_magician'): {'909': GO, '91000': f'name "Magician"\nstart at 0 0 0\nadd 1 character 1000 0 at {L} 0 16 emerge 10 own'},
+    os.path.join(LEVELS, 'sweep_poison'): {'909': GO, '91000': f'name "Poison"\nstart at 0 0 0\nadd 1 character 1250 1 at {L} 0 22 emerge 6 own'},
     os.path.join(LEVELS, 'sweep_block'): {'909': GO, '91000': f'name "Block"\nstart at 0 0 0\nblock 1 room 2 12 at {L} 0 5\nplate 2 blocks at {L} 0 11 size 2.5 0.3 2.5\n'
                                                                'event 3 switched 2 on once do money 10'},
 }
@@ -375,13 +397,18 @@ def differences(a, j):
     return notes
 
 
+# Cases whose fight takes the heroes to another world, where the game places them: the window alone isn't moved to where
+# the joiner stood in the first world.
+OWN_PLACE = {'bossfight'}
+
+
 def run(exe, case, which, env_add=None):
     """One run of a case: 'alone' (one window) or else the host and joiner pair; `env_add` more settings for every
     window (a scenario's old-rule switches)."""
     pack, extra, keys, secs = CASES[case][:4]
     extra = dict(extra, **(env_add or {}))
     os.makedirs(OUT, exist_ok=True)
-    if which == 'alone':
+    if which == 'alone' and case not in OWN_PLACE:
         # Where the joiner stood before its first key (the pair runs first), on tick 200, before the keys (tick 300 on).
         at = start_of(os.path.join(OUT, f'{case}_join.log'))
         if at:

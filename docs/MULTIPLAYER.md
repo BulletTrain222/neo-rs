@@ -91,7 +91,9 @@ window began switching player 1's for a moment); an event's switch set off by pl
 Roberta's shots, magic and knockback match one window's. Round 11: an item another player uses sets off the level's
 `used` events on that player; its Square at a chest locked with a key no one holds runs the chest's `locked` events
 without bringing player 1 over; and the level's `died` events run for a player who falls in co-op or online (before,
-none ran while another player was up), acting on that player, with `spare` keeping it standing. STATUS has the details.
+none ran while another player was up), acting on that player, with `spare` keeping it standing. Round 13: an enemy
+keeps after the player it hit through that player's flinch (before, it turned to another player meanwhile; only a
+player down is passed over), and an enemy's `defeat` events act on the player who hit it last. STATUS has the details.
 
 **Strafe lock-on (a built-in mod on the Mods page).** Each player locks its own enemy with L2. The host's choice
 decides for everyone: the host picks every player's lock and sends it in each hero's state, and each window, or each

@@ -2302,6 +2302,11 @@ pub struct Character {
     /// The carried Neopoints (SPEC-0038 Behavior 34 part D; enemy 0xC28) and the stolen item
     /// with its carry timer in ticks (SPEC-0029 Behavior 11b).
     carried_np: i32,
+    /// The player whose blow or shot hit it last (0 player 1, as `stepping`): its `defeat` events are that player's
+    /// (the multiplayer sweep round 13).
+    struck_by: usize,
+    /// The player it aims at this tick (0 player 1; `enemies_step`'s pick in co-op), for the character trace.
+    pub aims: usize,
     carried_item: Option<(u16, u32)>,
     root_step: [f32; 3],
     /// A script walk to a point (SPEC-0030 rows 106 and 108; SPEC-0056 classes 23 and 25), with
@@ -2777,6 +2782,8 @@ struct HeroSight {
     guarding: bool,
     held: bool,
     stunned: bool,
+    /// Down in co-op (`Player::down`), waiting to be revived: the enemies pass it over for a player still up.
+    down: bool,
 }
 
 #[derive(Clone)]
@@ -12535,6 +12542,9 @@ impl Play {
                 if let Some(w) = c.walker.as_mut() {
                     w.steer_to(toward, 1.0);
                 }
+                if applied > 0 {
+                    c.struck_by = if self.coop_running { self.coop_seat + 1 } else { 0 };
+                }
                 c.hp -= applied;
                 if c.hp <= 0 && !e.is_dead() {
                     c.hp = 0;
@@ -14242,6 +14252,8 @@ impl Play {
                 weapons: tuning.map_or([(0.0, 0.0); 5], |t| t.weapons),
                 drop,
                 carried_np: 0,
+                struck_by: 0,
+                aims: 0,
                 carried_item: None,
             carry_rows: None,
             ground_ride: None,
@@ -14435,6 +14447,8 @@ impl Play {
             weapons: [(0.0, 0.0); 5],
             drop: None,
             carried_np: 0,
+            struck_by: 0,
+            aims: 0,
             carried_item: None,
             carry_rows: None,
             ground_ride: None,
@@ -19147,6 +19161,7 @@ impl Play {
             guarding: self.hero_guarding(),
             held: self.player.loco.state == hero_states::HELD,
             stunned: self.player.touched,
+            down: self.player.down.is_some() || self.player.loco.state == hero_states::DEAD,
         }
     }
 
@@ -19154,6 +19169,7 @@ impl Play {
         // Local co-op (docs/MULTIPLAYER.md): what the enemies read of each player; each enemy
         // aims at the nearest player (with player 1 alone, the values below, as before).
         let mut sights = Vec::new();
+        let old_target = crate::envs::var("NEOPETS_COOP_TARGET").is_ok_and(|v| v.trim() == "0");
         if !self.others.is_empty() {
             sights.push(self.hero_sight());
             for i in 0..self.others.len() {
@@ -19303,19 +19319,24 @@ impl Play {
         let (hero_is_held, hero_is_stunned) = (self.player.loco.state == hero_states::HELD, self.player.touched);
         let mut dots = Vec::new();
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
-            let Character { id, name, enemy: Some(e), walker: Some(wk), anim, row: Some(row), weapons, position, facing, root_step, hp, .. } = c else { continue };
+            let Character { id, name, enemy: Some(e), walker: Some(wk), anim, row: Some(row), weapons, position, facing, root_step, hp, aims, .. } = c else { continue };
             let p = wk.position();
             // Local co-op: the nearest player's sight in place of player 1's.
-            // A player who can be attacked first (a downed one is passed over), then the nearest.
+            // A player still up first (a downed one is passed over), then the nearest. One hit a moment ago (its hurt
+            // state, which can't be attacked) stays the target, as one hero alone does: the enemy waits and bites again
+            // (the multiplayer sweep round 13, 2026-12-16: a Poison Spyder that bit player 2 went to player 1 standing
+            // further off). NEOPETS_COOP_TARGET=0 (diagnostic): one that can be attacked first, as before.
+            let skip = |k: usize| if old_target { !sights[k].attackable } else { sights[k].down };
             let target = (0..sights.len()).min_by(|&a, &b| {
                 let d = |k: usize| (sights[k].hero[0] - p[0]).powi(2) + (sights[k].hero[2] - p[2]).powi(2);
-                (!sights[a].attackable).cmp(&!sights[b].attackable).then(d(a).total_cmp(&d(b)))
+                skip(a).cmp(&skip(b)).then(d(a).total_cmp(&d(b)))
             });
             let (hero, hero_facing, caps, bands, attackable, hero_swing, hero_recover, shot_paths, guarding, hero_is_held, hero_is_stunned) = match target.map(|k| &sights[k]) {
                 Some(t) => (t.hero, t.facing, &t.caps, t.bands, t.attackable, t.swing, t.recover, &t.shot_paths, t.guarding, t.held, t.stunned),
                 None => (hero, hero_facing, &caps, bands, attackable, hero_swing, hero_recover, &shot_paths, guarding, hero_is_held, hero_is_stunned),
             };
             let target = target.unwrap_or(0);
+            *aims = target;
             if e.dead {
                 let clip = anim.clip_state();
                 let has = |id: u32| anim.has(id);
@@ -30116,6 +30137,16 @@ impl Play {
                 } else if self.added_down.insert(*handle) {
                     fell.push((*key, *handle));
                     if key.0 == self.world.pack {
+                        // Its defeat events are the player's who hit it last (round 13, 2026-12-16: another player's kill
+                        // ran them on player 1). NEOPETS_COOP_LEVEL=0 (diagnostic): player 1's, as before.
+                        let by = self.characters.iter().find(|c| c.id == *handle).map_or(0, |c| c.struck_by);
+                        if by > 0 && crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0") {
+                            for (&eid, e) in &self.world.user_events {
+                                if e.trigger == neopets_sim::level_edit::Trigger::Defeat(key.1) {
+                                    self.world.event_setter.insert(eid, by);
+                                }
+                            }
+                        }
                         self.happened.push(neopets_sim::level_edit::Happening::Defeat(key.1));
                     }
                 }
