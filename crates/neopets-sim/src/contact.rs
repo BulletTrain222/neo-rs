@@ -479,6 +479,37 @@ pub fn pet_walls(p: &mut Vec3, v: &mut Vec3, from: Vec3, facing: Vec3, walls: &[
     touched
 }
 
+/// This build's wall pass for a flying enemy with no navigation mesh (user report 445; not the original's: region
+/// characters test no frame records there, and a flyer is held only by its flying mesh, SPEC-0056 Wall confinement of
+/// region characters; a world with no flying mesh, such as the Arena District, holds its flyers nowhere, and a Minion
+/// Magician that woke facing the town wall flew through it on its decloak clip and fought from the far side). Each
+/// record is tested two-sided (SPEC-0018 Character frame test, `character_test`) for a body of radius r and height h
+/// that moved from `from` to `p` with velocity `v`; a hit takes the slide response of `pet_walls` (out by the depth,
+/// the velocity losing its part into the face) with no ground rules, as a flyer has no ground ahead to judge.
+/// Reports whether any record pushed.
+pub fn flyer_walls(p: &mut Vec3, v: &mut Vec3, from: Vec3, walls: &[WallEdge], r: f32, h: f32) -> bool {
+    let mut touched = false;
+    for w in walls {
+        let Some((n, depth)) = w.character_test(*p, from, r, h, true) else { continue };
+        let step = [p[0] - from[0], p[1] - from[1], p[2] - from[2]];
+        let into = (0..3).map(|k| (v[k] + step[k]) * n[k]).sum::<f32>();
+        if into >= 0.0 && depth <= 0.05 {
+            continue;
+        }
+        for k in 0..3 {
+            p[k] += n[k] * depth;
+        }
+        let vn = (0..3).map(|k| v[k] * n[k]).sum::<f32>();
+        if vn < 0.0 {
+            for k in 0..3 {
+                v[k] -= vn * n[k];
+            }
+        }
+        touched = true;
+    }
+    touched
+}
+
 /// The hero's wall contact over a list of records (`WallEdge::hero_push`), in order, with the
 /// slide response's velocity clip (SPEC-0018 Slide response step 3): a velocity `v` into a
 /// pushing face loses its component along the face normal. Reports whether any record pushed.
@@ -967,5 +998,28 @@ mod tests {
         // The same curb at a drop (no ground 2 ahead): pushed.
         let drop = |x: f32, _z: f32, _c: f32| (x > 0.0).then_some(0.0f32);
         assert!(pet_walls(&mut p, &mut v, [1.3, 0.0, 5.0], [-1.0, 0.0, 0.0], &[curb], r, h, &drop));
+    }
+
+    #[test]
+    fn a_flyer_with_no_mesh_stops_at_a_wall() {
+        // User report 445: the wall 5 high at x = 0 (feet at 1, inside its band). A flyer of radius 1.2 gliding at it
+        // from +x stops 1.2 in front of the face, its velocity into the face gone.
+        let w = wall();
+        let (r, h) = (1.2, 3.0);
+        let mut p = [0.9, 1.0, 5.0];
+        let mut v = [-2.0, 0.0, 1.0];
+        assert!(flyer_walls(&mut p, &mut v, [1.25, 1.0, 5.0], &[w], r, h));
+        assert!((p[0] - r).abs() < 1e-5 && v == [0.0, 0.0, 1.0], "{p:?} {v:?}");
+        // A step of 3 that would carry it through the face in one tick: back in front.
+        let mut p = [-1.5, 1.0, 5.0];
+        let mut v = [0.0; 3];
+        assert!(flyer_walls(&mut p, &mut v, [1.5, 1.0, 5.0], &[w], r, h));
+        assert!(p[0] > 0.0, "{p:?}");
+        // Far from the face, or past its end: untouched.
+        let mut p = [3.0, 1.0, 5.0];
+        assert!(!flyer_walls(&mut p, &mut v, [3.2, 1.0, 5.0], &[w], r, h));
+        let mut p = [0.5, 1.0, 12.0];
+        assert!(!flyer_walls(&mut p, &mut v, [0.6, 1.0, 12.0], &[w], r, h));
+        assert_eq!(p, [0.5, 1.0, 12.0]);
     }
 }

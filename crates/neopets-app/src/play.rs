@@ -8102,7 +8102,7 @@ impl Play {
             let d = sub_v(c.position, hero_at);
             (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
         });
-        if self.player.r_attack.is_none() && (input.attack || self.player.attack_repeat) && (1..=6).contains(&self.player.loco.state) {
+        if self.player.r_attack.is_none() && (input.attack || self.player.attack_repeat) && self.attack_may_start() {
             self.player.r_attack = Some(if self.player.gesture.mode == 0 && locked.is_some_and(|d| d < 5.0) { RobertaAttack::start_at(5) } else { RobertaAttack::start_with(self.player.gesture.mode) });
             self.draw_items(true);
         }
@@ -19632,7 +19632,26 @@ impl Play {
                 wk.body.position = p;
                 step = [0.0; 3];
             }
+            let from = wk.body.position;
             wk.motion_tick(step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
+            // User report 445: a flyer with no navigation mesh (its world has no flying mesh, as the Arena District has
+            // none) is kept out of the world's walls (`contact::flyer_walls`). This build's own: in the original nothing
+            // holds it, and a Minion Magician that woke facing the town wall flew through it on its decloak clip and
+            // fought from behind it. NEOPETS_FLYER_WALLS=0 is the original's rule; NEOPETS_TRACE_FLY names each push.
+            if airborne && wk.mesh.is_none() && !crate::envs::var("NEOPETS_FLYER_WALLS").is_ok_and(|v| v.trim() == "0") {
+                if let Some(g) = world.ground.as_ref() {
+                    let q = wk.body.position;
+                    let walls: Vec<WallEdge> = g.frames_at(q[0], q[2]).into_iter().map(|f| WallEdge { face: f.face, run: f.run, top: f.top, length: f.length, height: f.height, kind: f.kind }).collect();
+                    let (mut q, mut v) = (q, wk.body.velocity);
+                    if contact::flyer_walls(&mut q, &mut v, from, &walls, row.radius, row.height) {
+                        if crate::envs::var_os("NEOPETS_TRACE_FLY").is_some() {
+                            println!("      FLYWALL {name} tick {}: ({:.2}, {:.2}) -> ({:.2}, {:.2})", self.ticks, wk.body.position[0], wk.body.position[2], q[0], q[2]);
+                        }
+                        wk.body.position = q;
+                        wk.body.velocity = v;
+                    }
+                }
+            }
             // NEOPETS_TRACE_STUCK=name: each tick, the enemies of that name in agro: where they are,
             // the root step asked for and the step made (diagnostic; scripts/stuck.py groups them).
             if e.state == 19 && crate::envs::var("NEOPETS_TRACE_STUCK").is_ok_and(|n| name.contains(n.as_str())) {
@@ -26151,9 +26170,18 @@ impl Play {
         }
     }
 
+    /// Whether a swing may start now: on the ground standing, walking or running (states 1 to 6, SPEC-0036), or, with
+    /// the Strafe lock-on mod, strafing round the enemy it holds (user report 444: "make it, so I can attack while
+    /// having the lock on"; the game's strafe takes no attack). NEOPETS_LOCK_ATTACK=0 (diagnostic): the game's rule.
+    fn attack_may_start(&self) -> bool {
+        let s = self.player.loco.state;
+        let locked = s == hero_states::STRAFE && self.lock_on_mod && self.player.lock_on.target.is_some();
+        (1..=6).contains(&s) || locked && !crate::envs::var("NEOPETS_LOCK_ATTACK").is_ok_and(|v| v.trim() == "0")
+    }
+
     fn attack_step(&mut self, input: &HeroInput, repeat: bool) -> bool {
         let mut force = false;
-        if self.hero_index == 0 && self.player.attack.is_none() && (input.attack || repeat) && (1..=6).contains(&self.player.loco.state) {
+        if self.hero_index == 0 && self.player.attack.is_none() && (input.attack || repeat) && self.attack_may_start() {
             self.player.attack = Some(neopets_sim::attack::TorAttack::start_with(self.player.gesture.mode));
             // SPEC-0036 sub-state 0 clears the weapon-trail-ready word: the next trail is a new one.
             self.player.hero_trail = None;

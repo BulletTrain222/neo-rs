@@ -647,6 +647,9 @@ TEST_LEVELS = {
                       'add 1 character 754 0 at -5 0 12\n'
                       'add 2 character 754 0 at 0 0 15\n'
                       'add 3 character 754 0 at 6 0 12'},
+    # Bug report 445: a Minion Magician (region 1000's first) added in the Arena District 2.5 in front of the town wall
+    # south of the report's spot, facing the wall and waiting underground until the hero comes within 15.
+    'r445': {1350: 'add 1 character 1000 0 at 91.5 0 -542.9 turn 0 156.5 0 emerge 15 own'},
     # The racetrack (92000) as the user's own copy, the editor's whole-world save once its pieces differ from the
     # mod's (report 396): one character where the mod's track was.
     'racetrack': {92000: 'name "My track"\nstart at 0 0 0\nadd 1 character 534 0 at 0 0 12'},
@@ -3314,6 +3317,47 @@ def talk_picks(out):
     return None
 
 
+def magician_wall(out):
+    """User report 445 (the Arena District, 1350: "The minion magician is hard to hit and Its either doing invisible
+    attacks or playing sounds wrong"; the report's picture shows the Magician inside the town wall, only the top of it and
+    its claws out). 1350 has no flying mesh, so nothing held its flyers (SPEC-0056), and the Magician's decloak clip carries
+    it about 20 forward (SPEC-0064): one that woke facing the wall flew through it and fought from behind it. Test level
+    'r445': a Magician 2.5 in front of the wall's town face, facing it; the hero comes within 8 on tick 200. Checked: it
+    wakes (state 19), moves toward the wall and is pushed back (FLYWALL lines), and never goes behind the town face
+    (plane -0.40 x + 0.92 z + 538.56; its radius stays clear of it). Before, it ended 3.3 behind that face."""
+    rows = [(float(x), float(z), int(s)) for x, z, s in re.findall(r'char Minion Magician 1350 entity None at \(([-\d.]+), [-\d.]+, ([-\d.]+)\)[^\n]*? state (\d+)', out)]
+    if not rows:
+        return 'no CHARS line for the added Magician'
+    if not any(s == 19 for _, _, s in rows):
+        return f'the Magician never woke (states {sorted(set(s for _, _, s in rows))})'
+    wall = [-0.40 * x + 0.92 * z + 538.56 for x, z, _ in rows]
+    if min(wall) < 0.3:
+        return f'the Magician went into or behind the town wall: nearest {min(wall):.2f} from its face'
+    if not re.search(r'FLYWALL Minion Magician tick \d+', out):
+        return 'no FLYWALL line: the Magician never met the wall'
+    return None
+
+
+def lock_on_attack(out):
+    """User report 444 ("With the lock mod on can you make it, so I can attack while having the lock on"): Tor with a
+    sword, L2 held from tick 200 to 600 (a skeleton locked), strafing sideways from 260 to 400, the attack pressed on 300
+    and 350 (strafing) and 450 and 500 (standing locked). Checked: each press swings (state 13), each swing faces the
+    locked skeleton (0.95 or more) and at least three land on it, and the hero strafes again after each (state 32).
+    Before, the strafe state took no attack: no swing."""
+    st = {int(t): int(s) for t, s in re.findall(r'^\s*(\d+) pos \(.*?\) state\s+(\d+)', out, re.M)}
+    swings = [t for t in (300, 350, 450, 500) if any(st.get(k) == 13 for k in range(t, t + 6))]
+    if swings != [300, 350, 450, 500]:
+        return f'the presses on 300, 350, 450 and 500 swung on {swings}'
+    if not all(any(st.get(k) == 32 for k in range(t + 30, t + 50)) for t in (300, 350, 450)):
+        return 'the hero did not go back to strafing after a swing'
+    face = [float(h) for t, h in re.findall(r'^LOCKSTATE tick (\d+) player 1 id \d+ d [\d.]+ hero (-?[\d.]+)', out, re.M) if any(int(t) - s in range(0, 40) for s in (300, 350, 450, 500))]
+    hits = re.findall(r'^\s+hit Dumb Skeleton for \d+', out, re.M)
+    if not face or min(face) < 0.95 or len(hits) < 3:
+        return f'the swings faced the lock at worst {min(face, default=0):.3f} ({len(face)} samples) and {len(hits)} landed'
+    print(f'      four swings while locked, facing it at worst {min(face):.3f}, {len(hits)} landed')
+    return None
+
+
 def lock_on_held(out):
     """The Strafe lock-on mod (this build's own; the user's plan of 2026-12-15): three skeletons in front of the hero
     (test level 'lockon'), NEOPETS_TRACE_L2 holds L2 from tick 200 to 500 with the stick pushed sideways from 260 to
@@ -4935,6 +4979,11 @@ SCENARIOS = [
     ("reed field: a conversation of the level editor's: the stick picks from a list of three, Circle answers the game's question, and each line's actions run (roadmap part 27)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 27; the two-choice prompt is SPEC-0022 G7's, the list is this build's own)", 800, 909, [], {'NEOPETS_REED_FIELD': '1', 'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'talk'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_NOTALK': '1', 'NEOPETS_TRACE_NOBOX': '1', 'NEOPETS_TRACE_SQUARE': '60,240,400', 'NEOPETS_TRACE_STICK': '150:-87.5,0;160:0,0', 'NEOPETS_TRACE_ATTACK': '560', **STILL}, talk_picks),
     ("Strafe lock-on mod: holding L2 locks the skeleton nearest the middle of the view, the hero strafes round it facing it with the camera behind him, a quick second press moves to the next, and it drops when killed", "this build's own mod (neopets-sim lock_on.rs; play.rs lock_on_step; SPEC-0040 Behavior 20's candidate test, SPEC-0033 Behavior 4 item 9's strafe)", 1100, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_LOCK_ON': '1', 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-500,530-700,800-900', 'NEOPETS_TRACE_STICK': '260:0,0.7;480:0,0', 'NEOPETS_TRACE_KILL': '860', **STILL}, lock_on_held),
     ("Strafe lock-on mod: the lock drops when the enemy is more than 35 away", "this build's own mod (neopets-sim lock_on.rs KEEP_RANGE)", 400, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_LOCK_ON': '1', 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-300', 'NEOPETS_TRACE_PLACE': '250:0,-45', **STILL}, lock_on_far),
+    ("Strafe lock-on mod: the attack swings at the locked enemy while L2 holds the lock (user report 444)", "this build's own mod (play.rs attack_may_start; the game's strafe takes no attack, SPEC-0036's states 1 to 6)", 650, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_LOCK_ON': '1', 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-600', 'NEOPETS_TRACE_STICK': '260:0.7,0;400:0,0', 'NEOPETS_TRACE_ATTACK': '300,350,450,500', 'NEOPETS_TRACE_GIVE': '5:98:1', **STILL}, lock_on_attack),
+    ("bug report 445: in the Arena District (1350) a Minion Magician that wakes facing the town wall stops at it, not flying through to fight from behind it",
+     "this build's own (contact::flyer_walls; the original holds a flyer only by its flying mesh, SPEC-0056, and 1350 has none); the decloak travel, SPEC-0064",
+     700, 1350, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'r445'), 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_STAND': '1',
+                     'NEOPETS_TRACE_PLACE': '5:84.0,-525.7;200:88.3,-535.5', 'NEOPETS_TRACE_CHARS': 'every:10', 'NEOPETS_TRACE_FLY': '1'}, magician_wall),
     ("Strafe lock-on mod off: the same presses lock nothing", "this build's own mod, off by default", 1100, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'lockon'), 'NEOPETS_TRACE_LOCKON': '1', 'NEOPETS_TRACE_L2': '200-500,530-700,800-900,1000-1080', 'NEOPETS_TRACE_STICK': '260:0,0.7;480:0,0', **STILL}, lock_on_off),
     ("an arena of the user's: three waves of spawned skeletons, cleared in turn with their drops, and gone for good after the hero leaves and comes back (roadmap part 28)", "this build's own level editor (docs/EDITOR-ROADMAP.md part 28; the enemies are the game's own characters, summoned into agro as SPEC-0029 Behavior 31's start)", 900, 909, [], {'NEOPETS_LEVELS_DIR': os.path.join(LEVELS, 'waves'), 'NEOPETS_TRACE_EVENTS': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_KILL': ','.join(str(t) for t in range(150, 800, 25)), **STILL}, waves_cleared),
     ("1023: the racetrack's way in is the house's wooden door, with no flowers along its path and no signpost (reports 367, 368 and 377)", "this build's own Whinny races mod (play/race.rs; not in the original game)", 20, 1023, [], {'NEOPETS_WHINNY_RACES': '1', 'NEOPETS_TRACE_EDITS': '1'}, both(has(r'level edits of 1023: .*scenery near of 1066 3\b'), both(has(r'level edits of 1023: .*scenery piece of 1023 11\b'), lacks(r'level edits of 1023: .*scenery near of 934')))),
@@ -6856,6 +6905,40 @@ SCENARIOS.append(("bug report 424: Fyora's shrine garden (1398) shows the square
                   {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_TRACE_LAYER': '1',
                    'NEOPETS_FREECAM': '0.4,30,1043.5,0,-1.5', 'NEOPETS_SHOT_TICK': '200'},
                   square_lit))
+
+# Bug report 446 (the user, in the Arena District 1350: "Even with world shadows off, this tree planter is giving a weird
+# shadow on the ground"): the ring round each tree planter's foot is a dirt patch (part 648 and its 13 twins: texels of
+# alpha 0 or 128, vertex alpha 64 of 128), which no pixel of passes the alpha test, so the original only blends it.
+# Drawn with the 0.5 mask at the ground's own height, it showed as dark specks. Seen from the report's camera with
+# World shadows off, the two stretches of ring beside the planter hold no pixel darker than 60 (4047 before), and the
+# part is drawn as a thin layer (a THINLAYER line).
+RING_SHOT = os.path.join('private', 'shots', 'scen_r446_ring.png')
+
+
+def ring_smooth(out):
+    if not re.search(r'THINLAYER 1350 part 648 ', out):
+        return 'part 648 of 1350 was not drawn as a thin layer (no THINLAYER line)'
+    try:
+        w, h, bpp, rows = png_rows(RING_SHOT)
+    except (OSError, ValueError) as e:
+        return f'no picture: {e}'
+    dark = 0
+    for x0, y0, x1, y1 in ((585, 590, 700, 700), (1110, 570, 1225, 720)):
+        for y in range(y0 * h // 1080, y1 * h // 1080):
+            for x in range(x0 * w // 1920, x1 * w // 1920):
+                p = rows[y][x * bpp:x * bpp + 3]
+                dark += 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2] < 60
+    if dark > 100:
+        return f'the ring round the planter is speckled: {dark} pixels darker than 60 beside it'
+    return None
+
+
+SCENARIOS.append(("bug report 446: the Arena District's (1350) tree planters have an even dirt ring, not dark specks, with World shadows off",
+                  "SPEC-0003 (the alpha test: a failing pixel blends and writes no depth); scene part 648 of 1350",
+                  0, 1350, ['--window', '--pack', '1350', '--start', '-82.5,-230.7', '--screenshot', RING_SHOT],
+                  {'NEOPETS_NO_MOVIES': '1', 'NEOPETS_GFX': '2,1,0,0,0', 'NEOPETS_SHADOWS': '2,0,3,4', 'NEOPETS_TRACE_LAYER': '1',
+                   'NEOPETS_FREECAM': '-77.46,6.74,-223.6,-2.5254,-0.3528', 'NEOPETS_SHOT_TICK': '200'},
+                  ring_smooth))
 
 # Bug reports 425 and 426 (the user: "The cutscene is broken. Its supposed to show them in the square light on the ground
 # and then show them turn into the yellow version"; "it only shows the end"): the one-entry slot's characters (the yellow

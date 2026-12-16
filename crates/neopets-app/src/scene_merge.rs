@@ -250,7 +250,39 @@ pub struct Built {
     /// soft part is drawn twice: the cut twin, then the blended twin over it.
     soft: Vec<bool>,
     cut: HashMap<usize, Handle<StandardMaterial>>,
+    /// Each texture's layer twin, for a plain part no pixel of which passes the alpha test (`thin_layer`): blended,
+    /// writing no depth, and drawn a little toward the eye (`THIN_BIAS`).
+    thin: HashMap<usize, Handle<StandardMaterial>>,
     untextured: Handle<StandardMaterial>,
+}
+
+/// The depth bias of a thin layer's material (`thin_layer`), as the quest path's over the ground under it: such a layer
+/// is mostly a patch laid on the ground at the ground's own height (1350's dirt ring round the tree planter, report
+/// 446), which the GS draws over the ground (ZTST GEQUAL, drawn after it); Bevy's depth at the same height differs in
+/// the last bits from triangle to triangle, and the patch flickered in and out as specks.
+const THIN_BIAS: f32 = 40.0;
+
+/// Bug report 446 (the user, in the Arena District 1350: "Even with world shadows off, this tree planter is giving a
+/// weird shadow on the ground"): a plain scene part (no scroll, flipbook or environment map, no soft texel, no vertex
+/// alpha fade) with the ordinary blend none of whose pixels passes the alpha test (`crate::fails_alpha_test`; SPEC-0003
+/// TEST: GEQUAL 120 of 128, a failing pixel still drawn and blended, writing no depth). The tree planters' dirt rings
+/// (part 648: texels of alpha 0 or 128, vertex alpha 64 of 128) were drawn with the 0.5 mask, solid dark brown where
+/// texel times vertex alpha reached exactly 0.5, and at the ground's own height, so they showed as dark specks round
+/// each planter. Such a part is drawn blended, casting no shadow, as placed objects (reports 408 and 409) and environment-mapped parts (415) already were. Only a part the mask
+/// drew some of (its strongest pixel, texel times vertex alpha, at 0.5 or more) is taken: one it drew none of stays
+/// unseen, as before, since a faint bright sheet blended in linear light comes out far brighter than the GS's blend of
+/// display values (722's pale green sheet over the swamp, part 332, vertex alpha 25 of 128, would wash the ground out).
+/// NEOPETS_NO_THIN_LAYER turns the rule off (diagnostic).
+fn thin_layer(m: &neopets_data::model::ModelData, p: &neopets_data::model::MeshPart, soft: &[bool]) -> bool {
+    let Some(t) = p.texture.filter(|&t| !soft.get(t).copied().unwrap_or(false)).and_then(|t| m.textures.get(t)) else { return false };
+    let strongest = t.image.rgba.chunks_exact(4).map(|q| q[3]).max().unwrap_or(255) as f32 / 255.0 * p.colors.iter().map(|c| c[3].min(1.0)).fold(0.0f32, f32::max);
+    strongest >= 0.5
+        && p.flipbook.is_none()
+        && p.scroll.is_none()
+        && !p.env_map
+        && !crate::vertex_fades(p)
+        && crate::envs::var_os("NEOPETS_NO_THIN_LAYER").is_none()
+        && crate::fails_alpha_test(m, p)
 }
 
 impl Built {
@@ -273,7 +305,7 @@ impl Built {
                 p.positions.iter().zip(&p.colors).map(move |(q, c)| (*q, (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * g))
             }),
         );
-        let mut b = Self { model, source, edit_gen, sigs, shared, textures, opaque: HashMap::new(), blend: HashMap::new(), soft, cut: HashMap::new(), untextured };
+        let mut b = Self { model, source, edit_gen, sigs, shared, textures, opaque: HashMap::new(), blend: HashMap::new(), soft, cut: HashMap::new(), thin: HashMap::new(), untextured };
         b.add_twins(materials);
         b
     }
@@ -289,6 +321,16 @@ impl Built {
             }
             if let Some(t) = p.texture.filter(|_| p.flipbook.is_none() && crate::vertex_fades(p)) {
                 self.blend.entry(t).or_insert_with(|| crate::blend_twin(materials, &self.textures[t]));
+                continue;
+            }
+            if let Some(t) = p.texture.filter(|_| thin_layer(&model, p, &self.soft)) {
+                self.thin.entry(t).or_insert_with(|| {
+                    let h = crate::blend_twin(materials, &self.textures[t]);
+                    if let Some(mut m) = materials.get_mut(&h) {
+                        m.depth_bias = THIN_BIAS;
+                    }
+                    h
+                });
                 continue;
             }
             if let Some(t) = p.texture.filter(|&t| p.flipbook.is_none() && crate::mask_never_cuts(&model.textures[t], p)) {
@@ -512,10 +554,16 @@ pub fn spawn(
         let scrolling = p.scroll.is_some() && p.texture.is_some();
         let fades = p.flipbook.is_none() && crate::vertex_fades(p);
         let soft = p.texture.is_some_and(|t| b.soft[t]) && p.flipbook.is_none() && !p.env_map && p.scroll.is_none() && !fades;
+        // Bug report 446: a plain part no pixel of which passes the alpha test is a blended layer (`thin_layer`).
+        let thin = !soft && !fades && thin_layer(m, p, &b.soft);
+        if thin && crate::envs::var_os("NEOPETS_TRACE_LAYER").is_some() {
+            println!("THINLAYER {pack} part {i} tex {:?} verts {}", p.texture, p.positions.len());
+        }
         let material = match p.texture {
             None => b.untextured.clone(),
             Some(t) if soft => b.cut.get(&t).cloned().unwrap_or_else(|| b.textures[t].clone()),
             Some(t) if fades => b.blend.get(&t).cloned().unwrap_or_else(|| b.textures[t].clone()),
+            Some(t) if thin => b.thin.get(&t).cloned().unwrap_or_else(|| b.textures[t].clone()),
             Some(t) if p.flipbook.is_none() && crate::mask_never_cuts(&m.textures[t], p) => b.opaque.get(&t).cloned().unwrap_or_else(|| b.textures[t].clone()),
             Some(t) => b.textures[t].clone(),
         };
@@ -526,7 +574,7 @@ pub fn spawn(
             println!("STILLADD {pack} part {i} tex {:?} verts {}", p.texture, p.positions.len());
         }
         // A blended part is kept apart so it sorts with the other transparent draws.
-        let apart = no_merge || env.is_some() || scrolling || fades || soft || still_adds || p.flipbook.is_some() || p.cull.is_some() || b.shared[i];
+        let apart = no_merge || env.is_some() || scrolling || fades || soft || thin || still_adds || p.flipbook.is_some() || p.cull.is_some() || b.shared[i];
         if !apart {
             let n = p.positions.len().max(1) as f32;
             let c = p.positions.iter().fold([0.0f32; 2], |a, q| [a[0] + q[0] / n, a[1] + q[2] / n]);
@@ -712,7 +760,8 @@ pub fn spawn(
             e.insert(ZoneGate(pack, z));
         }
         e.insert((b.sigs[i], rank(i, 0)));
-        if layer || is_ground(p) {
+        // A thin layer writes no depth in the original, so it casts no shadow (report 446).
+        if layer || thin || is_ground(p) {
             e.insert(bevy::light::NotShadowCaster);
         }
         if let Some((at, d1, _)) = p.cull {
