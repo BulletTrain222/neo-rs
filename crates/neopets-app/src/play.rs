@@ -6929,6 +6929,15 @@ impl Play {
                 Action::WaitHeroFree => return Some(Wait::HeroFree),
                 Action::DefaultIdle { entity, anim } => self.entity_mut(pack, entity)?.idle = anim,
                 Action::EntityAnim { entity, anim, looped, wait, free } => {
+                    // A deactivated entity is released (SPEC-0030 row 114), so the lookup finds no
+                    // live character and the call does nothing, its wait waiting for nothing
+                    // (SPEC-0030 Note on entity ids). Here the character stays in the list, switched
+                    // off and not stepped, and the wait never ended: 1393's opening waited on its
+                    // switched-off guard for good and never set the area word that every plate needs
+                    // (user reports 464 to 466). NEOPETS_ENTITY_ANIM_OFF=1: the old rule.
+                    if self.entity_mut(pack, entity).is_some_and(|c| c.deactivated) && !crate::envs::var("NEOPETS_ENTITY_ANIM_OFF").is_ok_and(|v| v.trim() == "1") {
+                        return None;
+                    }
                     // The clip plays as the character's animation (loops repeat as its clip
                     // does); the entity is under script control. An entity not bound yet takes
                     // the hold when it is.
@@ -15579,7 +15588,13 @@ impl Play {
     fn trigger_step(&mut self) {
         let frame = self.ticks as i64;
         let p = self.player.loco.position();
-        let mut fired: Vec<u16> = self.world.volumes.iter().filter(|v| v.hero_touches(p)).map(|v| v.index).collect();
+        // A level's feet slack (`level::trigger_feet_slack`: 1393's plates, user reports 464 to 466).
+        // NEOPETS_PLATE_SLACK=0: none (the old rule).
+        let (pack, slack) = (self.world.pack, !crate::envs::var("NEOPETS_PLATE_SLACK").is_ok_and(|v| v.trim() == "0"));
+        let feet = |v: &&neopets_sim::trigger::Volume| {
+            v.hero_touches(p) || (slack && Some(level::trigger_feet_slack(pack, v.index)).is_some_and(|s| s > 0.0 && v.hero_touches([p[0], p[1] - s, p[2]])))
+        };
+        let mut fired: Vec<u16> = self.world.volumes.iter().filter(feet).map(|v| v.index).collect();
         // SPEC-0018 Breakable cylinders: a flag-9 volume fires its number on a body contact (a
         // chest's is a stale number that starts nothing).
         fired.extend(std::mem::take(&mut self.breakable_hits));

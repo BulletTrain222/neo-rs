@@ -12285,6 +12285,20 @@ SCENARIOS.append(("bug report 459: co-op, player 2 far out (more than twice the 
                   {'NEOPETS_COOP': '1', 'NEOPETS_COOP_STILL': '1', 'NEOPETS_COOP_AT': '-1160,1321,60@200', 'NEOPETS_COOP_RANGE': '20', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TOGETHER': '1'},
                   has(r'TOGETHER tick 200: player 2 at .* beside player 1 \(world false deadly false scene false far true')))
 
+SCENARIOS.append(("bug report 464: 1393's opening ends and room 0's plate, stood on, opens the guard door",
+                  "SPEC-0044 1393 trigger 0 and plate triggers; SPEC-0030 Note on entity ids (PlayEntityAnim on a deactivated entity); plate slack this build's own (level.rs trigger_feet_slack)", 1100, 1393, [],
+                  {'NEOPETS_TRACE_WORDS': '1393:1,10,20,30', 'NEOPETS_TRACE_PLACE': '1045:-135.45,-624.7'},
+                  has(r'WORDS tick \d+ pack 1393: \[1, 1, 1, 1\]')))
+SCENARIOS.append(("bug reports 465 and 466: 1393's room 1 entry arms the room and its plate, stood on, opens the guard door",
+                  "SPEC-0044 1393 room entry and plate triggers; plate slack this build's own (level.rs trigger_feet_slack)", 1300, 1393, [],
+                  {'NEOPETS_TRACE_WORDS': '1393:1,11,21,31', 'NEOPETS_TRACE_PLACE': '1045:-3.04,-752.02;1200:-98.12,-789.77'},
+                  has(r'WORDS tick \d+ pack 1393: \[1, 1, 1, 1\]')))
+SCENARIOS.append(("bug reports 464 to 466: 1393's rooms 2, 3 and 4 plates, stood on just after their entries, open their guard doors",
+                  "SPEC-0044 1393 room entry and plate triggers (plate 14, and the thin plates 23 and 24); plate slack this build's own (level.rs trigger_feet_slack)", 1750, 1393, [],
+                  {'NEOPETS_TRACE_WORDS': '1393:1,12,22,32,13,23,33,14,24,34', 'NEOPETS_TRACE_WORDS_EVERY': '1',
+                   'NEOPETS_TRACE_PLACE': '1045:-178.13,-904.32;1048:-303.95,-904.10;1400:-89.29,-1054.67;1403:43.81,-1075.13;1700:-89.29,-1054.67;1703:-53.70,-980.84'},
+                  both(has(r'pack 1393: \[1, 1, 1, 1, '), both(has(r'pack 1393: \[1, \d, \d, \d, 1, 1, 1, '), has(r'pack 1393: \[1, \d, \d, \d, \d, \d, \d, 1, 1, 1\]')))))
+
 def apart_home(env):
     """Doors take Only you online (user report 435, "The whiinys ignore joiners"): a host and a joiner on this computer in
     hidden windows. On host tick 1800 player 2 is put just over the farm's edge on the road's (691's) ground, so it goes

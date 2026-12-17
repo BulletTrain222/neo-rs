@@ -7379,6 +7379,20 @@ fn alarm_1393(i: usize, s: &mut GameState) -> Vec<Action> {
 /// The statues' turn rate toward the hero (axis 2; SPEC-0044 1393).
 const ALIGN_1393: f32 = 0.015;
 
+/// How far below the hero's feet the trigger pass also tests trigger `index` of `pack` (this build's own, user
+/// reports 464 to 466). 1393's plates 2, 8, 23 and 24 are moving rectangles 0.22 tall whose tops lie about 0.03
+/// under the ground of their raised plate levers (about 9.35), and the feet test ends 0.1 under a moving
+/// rectangle's top (SPEC-0028 Trigger volumes), so a hero standing on a raised plate was outside it and no plate
+/// opened its door (R-0393 asks how the game's own fire). Their feet are also tested 0.2 lower; plate 14's box
+/// reaches over its plate and needs none.
+pub fn trigger_feet_slack(pack: u32, index: u16) -> f32 {
+    if pack == 1393 && matches!(index, 2 | 8 | 23 | 24) {
+        0.2
+    } else {
+        0.0
+    }
+}
+
 /// SPEC-0044 1393 trigger callbacks (registered with the trigger index as the routine).
 fn trigger_1393(call: TriggerCall, s: &mut GameState) -> Vec<Action> {
     let area = s.word(1393, W1393_AREA) != 0;
@@ -21544,6 +21558,29 @@ mod tests {
         let a = on_trigger(950, 0, call, &mut s).actions;
         assert_eq!(a, vec![Action::FadeOut { seconds: 0.5, wait: true }, Action::LeaveInterior { slot: 5 }]);
         assert_eq!(s.blackboard.get(&(2, 68)), Some(&30));
+    }
+
+    #[test]
+    fn plates_of_1393_reach_a_hero_standing_on_a_raised_plate() {
+        // User reports 464 to 466: a synthetic plate box like trigger 2 (0.22 tall, top 9.324) and
+        // a hero standing on the raised plate at 9.352. The feet test alone misses it (feet
+        // must be 0.1 under the top); 1393's slack reaches it, and only for its thin plates.
+        use crate::trigger::{Shape, Volume};
+        let v = Volume { kind: 4, flags: 0x20, mask: 0, index: 2, surface: 0, shape: Shape::Rectangle { origin: [-136.87, 9.105, -626.21], axes: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], extents: [0.219, 2.9, 3.06] } };
+        let feet = [-135.45, 9.352, -624.7];
+        assert!(!v.hero_touches(feet));
+        let s = trigger_feet_slack(1393, 2);
+        assert!(s > 0.0 && v.hero_touches([feet[0], feet[1] - s, feet[2]]));
+        // Pressed (the lever at its end pose) the plate still counts, and a hero standing beside
+        // it on the walkway does not.
+        assert!(v.hero_touches([feet[0], 9.2 - s, feet[2]]));
+        assert!(!v.hero_touches([-131.0, 8.9 - s, -624.7]));
+        for (pack, index) in [(1393, 1), (1393, 14), (1393, 7), (1324, 2), (909, 8)] {
+            assert_eq!(trigger_feet_slack(pack, index), 0.0);
+        }
+        for index in [2, 8, 23, 24] {
+            assert!(trigger_feet_slack(1393, index) > 0.0);
+        }
     }
 
     #[test]
