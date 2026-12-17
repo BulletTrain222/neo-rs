@@ -161,14 +161,6 @@ pub enum FixOp {
     AddLine { world: u32, line: String },
 }
 
-impl FixOp {
-    pub fn world(&self) -> u32 {
-        match self {
-            FixOp::AddAction { world, .. } | FixOp::AddLine { world, .. } => *world,
-        }
-    }
-}
-
 /// Something that looks wrong: what (`unset`, `unread`, `unreachable`, `unmoved`, `unstarted`, `unreached`), the node it
 /// is about, its world and piece, whether it stops the story (an error) or only looks odd, the words, the fix, and the
 /// operations that make the fix (none when it needs the author's choice).

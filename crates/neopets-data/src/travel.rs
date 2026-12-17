@@ -160,11 +160,6 @@ impl BootTravel {
             Kind::Transition
         }
     }
-
-    /// The 51 packs of the game's transition test (36 modules and 15 without).
-    pub fn is_transition(&self, pack: u32, bytes: &[u8], top: &[Chunk]) -> bool {
-        self.kind(pack, bytes, top) == Kind::Transition
-    }
 }
 
 /// The neighbour list (tag 0x0B) of a pack: lookup of entry k gives a world id or -1.

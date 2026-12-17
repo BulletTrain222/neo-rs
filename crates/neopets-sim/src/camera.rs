@@ -17,7 +17,6 @@ use crate::hero::Vec3;
 pub const FOCAL: f32 = 512.0;
 pub const SCREEN: (f32, f32) = (640.0, 480.0);
 pub const NEAR: f32 = 1.0;
-pub const FAR: f32 = 5280.0;
 
 /// The vertical field of view in radians: 2 atan(H / 2S), 50.2 degrees.
 pub fn vertical_fov() -> f32 {

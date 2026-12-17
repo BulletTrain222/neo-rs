@@ -255,33 +255,6 @@ pub enum Part {
     Lamp,
 }
 
-impl Part {
-    pub fn word(self) -> &'static str {
-        match self {
-            Part::Entry => "entry",
-            Part::WayOut => "way out",
-            Part::Keep => "keep",
-            Part::Wall => "wall",
-            Part::Floor => "floor",
-            Part::Ceiling => "ceiling",
-            Part::Lamp => "lamp",
-        }
-    }
-
-    /// The name it is given in the editor's Hierarchy.
-    pub fn name(self) -> &'static str {
-        match self {
-            Part::Entry => "Entry",
-            Part::WayOut => "Way out",
-            Part::Keep => "Way out wall",
-            Part::Wall => "Wall",
-            Part::Floor => "Floor",
-            Part::Ceiling => "Ceiling",
-            Part::Lamp => "Lamp",
-        }
-    }
-}
-
 /// An interior to lay out: its size (width along its door, depth, height), where its door is along its front wall
 /// (from its middle), its kit, the world and point its door out goes to, and whether it has a ceiling.
 #[derive(Clone, Debug, PartialEq)]

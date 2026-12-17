@@ -1104,11 +1104,10 @@ impl MoveRule {
     }
 }
 
-/// The movers' words (part 89), a copy's lifetime and a mover's speed.
-pub const MOVE_WORDS: [&str; 5] = ["fall", "bounce", "follow", "chase", "flee"];
 /// The pieces a spawn copies (`piece_word`'s words), and those a copy may come at.
 pub const SPAWNABLE: [&str; 5] = ["model", "character", "item", "scenery", "effect"];
 pub const SPAWN_PLACES: [&str; 7] = ["point", "model", "character", "item", "scenery", "effect", "block"];
+/// A copy's lifetime and a mover's speed (part 89).
 pub const SPAWN_SECONDS: (f32, f32) = (0.1, 600.0);
 pub const MOVE_SPEEDS: (f32, f32) = (0.1, 100.0);
 
@@ -2071,9 +2070,6 @@ pub const HILL_SHAPES: [&str; 8] = ["round", "flat", "dip", "pit", "cliff", "cav
 pub const ROCK_SHAPES: u32 = 4;
 /// How high a cave's or a tunnel's opening must be for the hero to walk in (his body is 3.5 high).
 pub const ROCK_OPENING_LOW: f32 = 4.0;
-/// How far a hill may rise or sink, and how wide it may be.
-pub const HILL_HEIGHT: f32 = 200.0;
-pub const HILL_WIDTH: (f32, f32) = (1.0, 1000.0);
 
 /// A hill of the ground of a user's world (this build's own): over its footprint, `size[0]` by `size[2]` turned by its
 /// yaw, the ground rises by its shape's height times `size[1]` (a dip or a pit sinks instead). Its place's height is
@@ -3849,8 +3845,6 @@ pub enum ClimbKind {
     Anchor,
 }
 
-/// The words that start a climbing piece's line.
-pub const CLIMB_WORDS: [&str; 5] = ["ladder", "climbwall", "ledge", "grabline", "anchor"];
 /// A climbing piece's size when its line gives none: a ladder twice the climb's 0.8 along it wide (SPEC-0033 Behavior
 /// 13's mount puts the hero 0.8 along U), a wall, a ceiling, a ledge's block and a grab line (0.25 thick, 20 long).
 pub const LADDER_SIZE: [f32; 3] = [1.6, 6.0, 0.5];
@@ -5827,9 +5821,6 @@ impl Edge {
         })
     }
 }
-
-/// The words a `join` line takes for its edge.
-pub const EDGE_WORDS: [&str; 4] = ["north", "south", "east", "west"];
 
 /// The disc world whose sky a `sky` setting names (one above `SKIES`), else None (a dome by its number).
 pub fn sky_world(sky: u32) -> Option<u32> {

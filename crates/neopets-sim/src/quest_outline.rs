@@ -1600,11 +1600,6 @@ pub fn read(e: &Edits, name: &str) -> Result<Reading, (String, String)> {
 }
 
 impl Outline {
-    /// The pieces the outline names (who it is given by, markers, what is picked up, defeated, cleared or reached).
-    pub fn picks(&self) -> Vec<Pick> {
-        self.picks_of(&|_| true)
-    }
-
     /// The pieces the outline's parts in some worlds name (part 124): those whose world (the giver's or a step's, None
     /// for the outline's own) `here` takes.
     pub fn picks_of(&self, here: &dyn Fn(Option<u32>) -> bool) -> Vec<Pick> {

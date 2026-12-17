@@ -429,11 +429,6 @@ pub fn far_distance(overrides: [f32; 4]) -> f32 {
     if overrides[0] != 0.0 || overrides[3] != 0.0 { overrides[3] } else { 4000.0 }
 }
 
-/// The patch radius (Behavior 2 step 2): 0.7072 x the larger box side.
-pub fn radius(area: [f32; 4]) -> f32 {
-    0.7072 * (area[1] - area[0]).max(area[3] - area[2])
-}
-
 /// A placed plant: position, yaw (radians), scale K, colour bytes and up axis (the ground's
 /// surface normal for the families that take it, else world up).
 #[derive(Clone, Copy, Debug, PartialEq)]

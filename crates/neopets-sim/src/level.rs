@@ -297,8 +297,6 @@ pub enum Action {
     RefillMagic,
     /// The hero's hit points refilled to the maximum (1327's practice steps 231 and 233).
     RefillHealth,
-    /// The hero's hit points raised to `percent` of the maximum when below it.
-    HeroHpAtLeast { percent: f32 },
     /// Both heroes' hit points to their maximum (the 1350 arena return).
     RefillHealthBoth,
     /// SetEntityInvulnerable(entity, on) (SPEC-0030 row 132): while set the entity is never a

@@ -183,24 +183,6 @@ pub trait Ground {
     }
 }
 
-/// A Ground with nothing in it (the tests', and the operations run with no world).
-pub struct NoGround;
-
-impl Ground for NoGround {
-    fn floor(&mut self, _: f32, _: f32, _: f32) -> Option<f32> {
-        None
-    }
-    fn stand(&mut self, _: &Edits, _: f32, _: f32, _: f32, _: f32) -> Result<V3, String> {
-        Err("no world is loaded".into())
-    }
-    fn wall(&mut self, _: &Edits, _: V3, _: f32) -> Option<Wall> {
-        None
-    }
-    fn catalog_size(&mut self, _: &Thing) -> Option<V3> {
-        None
-    }
-}
-
 // --- Sizes ------------------------------------------------------------------------------------------------------------
 
 /// A piece's size (width x, height y, depth z, in its own frame before its turn), and a note when it was taken for

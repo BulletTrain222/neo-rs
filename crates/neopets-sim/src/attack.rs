@@ -92,10 +92,6 @@ impl TorAttack {
         self.cleared = true;
     }
 
-    pub fn active(&self) -> bool {
-        self.sub != 0
-    }
-
     /// The recoil request (SPEC-0048 Element recoil; SPEC-0028 Blade recoil): sub-state 13,
     /// which requests the bounce (26) and ends with it. A request while already recoiling does
     /// nothing.

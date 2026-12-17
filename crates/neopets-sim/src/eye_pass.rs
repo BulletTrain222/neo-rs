@@ -433,33 +433,6 @@ fn panel(st: &mut EyeState, eye: &mut Vec3, velocity: &mut Vec3, origin: Vec3, a
     *velocity = scale(unit(slid), l);
 }
 
-/// The segment crosses the box (slab test in the box's frame).
-pub fn crosses_box(a: Vec3, c: Vec3, b: &BoxShape) -> bool {
-    let (mut t0, mut t1) = (0.0f32, 1.0f32);
-    for k in 0..3 {
-        let ax = b.axes[k];
-        let pa = dot(ax, sub(a, b.origin));
-        let pd = dot(ax, sub(c, a));
-        let (lo, hi) = (b.extents[k].min(0.0), b.extents[k].max(0.0));
-        if pd.abs() < 1e-9 {
-            if pa < lo || pa > hi {
-                return false;
-            }
-        } else {
-            let (mut u0, mut u1) = ((lo - pa) / pd, (hi - pa) / pd);
-            if u0 > u1 {
-                std::mem::swap(&mut u0, &mut u1);
-            }
-            t0 = t0.max(u0);
-            t1 = t1.min(u1);
-            if t0 > t1 {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 fn boxed(st: &mut EyeState, eye: &mut Vec3, b: &BoxShape, ctx: &EyeCtx) {
     let Some((face, n, dist)) = push_grown(*eye, b, EYE_RADIUS, true) else { return };
     if st.contact(eye, n, dist) {

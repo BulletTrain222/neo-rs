@@ -20,7 +20,6 @@ pub const CUE: i32 = 0xA1;
 /// The hero's one-shot cue, played in state 0x33.
 pub const ONE_SHOT_CUE: u32 = 0xB1;
 /// The white fade: alpha 128 over 37 ticks, back to clear over 8.
-pub const FADE_ALPHA: u8 = 128;
 pub const FADE_OUT_TICKS: u32 = 37;
 pub const FADE_BACK_TICKS: u32 = 8;
 
@@ -101,11 +100,6 @@ impl Removal {
             }
             Phase::Done => Some(Step::Done),
         }
-    }
-
-    /// Whether the task is over (its last step has run).
-    pub fn over(&self) -> bool {
-        self.phase == Phase::Done
     }
 }
 

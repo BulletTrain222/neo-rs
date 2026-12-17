@@ -7074,10 +7074,6 @@ impl Play {
                     }
                 }
                 Action::OverrideSecondaryHeight { height } => self.player.posted_height = Some(height),
-                Action::HeroHpAtLeast { percent } => {
-                    let floor = (self.player.hero_max as f32 * percent / 100.0) as i32;
-                    self.player.hero_hp = self.player.hero_hp.max(floor);
-                }
                 Action::MiamouseInit { field, cage } => self.catch.init(field, cage),
                 Action::MiamouseDisable => self.catch.on = false,
                 Action::Bits { word, set, clear } => {
@@ -14753,7 +14749,6 @@ impl Play {
         let clip = c.anim.clip_state();
         let v = neopets_sim::petpet::View {
             position: c.position,
-            facing: c.facing,
             hero,
             hero_facing: hf,
             hero_right: [hf[2], 0.0, -hf[0]],

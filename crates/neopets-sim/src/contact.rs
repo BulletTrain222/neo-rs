@@ -5,9 +5,6 @@
 
 use crate::hero::Vec3;
 
-/// SPEC-0018 Constants: the 1.25 push radius. SPEC-0040 assigns it to the follow camera's eye
-/// pass; characters push with their motion-record radius instead.
-pub const CONTACT_RADIUS: f32 = 1.25;
 /// SPEC-0040 Layout, body size: both heroes have radius 1.175 and height 3.5.
 pub const HERO_RADIUS: f32 = 1.175;
 const TOP_MARGIN: f32 = 0.1;
@@ -72,9 +69,6 @@ pub fn push_grown(p: Vec3, b: &BoxShape, r: f32, grow: bool) -> Option<(u8, Vec3
     };
     Some((best.0, best.1, dist))
 }
-
-/// The sphere contact radius (SPEC-0018 Sphere contact; boot word 0x2DB400).
-pub const SPHERE_CONTACT: f32 = 1.25;
 
 /// A collision sphere pushes (slides) a character when its flag word has bit 0 (SPEC-0018
 /// Kind-1 sphere, character side, code pass 2026-11-09: bit 0 slides; bits 3, 4 and 9 do other
@@ -528,33 +522,6 @@ pub fn resolve_hero_walls(p: &mut Vec3, v: &mut Vec3, walls: &[WallEdge], r: f32
                     v[2] -= vn * n[2];
                 }
             }
-            hit = true;
-        }
-    }
-    hit
-}
-
-/// As `resolve_walls`, but each wall pushes toward the side of its face plane that `from` (the
-/// position at the start of the step) was on, so a step that ends just past a wall's plane is
-/// put back on the side it came from instead of out through the far side (this build's guard;
-/// a hero stepping 1.2 past a wall at the Black Knight's dais went through it).
-pub fn resolve_walls_from(p: &mut Vec3, walls: &[WallEdge], r: f32, from: Vec3) -> bool {
-    let mut hit = false;
-    for w in walls {
-        if let Some(d) = w.push(*p, r) {
-            let (a, a0) = (plane(w.face, *p), plane(w.face, from));
-            let flip = a0.abs() > 1e-3 && (a < 0.0) != (a0 < 0.0);
-            let d = if flip {
-                // Back to the starting side: the full reach r from the plane.
-                let side = if a0 < 0.0 { -1.0 } else { 1.0 };
-                let n = [w.face[0], w.face[1], w.face[2]];
-                let m = side * r - a;
-                [n[0] * m, 0.0, n[2] * m]
-            } else {
-                d
-            };
-            p[0] += d[0];
-            p[2] += d[2];
             hit = true;
         }
     }

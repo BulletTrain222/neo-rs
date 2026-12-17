@@ -4,8 +4,6 @@
 use std::ops::Range;
 
 const CHUNK_HEADER: usize = 16;
-/// Enough bytes to classify any family by its first bytes.
-pub const CLASSIFY_BYTES: u64 = 0x24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Family {

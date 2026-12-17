@@ -362,7 +362,6 @@ fn apply(f: &Frame, v: V3) -> V3 {
 pub enum SpawnerState {
     Running,
     Draining,
-    Dead,
 }
 
 #[derive(Clone, Debug)]
@@ -1029,10 +1028,6 @@ impl Effects {
     fn step_spawner(&mut self, table: &EffectTable, i: usize, r: &mut impl Uniform) {
         let Some(s) = self.spawners[i].as_mut() else { return };
         match s.state {
-            SpawnerState::Dead => {
-                self.spawners[i] = None;
-                return;
-            }
             SpawnerState::Draining => {
                 if s.live == 0 {
                     self.end_spawner(i);

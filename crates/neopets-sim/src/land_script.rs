@@ -159,14 +159,6 @@ impl Probe {
         self.hooks.iter().flat_map(|h| h.reads.iter().chain(&h.sets).chain(&h.clears).copied()).collect()
     }
 
-    /// The hooks that act on character `e` (its talk routine included).
-    pub fn entity_hooks(&self, e: usize) -> Vec<&HookUse> {
-        self.hooks
-            .iter()
-            .filter(|h| h.entities.contains_key(&e) || matches!(h.hook, Hook::Talk { routine } if self.talkers.get(&routine).is_some_and(|es| es.contains(&e))))
-            .collect()
-    }
-
     /// The hooks that act on placed object `o`.
     pub fn object_hooks(&self, o: usize) -> Vec<&HookUse> {
         self.hooks.iter().filter(|h| h.touches_object(o)).collect()

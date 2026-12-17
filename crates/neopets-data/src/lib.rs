@@ -28,7 +28,6 @@ pub mod model;
 pub mod monster;
 pub mod movie;
 pub mod navmesh;
-mod mods;
 pub mod png;
 pub mod region;
 pub mod resource;
@@ -39,8 +38,7 @@ pub mod travel;
 pub mod trigger;
 pub mod world;
 pub mod zone;
-pub use iso::{Disc, Entry};
-pub use mods::AssetSource;
+pub use iso::Disc;
 
 use std::path::{Path, PathBuf};
 

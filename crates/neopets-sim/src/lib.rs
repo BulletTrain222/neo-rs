@@ -1,6 +1,5 @@
-//! Engine-independent simulation boundary. No recovered gameplay is implemented yet.
+//! Engine-independent game behaviour: the rules the Bevy app (neopets-app) runs each tick, with no engine types.
 #![forbid(unsafe_code)]
-pub use ps2_float::{F, Vf};
 
 pub mod aimview;
 pub mod atmosphere;

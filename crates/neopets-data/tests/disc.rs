@@ -1,5 +1,5 @@
 //! All test bytes below are synthetic; no original executable or asset data.
-use neopets_data::{AssetSource, Disc, fingerprint};
+use neopets_data::{Disc, fingerprint};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
@@ -103,21 +103,6 @@ fn refuses_other_games_and_missing_assets() {
     bytes[index] = b'X';
     std::fs::write(&p, bytes).unwrap();
     assert!(open(&f).verify_neopets().is_err());
-}
-#[test]
-fn mods_override_in_order_and_reject_traversal() {
-    let f = fixture();
-    let a = f.root.join("a");
-    let b = f.root.join("b");
-    std::fs::create_dir_all(&a).unwrap();
-    std::fs::create_dir_all(&b).unwrap();
-    std::fs::write(a.join("GAMEFILE.DAT"), b"first").unwrap();
-    std::fs::write(b.join("GAMEFILE.DAT"), b"second").unwrap();
-    let mut source = AssetSource::new(open(&f), &[a, b]).unwrap();
-    assert_eq!(source.read("gamefile.dat").unwrap(), b"second");
-    assert!(source.read("SYSTEM.CNF").unwrap().starts_with(b"BOOT2"));
-    assert!(source.read("../outside").is_err());
-    assert!(source.read("C:/outside").is_err());
 }
 fn stream(d: &mut Disc, offset: u64, size: u64, chunk: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();

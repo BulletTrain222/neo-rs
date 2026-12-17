@@ -98,18 +98,6 @@ impl Options {
         self.knobs = Some([b.music, b.effects, b.voice].map(knob));
         self.invert = (b.invert_lr != 0, b.invert_ud != 0);
     }
-
-    pub fn music(&self) -> f32 {
-        self.gains[0]
-    }
-
-    pub fn effects(&self) -> f32 {
-        self.gains[1]
-    }
-
-    pub fn voice(&self) -> f32 {
-        self.gains[2]
-    }
 }
 
 #[cfg(test)]

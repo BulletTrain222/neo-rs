@@ -221,11 +221,6 @@ impl Trails {
     pub fn iter(&self) -> impl Iterator<Item = &Trail> {
         self.slots.iter().flatten()
     }
-
-    /// Free every trail (a world change).
-    pub fn clear(&mut self) {
-        self.slots.clear();
-    }
 }
 
 /// The held-weapon edge points (3.8): point 1 = B + 0.25 D, point 2 = point 1 + L D.

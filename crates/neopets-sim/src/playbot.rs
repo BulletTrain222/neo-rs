@@ -687,11 +687,6 @@ fn test_wants(edits: &Edits, all: &[(Source, &Action)], t: &Test, why: &str, vie
     }
 }
 
-/// Whether a conversation's tests and once rule let it start (`View::talk_fresh` and its tests), for the `talks` goal.
-pub fn talk_ok(id: u32, t: &Talk, view: &dyn View) -> bool {
-    view.talk_fresh(id, t) && t.tests.iter().all(|x| view.holds(x))
-}
-
 /// The node a conversation's choices lead to `target` by, from its first node: the choice to take at each question
 /// on the way (0 the first), or None when `target` can't be reached. The bot answers questions with these.
 pub fn choices_to(t: &Talk, target: u32) -> Option<Vec<usize>> {

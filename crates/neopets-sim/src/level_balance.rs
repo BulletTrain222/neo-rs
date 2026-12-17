@@ -1202,11 +1202,6 @@ pub fn balance_world(pack: u32, edits: &Edits, n: &Numbers, atlas: &dyn Atlas) -
     run(&[(pack, edits)], Kit::new_game(n), &all, &Start::world(pack), n, atlas, None, Vec::new())
 }
 
-/// The same from a level file's text.
-pub fn balance_text(pack: u32, text: &str, n: &Numbers, atlas: &dyn Atlas) -> Balance {
-    balance_world(pack, &Edits::parse(text).0, n, atlas)
-}
-
 /// A campaign's worlds in its order (its start world first, then the others as its file names them; their levels
 /// through the atlas), from its start. With `only`, the worlds up to that one (its level as given, which may be the
 /// editor's, not yet saved), the answers about it alone.

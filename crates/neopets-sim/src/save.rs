@@ -300,11 +300,7 @@ impl Slot {
         self.set_f32(at::STATUS + 0x38 * h + 4 * i, seconds);
     }
 
-    /// Hero h's status word k (0 fire amount, 1 fire period, 2 poison amount, 3 poison period).
-    pub fn status_word(&self, h: usize, k: usize) -> i32 {
-        self.i32(at::STATUS_WORDS + 8 * k + 4 * h)
-    }
-
+    /// Sets hero h's status word k (0 fire amount, 1 fire period, 2 poison amount, 3 poison period).
     pub fn set_status_word(&mut self, h: usize, k: usize, v: i32) {
         self.set_i32(at::STATUS_WORDS + 8 * k + 4 * h, v);
     }

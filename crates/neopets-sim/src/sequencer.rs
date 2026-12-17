@@ -13,8 +13,7 @@ use std::sync::Arc;
 
 /// T = 4,170 microseconds per sequencer tick.
 pub const T: i64 = 4170;
-/// Sequencer ticks per second, and 48 kHz frames per tick.
-pub const TICKS: u32 = 240;
+/// 48 kHz frames per sequencer tick (240 ticks a second).
 pub const FRAMES_PER_TICK: usize = 200;
 
 /// A child sequence: initial tempo, PPQ and its event bytes.

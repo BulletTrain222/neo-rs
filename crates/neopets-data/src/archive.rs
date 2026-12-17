@@ -128,10 +128,6 @@ impl ArchiveIndex {
         self.entries.is_empty()
     }
 
-    pub fn entries(&self) -> &[ResourceEntry] {
-        &self.entries
-    }
-
     /// The original accepts one past the end in some checks; we reject anything out of range.
     pub fn get(&self, resource: u32) -> Result<ResourceEntry, String> {
         self.entries
@@ -147,12 +143,6 @@ impl ArchiveIndex {
             return Ok(Vec::new());
         }
         disc.read_range(ARCHIVE, e.byte_offset(), e.readable_len())
-    }
-
-    /// Read only the first `len` bytes (clamped to the resource), for cheap classification.
-    pub fn read_head(&self, disc: &mut Disc, resource: u32, len: u64) -> Result<Vec<u8>, String> {
-        let e = self.get(resource)?;
-        disc.read_range(ARCHIVE, e.byte_offset(), len.min(e.readable_len()))
     }
 }
 

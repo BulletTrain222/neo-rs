@@ -234,7 +234,6 @@ pub fn spawn_point(hero: Vec3, facing: Vec3) -> Vec3 {
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     pub position: Vec3,
-    pub facing: Vec3,
     pub hero: Vec3,
     pub hero_facing: Vec3,
     /// The hero's right vector (the second basis vector of the moving follow; Medium).
@@ -377,11 +376,6 @@ fn hdist(a: Vec3, b: Vec3) -> f32 {
 impl Live {
     pub fn new(type_id: i32, t: i32, f: i32) -> Option<Self> {
         Some(Self { type_id, kind: kind(type_id)?, t, f, state: 0, low_done: false, gait: 0, wait: None, point: None, pending_event: false, noticed: None })
-    }
-
-    /// A petpet more than 60 units from the hero (after a world change) is placed again.
-    pub fn far(at: Vec3, hero: Vec3) -> bool {
-        hdist(at, hero) > 60.0
     }
 
     /// Present for the bonuses, the query, the save and the meter.
@@ -1119,7 +1113,6 @@ mod tests {
         let mut rng = Rng::seeded(3);
         let v = View {
             position: [0.0; 3],
-            facing: [0.0, 0.0, 1.0],
             hero: [0.0, 0.0, 5.0],
             hero_facing: [0.0, 0.0, 1.0],
             hero_right: [1.0, 0.0, 0.0],
@@ -1188,7 +1181,6 @@ mod tests {
         };
         let v = View {
             position: [-30.0, 0.0, 20.0],
-            facing: [0.0, 0.0, 1.0],
             hero: [0.0, 0.0, 80.0],
             hero_facing: [0.0, 0.0, 1.0],
             hero_right: [1.0, 0.0, 0.0],
@@ -1226,7 +1218,6 @@ mod tests {
         let mut rng = Rng::seeded(6);
         let v = View {
             position: [0.0, 0.0, 40.0],
-            facing: [0.0, 0.0, 1.0],
             hero: [0.0, 0.0, 42.0],
             hero_facing: [0.0, 0.0, 1.0],
             hero_right: [1.0, 0.0, 0.0],
@@ -1408,7 +1399,7 @@ mod tests {
         // Vector 41: a pending event with food 8.0 away: animation 4 without moving; at the
         // clip's end the food is eaten.
         let mut rng = Rng::seeded(1);
-        let v = View { position: [0.0; 3], facing: [0.0, 0.0, 1.0], hero: [0.0, 0.0, 3.0], hero_facing: [0.0, 0.0, 1.0], hero_right: [1.0, 0.0, 0.0], hero_idle: true, counting: true, contact: false, camera: None, behind_ground: None, clip_action: 0, clip_done: false, food: Some(([8.0, 0.0, 0.0], 146, 9)), agro: None };
+        let v = View { position: [0.0; 3], hero: [0.0, 0.0, 3.0], hero_facing: [0.0, 0.0, 1.0], hero_right: [1.0, 0.0, 0.0], hero_idle: true, counting: true, contact: false, camera: None, behind_ground: None, clip_action: 0, clip_done: false, food: Some(([8.0, 0.0, 0.0], 146, 9)), agro: None };
         let mut p = Live::new(450, 5000, 27000).unwrap();
         p.pending_event = true;
         let a = p.tick(&v, 1800, &mut rng);

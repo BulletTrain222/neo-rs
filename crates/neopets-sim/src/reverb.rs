@@ -144,14 +144,6 @@ impl Reverb {
         self.norm = norm;
     }
 
-    pub fn kind(&self) -> i32 {
-        self.kind
-    }
-
-    pub fn volume(&self) -> i32 {
-        self.volume
-    }
-
     /// One stereo frame of the effect's input (the voices' sends); returns the wet output after
     /// the return volume, in the same units.
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {
