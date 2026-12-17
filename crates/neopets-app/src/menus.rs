@@ -1342,7 +1342,9 @@ impl Flow {
                 } else {
                     self.idle = 0;
                 }
-                if self.idle > 1800 {
+                // Opening movies set to Skip (bug report 453): the title left alone stays, as the
+                // idle's way back through the logo and the attract would play the two movies.
+                if self.idle > 1800 && !self.skip_opening {
                     result = Some(LOGO);
                 } else if self.focus == 0 && self.pass >= 5 && edge & CROSS != 0 {
                     // SPEC-0035 section 5, index 0: cue 0x9A, the world reset, play.
@@ -3281,7 +3283,20 @@ mod tests {
         }
         // Card 1 pass, logo 301 passes, the attract's one pass: no wait and no movies.
         assert_eq!((ticks, flow.movies.len()), (1 + 301 + 1, 0));
-        // The title left idle comes back through the logo and the attract, whose movies play.
+        // Bug report 453: with Skip, the title left alone stays on the title (no movies).
+        for _ in 0..4000 {
+            flow.tick(&f, 0, 0, &ctx);
+        }
+        assert_eq!((flow.current, flow.movies.len()), (TITLE, 0));
+        // With Play, the title left idle comes back through the logo and the attract, whose
+        // movies play.
+        flow.skip_opening = false;
+        let mut ticks = 0;
+        while flow.current != LOGO && ticks < 1900 {
+            flow.tick(&f, 0, 0, &ctx);
+            ticks += 1;
+        }
+        assert_eq!(flow.current, LOGO);
         flow.set(&f, LOGO);
         let mut ticks = 0;
         while flow.current != TITLE && ticks < 1000 {

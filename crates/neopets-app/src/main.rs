@@ -1407,6 +1407,9 @@ fn main() {
         perf::add_draw_count(&mut app);
     }
     audio_view::register(&mut app);
+    if hidden_sound() {
+        app.insert_resource(bevy::audio::GlobalVolume::new(bevy::audio::Volume::SILENT));
+    }
     if smoke_test {
         app.insert_resource(bevy::winit::WinitSettings::continuous());
         app.add_systems(Update, smoke_exit);
@@ -1427,6 +1430,14 @@ static SERIES_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 /// NEOPETS_HIDDEN_WINDOW (diagnostic): a run that shows no window and plays no sound.
 fn hidden_window() -> bool {
     crate::envs::var_os("NEOPETS_HIDDEN_WINDOW").is_some()
+}
+
+/// NEOPETS_HIDDEN_SOUND with NEOPETS_HIDDEN_WINDOW (diagnostic): the hidden window's game makes its
+/// sounds (a hidden window's Sound page master level of 0 started none), for a check that looks at
+/// them; none is heard: every player starts at Bevy's global volume 0 and the streams' level is 0
+/// (audio_view.rs).
+fn hidden_sound() -> bool {
+    hidden_window() && crate::envs::var_os("NEOPETS_HIDDEN_SOUND").is_some()
 }
 
 /// Waits on real time, not frames: render pipelines compile asynchronously after startup,
@@ -2434,7 +2445,9 @@ fn step_sim(
                 }
             }
             // NEOPETS_NET_BLOCK="T:dx,dz" (diagnostic, hosting): on play tick T the current
-            // world's block nearest player 1 is moved by (dx, dz), its box with it.
+            // world's block nearest player 1 is moved by (dx, dz), its box with it (the place alone,
+            // as a push moves it: the box is the corner plus the displacement from home; before user
+            // reports 457 and 458 the corner was moved too, which put the box twice as far).
             // NEOPETS_TRACE_BLOCKS: every 60 ticks, the current world's moved blocks.
             if let Some((t, d)) = crate::envs::var("NEOPETS_NET_BLOCK").ok().as_deref().and_then(|v| v.split_once(':')).and_then(|(a, b)| {
                 let n: Vec<f32> = b.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -2445,8 +2458,6 @@ fn step_sim(
                     if let Some((i, b)) = play.play.world.blocks.iter_mut().enumerate().min_by(|a, b| ((a.1.position[0] - h[0]).hypot(a.1.position[2] - h[2])).total_cmp(&(b.1.position[0] - h[0]).hypot(b.1.position[2] - h[2]))) {
                         b.position[0] += d[0];
                         b.position[2] += d[1];
-                        b.corner[0] += d[0];
-                        b.corner[2] += d[1];
                         info!("net: block {i} moved to {:?} (diagnostic)", b.position);
                     }
                 }
@@ -2926,6 +2937,16 @@ fn step_sim(
                 let applied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 for e in incoming {
                     match e {
+                        net::Event::Own { id, seat, kind } if kind == net::OWN_TALK => {
+                            // Another window's talk (bug report 454): not heard here.
+                            let mine = seat as usize == netr.my_seat;
+                            if !mine {
+                                netr.unplayed.insert(id as usize);
+                            }
+                            if crate::envs::var_os("NEOPETS_TRACE_TALKSOUND").is_some() {
+                                println!("TALKSOUND joiner tick {}: voice {id} of seat {seat}'s talk {}", play.play.ticks, if mine { "played" } else { "passed over" });
+                            }
+                        }
                         net::Event::Own { id, seat, kind } => {
                             let mine = own_sounds && seat as usize == netr.my_seat && (kind == net::OWN_STEPS || play.play.ticks <= play.play.predict.swing_heard);
                             if mine {
@@ -3144,6 +3165,10 @@ fn step_sim(
                     // game makes the same move; it asks for a welcome if it ends up elsewhere).
                     let walked = play.play.swaps != swaps_before && play.play.job.is_none();
                     let own = std::mem::take(&mut play.play.net_own_sounds);
+                    // A talk's sounds under Talk boxes set to Only the talker (bug report 454): sent marked
+                    // for the talker's window; another window's are not played here.
+                    let talk = std::mem::take(&mut play.play.net_talk_sounds);
+                    let mut not_here = Vec::new();
                     for r in play.play.sound.requests[sounds.min(play.play.sound.requests.len())..].to_vec() {
                         // A voice with a place: where, so the joiner hears it from its own player
                         // (and works out its volume and pan each tick itself: the host's changes
@@ -3153,6 +3178,12 @@ fn step_sim(
                                 // One an online player's computer makes itself: marked first.
                                 if let Some(&(_, seat, kind)) = own.iter().find(|o| o.0 == id) {
                                     netr.push_event(net::Event::Own { id: id as u32, seat, kind });
+                                }
+                                if let Some(&(_, by)) = talk.iter().find(|t| t.0 == id) {
+                                    netr.push_event(net::Event::Own { id: id as u32, seat: by.map_or(net::OWN_HOST, |s| s as u8), kind: net::OWN_TALK });
+                                    if by.is_some() {
+                                        not_here.push(id);
+                                    }
                                 }
                                 if let Some((emitter, base, rr, r0)) = play.play.sound.source(id) {
                                     netr.push_event(net::Event::Voice { id: id as u32, emitter, base, r: rr, r0 });
@@ -3166,6 +3197,13 @@ fn step_sim(
                             _ => {}
                         }
                         netr.push_event(net::Event::Sound(r));
+                    }
+                    if !not_here.is_empty() {
+                        // NEOPETS_TRACE_TALKSOUND (diagnostic): the talk sounds this window does not play.
+                        if crate::envs::var_os("NEOPETS_TRACE_TALKSOUND").is_some() {
+                            println!("TALKSOUND host tick {}: voices {not_here:?} are another window's talk", play.play.ticks);
+                        }
+                        play.play.drop_sounds_of(&not_here);
                     }
                     for op in play.play.effects.share.log.as_mut().map(std::mem::take).unwrap_or_default() {
                         netr.push_event(net::Event::Fx(op));
@@ -11292,6 +11330,11 @@ fn trace_self(play: &play::Play, role: &str) {
         if let Some(l) = play.diag_player(i) {
             println!("SELF {role} tick {} P{} {l}", play.ticks, i + 1);
         }
+    }
+    // With NEOPETS_TRACE_ITEMSIZE too: the current world's dropped items, each as id:drawn size/full size (bug report 462).
+    if crate::envs::var_os("NEOPETS_TRACE_ITEMSIZE").is_some() {
+        let sizes: Vec<String> = play.pools.get(&play.world.pack).map(|pool| pool.slots.iter().flatten().map(|it| format!("{}:{:.2}/{:.2}", it.id, it.drawn_scale(), it.s1)).collect()).unwrap_or_default();
+        println!("ITEMSIZE {role} tick {}: {}", play.ticks, sizes.join(" "));
     }
     // With NEOPETS_TRACE_CHARS="every:m" too (m a multiple of n), every m ticks each character of the world, as the
     // headless trace prints them (the sweep compares the enemies a joiner draws with the host's).

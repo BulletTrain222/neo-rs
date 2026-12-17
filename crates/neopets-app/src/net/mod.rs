@@ -36,7 +36,7 @@ pub use codec::{Event, State};
 /// The UDP port the host listens on.
 pub const PORT: u16 = 47817;
 const MAGIC: [u8; 4] = *b"NPCO";
-const PROTOCOL: u16 = 51;
+const PROTOCOL: u16 = 52;
 /// The host's queue of a joiner's controls (`Net::feed_inputs`). The cushion is the ticks that
 /// should be waiting before each tick, at the fewest: IN_CUSHION at first, a tick more each time
 /// the queue runs dry (at most IN_CUSHION_MOST), a tick less after IN_STEADY ticks without (at
@@ -357,7 +357,8 @@ pub struct Net {
     /// joiner's acknowledgement; the joiner's latest copy.
     world_rev: u32,
     #[allow(clippy::type_complexity)]
-    world_last: Option<(u32, Vec<u8>, Vec<(u32, u16, u16, u8)>, Vec<(u32, u8, u32)>, Vec<(u16, i32, u32, u8)>)>,
+    #[allow(clippy::type_complexity)]
+    world_last: Option<((u32, Vec<u8>, Vec<(u32, u16, u16, u8)>, Vec<(u32, u8, u32)>, Vec<(u16, i32, u32, u8)>), (Vec<(u32, u16, u16, Vec<u8>)>, Vec<(u32, u16, u16)>, Vec<(u32, u16)>))>,
     /// Host: each character's state last sent, and the round-robin cursors of the characters and
     /// moving items resent unchanged (so a lost state heals).
     chars_last: std::collections::HashMap<(u32, u8, u32), CharState>,
@@ -646,6 +647,11 @@ const SPARE_FADE: f64 = 0.02;
 /// moves, `Play::predict_own`, while those run).
 pub const OWN_STEPS: u8 = 0;
 pub const OWN_SWING: u8 = 1;
+/// `Event::Own` kind (bug report 454): the voice is a sound of player `seat`'s talk under the Talk boxes option set to
+/// Only the talker (`Play::talk_sounds_made`; seat `OWN_HOST` for the host's own talk): only that window plays it.
+pub const OWN_TALK: u8 = 2;
+/// `Event::Own`'s seat for the host's player.
+pub const OWN_HOST: u8 = 255;
 
 /// An event's kind for the trace: sound play, set, stop; effect add, one-shot, update, other;
 /// voice; music and movies; rumble and notices.
@@ -975,7 +981,14 @@ impl Net {
             s.story = self.story_rev;
             s.has_story = self.story_acked < self.story_rev;
             // The world's breakables and the set of live items (not their bouncing places).
-            let sig = s.world.as_ref().map(|w| (w.pack, w.breakables.clone(), w.items.iter().map(|(p, k, it)| (*p, *k, it.id, it.state)).collect::<Vec<_>>(), w.chars.clone(), w.objects.iter().map(|o| (o.0, o.1, o.2.to_bits(), o.3)).collect::<Vec<_>>()));
+            // The reeds, the cut bushes (not their countdowns) and the started placed effects too (bug reports 455, 456
+            // and 463: a cut or a start alone sent nothing until something else in the world changed).
+            let sig = s.world.as_ref().map(|w| {
+                (
+                    (w.pack, w.breakables.clone(), w.items.iter().map(|(p, k, it)| (*p, *k, it.id, it.state)).collect::<Vec<_>>(), w.chars.clone(), w.objects.iter().map(|o| (o.0, o.1, o.2.to_bits(), o.3)).collect::<Vec<_>>()),
+                    (w.reeds.clone(), w.bushes.iter().map(|b| (b.0, b.1, b.2)).collect::<Vec<_>>(), w.placed.clone()),
+                )
+            });
             if sig != self.world_last {
                 self.world_rev += 1;
                 if crate::envs::var_os("NEOPETS_TRACE_NETEV").is_some() {
@@ -3353,7 +3366,7 @@ mod tests {
             panels: (true, [57, -1, 3, 9], 1, 57, false, 255),
             p2_prompt: Some(13),
             world_rev: 4,
-            world: Some(WorldSync { pack: 909, breakables: vec![1, 2, 0], items: vec![(909, 3, NetItem { id: 160, position: [1.0, 2.0, 3.0], state: 1, angle: 0.5, scale: 1.0, direction: [0.0, 0.0, 1.0], price: -2, reference: 0.2 })], chars: vec![(909, 1, 0), (909, 2, 3)], objects: vec![(4, 2, 1.5, 3)], reeds: vec![(909, 2, 5, vec![0b1001_0001, 0b10])] }),
+            world: Some(WorldSync { pack: 909, breakables: vec![1, 2, 0], items: vec![(909, 3, NetItem { id: 160, position: [1.0, 2.0, 3.0], state: 1, angle: 0.5, scale: 1.0, direction: [0.0, 0.0, 1.0], price: -2, reference: 0.2, full: 1.0 })], chars: vec![(909, 1, 0), (909, 2, 3)], objects: vec![(4, 2, 1.5, 3)], reeds: vec![(909, 2, 5, vec![0b1001_0001, 0b10])], placed: vec![(909, 3), (909, 4)], bushes: vec![(934, 1, 7, 3790)] }),
             anim_times: vec![(4, 0.75)],
             page: 2,
             difficulty: 3,
@@ -3458,7 +3471,7 @@ mod tests {
             }
         }
         // Every cut of a world sync is refused too.
-        let ws = WorldSync { pack: 909, breakables: vec![1, 2], items: vec![(909, 3, NetItem { id: 5, ..Default::default() })], chars: vec![(909, 1, 0)], objects: vec![(4, 2, 1.5, 3)], reeds: vec![(909, 2, 5, vec![0b1001_0001, 0b10])] };
+        let ws = WorldSync { pack: 909, breakables: vec![1, 2], items: vec![(909, 3, NetItem { id: 5, ..Default::default() })], chars: vec![(909, 1, 0)], objects: vec![(4, 2, 1.5, 3)], reeds: vec![(909, 2, 5, vec![0b1001_0001, 0b10])], placed: vec![(909, 3)], bushes: vec![(934, 1, 7, 3790)] };
         let mut w = Writer::new(BLOB_PART);
         ws.write(&mut w);
         for cut in 7..w.0.len() {

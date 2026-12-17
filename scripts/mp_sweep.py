@@ -163,8 +163,12 @@ CASES = {
     'rejoin': ('909', dict(world('rejoin'), NEOPETS_OUTFIT='5'), '1:W+;1.3:W-', 8,
                "a joiner's welcome while the host plays Roberta (switched as the world starts) and Tor wears the Gilded Plate"),
     'showfloat': ('909', world('showfloat'), '1:W+;1.4:W-;2:E;3:E', 9, "picking up an item whose first pickup floats it over the hero"),
-    'talkown': ('909', dict(world('talkown'), NEOPETS_COOP_TALK_OWN='1'), '1:W+;1.2:W-;2:E', 8,
-                "talking to a guard of the user's with Talk boxes set to Only the talker (the box left open)"),
+    'talkown': ('909', dict(world('talkown'), NEOPETS_COOP_TALK_OWN='1', NEOPETS_TRACE_TALKSOUND='1', NEOPETS_HIDDEN_SOUND='1'), '1:W+;1.2:W-;2:E;5:E', 8,
+                "talking to a guard of the user's with Talk boxes set to Only the talker (the box left open three seconds, then moved on)"),
+    # User report 460 (2026-12-17): the spin attack (a clockwise stick circle, then attack) on a joiner.
+    'spin': ('909', dict(world('spin'), NEOPETS_TRACE_GOD='1'),
+             '1:W+,A+;1.15:A-,D+;1.3:W-,S+;1.35:F;1.6:S-,D-;4:W+,A+;4.15:A-,D+;4.3:W-,S+;4.35:F;4.6:S-,D-', 8,
+             'with a sword given and held, a clockwise stick circle (forward-left, forward-right, back-right) and an attack, twice: the spin attack'),
     'talkgame': ('909', dict(world('talkgame'), NEOPETS_COOP_TALK_OWN='1', HOST_KEYS='1:E'), '2:E;2.6:E;3.2:E', 8,
                  "talking to one of the game's own characters (Old Man Boggs, world 934; the host closes the world's arrival box) "
                  "with Talk boxes set to Only the talker (he wanders: some runs he is out of reach)"),
@@ -210,6 +214,7 @@ LEVEL_FILES = {
                                                                  f'spawner 1 character 754 0 count 3 alive 3 every 1 at {L} 0 18 size 8 4 6'},
     os.path.join(LEVELS, 'sweep_motes'): {'909': GO, '91000': 'name "Motes"\nstart at 0 0 0\n'
                                                              'event 2 enter once do give 98 1; give 163 100; give 165 100; equip 165 weapon'},
+    os.path.join(LEVELS, 'sweep_spin'): {'909': GO, '91000': 'name "Spin"\nstart at 0 0 0\nevent 2 enter once do give 98 1'},
     os.path.join(LEVELS, 'sweep_plate'): {'909': GO, '91000': f'name "Plate"\nstart at 0 0 0\nplate 1 at {L} 0 6.5 size 2.5 0.3 2.5\n'
                                                                'event 2 switched 1 on once do money 10'},
     os.path.join(LEVELS, 'sweep_hitswitch'): {'909': GO, '91000': f'name "Hit"\nstart at 0 0 0\nhitswitch 1 at {L} 0 8.5\n'

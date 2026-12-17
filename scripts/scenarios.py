@@ -11766,12 +11766,13 @@ def sweep_pair(case, env):
     """The multiplayer sweep's case `case` (scripts/mp_sweep.py) as a host and a joiner on this computer, in hidden
     windows: its logs private/sweep/CASE_host.log and CASE_join.log as text, and the sweep module. The old-rule switches
     NEOPETS_COOP_LEVEL, NEOPETS_NET_ADDED_KEYS, NEOPETS_NET_CAPTIONS, NEOPETS_NET_HOUSES, NEOPETS_NET_SWITCH, NEOPETS_COOP_TARGET, NEOPETS_NET_P1_SWITCH, NEOPETS_PARKED_OUTFIT,
-    NEOPETS_NET_SHOWCASE and NEOPETS_COOP_TALK_OWN go to both windows when set."""
+    NEOPETS_NET_SHOWCASE, NEOPETS_COOP_TALK_OWN, NEOPETS_COOP_TALK_SOUND and NEOPETS_NET_PREDICT_GESTURE go to both windows when set."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import mp_sweep
     mp_sweep.write_levels()
     add = {k: env[k] for k in ('NEOPETS_COOP_LEVEL', 'NEOPETS_NET_ADDED_KEYS', 'NEOPETS_NET_CAPTIONS', 'NEOPETS_NET_HOUSES', 'NEOPETS_NET_SWITCH', 'NEOPETS_COOP_TARGET',
-                               'NEOPETS_NET_P1_SWITCH', 'NEOPETS_PARKED_OUTFIT', 'NEOPETS_NET_SHOWCASE', 'NEOPETS_COOP_TALK_OWN') if k in env}
+                               'NEOPETS_NET_P1_SWITCH', 'NEOPETS_PARKED_OUTFIT', 'NEOPETS_NET_SHOWCASE', 'NEOPETS_COOP_TALK_OWN', 'NEOPETS_COOP_TALK_SOUND',
+                               'NEOPETS_NET_PREDICT_GESTURE') if k in env}
     mp_sweep.run(exe, case, 'pair', add)
     read = lambda w: open(os.path.join(mp_sweep.OUT, f'{case}_{w}.log'), encoding='utf-8', errors='replace').read()
     return mp_sweep, read('host'), read('join')
@@ -11974,7 +11975,7 @@ def sweep_level_pieces(case):
 
 
 def sweep_reports_447(m, case, host, join):
-    """User reports 447 to 452 (2026-12-16, all made in a joiner's window). Each player's SELF row now ends with its outfit
+    """User reports 447 to 452 (2026-12-16, all made in a joiner's window) and 454 (2026-12-17). Each player's SELF row now ends with its outfit
     and player 1's hero is the game's hero index; the SELF head shows the floating showcase item, whether a box is drawn
     in that window and whether the box holds players 1 and 2.
     p1switch (449, 450): the host's player 1 switches to Roberta while the joiner is in: the joiner's player 1 must
@@ -11984,9 +11985,10 @@ def sweep_reports_447(m, case, host, join):
     plays wore the rags). NEOPETS_PARKED_OUTFIT=0 old rule.
     showfloat (447): the joiner picks up an item whose first pickup floats it over the hero: its window must draw it
     too (the host sent nothing of it). NEOPETS_NET_SHOWCASE=0 old rule.
-    talkown (448): with Talk boxes set to Only the talker the joiner talks to a guard: the joiner's window shows the
-    box and its film bars, the host's shows neither, and the box holds the joiner alone (player 1 free).
-    NEOPETS_COOP_TALK_OWN=0 old rule. talkgame (448, the sweep's case, not a scenario: Old Man Boggs wanders, so the
+    talkown (448, 454): with Talk boxes set to Only the talker the joiner talks to a guard: the joiner's window shows the
+    box and its film bars, the host's shows neither, and the box holds the joiner alone (player 1 free); the talk's
+    sounds (454) play in the joiner's window and the host passes them over. NEOPETS_COOP_TALK_OWN=0 old rule;
+    NEOPETS_COOP_TALK_SOUND=0 the sounds' old rule. talkgame (448, the sweep's case, not a scenario: Old Man Boggs wanders, so the
     joiner reaches him in some runs only): the same with one of the game's own characters; the host's rows count from
     the join."""
     strip = lambda t: re.compile(r"\x1b\[[0-9;]*m").sub('', t)
@@ -12022,9 +12024,19 @@ def sweep_reports_447(m, case, host, join):
         hh = {hd for _, _, _, hd in heads(host, 'host') if hd != '00'}
         jbars, hbars = max(bars(join), default=0), max(bars(host, 'host'), default=0)
         ok = bool(jb) and not hb and hh == {'01'} and jbars > 0 and hbars == 0
+        # Bug report 454 (talkown): the talk's sounds (the box's cue as the joiner moves it on) are the joiner's alone: the
+        # host passes them over and the joiner plays them. NEOPETS_COOP_TALK_SOUND=0 old rule.
+        sound = ''
+        if case == 'talkown':
+            hs = len(re.findall(r"^TALKSOUND host tick \d+: voices .* are another window's talk", strip(host), re.M))
+            jp = len(re.findall(r'^TALKSOUND joiner tick \d+: voice \d+ of seat 0\'s talk played', strip(join), re.M))
+            jn = len(re.findall(r'^TALKSOUND joiner .* passed over', strip(join), re.M))
+            if not (hs > 0 and jp > 0 and jn == 0):
+                ok = False
+            sound = f"; the talk's sounds passed over on the host on {hs} ticks (some wanted), played in the joiner's window {jp} (some wanted), passed over there {jn} (none wanted)"
         return None if ok else (f"the joiner's talk box drawn on the joiner at {len(jb)} samples (some wanted) and on the host at {len(hb)} (none wanted); "
                                 f"the host's holds while a box was up {sorted(hh)} (only 01: player 2 held, player 1 free); the film bars at most {jbars} on the joiner "
-                                f"(some wanted) and {hbars} on the host (none wanted)")
+                                f"(some wanted) and {hbars} on the host (none wanted)" + sound)
     return f'no check for {case}'
 
 
@@ -12058,7 +12070,7 @@ for case, about in (('shop', 'player 2 buys an item for sale in a level of the u
                     ('p1switch', 'player 1 switching to Roberta on the host switches player 1 in the joiner\'s window too (user reports 449 and 450)'),
                     ('rejoin', 'a joiner\'s Tor, while the host plays Roberta, wears the armour Tor has on (user reports 451 and 452)'),
                     ('showfloat', 'a joiner picking up an item sees it float over its hero (user report 447)'),
-                    ('talkown', 'with Talk boxes set to Only the talker, a joiner\'s talk box shows in its window alone and the host plays on (user report 448)')):
+                    ('talkown', 'with Talk boxes set to Only the talker, a joiner\'s talk box shows and sounds in its window alone and the host plays on (user reports 448 and 454)')):
     PY_DRIVERS['sweep_' + case] = sweep_level_pieces(case)
     SCENARIOS.append((f'multiplayer sweep: online, {about}', "this build's own (docs/MULTIPLAYER.md; play.rs coop_step)", 0, 909,
                       ['--py', 'sweep_' + case], {'NEOPETS_LEVELS_DIR': os.path.abspath(os.path.join('private', 'scen_levels', 'sweep_' + case.split('_')[0]))}, None))
@@ -12113,6 +12125,165 @@ def joiner_turn(env):
 PY_DRIVERS['joiner_turn'] = joiner_turn
 SCENARIOS.append(("bug reports 440 and 441: online, a joiner turning its camera with the mouse as it walks moves the same way in the host's game",
                   "this build's own online play (docs/MULTIPLAYER.md; play.rs camera_step, net/codec.rs Step yaw)", 0, 934, ['--py', 'joiner_turn'], {}, None))
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def self_rows(text, player='P2'):
+    """NEOPETS_TRACE_SELF rows of one player in a log, in the order written: (tick, (x, y, z), swing sub-state or None)."""
+    out = []
+    for g in re.findall(r'^SELF \w+ tick (\d+) ' + player + r' at \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\) .* swing (None|Some\(\((\d+), \d+\)\))', ANSI.sub('', text), re.M):
+        out.append((int(g[0]), (float(g[1]), float(g[2]), float(g[3])), int(g[5]) if g[5] else None))
+    return out
+
+
+def joiner_crate_top(env):
+    """Online, a joiner standing on a pushed crate (user reports 457 and 458, the farm's barn: "as a joiner sometimes I will
+    phase through movable boxes/objects. On the host side it just looks like I'm standing on top of the box"; "it will just
+    happen if I'm even standing on the box"). In the farm (909) the host closes the arrival box, moves the barn's crate
+    (its one movable block) by (2, 1.5) on its tick 420 (NEOPETS_NET_BLOCK, the place alone, as a push moves it) and puts
+    player 2 above it on its tick 540 (NEOPETS_NET_P2AT), where it lands on the crate. The joiner's own player must stand
+    on the crate's top as the host's does: its last 40 places (NEOPETS_TRACE_SELF every 10 ticks) within 0.3 of the host's
+    last height. Before the fix the joiner moved the crate's box as well as its place, and the box is its corner plus the
+    displacement from home, so the joiner's box stood twice as far from home as the crate it drew. NEOPETS_NET_BLOCK_CORNER=1
+    on the joiner brings the old rule back. The logs are private/shots/crate_top_host.log and crate_top_join.log."""
+    host, join = online_pair('crate_top', '47871', dict(env, NEOPETS_BACKGROUND_INPUT='1', NEOPETS_CHAT_KEYS='1:E;2:E;3:E;4:E', NEOPETS_KEYS_FROM_PLAY='240',
+                                                       NEOPETS_NET_BLOCK='420:2,1.5', NEOPETS_NET_P2AT='540:-1936.89,1077.17,50', NEOPETS_TRACE_SELF='10',
+                                                       NEOPETS_TRACE_BLOCKS='1', NEOPETS_SHOT_TICK='1500', **STILL),
+                             dict(env, NEOPETS_TRACE_SELF='10', NEOPETS_TRACE_BLOCKS='1', NEOPETS_TRACE_PREDICT='1', NEOPETS_SHOT_TICK='1300'),
+                             host_args=('--start', '-1930,1080,60', '--screenshot', os.path.join('private', 'shots', 'crate_top_host.png'), '--screenshot-at', '100'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'crate_top_join.png'), '--screenshot-at', '100'), pack='909')
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    h = [r for r in self_rows(host) if r[0] >= 700]
+    j = self_rows(join)[-40:]
+    if not h or len(j) < 40:
+        return f'too few rows of player 2 ({len(h)} on the host after its tick 700, {len(j)} on the joiner)'
+    top = h[-1][1][1]
+    if top < 46.5:
+        return f"the host's player 2 ended at height {top:.2f}, not on the crate's top (above 46.5 wanted)"
+    low = min(r[1][1] for r in j)
+    worst = max(abs(r[1][1] - top) for r in j)
+    print(f"      player 2 on the crate: the host's at height {top:.2f}; the joiner's last 40 between {low:.2f} and {max(r[1][1] for r in j):.2f}")
+    return None if worst <= 0.3 else f"the joiner's own player 2 was as low as {low:.2f} (up to {worst:.2f} from the host's {top:.2f} on the crate's top)"
+
+
+PY_DRIVERS['joiner_crate_top'] = joiner_crate_top
+SCENARIOS.append(("bug reports 457 and 458: online, a joiner standing on a pushed crate stands on its top in its own window, as on the host",
+                  "this build's own online play (net/sync.rs, a moved block's place; neopets-sim block.rs Block::shape)", 0, 909, ['--py', 'joiner_crate_top'], {}, None))
+
+
+def joiner_spin(env):
+    """Online, a joiner's spin attack (user report 460: "The spin attack doesnt work for the joiner. It shows the joiner
+    doing the spin attack on the host side, but on the joiner side its just doing a normal attack"). The sweep's spin
+    case: the joiner's keys turn its stick clockwise (forward-left, forward-right, back-right) and press attack, twice.
+    Player 2's swing (NEOPETS_TRACE_SELF) must be the clockwise attack (Tor's sub-state 7, SPEC-0036 Attack router) on the
+    host and in the joiner's window alike, with no plain swing (sub-states 1 to 6) in the joiner's. The joiner's own copy
+    of its swing never read the stick gesture (SPEC-0033 Behavior 52), so it started a plain one; NEOPETS_NET_PREDICT_GESTURE=0
+    brings that back."""
+    m, host, join = sweep_pair('spin', env)
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    hs = {r[2] for r in self_rows(host) if r[2] is not None}
+    js = {r[2] for r in self_rows(join) if r[2] is not None}
+    ok = 7 in hs and 7 in js and not (js & {1, 2, 3, 4, 6})
+    return None if ok else f"player 2's swings on the host {sorted(hs)} and in the joiner's window {sorted(js)} (7, the clockwise attack, on both and no plain swing in the joiner's wanted)"
+
+
+PY_DRIVERS['joiner_spin'] = joiner_spin
+SCENARIOS.append(("bug report 460: online, a joiner's spin attack spins in its own window too",
+                  "this build's own online play (play.rs predict_step); SPEC-0033 Behavior 52, SPEC-0036 Attack router", 0, 909, ['--py', 'joiner_spin'], {}, None))
+
+
+def joiner_smoke(env):
+    """Online, the farm pump's smoke (user reports 455 and 456: "The smoke effect doesn't show on the joiner side only the
+    host"). The smoke is 909's placed effects 3 and 4, which 909's Init stops and the pump's routine (run by a Square
+    press after the bucket exchange) starts; a joiner runs no press-fired routine, and placed effects were not sent. The
+    host starts them on its ticks 600 and 601 (NEOPETS_DEV_EFFECT, as the routine's StartEffect does); the host's world
+    sync now carries the placed effects it has running, and the joiner must start both (NEOPETS_TRACE_NETPLACED).
+    NEOPETS_NET_PLACED=0 brings the old rule back. The logs are private/shots/smoke_host.log and smoke_join.log."""
+    host, join = online_pair('smoke', '47872', dict(env, NEOPETS_DEV_EFFECT='600:3;601:4', NEOPETS_SHOT_TICK='1300', **STILL),
+                             dict(env, NEOPETS_TRACE_NETPLACED='1', NEOPETS_SHOT_TICK='1000'),
+                             host_args=('--screenshot', os.path.join('private', 'shots', 'smoke_host.png'), '--screenshot-at', '100'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'smoke_join.png'), '--screenshot-at', '100'), pack='909')
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    started = set(re.findall(r'^NETPLACED joiner tick \d+: started world 909 placed record (\d+)', ANSI.sub('', join), re.M))
+    return None if {'3', '4'} <= started else f"the joiner started the host's placed records {sorted(started)} of 909 (3 and 4, the pump's smoke, wanted)"
+
+
+PY_DRIVERS['joiner_smoke'] = joiner_smoke
+SCENARIOS.append(("bug reports 455 and 456: online, the farm pump's smoke the host starts shows in the joiner's window",
+                  "this build's own online play (net/codec.rs WorldSync placed; play.rs net_placed_in); SPEC-0045 909 Init and the pump routine", 0, 909, ['--py', 'joiner_smoke'], {}, None))
+
+
+def joiner_item_size(env):
+    """Online, a dropped item's size in a joiner's window (user reports 461 and 462: "I cut down a juupie bush and the item
+    on the ground for the joiner looks small. it looks normal for the host"). A drop starts at a quarter of its size and
+    grows (SPEC-0021 Spawning); the joiner made its copy at the size of the first sync and kept it. The host drops coins
+    and an item ahead of its hero on its tick 600 (NEOPETS_NET_COINS); the joiner's copies (NEOPETS_TRACE_ITEMSIZE) must
+    grow to their full size (0.95 or more of it). NEOPETS_NET_ITEM_FULL=0 brings the old rule back. The logs are
+    private/shots/item_size_host.log and item_size_join.log."""
+    host, join = online_pair('item_size', '47873', dict(env, NEOPETS_NET_COINS='600:100000', NEOPETS_TRACE_SELF='10', NEOPETS_TRACE_ITEMSIZE='1',
+                                                       NEOPETS_SHOT_TICK='1300', **STILL),
+                             dict(env, NEOPETS_TRACE_SELF='10', NEOPETS_TRACE_ITEMSIZE='1', NEOPETS_SHOT_TICK='1000'),
+                             host_args=('--screenshot', os.path.join('private', 'shots', 'item_size_host.png'), '--screenshot-at', '100'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'item_size_join.png'), '--screenshot-at', '100'))
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    def sizes(text, role):
+        best = {}
+        for line in re.findall(r'^ITEMSIZE ' + role + r' tick \d+: (.*)$', ANSI.sub('', text), re.M):
+            for id_, now, full in re.findall(r'(\d+):([\d.]+)/([\d.]+)', line):
+                best[id_] = max(best.get(id_, 0.0), float(now))
+        return best
+    h, j = sizes(host, 'host'), sizes(join, 'join')
+    if not h:
+        return 'the host dropped nothing'
+    small = {k: v for k, v in j.items() if k in h and v < 0.95 * h[k]}
+    print(f'      largest drawn sizes: the host {h}, the joiner {j}')
+    return None if j and not small else f"the joiner's copies of the host's drops stayed small: {small} (the host's {h})"
+
+
+PY_DRIVERS['joiner_item_size'] = joiner_item_size
+SCENARIOS.append(("bug reports 461 and 462: online, a dropped item grows to its full size in the joiner's window",
+                  "this build's own online play (net/codec.rs NetItem full; net/sync.rs); SPEC-0021 Spawning", 0, 934, ['--py', 'joiner_item_size'], {}, None))
+
+
+def joiner_bush_cut(env):
+    """Online, a cut plant (user report 463: "sometimes as a joiner it'll show I didnt cut down a plant, but on the host
+    side it'll show I cut it down"). Each window decided the cuts of the garden's plants (SPEC-0060 bushes) itself, from
+    the swings it drew; a joiner's copy of a swing could miss where the host's hit. The host's game alone decides now:
+    its world sync carries the cut plants, and the joiner cuts those (NEOPETS_TRACE_NETBUSH). In 934's garden the host's
+    hero, given a sword and standing amid four plants, swings two three-swing combos from its tick 700 (NEOPETS_TRACE_ATTACK); the joiner must cut it as
+    the host's. NEOPETS_NET_BUSHES=0 brings the old rule back. The logs are private/shots/bush_cut_host.log and
+    bush_cut_join.log."""
+    host, join = online_pair('bush_cut', '47874', dict(env, NEOPETS_TRACE_ATTACK='700,722,744,820,842,864', NEOPETS_TRACE_BUSH='1', NEOPETS_TRACE_SELF='10', NEOPETS_SHOT_TICK='1300', **STILL),
+                             dict(env, NEOPETS_TRACE_NETBUSH='1', NEOPETS_SHOT_TICK='1000'),
+                             host_args=('--start', '-1335.15,1104.0', '--give', '99', '--screenshot', os.path.join('private', 'shots', 'bush_cut_host.png'), '--screenshot-at', '100'),
+                             join_args=('--screenshot', os.path.join('private', 'shots', 'bush_cut_join.png'), '--screenshot-at', '100'))
+    if 'panicked' in host + join:
+        return 'a window panicked'
+    # (A window prints no cut line; NEOPETS_TRACE_BUSH's lines show the host's swing meeting a plant.)
+    hc = re.findall(r'bush tick \d+ model \d+ at \((-?[\d.]+), -?[\d.]+, (-?[\d.]+)\) .* overlap true', ANSI.sub('', host))
+    jc = re.findall(r'^NETBUSH joiner tick \d+: world 934 patch \d+ bush \d+ cut as the host', ANSI.sub('', join), re.M)
+    if not hc:
+        return "the host's swings met no plant"
+    return None if jc else f"the host's swings met plants at {sorted(set(hc))}; the joiner cut none as the host's"
+
+
+PY_DRIVERS['joiner_bush_cut'] = joiner_bush_cut
+SCENARIOS.append(("bug report 463: online, a plant the host's game cuts is cut in the joiner's window",
+                  "this build's own online play (net/codec.rs WorldSync bushes; play.rs net_bushes_in); SPEC-0060 bushes", 0, 934, ['--py', 'joiner_bush_cut'], {}, None))
+SCENARIOS.append(("bug report 459: co-op, player 2 just past the Teleport distance goes back to where it stood about a second before",
+                  "this build's own (co-op Stay together; play.rs together_back)", 600, 934, [],
+                  {'NEOPETS_COOP': '1', 'NEOPETS_COOP_CLIMB': '1', 'NEOPETS_COOP_RANGE': '20', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TOGETHER': '1'},
+                  both(has(r'TOGETHER tick \d+: player 2 at .* back to its place of tick \d+'), lacks(r'beside player 1 \(world false deadly false scene false far true'))))
+SCENARIOS.append(("bug report 459: co-op, player 2 far out (more than twice the Teleport distance) still comes back beside player 1",
+                  "this build's own (co-op Stay together; play.rs together_back)", 260, 934, [],
+                  {'NEOPETS_COOP': '1', 'NEOPETS_COOP_STILL': '1', 'NEOPETS_COOP_AT': '-1160,1321,60@200', 'NEOPETS_COOP_RANGE': '20', 'NEOPETS_TRACE_STAND': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_TOGETHER': '1'},
+                  has(r'TOGETHER tick 200: player 2 at .* beside player 1 \(world false deadly false scene false far true')))
 
 def apart_home(env):
     """Doors take Only you online (user report 435, "The whiinys ignore joiners"): a host and a joiner on this computer in

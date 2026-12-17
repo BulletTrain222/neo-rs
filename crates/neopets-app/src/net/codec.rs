@@ -267,6 +267,11 @@ pub struct WorldSync {
     /// The reeds not standing (SPEC-0060 Behavior 9), by patch: (pack, patch, each reed's state
     /// in two bits, four a byte: 0 standing, 1 cut and falling, 2 gone). Only patches with one.
     pub reeds: Vec<(u32, u16, u16, Vec<u8>)>,
+    /// The placed effect records the host's scripts started (bug reports 455 and 456; `Play::placed_started`): world
+    /// and record.
+    pub placed: Vec<(u32, u16)>,
+    /// The cut bushes (bug report 463; `Play::net_bushes`): world, patch, bush and the cut's countdown.
+    pub bushes: Vec<(u32, u16, u16, u16)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -280,6 +285,9 @@ pub struct NetItem {
     pub price: i16,
     /// The ground height a hovering item bobs about (the joiner bobs it itself).
     pub reference: f32,
+    /// The size the item grows to (`WorldItem::s1`; bug report 462: the joiner kept the size of the item's first
+    /// sync, a quarter of it for a drop just made).
+    pub full: f32,
 }
 
 impl WorldSync {
@@ -299,6 +307,7 @@ impl WorldSync {
             w.v3(it.direction);
             w.u16(it.price as u16);
             w.f32(it.reference);
+            w.f32(it.full);
         }
         w.u16(self.chars.len() as u16);
         for &(p, s, o) in &self.chars {
@@ -320,6 +329,18 @@ impl WorldSync {
             w.u16(*n);
             w.bytes(states);
         }
+        w.u16(self.placed.len() as u16);
+        for &(pack, slot) in &self.placed {
+            w.u32(pack);
+            w.u16(slot);
+        }
+        w.u16(self.bushes.len() as u16);
+        for &(pack, patch, k, countdown) in &self.bushes {
+            w.u32(pack);
+            w.u16(patch);
+            w.u16(k);
+            w.u16(countdown);
+        }
     }
 
     pub(super) fn read(r: &mut Reader) -> Option<Self> {
@@ -330,7 +351,7 @@ impl WorldSync {
         let mut items = Vec::with_capacity(n.min(512));
         for _ in 0..n {
             let (p, s) = (r.u32()?, r.u16()?);
-            items.push((p, s, NetItem { id: r.u16()?, position: r.v3()?, state: r.u8()?, angle: r.f32()?, scale: r.f32()?, direction: r.v3()?, price: r.u16()? as i16, reference: r.f32()? }));
+            items.push((p, s, NetItem { id: r.u16()?, position: r.v3()?, state: r.u8()?, angle: r.f32()?, scale: r.f32()?, direction: r.v3()?, price: r.u16()? as i16, reference: r.f32()?, full: r.f32()? }));
         }
         let n = r.u16()? as usize;
         let mut chars = Vec::with_capacity(n.min(1024));
@@ -347,7 +368,17 @@ impl WorldSync {
         for _ in 0..n {
             reeds.push((r.u32()?, r.u16()?, r.u16()?, r.bytes()?.to_vec()));
         }
-        Some(Self { pack, breakables, items, chars, objects, reeds })
+        let n = r.u16()? as usize;
+        let mut placed = Vec::with_capacity(n.min(1024));
+        for _ in 0..n {
+            placed.push((r.u32()?, r.u16()?));
+        }
+        let n = r.u16()? as usize;
+        let mut bushes = Vec::with_capacity(n.min(1024));
+        for _ in 0..n {
+            bushes.push((r.u32()?, r.u16()?, r.u16()?, r.u16()?));
+        }
+        Some(Self { pack, breakables, items, chars, objects, reeds, placed, bushes })
     }
 }
 

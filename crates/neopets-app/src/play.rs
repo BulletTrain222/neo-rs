@@ -2828,6 +2828,11 @@ pub struct Player {
     /// has stood close by reviving it.
     pub down: Option<u32>,
     pub revive: u32,
+    /// Stay together's way back (co-op, not player 1; user report 459): this player's places
+    /// (tick, place, facing) over the last three seconds while it stood on the ground within the
+    /// Teleport distance of player 1. One who passes the distance goes back to where it stood
+    /// about a second before; only one far out is put beside player 1.
+    pub together_trail: std::collections::VecDeque<(u64, [f32; 3], [f32; 3])>,
     /// Co-op: this player's caption while down (how long until it gets up, or the revive's
     /// progress), shown in the Square caption's place on its own view (this build's).
     pub down_line: Option<Vec<u8>>,
@@ -3081,6 +3086,10 @@ pub struct Play {
     /// itself at once (its footsteps, landings, jump voice and Tor's swings): id, seat, kind
     /// (net.rs `OWN_STEPS`, `OWN_SWING`); main.rs sends each with an `Event::Own`.
     pub net_own_sounds: Vec<(usize, u8, u8)>,
+    /// Hosting online, Talk boxes set to Only the talker (bug report 454): this tick's sounds of a talk and whose
+    /// talk they are (None player 1, Some(i) `others[i]`; `talk_sounds_made`), for main.rs to send to that window
+    /// alone.
+    pub net_talk_sounds: Vec<(usize, Option<usize>)>,
     /// Joining: this side's own player moved at once from its controller (`predict_own`).
     pub predict: Predict,
     /// Characters hold the host's clips (net/sync.rs); released when this side stops following.
@@ -3828,6 +3837,12 @@ pub struct Play {
     item_counts: HashMap<u16, u8>,
     /// Placed records with their active flag set (the switch path; SPEC-0028 section 9).
     placed_on: std::collections::HashSet<(u32, usize)>,
+    /// Placed records a script's StartEffect started and nothing has stopped since (bug reports 455 and 456): sent to
+    /// the joiners (`WorldSync::placed`), whose own games do not run a script a press of the host's starts (909's pump
+    /// smoke after the bucket exchange).
+    pub(crate) placed_started: std::collections::HashSet<(u32, usize)>,
+    /// A joiner: the placed records it started because the host's list has them (`net_placed_in`).
+    net_placed: std::collections::HashSet<(u32, usize)>,
     /// The resident worlds whose placed records were bound (made active) on their load.
     placed_bound: std::collections::HashSet<u32>,
     /// The zone manager (SPEC-0006 Zone manager); its grid is the current world's.
@@ -4450,6 +4465,7 @@ impl Play {
                 ground_kind: None,
                 motor: None,
                 down: None,
+                together_trail: Default::default(),
                 revive: 0,
                 area_cool: 0,
                 down_line: None,
@@ -4566,6 +4582,7 @@ impl Play {
             net_follow: false,
             net_level_out: Vec::new(),
             net_own_sounds: Vec::new(),
+            net_talk_sounds: Vec::new(),
             net_pinned: false,
             coop_remote: false,
             coop_hold: [false; 3],
@@ -4681,6 +4698,8 @@ impl Play {
             shake: Default::default(),
             shake_now: None,
             placed_on: Default::default(),
+            placed_started: Default::default(),
+            net_placed: Default::default(),
             placed_bound: Default::default(),
             killed: Default::default(),
             kill_table: Default::default(),
@@ -6040,8 +6059,42 @@ impl Play {
         self.threads.iter().any(|t| t.trigger == Some(key) && (t.wait.is_some() || !t.calls.is_empty()))
     }
 
-    /// Run thread i until a call waits or its calls run out.
+    /// Run thread i until a call waits or its calls run out. A talk's thread under the Talk boxes
+    /// option set to Only the talker (bug report 454): the sounds its calls start are its
+    /// talker's (`talk_sounds_made`).
     fn step_thread(&mut self, i: usize) {
+        let (talk, first) = (self.threads[i].talk, self.sound.started());
+        self.step_thread_calls(i);
+        if let Some(by) = talk {
+            self.talk_sounds_made(first, by);
+        }
+    }
+
+    /// Hosting online with the Talk boxes option set to Only the talker (bug report 454: the other
+    /// player heard a talk whose box it did not see): the sounds started since voice `first` are
+    /// talk `by`'s (None player 1, Some(i) `others[i]`), heard only in that player's window
+    /// (main.rs: `Event::Own` with `net::OWN_TALK`, and the host does not play another
+    /// window's). NEOPETS_COOP_TALK_SOUND=0: every window hears them (the old rule).
+    fn talk_sounds_made(&mut self, first: usize, by: Option<usize>) {
+        if !(self.coop_talk_own && self.coop_remote) || crate::envs::var("NEOPETS_COOP_TALK_SOUND").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        for id in first..self.sound.started() {
+            self.net_talk_sounds.push((id, by));
+        }
+    }
+
+    /// A talk box's cue (an advance, the close): the box's talker's alone under the Talk boxes
+    /// option (`own_talk`, `talk_sounds_made`).
+    fn box_cue(&mut self, cue: i32) {
+        let (owner, first) = (self.own_talk(), self.sound.started());
+        self.cue(cue);
+        if let Some(by) = owner {
+            self.talk_sounds_made(first, by);
+        }
+    }
+
+    fn step_thread_calls(&mut self, i: usize) {
         loop {
             if let Some(w) = self.threads[i].wait {
                 if !self.wait_done(w) {
@@ -16715,7 +16768,7 @@ impl Play {
             // Finish); the hero stays in place meanwhile.
             // SPEC-0022 Choices: Circle (yes) or Triangle (no) answers a question box.
             if mine && self.textbox.asking() && self.textbox.choose(input.attack, std::mem::take(&mut self.panel_latch.triangle)).is_some() {
-                self.cue(0x97);
+                self.box_cue(0x97);
                 self.dialogue_open = false;
                 self.message = None;
                 self.talk_with = None;
@@ -16727,12 +16780,12 @@ impl Play {
             match self.textbox.update(cross_held, square) {
                 // SPEC-0022: an advance plays 0x98; the box host plays 0x97 when the box closes.
                 Some(neopets_sim::textbox::BoxEvent::Closed) => {
-                    self.cue(0x97);
+                    self.box_cue(0x97);
                     self.dialogue_open = false;
                     self.message = None;
                     self.talk_with = None;
                 }
-                Some(neopets_sim::textbox::BoxEvent::Advanced) => self.cue(0x98),
+                Some(neopets_sim::textbox::BoxEvent::Advanced) => self.box_cue(0x98),
                 None => {}
             }
             // The box's emotes own player 1's clip only while the box holds player 1 (they
@@ -17180,6 +17233,14 @@ impl Play {
             let n: Vec<i64> = v.split(':').filter_map(|s| s.trim().parse().ok()).collect();
             if n.len() == 3 && n[0] as u64 == self.ticks {
                 self.state.set_word(self.world.pack, n[1] as u8, n[2] as i32);
+            }
+        }
+        // NEOPETS_DEV_EFFECT="tick:slot[;...]" (diagnostic, bug reports 455 and 456): on that tick the current world's
+        // script runs StartEffect on that placed record (as 909's pump does after the bucket exchange).
+        for v in crate::envs::var("NEOPETS_DEV_EFFECT").unwrap_or_default().split(';') {
+            let n: Vec<u64> = v.split(':').filter_map(|s| s.trim().parse().ok()).collect();
+            if n.len() == 2 && n[0] == self.ticks {
+                self.apply(&[Action::StartEffect { slot: n[1] as usize, camera: false }]);
             }
         }
         // NEOPETS_DEV_PUT="tick:entity:x,z[;...]" (diagnostic, window or trace): that entity of the current world put on
@@ -18808,6 +18869,40 @@ impl Play {
 
     /// Online, the host: the reeds not standing in the resident worlds' patches, for the world
     /// sync (net codec `WorldSync::reeds`), in pack and patch order.
+    /// Host: the cut bushes of the resident worlds (bug report 463): world, patch, bush and the cut's countdown, for
+    /// the joiners' world sync.
+    pub fn net_bushes(&self) -> Vec<(u32, u16, u16, u16)> {
+        let mut out = Vec::new();
+        let resident = |pack: u32| pack == self.world.pack || self.other.as_ref().is_some_and(|o| o.pack == pack);
+        let mut packs: Vec<u32> = self.foliage.keys().copied().filter(|&p| resident(p)).collect();
+        packs.sort_unstable();
+        for pack in packs {
+            for (i, p) in self.foliage[&pack].iter().enumerate() {
+                for (k, b) in p.bushes.iter().enumerate().filter(|(_, b)| b.cut) {
+                    out.push((pack, i.min(u16::MAX as usize) as u16, k.min(u16::MAX as usize) as u16, b.countdown.min(u16::MAX as u32) as u16));
+                }
+            }
+        }
+        out
+    }
+
+    /// A joiner (bug report 463): the host's cut bushes. One standing here is cut, with the host's countdown (it grows
+    /// back here as there); this side's own game cuts none (`foliage_step`).
+    pub(crate) fn net_bushes_in(&mut self, host: &[(u32, u16, u16, u16)]) {
+        if crate::envs::var("NEOPETS_NET_BUSHES").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        for &(pack, patch, k, countdown) in host {
+            let Some(b) = self.foliage.get_mut(&pack).and_then(|v| v.get_mut(patch as usize)).and_then(|p| p.bushes.get_mut(k as usize)) else { continue };
+            if !b.cut {
+                (b.cut, b.countdown, b.state, b.counter) = (true, u32::from(countdown).max(1), 0, 0);
+                if crate::envs::var_os("NEOPETS_TRACE_NETBUSH").is_some() {
+                    println!("NETBUSH joiner tick {}: world {pack} patch {patch} bush {k} cut as the host's (countdown {countdown})", self.ticks);
+                }
+            }
+        }
+    }
+
     pub fn net_reeds(&self) -> Vec<(u32, u16, u16, Vec<u8>)> {
         let mut out = Vec::new();
         let resident = |pack: u32| pack == self.world.pack || self.other.as_ref().is_some_and(|o| o.pack == pack);
@@ -23877,6 +23972,10 @@ impl Play {
         let mut drops: Vec<(u32, [f32; 3], Vec<u16>)> = Vec::new();
         let mut sparkles = Vec::new();
         let current = self.edit_pack();
+        // Online, a joiner following the host cuts no bush itself (bug report 463: its own test missed a cut the host's
+        // made, so the bush stood here while the host's dropped its item): the host's world sync brings the cuts
+        // (`net_bushes_in`), as it does the reeds'. NEOPETS_NET_BUSHES=0: each side's own cuts (the old rule).
+        let own_cuts = !self.net_follow || crate::envs::var("NEOPETS_NET_BUSHES").is_ok_and(|v| v.trim() == "0");
         for (&pack, patches) in self.foliage.iter_mut() {
             for p in patches.iter_mut().filter(|p| !p.bushes.is_empty() && p.on) {
                 if !near_any(p.centre) {
@@ -23896,7 +23995,7 @@ impl Play {
                     let contact = distance < 0.75 + neopets_sim::contact::HERO_RADIUS && (q.position[1] - hero[1]).abs() < 3.0;
                     b.bend_step(p.kind.near == Some(198), &neopets_sim::foliage::BendHero { distance, contact, speed: moved, facing });
                     let mut hits = 0;
-                    if b.hittable() {
+                    if b.hittable() && own_cuts {
                         for (at, _, weapon, shots, ..) in &players {
                             let near = (q.position[0] - at[0]).powi(2) + (q.position[1] - at[1]).powi(2) + (q.position[2] - at[2]).powi(2) < 25.0;
                             // NEOPETS_TRACE_BUSH: each bush within 5 of a player with a weapon segment, and the test.
@@ -27004,7 +27103,59 @@ impl Play {
         };
         let (x, z) = (at[0] + 2.0 * rx, at[2] + 2.0 * rz);
         let y = self.world.ground_at(x, z, at[1] + 2.5).unwrap_or(at[1]);
-        p.loco.teleport([x, y, z], f);
+        self.put_player(p, [x, y, z], f);
+    }
+
+    /// Stay together's way back (user report 459): where player `i` + 2 stood about a second ago
+    /// (`TOGETHER_BACK` ticks) that is still well inside the Teleport distance of player 1 (at
+    /// `a`; `TOGETHER_MARGIN` inside it across, and inside 25 up or down): its tick, place and
+    /// facing; the oldest such place of the last second when none is older. None for a player
+    /// far out (`b`: more than twice the distance across, or 50 up or down), for one with no such
+    /// place, and with NEOPETS_COOP_PUT_BACK=0 (diagnostic: beside player 1, as before).
+    fn together_back(&self, i: usize, a: [f32; 3], b: [f32; 3]) -> Option<(u64, [f32; 3], [f32; 3])> {
+        if crate::envs::var("NEOPETS_COOP_PUT_BACK").is_ok_and(|v| v.trim() == "0") {
+            return None;
+        }
+        let range = self.coop_range;
+        if (a[0] - b[0]).hypot(a[2] - b[2]) > 2.0 * range || (a[1] - b[1]).abs() > 50.0 {
+            return None;
+        }
+        let inside = |p: &[f32; 3]| (a[0] - p[0]).hypot(a[2] - p[2]) < range - TOGETHER_MARGIN && (a[1] - p[1]).abs() < 25.0 - TOGETHER_MARGIN;
+        let trail = &self.others.get(i)?.together_trail;
+        let due = self.ticks.saturating_sub(TOGETHER_BACK);
+        trail.iter().rev().find(|e| e.0 <= due && inside(&e.1)).or_else(|| trail.iter().find(|e| inside(&e.1))).copied()
+    }
+
+    /// Stay together's way back: player `i` + 2's place this tick is kept (`Player::together_trail`,
+    /// the last `TOGETHER_KEEP` ticks) while it walks or stands on ground that is not deadly, up,
+    /// not riding anything, inside the Teleport distance of player 1 (at `a`).
+    fn together_keep(&mut self, i: usize, a: [f32; 3]) {
+        let Some(o) = self.others.get(i) else { return };
+        let b = o.loco.position();
+        let on_ground = o.down.is_none()
+            && o.ride.is_none()
+            && o.loco.air_sub == 0
+            && matches!(o.loco.state, hero_states::STANCE | hero_states::SLOW_WALK | hero_states::WALK | hero_states::RUN)
+            && (a[0] - b[0]).hypot(a[2] - b[2]) < self.coop_range - TOGETHER_MARGIN
+            && (a[1] - b[1]).abs() < 25.0 - TOGETHER_MARGIN
+            && {
+                let hp = self.world.probe(b[0], b[2], b[1] + neopets_sim::motion::PROBE_CEILING);
+                hp.found && hp.kind != Some(2) && (b[1] - hp.height).abs() < 0.5
+            };
+        let (tick, f) = (self.ticks, o.loco.facing);
+        let o = &mut self.others[i];
+        if on_ground {
+            o.together_trail.push_back((tick, b, f));
+        }
+        while o.together_trail.front().is_some_and(|e| e.0 + TOGETHER_KEEP < tick) {
+            o.together_trail.pop_front();
+        }
+    }
+
+    /// A player put at `at` facing `f` (beside player 1, or back where it stood: Stay together),
+    /// standing, its camera brought along behind it.
+    fn put_player(&self, p: &mut Player, at: [f32; 3], f: [f32; 3]) {
+        p.loco.teleport(at, f);
         p.loco.body.velocity = [0.0; 3];
         // Its camera comes along behind it, as player 1's does on an arrival (the user's report:
         // it stayed where the player had been until it was turned).
@@ -27288,6 +27439,16 @@ impl Play {
         // The swing (its moves and its animation; no hit here: `hero_swing` is not run).
         let repeat = mv.attack_held && !mv.attack && self.player.weapon_drawn;
         self.player.attack_repeat = repeat;
+        // SPEC-0033 Behavior 52, the stick gesture machine, as the host's step runs it for this player (bug report 460:
+        // a stick circle and attack spun on the host, but here the gesture was never read, so the swing started as a
+        // plain one). NEOPETS_NET_PREDICT_GESTURE=0: not read here (the old rule).
+        if crate::envs::var("NEOPETS_NET_PREDICT_GESTURE").map_or(true, |v| v.trim() != "0") {
+            if self.hero_busy() {
+                self.player.gesture.reset();
+            } else {
+                self.player.gesture.tick(mv.forward * 87.5, mv.side * 87.5, &self.gesture_words);
+            }
+        }
         let force = if swings || self.player.attack.is_some() { self.attack_step(&mv, repeat) } else { false };
         let clip = self.player.hero.clip_state();
         self.player.loco.update(&mv, forward, left, clip);
@@ -27423,10 +27584,30 @@ impl Play {
                 // (One bit a player: each other player stood in the next area last step.)
                 let crossed = self.coop_crossed & (1 << i) != 0;
                 self.coop_crossed &= !(1u8 << i);
-                if moved_world || deadly || after_cut || far || lost || crossed {
+                // Stay together's way back (user report 459: "its kinda anooying getting teleported back to the host
+                // everytime I just go a little bit out of the teleport distance"): a player that has just passed the
+                // distance goes back to where it stood about a second before, if that place is still well inside the
+                // distance of player 1 (`together_back`). One far out, and one after a world change, a fall onto
+                // deadly ground, a scene, a crossing or a fall into nothing, is put beside player 1 as before.
+                let back = if far && !(moved_world || deadly || after_cut || lost || crossed) { self.together_back(i, a, b) } else { None };
+                if let Some((k, at, f)) = back {
+                    if crate::envs::var_os("NEOPETS_TRACE_TOGETHER").is_some() {
+                        println!("TOGETHER tick {}: player {} at ({:.2}, {:.2}, {:.2}), {:.1} across from player 1: back to its place of tick {k} ({:.2}, {:.2}, {:.2})", self.ticks, i + 2, b[0], b[1], b[2], (a[0] - b[0]).hypot(a[2] - b[2]), at[0], at[1], at[2]);
+                    }
                     let mut o = std::mem::replace(&mut self.others[i], self.player.clone());
+                    o.together_trail.retain(|e| e.0 <= k);
+                    self.put_player(&mut o, at, f);
+                    self.others[i] = o;
+                } else if moved_world || deadly || after_cut || far || lost || crossed {
+                    if crate::envs::var_os("NEOPETS_TRACE_TOGETHER").is_some() {
+                        println!("TOGETHER tick {}: player {} at ({:.2}, {:.2}, {:.2}), {:.1} across from player 1: beside player 1 (world {moved_world} deadly {deadly} scene {after_cut} far {far} lost {lost} crossed {crossed})", self.ticks, i + 2, b[0], b[1], b[2], (a[0] - b[0]).hypot(a[2] - b[2]));
+                    }
+                    let mut o = std::mem::replace(&mut self.others[i], self.player.clone());
+                    o.together_trail.clear();
                     self.place_seat(&mut o, i);
                     self.others[i] = o;
+                } else {
+                    self.together_keep(i, a);
                 }
             }
             // Down and revive: player 1 standing within 3 units for 2 seconds revives player 2
@@ -27456,12 +27637,12 @@ impl Play {
             if self.box_holds(Some(i)) && self.others[i].down.is_none() && (input.square || input.cross_held) && !self.textbox.asking() {
                 match self.textbox.update(input.cross_held, input.square) {
                     Some(neopets_sim::textbox::BoxEvent::Closed) => {
-                        self.cue(0x97);
+                        self.box_cue(0x97);
                         self.dialogue_open = false;
                         self.message = None;
                         self.talk_with = None;
                     }
-                    Some(neopets_sim::textbox::BoxEvent::Advanced) => self.cue(0x98),
+                    Some(neopets_sim::textbox::BoxEvent::Advanced) => self.box_cue(0x98),
                     None => {}
                 }
                 if crate::envs::var_os("NEOPETS_TRACE_COOPBOX").is_some() && input.square {
@@ -28111,6 +28292,9 @@ impl Play {
         let was = std::mem::replace(&mut self.effects.share.local, true);
         let r = self.start_placed_own(pack, slot, camera);
         self.effects.share.local = was;
+        if self.placed_fx.contains_key(&(pack, slot)) {
+            self.placed_started.insert((pack, slot));
+        }
         r
     }
 
@@ -28177,9 +28361,41 @@ impl Play {
             return;
         }
         self.placed_on.remove(&(pack, slot));
+        self.placed_started.remove(&(pack, slot));
         if let Some(&h) = self.placed_fx.get(&(pack, slot)) {
             let table = self.effect_table.clone();
             self.effects.stop(&table, h);
+        }
+    }
+
+    /// A joiner (bug reports 455 and 456): the placed records the host's scripts started (`placed_started`, sent in
+    /// the world sync). One of a world here that this side has not started is started (909's pump smoke, started by
+    /// the host's press at the pump, which this side's game never runs); one this side started for the host that the
+    /// host no longer lists is stopped. NEOPETS_NET_PLACED=0: none started (the old rule).
+    pub(crate) fn net_placed_in(&mut self, host: &[(u32, u16)]) {
+        if crate::envs::var("NEOPETS_NET_PLACED").is_ok_and(|v| v.trim() == "0") {
+            return;
+        }
+        for &(pack, slot) in host {
+            let k = (pack, slot as usize);
+            let here = [&self.world].into_iter().chain(self.other.as_ref()).any(|w| w.pack == pack && k.1 < w.placed_effects.len());
+            if here && !self.placed_started.contains(&k) {
+                self.start_placed(pack, k.1, false);
+                self.net_placed.insert(k);
+                if crate::envs::var_os("NEOPETS_TRACE_NETPLACED").is_some() {
+                    println!("NETPLACED joiner tick {}: started world {pack} placed record {slot} for the host", self.ticks);
+                }
+            }
+        }
+        let gone: Vec<(u32, usize)> = self.net_placed.iter().filter(|k| !host.iter().any(|&(p, s)| (p, s as usize) == **k)).copied().collect();
+        for (pack, slot) in gone {
+            self.net_placed.remove(&(pack, slot));
+            if self.placed_started.contains(&(pack, slot)) {
+                self.switch_placed(pack, slot, false);
+                if crate::envs::var_os("NEOPETS_TRACE_NETPLACED").is_some() {
+                    println!("NETPLACED joiner tick {}: stopped world {pack} placed record {slot} as the host did", self.ticks);
+                }
+            }
         }
     }
 
@@ -28614,6 +28830,8 @@ impl Play {
         let table = self.effect_table.clone();
         let resident: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref()).map(|w| w.pack).collect();
         self.placed_on.retain(|(p, _)| resident.contains(p));
+        self.placed_started.retain(|(p, _)| resident.contains(p));
+        self.net_placed.retain(|(p, _)| resident.contains(p));
         self.placed_bound.retain(|p| resident.contains(p));
         self.placed_bind();
         // A world gone without a store forgets its kills (SPEC-0006 Kill memory).
@@ -28858,6 +29076,15 @@ impl Play {
         for id in first..self.sound.started() {
             self.net_own_sounds.push((id, seat, kind));
         }
+    }
+
+    /// Voices `ids`' requests are not played here (bug report 454: another window's talk): dropped, and the voices
+    /// forgotten by the sound manager (as ones the driver never started).
+    pub fn drop_sounds_of(&mut self, ids: &[usize]) {
+        self.sound.requests.retain(|r| match r {
+            neopets_sim::sound::Request::Play { id, .. } | neopets_sim::sound::Request::Set { id, .. } | neopets_sim::sound::Request::Stop { id } => !ids.contains(id),
+        });
+        self.sound.not_started(ids);
     }
 
     /// The sound requests from `n` on are not played: dropped, and their voices forgotten by
@@ -32384,6 +32611,15 @@ pub fn free_move(state: u8) -> bool {
 /// host has it at once (a knockback, a door, a ledge taken differently); a smaller one is eased
 /// away, a share a state growing with the difference (`predict_ease`).
 pub const PREDICT_SNAP: f32 = 2.5;
+
+/// Stay together's way back (user report 459; `Play::together_back`): a player that passes the
+/// Teleport distance goes back to where it stood this many ticks (a second) before.
+pub const TOGETHER_BACK: u64 = 60;
+/// The places kept for it (three seconds).
+pub const TOGETHER_KEEP: u64 = 180;
+/// How far inside the distance (and inside 25 up or down) a place must be, across, to be kept and
+/// gone back to, so that the player is not over it again at once.
+pub const TOGETHER_MARGIN: f32 = 3.0;
 pub const PREDICT_STUCK_OFF: f32 = 0.4;
 pub const PREDICT_STUCK_STATES: u32 = 30;
 pub const PREDICT_COOLDOWN: u32 = 60;

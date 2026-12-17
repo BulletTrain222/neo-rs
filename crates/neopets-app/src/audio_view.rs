@@ -326,8 +326,13 @@ pub fn sync_levels(
     mut movie: Query<&mut AudioSink, With<crate::movie_view::MovieVoice>>,
 ) {
     if let Some(mut state) = state {
-        if state.play.sound_levels != settings.sound {
-            state.play.sound_levels = settings.sound;
+        let mut levels = settings.sound;
+        // NEOPETS_HIDDEN_SOUND (main.rs `hidden_sound`): the game's own levels at full master, heard nowhere.
+        if crate::hidden_sound() {
+            levels.master = 100;
+        }
+        if state.play.sound_levels != levels {
+            state.play.sound_levels = levels;
         }
     }
     let v = settings.sound.movies();
@@ -532,7 +537,7 @@ pub fn sync_music(
     let Some(state) = state else { return };
     let channels = state.play.music.channels;
     // The Sound page's Ambience level, applied here so a change is heard at once (report 342).
-    let scale = state.play.stream_scale();
+    let scale = if crate::hidden_sound() { 0.0 } else { state.play.stream_scale() };
     // NEOPETS_TRACE_VOICES: each change of the streams' level, with the tick (a test tool).
     if *last_scale != Some(scale) && crate::envs::var_os("NEOPETS_TRACE_VOICES").is_some() {
         println!("STREAM LEVEL tick {}: {scale:.3} (streams {:?})", state.play.ticks, channels.map(|c| (c.stream, c.volume)));

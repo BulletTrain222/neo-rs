@@ -83,7 +83,7 @@ impl crate::play::Play {
                         .flat_map(|(&pack, pool)| {
                             pool.slots.iter().enumerate().filter_map(move |(k, it)| {
                                 let it = it.as_ref()?;
-                                Some((pack, k as u16, NetItem { id: it.id, position: it.position, state: it.state, angle: it.angle, scale: it.drawn_scale(), direction: it.direction, price: it.price, reference: it.reference }))
+                                Some((pack, k as u16, NetItem { id: it.id, position: it.position, state: it.state, angle: it.angle, scale: it.drawn_scale(), direction: it.direction, price: it.price, reference: it.reference, full: it.s1 }))
                             })
                         })
                         .collect();
@@ -97,6 +97,12 @@ impl crate::play::Play {
                 },
                 objects: self.world.object_anims.iter().enumerate().map(|(i, o)| (i as u16, o.state, o.speed, o.drawn as u8 | (o.scripted as u8) << 1)).collect(),
                 reeds: self.net_reeds(),
+                placed: {
+                    let mut v: Vec<(u32, u16)> = self.placed_started.iter().map(|&(p, k)| (p, k.min(u16::MAX as usize) as u16)).collect();
+                    v.sort_unstable();
+                    v
+                },
+                bushes: self.net_bushes(),
             }),
             anim_times: self.world.object_anims.iter().enumerate().filter(|(_, o)| o.animating()).map(|(i, o)| (i as u16, o.time)).collect(),
             moving: self
@@ -300,14 +306,22 @@ impl crate::play::Play {
         self.player_colours = s.colours;
         // The host's moved blocks (a crate pushed by any player): their place and box follow
         // (before, a joiner drew the crate where it started while the host's hero stood on it
-        // where it had been pushed; user report 151).
+        // where it had been pushed; user report 151). The box follows the place by itself
+        // (`Block::shape`: the corner plus the displacement from home), as a push moves it on the
+        // host; the corner was moved too before user reports 457 and 458, which put the joiner's
+        // box twice as far from home as the crate it drew, so a joiner standing on a pushed crate
+        // sank into it on its own screen. NEOPETS_NET_BLOCK_CORNER=1 (diagnostic): the corner
+        // moved too, as before.
         if s.pack == self.world.pack {
+            let corner_too = crate::envs::var("NEOPETS_NET_BLOCK_CORNER").is_ok_and(|v| v.trim() == "1");
             for &(i, p) in &s.blocks {
                 if let Some(b) = self.world.blocks.get_mut(i as usize) {
                     let d = [p[0] - b.position[0], p[1] - b.position[1], p[2] - b.position[2]];
                     if d.iter().any(|v| v.abs() > 1e-4) {
                         b.position = p;
-                        b.corner = [b.corner[0] + d[0], b.corner[1] + d[1], b.corner[2] + d[2]];
+                        if corner_too {
+                            b.corner = [b.corner[0] + d[0], b.corner[1] + d[1], b.corner[2] + d[2]];
+                        }
                     }
                 }
             }
@@ -457,6 +471,14 @@ impl crate::play::Play {
                 if pool.slots.len() <= k {
                     continue;
                 }
+                // The size the host's item grows to (bug report 462: a drop first sent at a quarter of its size stayed
+                // that small here): this side's own step grows it there over half a second (from age 0), as the
+                // host's does. NEOPETS_NET_ITEM_FULL=0: the size of the first sync kept (the old rule).
+                let old_size = crate::envs::var("NEOPETS_NET_ITEM_FULL").is_ok_and(|v| v.trim() == "0");
+                let full = if it.full > 0.0 && !old_size { it.full } else { it.scale };
+                if let Some(w) = pool.slots[k].as_mut().filter(|w| !old_size && w.id == it.id && w.s1 != full) {
+                    (w.s0, w.s1, w.age) = (w.scale, full, 0.0);
+                }
                 if pool.slots[k].is_none_or(|w| w.id != it.id) {
                     pool.slots[k] = Some(neopets_sim::items::WorldItem {
                         id: it.id,
@@ -471,13 +493,14 @@ impl crate::play::Play {
                         // the host's list removes it.
                         life: 1.0,
                         lifetime: f32::INFINITY,
-                        age: 10.0,
+                        // Still growing: from age 0, so it grows to its full size (bug report 462).
+                        age: if it.scale < full { 0.0 } else { 10.0 },
                         reference: it.reference,
                         angle: it.angle,
                         direction: it.direction,
                         scale: it.scale,
                         s0: it.scale,
-                        s1: it.scale,
+                        s1: full,
                         delay: 0.0,
                         token: 0,
                         flag: 0,
@@ -511,6 +534,11 @@ impl crate::play::Play {
                     r.cut([at[0] - near[0], 0.0, at[2] - near[2]]);
                 }
             }
+        }
+        // The placed effects the host's scripts started (bug reports 455 and 456), and the cut bushes (463).
+        if let Some(ws) = s.world.as_ref() {
+            self.net_placed_in(&ws.placed);
+            self.net_bushes_in(&ws.bushes);
         }
         // The host's animated objects: states, speeds and flags from the world sync, the moving
         // ones' times from each state.

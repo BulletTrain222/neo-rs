@@ -180,11 +180,11 @@ button opens the difficulty chart.
 | Password | None | Optional: the host types one before hosting, and the friend the same before joining |
 | Open the port (UPnP) | Off, On | While hosting, ask the router to let a friend on the internet in |
 | Port | 47817 (default) | The UDP port to host on, and to join on when the address has none; type it or step it with Left and Right |
-| Stay together | On (recommended), Off | On: the other players are brought back beside player 1 when further away than the Teleport distance, so no one is lost. Off: each goes where they like in the area; doors and loads still take both |
-| Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back |
+| Stay together | On (recommended), Off | On: a player who goes a little past the Teleport distance goes back to where they stood about a second before (user report 459); one far out (more than twice the distance across, or 50 up or down), and one after a world change, a scene or a fall, is brought back beside player 1, so no one is lost. Off: each goes where they like in the area; doors and loads still take both |
+| Teleport distance | 20, 30, 45, 60 (default), 90, 120, 180 | How far across another player may get from player 1 before Stay together brings them back (to where they stood a second before, or beside player 1 past twice this) |
 | Menus | Pause the game, Keep playing | A player's menu pauses everyone, or lets the others play on (the player with it open stands still). Online: the item screen, journal, map, pause menu and settings; a joiner's own keys and controller work its menus, and its hero stands under them (bug reports 437 to 439). Split screen on one computer: the item screen, journal and map (the pause menu and settings cover the whole window, so they still pause) |
 | Doors take | Both, Only you | Online: Only you lets player 2 go through a door or walk into the next area alone, into its own world; the two meet again when one walks into the other's world (player 2 stepping back onto player 1's ground at once meets player 1 again within a second). Both: a door takes both, and player 2 stepping into the next area comes back beside player 1 |
-| Talk boxes | Everyone (default), Only the talker | Online: Only the talker shows a talk box only in the window of the player who talked to someone, and the others play on meanwhile (user report 448). Everyone: every window shows it and every player waits, as before. Story scenes show for everyone either way |
+| Talk boxes | Everyone (default), Only the talker | Online: Only the talker shows a talk box only in the window of the player who talked to someone, and the others play on meanwhile (user report 448); its sounds (the box's cues, the talk's voices) play in that window alone too (user report 454). Everyone: every window shows it and every player waits, as before. Story scenes show for everyone either way |
 | Difficulty | Easy, Normal (default), 2 players, 3 players, 4 players, Auto | Optional: Easy gives hostile enemies and bosses 70% health and 90% damage; the others give them more health and damage for each player past the first (see Co-op difficulty below); online, the host's applies. The ? button left of its arrows (or Square, E, on the row) opens a chart of what each level does |
 
 **What the two players share.** One world and story, one bag of items and Neopoints, the
@@ -377,8 +377,9 @@ host's state or from events the host sends: effects, shots, sounds, music and fa
 | Enemies, bosses, their health | One set; each targets the nearest standing player | [x] | [x] place, clip, health |
 | Enemy health bar (monster bar) | Shown to both | [x] | [x] |
 | Shots (projectiles) | One pool; hit, blocked or reflected by either player | [x] | [x] the host's (matched in a fight) |
-| Effects, sparks | One set | [x] | [x] the host's effect log |
+| Effects, sparks | One set | [x] | [x] the host's effect log; a world's placed effects the host has running (the farm pump's smoke) come with the world sync (protocol 52, user reports 455 and 456) |
 | Debris, weapon trails | One set | [x] | [?] from the joiner's own copy (clips and breaks match) |
+| Cut bushes, reeds | One set, cut by any player | [x] | [x] the host's game decides; its world sync carries the cut bushes (protocol 52, user report 463) and reeds |
 | Music and stingers | One selection | [x] | [x] the host's channels, bank and clips |
 | Sound effects | One set of events | [x] | [x] the host's requests |
 | Fades, letterbox bars | Shared | [x] | [x] |
