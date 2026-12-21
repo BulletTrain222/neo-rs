@@ -270,8 +270,17 @@ def main():
         print('building (release)...')
         # The windowed build (no console beside the game; main.rs), in a folder of its own so the
         # everyday build with its console is kept.
+        # Rust writes the libraries' source paths into the exe, and those are in the builder's own user
+        # folder: a neutral folder stands for it, so a release doesn't carry the user's name.
+        home = Path(os.environ.get('CARGO_HOME') or Path.home() / '.cargo')
+        flags = [f'--remap-path-prefix={Path.home()}=C:\\build', f'--remap-path-prefix={home}=C:\\cargo', f'--remap-path-prefix={ROOT}=C:\\neo-rs']
+        os.environ['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(flags)
         cargo('build', '--release', '--locked', '-p', 'neopets-app', '--features', 'gui', '--target-dir', 'target/gui')
     exe = ROOT / 'target' / 'gui' / 'release' / 'neopets-app.exe'
+    data = exe.read_bytes().lower()
+    for at in {str(Path.home()), Path.home().as_posix()}:
+        if at.lower().encode() in data:
+            sys.exit(f'{exe} holds the path of a user folder ({at}): build it with this script, not --no-build')
     ver = version()
     commit = run(['git', 'rev-parse', '--short', 'HEAD']).strip()
     dirty = run(['git', 'status', '--porcelain', '--untracked-files=no', '--', 'crates', 'Cargo.toml', 'Cargo.lock']).strip()

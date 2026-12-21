@@ -61,6 +61,8 @@ Releases will be made again (the user's word, 2026-11-28). The steps, as v0.1.0 
    (A zip open in File Explorer is locked, which is why each version gets its own folder.) The
    first run on a computer builds the windowed exe from scratch in `target/gui` (about 15
    minutes); later runs only rebuild what changed.
+   The script puts a neutral folder in place of the builder's own user folder in the exe (Rust
+   writes the libraries' source paths into it), and stops if the exe still names it.
 4. **Try it as a player** (the user may want to try it first; ask): unzip into a new empty
    folder under `private/release/`, start the exe from another folder (Setup must open with no
    ISO, its saves line naming the release folder), then Play with the switches below so no
