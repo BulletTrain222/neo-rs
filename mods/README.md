@@ -62,11 +62,21 @@ Some mods come with the game and are on the Mods page's **Built-in** tab:
   dense wood of the Farm Road's pines, a big lake in the middle, boulders all round and a white
   finish line. Square beside the bookie there opens the betting screen, drawn in the game's own
   box: pick
-  one of six Whinnies (Red, Blue, Green, Purple, Pink or White) and Win (it comes 1st, pays back
-  250 NP), Place (1st or 2nd, 125 NP) or Show (1st to 3rd, 75 NP), for 50 NP. Then they race one
+  one of six Whinnies (Red, Blue, Green, Purple, Pink or White) and bet 50 NP on it: it pays
+  back 200 NP when it comes 1st, 125 NP for 2nd and 75 NP for 3rd. Then they race one
   lap of about 45 to 60 seconds, the camera on the one in front (Left and Right watch another,
-  Up goes back to the one in front); their speeds are drawn again every race. Not while playing
-  online.
+  Up goes back to the one in front); their speeds are drawn again every race. Along the track,
+  before the finish line, a path leads to the **Crokabek Shoot**: Roberta shoots at Crokabeks
+  flying across the cliff, three shots a flight, in rounds of ten that get faster. It is free to
+  play and pays Neopoints for the score. Not while playing online.
+- **Stacked health bars:** every monster's health bar stacks at the bottom of the screen, up to
+  three.
+- **Play as:** Tor, Roberta or both look like someone else: Lucy, Papa Hubert, King Skarl, the
+  Black Knight, the Darkest Faerie, Vanity, Spite or Malice. They hold the hero's sword, shield
+  or wand (the Black Knight his own sword), in a size you can choose. Only the look changes.
+- **Strafe lock-on:** holding strafe (L2) locks onto the enemy nearest the middle of the view,
+  with an arrow over it. The hero circles it, attacks turn to it and the camera stays behind the
+  hero. Let go and press again within a second to move to the next enemy.
 
 ## Rules
 

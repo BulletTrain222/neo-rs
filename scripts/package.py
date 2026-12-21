@@ -119,9 +119,10 @@ Playing
   Esc pauses. Every input can be changed under Options, Keyboard & Gamepad; Xbox and
   PlayStation controllers work.
 - Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
-  players on one computer, and online play), and a Mods page: the input display, a speedrun
-  timer, extra save slots, readable signs, and the mods you put in the mods folder (mods\\README.txt says
-  how).
+  players on one computer, online play, and an Easy difficulty), and a Mods page: the input
+  display, a speedrun timer, extra save slots, readable signs, Whinny riding and races, stacked
+  health bars, playing as other characters, strafe lock-on, and the mods you put in the mods
+  folder (mods\\README.txt says how).
 - Found a bug? Press End right when it happens, type what went wrong and press Enter, then
   Enter again: the game packs a report (private\\reports\\NNN.zip), shows it in File Explorer
   and opens the bug report page on GitHub (a free account is needed). Drag the zip into the
@@ -187,9 +188,10 @@ Playing
   Esc pauses. Every input can be changed under Options, Keyboard & Gamepad; Xbox and
   PlayStation controllers work.
 - Options also has Display, Gameplay, Sound and Multiplayer pages (split screen for 2 to 4
-  players on one computer, and online play), and a Mods page: the input display, a speedrun
-  timer, extra save slots, readable signs, and the mods you put in the mods folder
-  (mods/README.txt says how).
+  players on one computer, online play, and an Easy difficulty), and a Mods page: the input
+  display, a speedrun timer, extra save slots, readable signs, Whinny riding and races, stacked
+  health bars, playing as other characters, strafe lock-on, and the mods you put in the mods
+  folder (mods/README.txt says how).
 - Found a bug? Press End right when it happens, type what went wrong and press Enter, then
   Enter again: the game packs a report (private/reports/NNN.zip), shows it in the file manager
   and opens the bug report page on GitHub (a free account is needed). Drag the zip into the

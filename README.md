@@ -58,8 +58,9 @@ acts; dialogue, the journal, the map page, shops, items and petpets; cutscenes a
 original's Bink movies (with a custom decoder); music, sound effects and voices; local
 split-screen co-op for 2 to 4 players and online play for up to 4 (this build's own
 feature); display and graphics options; rebindable keyboard, mouse and gamepad controls; a
-Mods page with an input display, a speedrun timer, extra save slots, readable signs and Whinny riding (mods in the mods folder
-are listed and can be switched on, but what they add is not loaded yet).
+Mods page with an input display, a speedrun timer, extra save slots, readable signs, Whinny riding
+and races, stacked health bars, playing as other characters and strafe lock-on (mods in the mods
+folder are listed and can be switched on, but what they add is not loaded yet).
 
 **Not there yet:** some boss and story details are still waiting on research. A headless run
 of the story's goals flags 40 of them for a closer look. Camera and door problems around Cogham
@@ -228,8 +229,9 @@ Menus also work with the mouse, and `Esc` closes them.
 
 Beyond the original's options, the Options menu has **Display** (window, resolution, aspect
 ratio, render scale, graphics preset, Vulkan or DX12, frame-rate limit, shadows, ambient
-occlusion, water reflections and more), **Gameplay** (movie cutscenes, button pictures, attack
-turning), **Sound** (a volume for each kind of sound) and **Multiplayer** (with co-op difficulty).
+occlusion, water reflections and more), **Gameplay** (movie cutscenes, opening movies, button
+pictures, attack turning), **Sound** (a volume for each kind of sound) and **Multiplayer** (with
+difficulty, split screen sound, online text chat and who sees a talk box).
 Settings are saved in `private/display.txt`.
 
 ### Saves from your PS2 emulator
@@ -269,8 +271,9 @@ This is an **optional difficulty scaling** for co-op, added by this build. The o
 no difficulty setting. It is off unless you choose it: the default, **Normal**, keeps every enemy
 as it is in the original game.
 
-Set it under **Options → Multiplayer → Players → Difficulty**. The levels are **Normal**, **2 players**,
-**3 players**, **4 players** and **Auto**. **Auto** follows the number of players in the game.
+Set it under **Options → Multiplayer → Players → Difficulty**. The levels are **Easy**, **Normal**,
+**2 players**, **3 players**, **4 players** and **Auto**. **Easy** also works with one player: hostile
+enemies and bosses have 70% of their health and deal 90% of their damage. **Auto** follows the number of players in the game.
 The level that matches your players is marked **(recommended)**. When co-op starts below it, a
 reminder shows at the top of the screen. Online, the host's setting applies to everyone.
 
