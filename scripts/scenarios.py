@@ -12350,7 +12350,8 @@ def apart_home(env):
     os.makedirs(os.path.join('private', 'shots'), exist_ok=True)
     port = '47861'
     logs = [os.path.join('private', 'shots', f'apart_home_{n}.log') for n in ('host', 'join')]
-    common = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_NET_PORT=port, NEOPETS_NET_ALONE='1', NEOPETS_TRACE_HERD='1')
+    common = dict(env, NEOPETS_HIDDEN_WINDOW='1', NEOPETS_NO_MOVIES='1', NEOPETS_NET_PORT=port, NEOPETS_NET_ALONE='1', NEOPETS_TRACE_HERD='1',
+                  NEOPETS_COOP_RANGE='200')  # the place is 112 from player 1: past a short Stay together distance in the user's settings
     procs = []
     try:
         with open(logs[0], 'w') as f:
