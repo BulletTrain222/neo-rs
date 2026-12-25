@@ -12034,20 +12034,20 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // entities 12, 51 and 50 made aggressive). A fade in follows the hero's move (none is
         // listed until the end). Keep is false: entity 74 stands there only once the hero has
         // walked to point 22.
-        (735, 1) if call.state == 1 && !state.flag(261) => {
+        (735, 1) if call.object && call.state == 1 && !state.flag(261) => {
             state.set(261, true);
             let cam = |track, wait| Action::PlayCamera { track, wait, end: 1, speed: 1.0 };
             let anim = |anim, looped, wait| Action::EntityAnim { entity: 74, anim, looped, wait, free: false };
             out.actions.extend([
                 Action::HoldHero,
-                Action::FadeOut { seconds: 0.7, wait: true },
+                Action::FadeColour { out: true, colour: [255; 3], seconds: 0.7, wait: true },
                 Action::LoadRegion { slot: 1, region: None },
                 Action::LoadRegion { slot: 1, region: Some(741) },
                 Action::SlotCharacter { region: 741, n: 0, on: false },
                 Action::WaitLoads,
                 Action::LetterBox { on: true, seconds: 0.0, wait: false },
                 Action::MoveHero { locator: 21 },
-                Action::FadeIn { seconds: 0.7, wait: false },
+                Action::FadeColour { out: false, colour: [255; 3], seconds: 0.7, wait: false },
                 cam(6, false),
                 Action::Sleep { ticks: 1 },
                 Action::WalkHero { locator: 22, wait: true, orient: false },
@@ -12065,15 +12065,17 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 anim(102, false, true),
                 wait(1.0),
                 cam(10, false),
+                // The five pods round him, records 16 to 20: the original counts from 3, so only two of them burst
+                // (SPEC-0071 B2.2).
+                Action::TriggerBaggus { index: 0 },
+                Action::Sleep { ticks: 10 },
+                Action::TriggerBaggus { index: 1 },
+                Action::Sleep { ticks: 10 },
+                Action::TriggerBaggus { index: 2 },
+                Action::Sleep { ticks: 10 },
                 Action::TriggerBaggus { index: 3 },
                 Action::Sleep { ticks: 10 },
                 Action::TriggerBaggus { index: 4 },
-                Action::Sleep { ticks: 10 },
-                Action::TriggerBaggus { index: 5 },
-                Action::Sleep { ticks: 10 },
-                Action::TriggerBaggus { index: 6 },
-                Action::Sleep { ticks: 10 },
-                Action::TriggerBaggus { index: 7 },
                 wait(1.0),
                 cam(8, false),
                 Action::Message { line: 1 },
@@ -12091,12 +12093,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             ]);
         }
         // Triggers 4 (item 5) and 5 (item 4): with 263 clear, once per load, a short scene.
-        (735, 4 | 5) if call.object && call.state == 1 && !state.flag(263) && state.word(pack, 26 + routine) == 0 && state.has_item(if routine == 4 { 5 } else { 4 }) => {
+        // On any tick of contact: the berries lie inside the volumes, so he is there already when he takes one.
+        (735, 4 | 5) if call.object && call.state != 0 && !state.flag(263) && state.word(pack, 26 + routine) == 0 && state.has_item(if routine == 4 { 5 } else { 4 }) => {
             state.set_word(pack, 26 + routine, 1);
             out.actions.extend([Action::WaitDialog, Action::Sleep { ticks: 5 }, Action::HoldHero, Action::HeroAnim { anim: 0, wait: true }]);
-            out.actions.extend([Action::FadeOut { seconds: 0.5, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }]);
+            // White fades (SPEC-0071 B2.3).
+            out.actions.extend([Action::FadeColour { out: true, colour: [255; 3], seconds: 0.5, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }]);
             let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
-            let clear = Action::FadeIn { seconds: 0.5, wait: false };
+            let clear = Action::FadeColour { out: false, colour: [255; 3], seconds: 0.5, wait: false };
             if routine == 4 {
                 out.actions.extend([
                     Action::MoveHero { locator: 6 },
@@ -12106,9 +12110,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     cam(11),
                     Action::PlayAnim { obj: 3, speed: 1.0, wait: false },
                     Action::StartEffect { slot: 2, camera: false },
+                    Action::Bits { word: 99, set: 1, clear: 0 },
                     Action::PlayAnim { obj: 4, speed: 1.0, wait: false },
                     Action::PlayAnim { obj: 2, speed: 1.0, wait: false },
                     Action::Sleep { ticks: 180 },
+                    Action::Bits { word: 99, set: 0, clear: 1 },
                     Action::StopEffect { slot: 2 },
                     wait(1.0),
                     Action::DeactivateObj { obj: 3 },
@@ -15802,6 +15808,10 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             // The rocking pieces; object 54 is left alone once the intro has removed it.
             let skip = state.level(13) as usize;
             out.extend(rocks_tick(735, state, skip));
+            // Trigger 4's scene: its effect rides on object 2.
+            if state.word(pack, 99) != 0 {
+                out.push(Action::EffectToObjLocator { slot: 2, host: 2, locator: 0 });
+            }
             // The breaker thread: each set level state 1 to 7 plays its group's break scene, in
             // order, and is cleared (state 0's group is empty and not posted in play).
             for k in 1..=7u16 {
@@ -15815,7 +15825,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     state.set_word(pack, 1, 1);
                     out.extend([
                         Action::HoldHero,
-                        Action::FadeOut { seconds: 1.0, wait: true },
+                        Action::FadeColour { out: true, colour: [255; 3], seconds: 1.0, wait: true },
                         Action::LoadRegion { slot: 1, region: None },
                         Action::LoadRegion { slot: 1, region: Some(740) },
                         Action::WaitLoads,
@@ -15824,7 +15834,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::BossFight { instance: 10 },
                         // The fade in is not waited, so the serpent moves at 2.0 s from its start
                         // (SPEC-0044 735, correction answered 2026-11-28).
-                        Action::FadeIn { seconds: 0.5, wait: false },
+                        Action::FadeColour { out: false, colour: [255; 3], seconds: 0.5, wait: false },
                         wait(2.0),
                         Action::MoveEntity { entity: 73, locator: 28, face: true },
                         Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: true, free: false },
