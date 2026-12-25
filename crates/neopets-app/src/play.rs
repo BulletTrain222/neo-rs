@@ -9406,6 +9406,10 @@ impl Play {
             return false;
         }
         let dead = self.player.loco.state == hero_states::DEAD;
+        // The panels close and the partner stands in for a fallen hero.
+        self.quick.open = false;
+        self.mote_panel.open = false;
+        self.death.partner_stands_in();
         self.swap = Some(neopets_sim::swap::Task::new(1 - self.hero_index, extra, effects, flash, self.player.loco.state, dead));
         self.last_swap = format!("switch to hero {} accepted on tick {}", 1 - self.hero_index, self.ticks);
         true
@@ -9697,6 +9701,8 @@ impl Play {
         std::mem::swap(&mut self.player.hero_mp, &mut p.mp);
         std::mem::swap(&mut self.player.hero_max, &mut p.hp_max);
         std::mem::swap(&mut self.player.hero_mp_max, &mut p.mp_max);
+        // A hero fallen when he goes is still down, whatever his health does (SPEC-0055 edge cases).
+        p.down = self.player.loco.state == hero_states::DEAD;
         self.parked = Some(p);
         self.hero_index = 1 - self.hero_index;
         // Each hero keeps its own quick-item marker (SPEC-0021 +0x155C; SPEC-0053 3.7 step 8);
@@ -9810,12 +9816,13 @@ impl Play {
         }
         let Some(mut task) = self.swap.take() else { return false };
         let done = self.fade.alpha == self.fade.target;
-        match task.tick(done) {
+        let leaving = self.player.loco.state == hero_states::ONE_SHOT && self.player.hero.clip_state().action == neopets_sim::cloak::ONE_SHOT_CUE;
+        match task.tick(done, !leaving) {
             Some(neopets_sim::swap::Step::Start { flash, effects }) => {
                 // Step 2: the hero attack pools are reset; the first flag plays sound 0xB0 and
                 // starts the first swap effect (4025) at the outgoing hero.
                 let table = self.effect_table.clone();
-                for h in self.mote_objects.drain(..).flat_map(|o| o.fx) {
+                for h in self.mote_objects.extract_if(.., |o| !neopets_sim::charm::outlives_switch(o.hero, o.id)).flat_map(|o| o.fx) {
                     self.effects.stop(&table, h);
                     self.effects.release(h);
                 }
@@ -9847,7 +9854,16 @@ impl Play {
                     }
                 }
             }
-            Some(neopets_sim::swap::Step::Exchange) => self.exchange_heroes(),
+            // The player's own switch leaves the weapon-drawn flag alone unless the incoming hero wears the cloak
+            // (SPEC-0033 Controls; SPEC-0040 Behavior 29): with the wand or sword out, the other one comes with theirs out.
+            Some(neopets_sim::swap::Step::Exchange) => {
+                let (drawn, raised) = (self.player.weapon_drawn, self.player.shield_raised);
+                self.exchange_heroes();
+                if !self.wears_cloak(self.hero_index) {
+                    self.player.weapon_drawn = drawn && self.weapon.is_some();
+                    self.player.shield_raised = raised && self.shield.is_some();
+                }
+            }
             Some(neopets_sim::swap::Step::EndFlags { flash, effects }) => {
                 // Step 10: the third swap effect (4027) where the instances were placed (the
                 // outgoing hero's position); the second (4026) is never started.
@@ -9861,7 +9877,8 @@ impl Play {
                 }
             }
             Some(neopets_sim::swap::Step::Carry { state, extra }) => {
-                self.player.loco.state = state;
+                // A hero killed on the way in stays down (the original stands him up at 0 health; fixed here).
+                self.player.loco.state = if self.player.hero_hp <= 0 { hero_states::DEAD } else { state };
                 if extra {
                     self.hud.rearm_all();
                 }
@@ -9946,13 +9963,31 @@ impl Play {
         }
         let (hero, f) = (self.player.loco.position(), self.player.loco.facing);
         let Some((k, d)) = neopets_sim::block::current(&self.world.blocks, hero) else { return false };
-        let Some(m) = neopets_sim::block::face(&self.world.blocks[k], d, hero, f) else { return false };
+        let Some(m) = self.block_face(k, d, hero, f) else { return false };
         self.door_prompt = Some(10);
         if self.square_now {
             self.player.loco.enter_block();
             self.player.hold = Some(neopets_sim::block::Hold { block: k, face: m, latched: false });
         }
         true
+    }
+
+    /// The face of block `k` the hero can grab or climb onto (SPEC-0033 Behavior 15A, selector 0): the face finder's, with
+    /// room behind him to pull it back (`block::grabbable`). A level's own block asks for no room.
+    fn block_face(&self, k: usize, d: f32, hero: [f32; 3], facing: [f32; 3]) -> Option<u8> {
+        let m = neopets_sim::block::face(&self.world.blocks[k], d, hero, facing)?;
+        if self.world.blocks[k].footprint.is_none_or(|p| p.0 == neopets_sim::puzzle::USER_ROOM) || self.world.flat_land().is_some() {
+            return Some(m);
+        }
+        let (ground, poses) = (&self.world.ground, &self.world.owner_poses);
+        let owner = |o: usize| poses.get(&o).copied();
+        let inside = |patch: neopets_sim::block::Patch, x: f32, z: f32| ground.as_ref().is_none_or(|g| g.patch_contains(ground::PatchId { owner: patch.0, index: patch.1 }, x, z, &owner));
+        let probe = |x: f32, z: f32, c: f32| ground.as_ref().and_then(|g| {
+            let h = g.probe_owned(x, z, c, &owner);
+            h.found.then_some(h.height)
+        });
+        let clear = |a: [f32; 3], b: [f32; 3]| ground.as_ref().is_none_or(|g| g.segment_clear(a, b, false));
+        neopets_sim::block::grabbable(&self.world.blocks, k, m, &neopets_sim::block::Footing { inside: &inside, ground: &probe, hero }, &clear).then_some(m)
     }
 
     /// State 18 each tick (SPEC-0033 Behavior 4A.2): with no block record the hero goes to state
@@ -10348,7 +10383,7 @@ impl Play {
                         Some((k, m)) => {
                             if self.player.face_count < neopets_sim::block::FACE_COUNT {
                                 self.player.face_count += 1;
-                            } else if neopets_sim::block::fits(&self.world.blocks[k], m, hero, f, a, b) {
+                            } else if neopets_sim::block::fits(&self.world.blocks[k], m, hero, f, a, b) && neopets_sim::block::current(&self.world.blocks, hero).is_some_and(|(k, d)| self.block_face(k, d, hero, f).is_some()) {
                                 self.player.climb = Some(neopets_sim::block::Climb::new(k, m));
                                 self.player.loco.enter_state(hero_states::CLIMB, 70);
                                 self.player.face_count = 0;
@@ -17340,7 +17375,14 @@ impl Play {
         let swapping = self.swap_step(input);
         let held_input;
         let input = if swapping {
-            held_input = HeroInput::default();
+            // The quick items are off for the whole switch (SPEC-0053 3.4 and 3.13), and a guarding hero guards on and
+            // turns with the stick.
+            self.panel_latch = Default::default();
+            held_input = if self.player.loco.state == hero_states::GUARD && input.guard {
+                HeroInput { guard: true, side: input.side, forward: input.forward, ..Default::default() }
+            } else {
+                HeroInput::default()
+            };
             &held_input
         } else {
             input
@@ -17905,6 +17947,12 @@ impl Play {
             self.last_fx = format!("deep overlay kill on tick {}: reference {:.2}, hero y {:.2}", self.ticks, overlay.map_or(0.0, |o| o.0), at[1]);
             self.death_hook();
         } else if neopets_sim::death::deadly_kill(deadly, probed_gap) {
+            // Ground that kills with no place to come back to takes the partner first too.
+            if deadly.is_some_and(|d| d.respawn == 0xFF) {
+                if let Some(p) = self.parked.as_mut() {
+                    p.down = true;
+                }
+            }
             // The death effect of the surface (0x81 hot burst, 0xBC water splash; SPEC-0055 8A,
             // SPEC-0034 section 37) when the hero enters the death state.
             if self.player.loco.state != hero_states::DEAD {
@@ -18926,7 +18974,7 @@ impl Play {
         let points: Vec<(u64, [f32; 3])> = chars.iter().map(|&(id, p)| (id, self.aim_point(id).unwrap_or(p))).collect();
         let clear = |id: u64| {
             let Some(&(_, at)) = points.iter().find(|c| c.0 == id) else { return false };
-            self.world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, true))
+            self.world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, false))
         };
         let mut targets = std::mem::take(&mut self.player.targets);
         targets.tick(&chars, hero, self.player.loco.facing, self.hero_index.min(1), clear);
@@ -19035,7 +19083,7 @@ impl Play {
         let hero = self.player.loco.position();
         let eye = add(hero, [0.0, 1.5, 0.0]);
         let cands: Vec<(u64, [f32; 3])> = chars.iter().map(|&(id, p)| (id, self.aim_point(id).unwrap_or(p))).collect();
-        let clear = |id: u64| cands.iter().find(|c| c.0 == id).is_some_and(|&(_, at)| self.world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, true)));
+        let clear = |id: u64| cands.iter().find(|c| c.0 == id).is_some_and(|&(_, at)| self.world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, false)));
         let (forward, _) = self.player.camera.rows();
         let mut lock_on = std::mem::take(&mut self.player.lock_on);
         let change = lock_on.step(self.player.loco.l2_held, &cands, hero, forward, clear, self.ticks);
@@ -19155,7 +19203,7 @@ impl Play {
             let side = [d[2], 0.0, -d[0]];
             // The three segments start at the eye and 1.0 to each side and all end at the aim
             // point (SPEC-0036 target chooser).
-            let clear = |o: f32| self.world.ground.as_ref().is_none_or(|g| g.segment_clear(add(eye, scale(side, o)), at, true));
+            let clear = |o: f32| self.world.ground.as_ref().is_none_or(|g| g.segment_clear(add(eye, scale(side, o)), at, false));
             if clear(0.0) && clear(1.0) && clear(-1.0) {
                 found.push(c.id);
             }
@@ -21397,7 +21445,7 @@ impl Play {
         }
         let before = self.state.items.get(&id).copied().unwrap_or(0);
         let marker = self.quick.marker;
-        self.use_item_apply(id);
+        self.use_item_apply(id, notify);
         // Only a use through the marker clears it at the last copy; the item screen's leaves it, so the next one found is
         // the quick item again (SPEC-0021 Quick-item selection marker).
         if !notify {
@@ -21436,18 +21484,24 @@ impl Play {
 
     /// The use past the use-request gate (SPEC-0021 Using an equipped item): the revive, the Starlight, the buffs, the
     /// cure and the heals, each taking one when it goes through.
-    fn use_item_apply(&mut self, id: u16) {
+    fn use_item_apply(&mut self, id: u16, notify: bool) {
         // SPEC-0053 3.8 b: the Potion of Revival (item 50), in mode 2 with the partner dead,
         // heals the partner to its maximum and requests a switch to it (extra flag set).
         if id == 50 {
-            let revive = self.swap_mode == 2 && self.parked.as_ref().is_some_and(|p| p.hp <= 0);
-            if revive {
-                // (Not while a switch runs: the partner would stand up and the potion be kept.)
-                let up = self.swap.is_none();
+            let fallen = self.parked.as_ref().filter(|p| self.swap_mode == 2 && (p.hp <= 0 || p.down)).map(|p| (p.hp, p.down));
+            if let Some(was) = fallen {
+                // (Not while a switch runs, nor when it is refused: the partner would stand up and the potion be kept.)
+                let up = self.swap.is_none() && !self.net_apart;
                 if let Some(p) = self.parked.as_mut().filter(|_| up) {
-                    p.hp = p.hp_max;
+                    (p.hp, p.down) = (p.hp_max, false);
                 }
-                if up && self.request_switch(true, true, true) {
+                // From the item screen the switch is silent, with no flash.
+                let taken = up && self.request_switch(true, notify, notify);
+                if let Some(p) = self.parked.as_mut().filter(|_| up && !taken) {
+                    (p.hp, p.down) = was;
+                }
+                if taken {
+                    self.stinger(15);
                     let left = {
                         let n = self.state.items.entry(id).or_insert(0);
                         *n = n.saturating_sub(1);
@@ -24827,9 +24881,11 @@ impl Play {
         if !self.parked.as_ref().is_some_and(|p| p.hp <= 0 || p.down) {
             self.stinger(3);
         }
-        // The "knocked out" voice cue, at the hero, do-not-restart.
-        let p = self.player.loco.position();
-        self.sound.play(neopets_sim::sound::VOICE, 2, neopets_sim::sound::Play { emitter: Some(p), do_not_restart: true, ..Default::default() });
+        // The "knocked out" voice cue, at the hero, once (the deadly ground runs this again every tick).
+        if self.player.loco.state != hero_states::DEAD {
+            let p = self.player.loco.position();
+            self.sound.play(neopets_sim::sound::VOICE, 2, neopets_sim::sound::Play { emitter: Some(p), do_not_restart: true, ..Default::default() });
+        }
         if self.player.attack.take().is_some() {
             self.player.hit_list.clear();
         }
@@ -27669,6 +27725,24 @@ impl Play {
         let object_solids = if noclip || matches!(self.player.loco.state, 21 | 38 | 41) { Vec::new() } else { self.object_solids(hero_at) };
         // The storm arena's fallen towers, stood on more readily than a plain box (below).
         let tower_tops: Vec<contact::BoxShape> = if noclip || !self.storm_arena() { Vec::new() } else { (0..self.storm_landed).flat_map(crate::storm_arena::fallen_boxes).collect() };
+        // The hero ledge guard (SPEC-0018 Hero frame-record contact and ledge guard; SPEC-0040 Behavior 19): on in Tor's
+        // attack sub-states 2 to 10 and his running jumps' air attack, and for either hero who guards. The ground is
+        // looked for 3.0 ahead (behind while he guards), then along his velocity. (The original's probe starts at twice
+        // his height, which finds nothing right below sea level; it starts 10.0 above the feet here.)
+        let (guarding, forward, velocity) = (self.hero_guarding(), self.player.loco.facing, self.player.loco.body.velocity);
+        let sub = self.player.attack.as_ref().map(|a| a.sub);
+        let striking = self.hero_index != 1 && neopets_sim::hero::in_attack(false, hero_state, sub, self.player.loco.phase) && !neopets_sim::hero::strike_active(false, hero_state, sub, self.player.loco.phase);
+        let panel_guard = guarding || hero_state == hero_states::ATTACK;
+        let drop_ahead = |p: [f32; 3]| {
+            let s = if guarding { -3.0 } else { 3.0 };
+            let lower = |v: [f32; 3]| {
+                let q = [p[0] + v[0] * s, p[1], p[2] + v[2] * s];
+                let hit = world.probe(q[0], q[2], p[1] + 10.0);
+                !hit.found || p[1] - hit.height > contact::GUARD_DROP
+            };
+            lower(forward) || (velocity.iter().map(|c| c * c).sum::<f32>() > 0.0001 && lower(velocity))
+        };
+        let guard: Option<&dyn Fn([f32; 3]) -> bool> = if guarding || striking { Some(&drop_ahead) } else { None };
         self.player.loco.record_tick(
             self.player.root_step,
             |x, z, c| {
@@ -27719,13 +27793,13 @@ impl Play {
                             q[0] += dx / n as f32;
                             q[2] += dz / n as f32;
                             let w = walls_at(q[0], q[2]);
-                            contact::resolve_hero_walls(&mut q, vel, &w, contact::HERO_RADIUS, from);
+                            contact::resolve_hero_walls_guarded(&mut q, vel, &w, contact::HERO_RADIUS, from, guard);
                         }
                         p[0] = q[0];
                         p[2] = q[2];
                     }
                     let w = walls_at(p[0], p[2]);
-                    contact::resolve_hero_walls(p, vel, &w, contact::HERO_RADIUS, hero_at);
+                    contact::resolve_hero_walls_guarded(p, vel, &w, contact::HERO_RADIUS, hero_at, guard);
                     // A drawn placed object's own walls: the position is taken into the
                     // object's rest frame, pushed there and the push taken back to world space.
                     for (pose, walls) in if crate::envs::var_os("NEOPETS_NO_OBJ_WALLS").is_some() { Vec::new() } else { world.object_walls(p[0], p[2]) } {
@@ -27742,7 +27816,7 @@ impl Play {
                 // The level's ledges (part 46): their frame records are walls as the world's own are.
                 if wall_contact && !world.user_edges.is_empty() {
                     let w: Vec<WallEdge> = world.user_edges_near(p[0], p[2]).map(|f| WallEdge { face: f.face, run: f.run, top: f.top, length: f.length, height: f.height, kind: f.kind }).collect();
-                    contact::resolve_hero_walls(p, vel, &w, contact::HERO_RADIUS, hero_at);
+                    contact::resolve_hero_walls_guarded(p, vel, &w, contact::HERO_RADIUS, hero_at, guard);
                 }
                 // SPEC-0018 Zero-radius contact of a character, after the frame records (list A):
                 // each flat rectangle wall of the world (kinds 4 and 7, third extent 0 or less,
@@ -27750,10 +27824,29 @@ impl Play {
                 // touches by the one-face test slides the hero: the position moves r - S along its
                 // normal and the velocity into it is removed (the user's report 279: 985's
                 // south-west sealing wall let him through). The earlier point is the tick's start;
-                // not built: floors and ceilings, the predicted-point retry, a depth of 0 or less
-                // (the gate's second case) and the last-displacement correction.
+                // not built: floors (one on the disc), a depth of 0 or less (the gate's second case)
+                // and the last-displacement correction. A miss is tried at the predicted point (P + v/30),
+                // whose touch takes the velocity into the wall only. A flat ceiling stops a rising hero
+                // dead, and he drops.
                 if wall_contact {
                     for (origin, axes, extents) in &flat_walls {
+                        if vel[1] > 0.0 && contact::flat_ceiling(*origin, *axes, *extents, *p, hero_at, contact::HERO_RADIUS, neopets_sim::climb::HEIGHT) {
+                            *vel = [0.0; 3];
+                            touched.set(true);
+                            continue;
+                        }
+                        let ahead: [f32; 3] = std::array::from_fn(|k| p[k] + vel[k] / 30.0);
+                        let now = contact::flat_wall_depth(*origin, *axes, *extents, *p, hero_at, contact::HERO_RADIUS);
+                        if now.is_none() && contact::flat_wall_depth(*origin, *axes, *extents, ahead, hero_at, contact::HERO_RADIUS).is_some_and(|d| d > 0.0) {
+                            let n = axes[2];
+                            let vn = n[0] * vel[0] + n[1] * vel[1] + n[2] * vel[2];
+                            if vn < 0.0 {
+                                for k in 0..3 {
+                                    vel[k] -= vn * n[k];
+                                }
+                                touched.set(true);
+                            }
+                        }
                         if let Some(depth) = contact::flat_wall_depth(*origin, *axes, *extents, *p, hero_at, contact::HERO_RADIUS).filter(|&d| d > 0.0) {
                             let n = axes[2];
                             for k in 0..3 {
@@ -27777,8 +27870,10 @@ impl Play {
                 // is tried at the predicted point (P + v/30), whose touch removes the velocity into
                 // the face only (push 0). User's reports 301 and 302: walking up 986's vine wall
                 // beside the grab window took the hero through it and off the walkway's end.
-                // Not built: the floor branch (top faces, ceilings), the deeper +10 copy of state
-                // 13, the edge offer and the ladder object-wall flag; the panels of moving objects.
+                // While he attacks or guards, a record he does not touch is tested again 10.0 deeper and
+                // from both sides, so he does not lunge off the top of a climb (`contact::panel_guard_depth`).
+                // Not built: the floor branch (top faces, ceilings), the edge offer and the ladder
+                // object-wall flag; the panels of moving objects.
                 if !noclip && !matches!(hero_state, 21 | 38 | 41) {
                     let r = contact::HERO_RADIUS;
                     for panel in &world.panels {
@@ -27796,6 +27891,13 @@ impl Play {
                         } else {
                             let ahead: [f32; 3] = std::array::from_fn(|k| p[k] + vel[k] / 30.0);
                             if wall(ahead, *p).is_none() {
+                                let deep = panel_guard.then(|| contact::panel_guard_depth(panel.normal, panel.u, panel.v, panel.lu, panel.lv, panel.kind, *p, earlier, r)).flatten();
+                                if let Some(depth) = deep.filter(|d| d.abs() > 0.05 && d.abs() <= r) {
+                                    for k in 0..3 {
+                                        p[k] += n[k] * depth;
+                                    }
+                                    touched.set(true);
+                                }
                                 continue;
                             }
                         }
@@ -33016,7 +33118,8 @@ fn followed(loco: &Locomotion, world: &World) -> Followed {
     // SPEC-0027 follow step 5: the height is a quarter in hero state 21.
     let height = if loco.state == hero_states::PANEL { 0.25 * HERO_HEIGHT } else { HERO_HEIGHT };
     let step = loco.last_step_length();
-    Followed { position: shown, facing: loco.facing, height, moving: loco.moved(), ground_kind, locked: loco.camera_locked(), step, pushing: loco.state == hero_states::BLOCK, lock_at: loco.lock_at }
+    let heading = if (2..=6).contains(&loco.state) && loco.moved() { loco.target } else { loco.facing };
+    Followed { position: shown, facing: loco.facing, heading, height, moving: loco.moved(), ground_kind, locked: loco.camera_locked(), step, pushing: loco.state == hero_states::BLOCK, lock_at: loco.lock_at }
 }
 
 /// The eye wall push (SPEC-0027 Walls): the cell's frame records other than type 6, then the

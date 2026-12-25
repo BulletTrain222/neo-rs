@@ -134,6 +134,13 @@ impl DeathFlow {
         id
     }
 
+    /// An accepted switch to the standing partner ends a game over that was about to start (the original lets it run on,
+    /// so a Potion of Revival used after the last hero's fall was wasted: SPEC-0053 3.8; fixed here).
+    pub fn partner_stands_in(&mut self) {
+        self.mode = 0;
+        self.timer_e.stop();
+    }
+
     /// The game-over page: the hand-over pass sets the counter to 0.
     pub fn hand_over(&mut self) {
         self.page = Some(0);
@@ -237,6 +244,10 @@ mod tests {
         assert!(!d.timer_e.running());
         d.handler(None, clip(34, 0.95), true);
         assert!(!d.timer_e.running(), "an accepted switch starts no timer");
+        (d.mode, d.timer_e) = (1, Timer::default());
+        d.timer_e.start();
+        d.partner_stands_in();
+        assert_eq!((d.mode, d.timer_e.running()), (0, false));
         d.handler(None, clip(34, 0.96), false);
         assert_eq!(d.mode, 1);
         let fired = (0..91).map(|_| d.pass().game_over).position(|g| g);

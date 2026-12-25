@@ -386,6 +386,12 @@ impl WallEdge {
     /// than r behind) is put back in front (this build's guard against stepping through a wall
     /// in one tick).
     pub fn hero_push(&self, p: Vec3, r: f32, from: Vec3) -> Option<Vec3> {
+        self.hero_touch(p, r, from, self.kind == 6, 0.0)
+    }
+
+    /// `hero_push` with the record's depth grown by `deep`, from both sides when `two_sided` (the ledge guard's copy:
+    /// 10.0 deeper and two-sided).
+    fn hero_touch(&self, p: Vec3, r: f32, from: Vec3, two_sided: bool, deep: f32) -> Option<Vec3> {
         let n = [self.face[0], self.face[1], self.face[2]];
         if self.length <= 0.0 || self.top[1] == 0.0 {
             return None;
@@ -393,7 +399,7 @@ impl WallEdge {
         let (mut a, b) = (plane(self.face, p), plane(self.face, from));
         let mut flip = 1.0;
         if a < 0.0 && b < 0.0 {
-            if self.kind != 6 {
+            if !two_sided {
                 return None;
             }
             flip = -1.0;
@@ -405,7 +411,7 @@ impl WallEdge {
         }
         let band = |q: Vec3| {
             let t = self.edge_height(q);
-            q[1] < t - 0.3 && q[1] > t - self.height - crate::climb::HEIGHT
+            q[1] < t - 0.3 && q[1] > t - self.height - deep - crate::climb::HEIGHT
         };
         if !(band(p) || band(from)) {
             return None;
@@ -543,9 +549,23 @@ pub fn flyer_walls(p: &mut Vec3, v: &mut Vec3, from: Vec3, walls: &[WallEdge], r
 /// slide response's velocity clip (SPEC-0018 Slide response step 3): a velocity `v` into a
 /// pushing face loses its component along the face normal. Reports whether any record pushed.
 pub fn resolve_hero_walls(p: &mut Vec3, v: &mut Vec3, walls: &[WallEdge], r: f32, from: Vec3) -> bool {
+    resolve_hero_walls_guarded(p, v, walls, r, from, None)
+}
+
+/// How much deeper the ledge guard's copy of a wall record is.
+pub const GUARD_DEPTH: f32 = 10.0;
+
+/// The drop the ledge guard holds a hero back from.
+pub const GUARD_DROP: f32 = 2.0;
+
+/// `resolve_hero_walls` with the hero ledge guard (SPEC-0018 Hero frame-record contact and ledge guard; SPEC-0040
+/// Behavior 19): while it is on (`drop`, telling whether the ground before the hero at a place is more than 2.0 lower),
+/// a record he does not touch is tested again 10.0 deeper and from both sides, and holds him where the ground drops.
+pub fn resolve_hero_walls_guarded(p: &mut Vec3, v: &mut Vec3, walls: &[WallEdge], r: f32, from: Vec3, drop: Option<&dyn Fn(Vec3) -> bool>) -> bool {
     let mut hit = false;
     for w in walls {
-        if let Some(d) = w.hero_push(*p, r, from) {
+        let touch = w.hero_push(*p, r, from).or_else(|| drop.and_then(|d| w.hero_touch(*p, r, from, true, GUARD_DEPTH).filter(|_| d(*p))));
+        if let Some(d) = touch {
             p[0] += d[0];
             p[2] += d[2];
             let len = d[0].hypot(d[2]);
@@ -614,6 +634,28 @@ pub fn panel_wall_depth(normal: [f32; 4], u: [f32; 4], v: [f32; 4], lu: f32, lv:
     let run = |q: Vec3| (-r..=lu + r).contains(&plane(u, q));
     let up = |q: Vec3| (-r..=d - 0.01).contains(&plane(v, q));
     ((run(p) || run(b)) && (up(p) || up(b))).then_some(r - s)
+}
+
+/// The panel test's deeper copy, for a hero attacking or guarding (SPEC-0018 Hero object walls): the record 10.0 deeper
+/// and from both sides, with no look for a drop. Returns the push along the normal (negative from behind).
+pub fn panel_guard_depth(normal: [f32; 4], u: [f32; 4], v: [f32; 4], lu: f32, lv: f32, kind: i8, p: Vec3, b: Vec3, r: f32) -> Option<f32> {
+    let behind = plane(normal, p) < 0.0 && plane(normal, b) < 0.0;
+    let n = if behind { normal.map(|c| -c) } else { normal };
+    panel_wall_depth(n, u, v, lu, lv + GUARD_DEPTH, kind, p, b, r).map(|d| if behind { -d } else { d })
+}
+
+/// A flat rectangle (kinds 4 and 7 with a third extent of zero or less) as a ceiling over a character of height `h`
+/// (SPEC-0018 Zero-radius contact of a character, "A ceiling"): a down-facing plane less than `h` above the feet, with the
+/// position `p` or the tick's start `q` inside the outline grown by `r`.
+pub fn flat_ceiling(origin: Vec3, axes: [Vec3; 3], extents: [f32; 3], p: Vec3, q: Vec3, r: f32, h: f32) -> bool {
+    let n = axes[2];
+    if n[1] >= -0.9 {
+        return false;
+    }
+    let rel = |x: Vec3| [x[0] - origin[0], x[1] - origin[1], x[2] - origin[2]];
+    let s = dot(rel(p), n);
+    let inside = |axis: Vec3, e: f32| [p, q].iter().any(|&x| (-r..=e + r).contains(&dot(rel(x), axis)));
+    (0.0..h).contains(&s) && inside(axes[1], extents[1]) && inside(axes[0], extents[0])
 }
 
 /// A flat rectangle (kinds 4 and 7 with a third extent of zero or less) as a wall for a moving

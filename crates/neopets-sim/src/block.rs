@@ -583,6 +583,29 @@ pub fn face(b: &Block, distance: f32, hero: Vec3, facing: Vec3) -> Option<u8> {
     (dot(facing, b.direction(m)?) > 0.0).then_some(m as u8)
 }
 
+/// Whether face `m` of block `k` can be grabbed or climbed onto (SPEC-0033 Behavior 15A, selector 0), `u` being the way
+/// from the block to the hero: the pull-back point, S + 1.5 from the centre, stands on the block's own floor patch or
+/// within 0.75 of the ground under the block; the way from 0.75 S to S + 3.0, both 1.5 up, is clear of walls; and the
+/// middle of the face is in no other block. `clear` is the world's segment test.
+pub fn grabbable(blocks: &[Block], k: usize, m: u8, foot: &Footing, clear: &dyn Fn(Vec3, Vec3) -> bool) -> bool {
+    let b = &blocks[k];
+    let Some(d) = b.direction(m as i32) else { return false };
+    let at = |f: f32, up: f32| [b.position[0] - d[0] * f, b.position[1] + up, b.position[2] - d[2] * f];
+    let back = at(b.size + 1.5, 0.0);
+    let on_patch = b.footprint.is_none_or(|p| (foot.inside)(p, back[0], back[2]));
+    let level = || {
+        let h = |q: Vec3| (foot.ground)(q[0], q[2], q[1] + 3.0);
+        h(back).zip(h(b.position)).is_some_and(|(a, c)| (a - c).abs() <= 0.75)
+    };
+    let face = at(0.5 * b.size, 0.0);
+    let beside = |o: &Block| {
+        let c = [face[0] - o.position[0], 0.0, face[2] - o.position[2]];
+        let half = 0.5 * o.size + 0.25;
+        dot(c, o.a).abs() < half && dot(c, o.b).abs() < half && (face[1] + 0.25 > o.position[1]) && (face[1] - 0.25 < o.position[1] + o.height)
+    };
+    (on_patch || level()) && clear(at(0.75 * b.size, 1.5), at(b.size + 3.0, 1.5)) && !blocks.iter().enumerate().any(|(i, o)| i != k && o.active != 0 && beside(o))
+}
+
 /// What state 18 asks of the hero this tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HoldStep {

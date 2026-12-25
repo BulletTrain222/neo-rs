@@ -159,6 +159,9 @@ impl Default for CameraPad {
 pub struct Followed {
     pub position: Vec3,
     pub facing: Vec3,
+    /// The movement heading: the way the stick points while he walks or runs, else his facing. The camera reset goes
+    /// behind it (SPEC-0027 Recentre pass, corrected 2026-12: the two differ while he turns).
+    pub heading: Vec3,
     pub height: f32,
     /// Recentring gate T: the hero moved in its last motion step and is not in state 1.
     pub moving: bool,
@@ -714,7 +717,7 @@ impl FollowCamera {
         // Either test blocks: the line from the focus, or the buried probe (ground more than 5
         // above the focus under a ceiling 5 above it).
         let blocked = |e: Vec3| !line(e, f) || ground(e[0], e[2], f[1] + 5.0) > f[1] + 5.0;
-        let flat = |sign: f32| [sign * d * hero.facing[0], 0.0, sign * d * hero.facing[2]];
+        let flat = |sign: f32| [sign * d * hero.heading[0], 0.0, sign * d * hero.heading[2]];
         let front = {
             let q = polar(flat(1.0));
             [q[0], q[1], elevation]
@@ -834,7 +837,27 @@ mod tests {
     }
 
     fn still(height: f32) -> Followed {
-        Followed { position: [0.0; 3], facing: [0.0, 0.0, 1.0], height, moving: false, ground_kind: None, locked: false, step: 0.0, pushing: false, lock_at: None }
+        Followed { position: [0.0; 3], facing: [0.0, 0.0, 1.0], heading: [0.0, 0.0, 1.0], height, moving: false, ground_kind: None, locked: false, step: 0.0, pushing: false, lock_at: None }
+    }
+
+    #[test]
+    fn the_hero_fades_as_the_camera_closes_in() {
+        let hero = still(0.0);
+        let mut c = camera_at([0.0, 0.0, -1.9517], &hero);
+        (c.focus, c.fade) = ([0.0; 3], 128.0);
+        let levels: Vec<f32> = (0..24)
+            .map(|_| {
+                c.fade_step();
+                c.fade
+            })
+            .collect();
+        assert!(levels[0] == 123.0 && levels[22] == 13.0 && (levels[23] - 9.76).abs() < 0.01, "{levels:?}");
+        c.eye = [0.0, 0.0, -1.5];
+        c.fade_step();
+        assert_eq!(c.fade, 0.0);
+        c.eye = [0.0, 0.0, -9.0];
+        c.fade_step();
+        assert_eq!(c.fade, 5.0);
     }
 
     fn camera_at(eye: Vec3, hero: &Followed) -> FollowCamera {
@@ -1058,7 +1081,7 @@ mod tests {
     fn pull_in_drops_to_focus_height_and_halves_under_high_ground() {
         // SPEC-0027 Placement: P (10, 0, 5), f (0.6, 0, 0.8), height H: the posed eye (4, ·, -3)
         // becomes (4, H, -3), or (7, H, 1) when the ground there is above H + 5.
-        let hero = Followed { locked: false, step: 0.0, pushing: false, position: [10.0, 0.0, 5.0], facing: [0.6, 0.0, 0.8], height: 3.5, moving: false, ground_kind: None, lock_at: None };
+        let hero = Followed { locked: false, step: 0.0, pushing: false, position: [10.0, 0.0, 5.0], facing: [0.6, 0.0, 0.8], heading: [0.6, 0.0, 0.8], height: 3.5, moving: false, ground_kind: None, lock_at: None };
         let mut c = FollowCamera::attach(&hero, none, |_| {});
         c.pull_in(&hero, [4.0, 2.5, -3.0], none, |_| {});
         assert!((c.eye[0] - 4.0).abs() < 1e-5 && c.eye[1] == 3.5 && (c.eye[2] + 3.0).abs() < 1e-5);

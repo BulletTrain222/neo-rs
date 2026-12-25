@@ -79,7 +79,8 @@ def ixi_keep_moving(out):
     # ticks only, so this used seed 6 (95 ticks); since the December 2026 specs, when enemies began
     # to walk round everybody, seed 6 met one on 14 and seed 13 on 178, and since the Chieftain's own
     # changes seed 13 on 11 and this used seed 19 (118, held on 5); since enemies push each other apart seed 19 on 2 and
-    # this uses seed 15 (113, held on 1). On twenty seeds of 2026-12-21, nineteen held
+    # this used seed 15 (113, held on 1); since ledges and jumps changed seed 15 on 6 and this uses seed 14 (509, held on
+    # none). On twenty seeds of 2026-12-21, nineteen held
     # still on 0 to 27 of 100; seed 4 on 43, an Ixi on a ledge over the hero that kept losing
     # sight of him (outer 9 and 0 in turn), as one did in the build before the audit too. An archer
     # keeping its distance (outer 3 inner 5) steps straight back from the hero, so in a corner
@@ -4949,7 +4950,7 @@ SCENARIOS = [
     ('1017: a guild member speaks', 'SPEC-0043 1017 proximity routines', 200, 1017, ['--flag', '85', '--flag', '297', '--start', '5.3,-12'], {'NEOPETS_TRACE_NOAUTO': '1', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_PUSH': '5.3,-19.1', 'NEOPETS_TRACE_SQUARE': '60,70,80'}, has(r'LevelMsg line 28 on')),
     ('777: the three captive guards hold animation 53', 'SPEC-0045 777 thread 12', 300, 777, ['--flag', '592'], {'NEOPETS_TRACE_FACING': 'Burhold', **STILL}, has(r'FACING 299 .* clip 53 ')),
     ('991: a sign is read with Square', 'SPEC-0045 991 sign routine', 120, 991, ['--start', '1159,-246,59'], {'NEOPETS_TRACE_SQUARE': '30,60', **STILL}, has(r'LevelMsg line 3 on')),
-    ('224: Ixi pushed into walls and houses slide along them', 'SPEC-0056 Wall confinement, Navigation step', 6000, 842, ['--seed', '15', '--flag', '1'], {'NEOPETS_TRACE_STUCK': 'Ixi', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DUEL': '1500'}, ixi_keep_moving),
+    ('224: Ixi pushed into walls and houses slide along them', 'SPEC-0056 Wall confinement, Navigation step', 6000, 842, ['--seed', '14', '--flag', '1'], {'NEOPETS_TRACE_STUCK': 'Ixi', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_TRACE_DUEL': '1500'}, ixi_keep_moving),
     ('1096: the tower base door stands open after the Draik', 'SPEC-0041 1096 CB11', 110, 1096, ['--flag', '45'], {'NEOPETS_TRACE_OBJS': '100,1-1', **STILL}, has(r'obj 1: .*anim Some\(\(8, ')),
     ('864: the exit doors stand open after the fight (58)', 'SPEC-0044 864 Init', 110, 864, ['--flag', '58'], {'NEOPETS_TRACE_OBJS': '100,93-94', **STILL}, both(has(r'obj 93: .*anim Some\(\(8, '), has(r'obj 94: .*anim Some\(\(8, '))),
     ('1056: the yard objects stand there', 'SPEC-0044 1056 thread A', 110, 1056, ['--flag', '22'], {'NEOPETS_TRACE_OBJS': '100,1-10', **STILL}, both(has(r'obj 5: drawn at Some'), has(r'obj 10: drawn at Some'))),

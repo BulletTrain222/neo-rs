@@ -2,9 +2,8 @@
 //! rules, the L1 and R1 chord, the switch-ready gate and the swap task, which the host runs one
 //! tick at a time and which tells the host what to do at each step.
 //!
-//! Not covered: the one-shot states 0x33 of the outgoing and incoming heroes (their animation
-//! is not given; the task does not wait on them), the sound settle, the HUD portrait swing, and
-//! mode 4's own-spot placement (mode 4 has no writer).
+//! Not covered: the one-shot of the incoming hero, the sound settle, and mode 4's own-spot
+//! placement (mode 4 has no writer).
 
 /// Rule M (boot, new game and start-point loads): flag 220 clear gives mode 0; 220 set and 248
 /// clear gives 1; both give 2.
@@ -85,7 +84,8 @@ pub enum Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Start,
-    /// Waiting at least three ticks and until the fade has reached its target.
+    /// Waiting at least three ticks and until the fade has reached its target and the outgoing
+    /// hero's exit motion has ended.
     Settle(u32),
     Exchange,
     FadeIn,
@@ -104,6 +104,9 @@ pub struct Task {
     phase: Phase,
 }
 
+/// This build's guard: an exit motion that never ends holds the exchange back no longer than this.
+const EXIT_LIMIT: u32 = 60;
+
 /// The hold: trunc(0.7 x 60) with the console's truncating multiply, 41 ticks.
 pub fn hold_ticks() -> u32 {
     ps2_float::fpu::mul(0.7, 60.0) as u32
@@ -117,15 +120,16 @@ impl Task {
         Self { target, extra, effects, flash, carried, phase: Phase::Start }
     }
 
-    /// One tick: `fade_done` is the fade alpha at its target. Returns the step the host runs.
-    pub fn tick(&mut self, fade_done: bool) -> Option<Step> {
+    /// One tick: `fade_done` is the fade alpha at its target, `exit_done` the outgoing hero's exit
+    /// motion at its end (or none playing). Returns the step the host runs.
+    pub fn tick(&mut self, fade_done: bool, exit_done: bool) -> Option<Step> {
         match self.phase {
             Phase::Start => {
                 self.phase = Phase::Settle(0);
                 Some(Step::Start { flash: self.flash, effects: self.effects })
             }
             Phase::Settle(n) => {
-                if n + 1 >= 3 && fade_done {
+                if n + 1 >= 3 && fade_done && (exit_done || n >= EXIT_LIMIT) {
                     self.phase = Phase::Exchange;
                 } else {
                     self.phase = Phase::Settle(n + 1);
@@ -206,10 +210,10 @@ mod tests {
         assert_eq!(hold_ticks(), 41);
         // A dead outgoing hero carries state 1.
         let mut t = Task::new(1, true, true, true, 16, true);
-        assert_eq!(t.tick(true), Some(Step::Start { flash: true, effects: true }));
+        assert_eq!(t.tick(true, true), Some(Step::Start { flash: true, effects: true }));
         let mut steps = Vec::new();
         for _ in 0..80 {
-            if let Some(s) = t.tick(true) {
+            if let Some(s) = t.tick(true, true) {
                 steps.push(s);
                 if s == Step::Done {
                     break;
@@ -219,12 +223,12 @@ mod tests {
         assert_eq!(steps, vec![Step::Exchange, Step::EndFlags { flash: true, effects: true }, Step::Carry { state: 1, extra: true }, Step::Done]);
         // Without the flash the hold is exactly 41 ticks after the carry.
         let mut t = Task::new(0, false, false, false, 3, false);
-        t.tick(true);
+        t.tick(true, true);
         let mut n = 0;
         let mut after_carry = None;
         loop {
             n += 1;
-            match t.tick(true) {
+            match t.tick(true, true) {
                 Some(Step::Carry { state, .. }) => {
                     assert_eq!(state, 3);
                     after_carry = Some(n);
