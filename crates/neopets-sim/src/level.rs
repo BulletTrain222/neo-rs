@@ -4286,7 +4286,9 @@ fn road_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             out.push(Action::LoadRegion { slot: 0, region: region(3) });
         } else {
             // The first visit: thread B loads set 0 (S1 waits for it) and loops animation 1
-            // on entities 1, 2 and 0; triggers S1 (index 1) and T0 (index 0).
+            // on entities 1, 2 and 0; triggers S1 (index 1) and T0 (index 0). With 126 off the scene plays
+            // again (SPEC-0070 A7.3, SPEC-0069 K6.2: a save made in the fight left the robbers standing).
+            state.set(124, false);
             out.extend([Action::LoadRegion { slot: 0, region: region(0) }, Action::WaitLoads, Action::Sleep { ticks: 1 }]);
             for entity in [1, 2, 0] {
                 out.push(Action::EntityAnim { entity, anim: 1, looped: true, wait: false, free: false });
@@ -4374,7 +4376,7 @@ fn road_end(pack: u32) -> Vec<Action> {
     v.extend([DeactivateEntity { entity: 9 }, ReturnCamera { preset: -1, release: true }, Sleep { ticks: 45 }, LetterBox { on: false, seconds: 1.0, wait: false }]);
     // The last stinger at volume 1.2 (SPEC-0042 678 End scene, correction answered 2026-11-28).
     v.extend([wait(1.0), Message { line: 2 }, ActivateEntity { entity: 10 }, PlayStinger { id: 4, volume: 1.2 }]);
-    v.extend([HitPointsPercent { entity: 10, percent: 25.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true, free: false }, Agro { entity: 10 }]);
+    v.extend([HitPointsPercent { entity: 10, percent: 100.0 }, EntityAnim { entity: 10, anim: 10, looped: false, wait: true, free: false }, Agro { entity: 10 }]);
     // The fight watch sets 125 once the scene has ended.
     v.push(SetFlag { flag: 125, on: true });
     v
@@ -7193,6 +7195,11 @@ fn mayor_842() -> Vec<Action> {
         Action::FadeIn { seconds: 1.0, wait: false },
         Action::SetFlag { flag: 56, on: true },
         Action::SetFlag { flag: 201, on: true },
+        // The Chieftain beaten before the raid (an old save; SPEC-0070 C10): the raid is over too, or its ring round the
+        // yard would stand for ever.
+        Action::SetFlag { flag: 54, on: true },
+        Action::SetFlag { flag: 198, on: true },
+        Action::SetFlag { flag: 199, on: true },
         Action::Sleep { ticks: 1 },
         Action::ReturnCamera { preset: -1, release: true },
     ]);
@@ -10591,74 +10598,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // SPEC-0041 800 CB5 (trigger 1, entering, 55 clear, stage A not done): stage A (the
         // camera and dialogue lines 0 to 6 with entities 10 and 11, after the boss-fight refill
         // of instance 2), then the stage chain armed.
-        (800, 5) if call.object && call.state == 1 && !state.flag(55) && state.word(pack, 1) == 0 => {
-            state.set_word(pack, 1, 1);
-            // SPEC-0041 800 Stage A in the spec's order (correction answered 2026-11-28): the
-            // first slot reset (the three ambient Henchmen released), entity 10's animation 0
-            // twice before and after the cuts, the hero's walk, the cuts to cameras 13 (speed 1.6)
-            // and 11, lines 0 to 6 under cameras 11, 10, 8, 9, 8, 10, 11 (8 and 9 waited at speed
-            // 1.5) with lines 0, 3 and 6 spoken by entity 10, 2 and 4 by entity 11, and 1 and 5
-            // shown while entity 9 loops animation 31; then camera 7, the Henchmen's animations
-            // 10 and 44, the hero to locator 14, the camera back, SetAI_Agro on 10 and 11, the
-            // weapon ready, the letterbox off, 9, 10 and 11 back to idle and a 0.7 s fade in.
-            // The default idle animation calls and the 1.7 s and 1.5 s loop lengths are not
-            // reproduced (the loops are left to the return to idle).
-            let cut = |track, speed| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed }, Action::FadeIn { seconds: 0.4, wait: false }];
-            let anim = |entity, anim, looped| Action::EntityAnim { entity, anim, looped, wait: false, free: false };
-            let v = &mut out.actions;
-            v.extend([
-                Action::HoldHero,
-                Action::FadeOut { seconds: 0.5, wait: true },
-                Action::BossFight { instance: 2 },
-                Action::LoadRegion { slot: 0, region: None },
-                Action::MoveEntity { entity: 10, locator: 25, face: true },
-                Action::MoveEntity { entity: 11, locator: 26, face: true },
-                anim(10, 0, false),
-                anim(10, 0, false),
-                Action::LetterBox { on: true, seconds: 1.0, wait: false },
-                Action::FadeIn { seconds: 0.3, wait: false },
-                Action::PlayCamera { track: 6, wait: false, end: 1, speed: 0.8 },
-                anim(9, 8, false),
-                Action::WalkHero { locator: 13, wait: true, orient: false },
-                wait(0.5),
-            ]);
-            v.extend(cut(13, 1.6));
-            v.extend([anim(10, 8, true), Action::Sleep { ticks: 45 }, anim(11, 8, true), wait(2.5)]);
-            v.extend(cut(11, 1.0));
-            v.extend([anim(10, 0, false), anim(10, 0, false)]);
-            for (line, track) in (0..=6u16).zip([11usize, 10, 8, 9, 8, 10, 11]) {
-                if line > 0 {
-                    let waited = matches!(track, 8 | 9);
-                    v.push(Action::PlayCamera { track, wait: waited, end: 1, speed: if waited { 1.5 } else { 1.0 } });
-                }
-                match line {
-                    0 | 3 | 6 => v.push(Action::Converse { entity: 10, line }),
-                    2 | 4 => v.push(Action::Converse { entity: 11, line }),
-                    _ => v.extend([anim(9, 31, true), Action::Message { line }, Action::ReleaseEntity { entity: 9 }]),
-                }
-            }
-            v.extend([
-                Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
-                anim(10, 10, false),
-                Action::Sleep { ticks: 15 },
-                Action::EntityAnim { entity: 11, anim: 10, looped: false, wait: true, free: false },
-                anim(10, 44, true),
-                wait(0.2),
-                anim(11, 44, true),
-                wait(1.0),
-                Action::FadeOut { seconds: 0.5, wait: true },
-                Action::MoveHero { locator: 14 },
-                Action::ReturnCamera { preset: -1, release: true },
-                Action::Agro { entity: 10 },
-                Action::Agro { entity: 11 },
-                Action::Equip { on: true },
-                Action::LetterBox { on: false, seconds: 1.0, wait: false },
-                Action::ReleaseEntity { entity: 9 },
-                Action::ReleaseEntity { entity: 10 },
-                Action::ReleaseEntity { entity: 11 },
-                Action::FadeIn { seconds: 0.7, wait: false },
-            ]);
-        }
+        (800, 5) if call.object && call.state == 1 && !state.flag(55) && state.word(pack, 1) == 0 => out.actions = chieftain_800(state),
         // SPEC-0041 822 CB3 (trigger 2, entering, after the first arrival): object 7 (the gate), the
         // walk to point 6, its clip and 0.5 s, then value 50 for eW 60 and the load of eW 60 (864).
         (822, 3) if call.object && call.state == 1 && state.word(pack, 5) != 0 => {
@@ -15208,6 +15148,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // flags 55 and 200). Level states 1 and 3 come from the Chieftain's controller (R-0164); stage
         // D activates placement id 12, ordinal 0 of the slot holding set 5 (stage A's boss-fight refill is in CB5).
         800 => {
+            // This build saves anywhere: a hero loaded down in the basin (x 457 to 518, z 2362 to 2426) has passed the ramp's
+            // trigger, and without the fight there is hardly a way out (SPEC-0070 C9.1).
+            let p = state.hero.position;
+            if !state.flag(55) && state.word(pack, 1) == 0 && !dialog && (457.0..518.0).contains(&p[0]) && (2362.0..2426.0).contains(&p[2]) && p[1] < 300.0 {
+                return chieftain_800(state);
+            }
             let w = |s: &GameState, k| s.word(800, k);
             if w(state, 1) == 1 && w(state, 2) == 0 && state.ai_dead.contains(&10) && state.ai_dead.contains(&11) {
                 state.set_word(pack, 2, 1);

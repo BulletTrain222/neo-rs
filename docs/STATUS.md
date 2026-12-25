@@ -3010,6 +3010,7 @@
 - **A hero who is down in a scene (SPEC-0055 2 and 8B; December 2026 specs):** hero clips, loops, idles, long falls and throws leave a dead or dying hero alone; a script's MoveHero ends what the scene had started. An original bug (he stands up at 0 health) is fixed.
 - **Scripted walks (SPEC-0033, SPEC-0071; this build's own guard):** a hero who comes no nearer to the point for 5 s is put there.
 - **Talks (SPEC-0070 B9, SPEC-0045 909, SPEC-0039 thread 2 and 748; December 2026 specs):** the farm family's lines by hero, the greeting of 1133, the talk partner in 748 with flag 10 (the original asks the wrong one: fixed). By reading and unit tests.
+- **678, 800 and 842 (SPEC-0070 A7.3, C10; SPEC-0041 800; December 2026 specs):** the road fight and the Chieftain start again after a save made inside them; with the Chieftain beaten the raid is over too. The Raider scene is a helper of its own.
 
 ## Verified
 
