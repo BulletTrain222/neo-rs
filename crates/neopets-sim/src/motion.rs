@@ -46,6 +46,8 @@ pub struct Body {
     /// SPEC-0040 Behavior 14A item 6b: the vertical displacement this tick of the moving placed
     /// object the record stands on (its platform pointer is set), or None on ordinary ground.
     pub platform_dy: Option<f32>,
+    /// The height of a moving top he was put on this tick, where the tick leaves him.
+    top: Option<f32>,
 }
 
 impl Body {
@@ -62,6 +64,7 @@ impl Body {
             normal: [0.0, 1.0, 0.0],
             floor: false,
             platform_dy: None,
+            top: None,
         }
     }
 
@@ -141,10 +144,12 @@ impl Body {
     fn constrain_platform(&mut self, d: f32) {
         let k = TIME_SCALE;
         let c = self.gap + d + (self.velocity[1] + self.force[1] / self.weight * k - d / k) * k;
-        if c >= 0.1 {
+        // A top that sinks under a hero who stood on it takes him along at once (this build's choice, as below).
+        let sinks = d < 0.0 && self.gap + d <= 0.1 && self.velocity[1] <= 0.0;
+        if c >= 0.1 && !sinks {
             return;
         }
-        if c > 0.0 {
+        if c > 0.0 && !sinks {
             self.velocity[1] = 1.05 * d / k;
             return;
         }
@@ -155,11 +160,14 @@ impl Body {
         for i in 0..3 {
             self.force[i] -= fn_ * n[i];
         }
+        // On the top, where the end of the tick leaves him too. (The original leaves him 0.05 under a rising top and
+        // hovering 0.2 to 0.4 over a sinking one: this build's choice, the user's report 49 asked for no bobbing.)
         if !self.no_snap {
             let g = self.gap * n[1];
             for i in 0..3 {
                 self.position[i] -= n[i] * g;
             }
+            self.top = Some(self.position[1]);
             self.gap = 0.0;
         }
     }
@@ -201,6 +209,9 @@ impl Body {
             self.force[k] = 0.0;
             self.position[k] += self.velocity[k] * TIME_SCALE;
         }
+        if let Some(y) = self.top.take() {
+            self.position[1] = y;
+        }
     }
 }
 
@@ -210,8 +221,8 @@ mod tests {
 
     #[test]
     fn sinking_platform_vector() {
-        // SPEC-0040 item 6b test vector: pack 1382 object 27 sinking 0.2217 a tick, the hero on it
-        // with gap 0, vy 0 and no force: c' = 0, so vy = 1.05 x -6.65 = -6.98 and he sinks with it.
+        // Pack 1382 object 27 sinking 0.2217 a tick, the hero on it with gap 0, vy 0 and no force: c' = 0, so
+        // vy = 1.05 x -6.65 = -6.98 and he sinks with it.
         let mut b = Body::new([0.0; 3], HERO_WEIGHT);
         b.platform_dy = Some(-0.2217);
         b.constrain();
@@ -221,6 +232,20 @@ mod tests {
         b.platform_dy = Some(0.1);
         b.constrain();
         assert!((b.velocity[1] - 0.95 * 3.0).abs() < 1e-3);
+        // Carried up or down at a steady pace he ends every tick exactly on the top.
+        for d in [0.2f32, -0.22] {
+            let mut b = Body::new([0.0; 3], HERO_WEIGHT);
+            let mut top = 0.0;
+            for t in 0..40 {
+                top += d;
+                b.platform_dy = Some(d);
+                b.measure(|_, _, _| (top, [0.0, 1.0, 0.0]));
+                b.constrain();
+                b.gravity();
+                b.integrate();
+                assert!((b.position[1] - top).abs() < 0.02, "{d} tick {t}: {} over {top}", b.position[1]);
+            }
+        }
         // Well above it: nothing changes.
         let mut b = Body::new([0.0; 3], HERO_WEIGHT);
         b.gap = 1.0;

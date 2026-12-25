@@ -14405,6 +14405,10 @@ impl Play {
         // SPEC-0040 item 6b: the platform pointer is set every tick the ground is an object's
         // patch; its vertical displacement this tick (0 on the first tick on it) drives the
         // constraint, so the hero sinks and rises with the platform (user's report 49: he bobbed).
+        self.player.loco.platform_step = match (now, self.player.ride) {
+            (Some((o, m)), Some((wp, po, _, t))) if wp == pack && po == o && self.player.loco.body.gap <= 0.25 => [m[12] - t[0], m[13] - t[1], m[14] - t[2]],
+            _ => [0.0; 3],
+        };
         self.player.loco.body.platform_dy = now.map(|(o, m)| match self.player.ride {
             Some((wp, po, _, t_prev)) if wp == pack && po == o => m[13] - t_prev[1],
             _ => 0.0,
