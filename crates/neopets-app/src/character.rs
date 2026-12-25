@@ -19,6 +19,8 @@ struct FamilyState {
     mirror: bool,
     /// The kept root step of a mode 0 or 1 clip.
     kept: [f32; 3],
+    /// The clip of the last tick and the first of the keys it passed (a fast clip passes two).
+    passed: (usize, i32),
     /// The family's role: 0 main, 1 sub-part, 2 face (region characters may lack some).
     role: u8,
 }
@@ -91,7 +93,7 @@ impl HeroAnim {
                     data,
                     record: PlaybackRecord::default(),
                     current: None,
-                    mirror: false, kept: [0.0; 3],
+                    mirror: false, kept: [0.0; 3], passed: (usize::MAX, 0),
                     role,
                 };
                 skin_base += n;
@@ -448,19 +450,22 @@ impl HeroAnim {
         let mut root = [0.0; 3];
         let sel = self.scale_set;
         for (i, f) in self.families.iter_mut().enumerate() {
+            let before = f.record.cursor() as i32;
             let (Some(c), Some(s)) = (f.current, f.record.tick()) else { continue };
+            let now = f.record.cursor() as i32;
+            f.passed = (c, if before < now { before + 1 } else { now });
             if i == 0 {
                 let clip = &f.data.clips[c];
                 let scale = f.record.speed() * if f.record.finished() { 2.0 } else { 1.0 };
                 // SPEC-0005 Root step in modes 0 and 1: the next key's root, set only while k < k2; otherwise the step is
-                // kept, and a finished clip doubles it in place each tick (the Flower Monsters' confused clip). The clamp
-                // stands in for the mesh border before the value overflows.
+                // kept. A finished clip stands still: the original doubles the kept step each tick, so a confused Flower
+                // Monster is flung across the level until the border stops it (its bug, fixed here).
                 if clip.mode != 2 {
                     if s.key < s.next_key {
                         f.kept = clip.root.get(s.next_key as usize).map_or([0.0; 3], |r| r.map(|v| v * f.record.speed()));
                     }
                     if f.record.finished() {
-                        f.kept = f.kept.map(|v| (v * 2.0).clamp(-1.0e4, 1.0e4));
+                        f.kept = [0.0; 3];
                     }
                     root = f.kept;
                     if f.mirror {
@@ -741,7 +746,7 @@ impl HeroAnim {
     }
 
     /// Table-B frame bits on the current frame of every family's playing clip, ORed (the
-    /// attack window query of SPEC-0005/SPEC-0036, single-frame form).
+    /// attack window query of SPEC-0005/SPEC-0036), with the keys a fast clip stepped over on this tick.
     pub fn frame_bits(&self) -> u32 {
         self.families
             .iter()
@@ -750,7 +755,11 @@ impl HeroAnim {
                 if f.record.finished() {
                     return None;
                 }
-                f.data.clips[c].frame_bits.get(f.record.cursor() as usize).copied()
+                let now = f.record.cursor() as i32;
+                let from = if f.passed.0 == c { f.passed.1.min(now) } else { now };
+                let bits = &f.data.clips[c].frame_bits;
+                bits.get(now as usize)?;
+                Some((from.max(0)..=now).filter_map(|k| bits.get(k as usize)).fold(0, |a, b| a | b))
             })
             .fold(0, |a, b| a | b)
     }

@@ -4270,7 +4270,7 @@ impl Play {
             self.world.lights = lights.map_or(Vec::new(), |l| l.lights.clone());
         }
         self.world.atmos = match haze {
-            None | Some(le::Haze::Off) => Vec::new(),
+            None | Some(le::Haze::Off) => vec![neopets_sim::atmosphere::Zone::clear()],
             Some(le::Haze::From(_)) => from.and_then(|l| l.haze.clone()).into_iter().collect(),
             Some(le::Haze::Own { colour, strength, depth, tint, tint_strength }) => vec![haze_zone(colour, strength, depth, tint, tint_strength)],
         };

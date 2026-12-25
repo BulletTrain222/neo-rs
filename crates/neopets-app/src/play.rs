@@ -11630,7 +11630,7 @@ impl Play {
         // draws no held item either: the bandits hidden along the 934 road showed their clubs,
         // which followed the hidden pose (user report 139).
         let hidden = |c: &Character| c.enemy.as_ref().is_some_and(|e| e.lock_vetoed(c.anim.clip_state().action)) || self.cloud_hidden(c);
-        for c in self.characters.iter().filter(|c| !c.inactive && self.pack_drawn(c.pack) && c.enemy.as_ref().is_none_or(|e| !e.dead) && !hidden(c)) {
+        for c in self.characters.iter().filter(|c| !c.inactive && self.pack_drawn(c.pack) && c.enemy.as_ref().is_none_or(|e| !e.dead) && !hidden(c) && c.gelert.as_ref().is_none_or(|g| g.fade >= 128)) {
             for &(slot, _) in &c.model.attachments {
                 // The thrown-model word (SPEC-0046 Held items step 1): while the Werelupe King's
                 // boomerang flies (SPEC-0019 Boomerang flight) or the Black Knight's flying sword
@@ -11691,7 +11691,9 @@ impl Play {
                     1 => {
                         let bits = c.anim.frame_bits();
                         let kind = c.enemy.as_ref().and_then(|e| e.selected.and_then(|k| e.p.slots.get(k))).map(|s| s.missile.visual);
-                        if bits & 0x1000 != 0 && kind.is_some_and(|v| v < 5) {
+                        // (No attack chosen reads as type 0, so the model shows then too, and on the two boss
+                        // families that share the rule.)
+                        if bits & 0x1000 != 0 && kind.is_none_or(|v| v < 5) {
                             let k = [1, 2, 4, 8, 0x10].iter().position(|&b| bits & b != 0).unwrap_or(0);
                             Self::character_attach(c, k)
                         } else {
@@ -17542,6 +17544,7 @@ impl Play {
         }
         // SPEC-0027 Update order: the camera runs first, from the hero's previous pose.
         self.camera_step(pad);
+        self.player.camera.fade_step();
         // SPEC-0027 Scripted cameras: the play is sampled and its end mode acts.
         if let Some(cut) = self.cut.as_mut() {
             if let neopets_sim::scene::PlayUpdate::Ended { idle, release } = cut.update(&self.world.tracks) {
@@ -17561,7 +17564,11 @@ impl Play {
         {
             let eye = self.camera().0;
             let flags = &self.state.flags;
-            self.atmos_out = self.atmos_sel.select(self.world.pack, &self.world.atmos, eye, &|f| flags.contains(&f));
+            self.atmos_out = {
+                let clear = [neopets_sim::atmosphere::Zone::clear()];
+                let zones = if self.world.atmos.is_empty() && quests::is_user_world(self.world.pack) { &clear[..] } else { &self.world.atmos };
+                self.atmos_sel.select(self.world.pack, zones, eye, &|f| flags.contains(&f))
+            };
             self.haze_zones_step(eye);
         }
         // The stick walks the hero by the camera's ways on the screen: the follow camera's, or a mode's (part 87).
@@ -28781,6 +28788,7 @@ impl Play {
             && (self.player.quick.open || self.player.mote_panel.open || self.player.statuses.active(neopets_sim::status::STUN));
         let mv = HeroInput { side: input.side, forward: input.forward, run: input.run, jump: input.jump && !held, cross_held: input.cross_held, guard: input.guard, l2: input.l2, attack: input.attack && swings && !held, attack_held: input.attack_held && swings && !held, ..HeroInput::default() };
         self.camera_step(pad);
+        self.player.camera.fade_step();
         let (forward, left) = self.player.camera.rows();
         self.player.l1_held = mv.guard;
         self.player.loco.shield = self.shield.is_some();
@@ -29036,6 +29044,7 @@ impl Play {
             // landings and jump voice were not made at all).
             let hero_slots = Some(self.coop_hero_sound_slots());
             self.camera_step(pad);
+            self.player.camera.fade_step();
             // Player 2's lock-on and target list (its attack turn and aim) and its own talker
             // list, as player 1's.
             std::mem::swap(&mut self.talkers, &mut self.player.talkers);

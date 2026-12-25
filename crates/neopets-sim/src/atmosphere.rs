@@ -60,6 +60,19 @@ fn lerp(a: &Output, b: &Output, t: f32) -> Output {
     Output { a: lerp4(a.a, b.a, t), b: lerp4(a.b, b.b, t), depth: a.depth + (b.depth - a.depth) * t, blend: a.blend }
 }
 
+impl Output {
+    /// The record every world without a base zone of its own gets (SPEC-0028 section 11 step 2): a faint pale blue haze
+    /// far off, and no tint.
+    pub const FALLBACK: Output = Output { a: [206.0, 233.0, 255.0, 16.0], b: [206.0, 233.0, 255.0, 0.0], depth: 225_000.0, blend: 0.0 };
+}
+
+impl Zone {
+    /// No haze at all, for a user's world that has none (this build's own).
+    pub fn clear() -> Self {
+        Self { a: [0.0; 4], b: [0.0; 4], depth: 0.0, key: 0, centre: [0.0; 3], radius: 0.0, points: Vec::new(), closed: false }
+    }
+}
+
 fn record(z: &Zone) -> Output {
     Output { a: z.a, b: z.b, depth: z.depth, blend: 0.0 }
 }
@@ -158,7 +171,7 @@ impl Selector {
             }
         }
         let gated_base = base.is_some_and(|z| z.key != 0);
-        let mut work = base.map_or(Output::default(), record);
+        let mut work = base.map_or(Output::FALLBACK, record);
         let mut b = if gated_base { 1.0f32 } else { 0.0 };
         // 3. Polygon zones.
         for z in zones.iter().filter(|z| !z.points.is_empty() && z.key != 0 && key_passes(z.key, flag)) {
@@ -208,7 +221,9 @@ mod tests {
         assert_eq!((out.blend, out.b), (1.0, [35.0, 0.0, 55.0, 28.0]));
         let off = |_: u16| false;
         let out = Selector::default().select(1230, &zones, [0.0; 3], &off);
-        assert_eq!((out.blend, out.b), (0.0, [0.0; 4]));
+        // No zone passes: the built-in faint haze, with no tint.
+        assert_eq!(out, Output::FALLBACK);
+        assert_eq!(Selector::default().select(1, &[Zone::clear()], [0.0; 3], &off).a, [0.0; 4]);
     }
 
     #[test]

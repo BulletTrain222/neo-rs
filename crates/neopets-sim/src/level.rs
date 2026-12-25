@@ -12776,8 +12776,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // L0 and L1 (triggers 0 and 1): camera 0 or 1 to its end and the normal camera. The spec
-        // gives no record test; they run here on entry only. Each starts with the long fall.
-        (906, 0 | 1) if call.state == 1 => out.actions.extend([
+        // gives no record test, so in the original a shot starts the fall too (its bug, fixed here: the hero himself,
+        // on entry). Each starts with the long fall.
+        (906, 0 | 1) if call.object && call.state == 1 => out.actions.extend([
             Action::LongFall,
             Action::PlayCamera { track: routine as usize, wait: true, end: 0, speed: 1.0 },
             // SetToNormalCamera (SPEC-0037 906 L0 and L1).

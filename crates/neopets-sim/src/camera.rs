@@ -243,9 +243,24 @@ pub struct FollowCamera {
     /// Consecutive ticks the eye pass has held the eye (the stuck counter running or just run
     /// out), for the option's jam rescue.
     jammed: u32,
+    /// The hero's fade level, 0 clear to 128 whole (Fade ramp).
+    pub fade: f32,
 }
 
 impl FollowCamera {
+    /// Follow step 12, the Fade ramp: the hero is clear while the eye is nearer than 1.7, half seen up to 5.0 and whole
+    /// from there; the level moves 5 a tick, but for going clear at once.
+    pub fn fade_step(&mut self) {
+        let d = sub(self.focus, self.eye);
+        let v = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if v < 1.7 {
+            self.fade = 0.0;
+            return;
+        }
+        let target = if v < 5.0 { (v - 1.7) / 3.3 * 128.0 } else { 128.0 };
+        self.fade += (target - self.fade).clamp(-5.0, 5.0);
+    }
+
     /// The camera moved by `d` with everything it follows (docs/EDITOR-ROADMAP.md part 104, this build's own: the hero
     /// walking across a joined edge into the next of the user's worlds keeps his camera as it was, in the new world's
     /// frame). Its polar state, spin and timers are kept; the eye pass's contacts are let go.
@@ -295,6 +310,7 @@ impl FollowCamera {
             steered: 0,
             mouse_pitch: 0.0,
             jammed: 0,
+            fade: 128.0,
         };
         cam.select_profile(hero);
         let d = cam.target_distance(0.0);

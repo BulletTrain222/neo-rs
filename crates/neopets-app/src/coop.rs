@@ -577,7 +577,7 @@ pub fn draw_others(
         }
         let lights = p.lights(None, at);
         let tint = p.draw_tint(None, at);
-        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if o.hero_flash > 0 { &crate::play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0, at };
+        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if o.hero_flash > 0 { &crate::play::FLASH_COLOUR } else { &[[1.0; 3]; 15] }, ghost: 1.0, at: [0.0; 3] };
         let root = Transform::from_translation(Vec3::from(at)).with_rotation(rotation).compute_affine();
         for (e, m) in d.joints.iter().zip(gpu_skin::joint_matrices(&root, &o.hero.skin_matrices(), &look)) {
             if let Ok(mut g) = joint_query.get_mut(*e) {

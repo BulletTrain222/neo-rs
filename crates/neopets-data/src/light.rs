@@ -82,10 +82,8 @@ impl Lights {
     }
 }
 
-/// The view vector of program 6's specular term (SPEC-0046 step 1 and Open question 92): the
-/// reference point is the camera C minus the character's position Q, and the skinned position
-/// P is in world space, so V = normalize(C - Q - P), not the vector toward the camera (the
-/// original's frames; the shine depends on where the character stands).
+/// The view vector of program 6's specular term (SPEC-0046 step 1, corrected 2026-12): the camera C less `at` (the
+/// origin for every character, the heroes too) and the skinned position P, so V = normalize(C - P).
 pub fn specular_view(camera: [f32; 3], at: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     normalise([camera[0] - at[0] - p[0], camera[1] - at[1] - p[1], camera[2] - at[2] - p[2]])
 }
@@ -274,20 +272,18 @@ mod tests {
     }
 
     #[test]
-    fn specular_alpha_follows_where_the_hero_stands() {
-        // SPEC-0046 position test vector (pack 1098 entry 0): camera offset C - Q, a vertex
-        // 3 up and 0.3 along z from the hero's origin, L' = (1, 0, 0), f = 1.
-        let n = [0.29994, 0.79984, 0.51990];
-        let at = |q: [f32; 3]| {
+    fn specular_alpha_is_the_same_wherever_the_hero_stands() {
+        // SPEC-0046 position test vector: camera offset C - Q, a vertex 3 up and 0.3 along z from the hero's origin,
+        // L' = (1, 0, 0), f = 1.
+        let at = |n: [f32; 3], q: [f32; 3]| {
             let c = [q[0], q[1] + 5.44, q[2] - 9.55];
             let p = [q[0], q[1] + 3.0, q[2] + 0.3];
-            specular_alpha(n, specular_view(c, q, p), [1.0, 0.0, 0.0], 3.0, -2134851328.0, 1.0)
+            specular_alpha(n, specular_view(c, [0.0; 3], p), [1.0, 0.0, 0.0], 3.0, -2134851328.0, 1.0)
         };
-        let q1 = [0.0, -127.348, -98.918];
-        assert_eq!(at(q1), Some(30));
-        assert_eq!(at([100.0, q1[1], q1[2]]), Some(132));
-        assert_eq!(at([0.0, q1[1], q1[2] + 100.0]), Some(15));
-        assert_eq!(at([0.0; 3]), None);
+        for q in [[0.0; 3], [0.0, -128.0, -64.0], [128.0, 0.0, 64.0]] {
+            assert_eq!(at([0.68825, 0.22942, -0.68825], q), Some(188), "{q:?}");
+            assert_eq!(at([0.29994, 0.79984, 0.51990], q), None, "{q:?}");
+        }
         // Open question 92's vector: C (10, 5, 0), Q (4, 0, 0), P (4, 1, 0.5).
         let v = specular_view([10.0, 5.0, 0.0], [4.0, 0.0, 0.0], [4.0, 1.0, 0.5]);
         assert!((v[0] - 0.444).abs() < 1e-3 && (v[1] - 0.889).abs() < 1e-3 && (v[2] + 0.111).abs() < 1e-3);

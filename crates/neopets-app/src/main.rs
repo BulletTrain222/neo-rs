@@ -46,6 +46,7 @@ mod ui_lazy;
 mod graphics;
 mod haze;
 mod pass1;
+mod fade_view;
 mod shadow_view;
 mod orbit;
 mod pattern;
@@ -1278,7 +1279,7 @@ fn main() {
         .add_plugins(prepass_normals::PrepassNormalsPlugin)
         .add_plugins(pass1::Pass1Plugin)
         .add_plugins(draw_order::DrawOrderPlugin)
-        .add_plugins(shadow_view::ShadowPlugin)
+        .add_plugins((shadow_view::ShadowPlugin, fade_view::FadePlugin))
         .init_resource::<display::SceneTarget>()
         .add_systems(Startup, no_gpu_clustering)
         // The window takes the exe's icon (build.rs; docs/RELEASE.md).
@@ -6639,7 +6640,7 @@ struct GlowRoot(u32, Vec<Handle<StandardMaterial>>);
 /// models (resource 9 children 16 to 28, ids 299 to 311) at the held item's drawn matrix,
 /// unlit and additive, coloured with the Mote's RGB (vertex colour 128 = 1.0). Each drawn frame
 /// the animator's U phase advances by 0.06 and its alpha phase p by 0.2, with alpha
-/// a = 64 + 186 (1 + sin p) / 2 (both phases are advanced once per frame here, not per mesh).
+/// a = 64 + 186 (1 + sin p) / 2 (both by the time passed here, 60 draws a second).
 #[allow(clippy::too_many_arguments)]
 fn sync_hero_glows(
     mut commands: Commands,
@@ -6652,6 +6653,7 @@ fn sync_hero_glows(
     mut models: Local<std::collections::HashMap<u32, bool>>,
     mut phase: Local<(f32, f32)>,
     frames: Res<HeroItemFrames>,
+    time: Res<Time>,
 ) {
     let _span = crate::perf::span("sync_hero_glows");
     let Some(state) = state else { return };
@@ -6659,8 +6661,10 @@ fn sync_hero_glows(
     let glows = if crate::envs::var_os("NEOPETS_NO_GLOW").is_some() { Vec::new() } else { state.play.hero_glows() };
     let mut archive = archive;
     if !glows.is_empty() {
-        phase.0 = (phase.0 + 0.06).rem_euclid(1.0);
-        phase.1 += 0.2;
+        // (60 draws a second in the original, whatever this screen's rate.)
+        let draws = time.delta_secs() * 60.0;
+        phase.0 = (phase.0 + 0.06 * draws).rem_euclid(1.0);
+        phase.1 = (phase.1 + 0.2 * draws).rem_euclid(std::f32::consts::TAU);
     }
     let alpha = (64.0 + 186.0 * (1.0 + phase.1.sin()) / 2.0 + 0.5).floor();
     let mut shown = std::collections::HashSet::new();
@@ -7222,8 +7226,13 @@ fn sync_characters(
                             Some(m) => ch.spawn((Mesh3d(mesh), MeshMaterial3d(m.clone()), Transform::IDENTITY)),
                             None => {
                                 // A ghost's parts blend at its level (R-0202).
+                                let own = material.clone();
                                 let material = if c.ghost.is_some() { blend_twin(&mut materials, &material) } else { material };
-                                ch.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY))
+                                let mut e = ch.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY));
+                                if c.ghost.is_some() {
+                                    e.insert(fade_view::PlainLook(own));
+                                }
+                                e
                             }
                         };
                         if let Some(f) = flip {
@@ -7297,7 +7306,7 @@ fn sync_characters(
             let root = now.2.compute_affine();
             // SPEC-0046 Open question 92 (correction pass): a region character's body draw is
             // queued with the plain camera position C as its reference point (nothing
-            // subtracted), so its shine vector is normalize(C - P); only the hero's is C - Q - P.
+            // subtracted), so its shine vector is normalize(C - P), as the hero's.
             let look = gpu_skin::Look {
                 at: [0.0; 3],
                 light_rotation: rotation,
@@ -7608,7 +7617,7 @@ pub(crate) fn dest_alpha_materials(m: &neopets_data::model::ModelData, images: &
 /// of a highlighted part, the additive byte / 255. The skinned positions and normals are in
 /// the root's frame (turned by `rotation`, placed at `at`); the view vector is
 /// normalize(C - Q - P) with P in world space and Q `reference` (Open question 92: the hero's
-/// position for the hero, the origin for region characters, whose reference point is the plain
+/// origin for every character, the hero too, whose reference point is the plain
 /// camera position); where X <= 0 the lit alpha byte is kept. None for any other part.
 #[allow(clippy::too_many_arguments)]
 fn highlight_alphas(part: &neopets_data::model::MeshPart, pos: &[[f32; 3]], nrm: &[[f32; 3]], rotation: Quat, at: [f32; 3], reference: [f32; 3], camera: [f32; 3], lights: &neopets_data::light::Lights) -> Option<Vec<f32>> {
@@ -11179,7 +11188,7 @@ fn play_frame(
                         skinned.push((mesh.clone(), i));
                     }
                     let mut e = match highlights.get(&i) {
-                        Some(h) => c.spawn((Mesh3d(mesh), MeshMaterial3d(h.clone()), Transform::IDENTITY)),
+                        Some(h) => c.spawn((Mesh3d(mesh), MeshMaterial3d(h.clone()), fade_view::PlainLook(material), Transform::IDENTITY)),
                         None => c.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY)),
                     };
                     if let Some(k) = skin_of(&joints).filter(|_| skinned_part) {
@@ -11213,7 +11222,7 @@ fn play_frame(
     let tint = state.play.draw_tint(None, p);
     let lights = state.play.lights(None, p);
     if fresh && !hero_joints.is_empty() {
-        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }, ghost: 1.0, at: p };
+        let look = gpu_skin::Look { light_rotation: rotation, lights: &lights, tint: tint.unwrap_or([1.0; 3]), slots: if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }, ghost: 1.0, at: [0.0; 3] };
         let root = Transform::from_translation(Vec3::from(p)).with_rotation(rotation).compute_affine();
         for (e, m) in hero_joints.iter().zip(gpu_skin::joint_matrices(&root, &matrices, &look)) {
             if let Ok(mut g) = joint_query.get_mut(*e) {
@@ -11228,7 +11237,7 @@ fn play_frame(
         // (The Play as stand-in keeps its record's colour slots, as in its own world.)
         let flash = Some(if state.play.player.hero_flash > 0 { &play::FLASH_COLOUR } else { state.play.drawn_hero_slots() }).filter(|s| state.play.player.hero_flash > 0 || state.play.stand_in_drawn().is_some() && **s != [[1.0; 3]; 15]);
         let mut colours = tinted(part, relight(part, &nrm, rotation, &lights), tint, flash);
-        if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, p, camera, &lights), colours.as_mut()) {
+        if let (Some(al), Some(col)) = (highlight_alphas(part, &pos, &nrm, rotation, p, [0.0; 3], camera, &lights), colours.as_mut()) {
             col.iter_mut().zip(al).for_each(|(q, a)| q[3] = a);
         }
         if let Some(mut mesh) = meshes.get_mut(handle) {

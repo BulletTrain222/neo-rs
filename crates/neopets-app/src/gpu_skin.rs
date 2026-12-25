@@ -145,7 +145,7 @@ pub struct Look<'a> {
     pub tint: [f32; 3],
     pub slots: &'a [[f32; 3]; 15],
     pub ghost: f32,
-    /// The character's world position Q (program 6's reference point is the camera minus Q).
+    /// Taken from the camera for program 6's reference point: nothing for any character.
     pub at: [f32; 3],
 }
 

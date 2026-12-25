@@ -348,6 +348,8 @@ pub struct Gelert {
     /// The shared take-hit hook has run on him once (a reflected dagger): its first-hit doubling
     /// is spent (SPEC-0013 Reflected dagger).
     pub hooked: bool,
+    /// How much of it is drawn, 0 to 128 (whole but for a copy coming in, which shows no dagger until then).
+    pub fade: i32,
 }
 
 fn hdist(a: Vec3, b: Vec3) -> f32 {
@@ -405,6 +407,7 @@ impl Gelert {
             prev_clip: u32::MAX,
             home: [0.0; 3],
             hooked: false,
+            fade: 128,
         }
     }
 
@@ -444,6 +447,7 @@ impl Gelert {
     pub fn wake(&mut self) {
         if self.state == State::CloneWait {
             self.enter(State::CloneWake);
+            self.fade = 0;
         }
     }
 
@@ -459,6 +463,8 @@ impl Gelert {
         // The clip that played on the previous tick; a new request this tick restarts it.
         let clip_now = v.clip.0;
         let ended = |n: u32| v.clip.0 == n && v.clip.2;
+        // A copy placed for the mirror attack comes in over 128 ticks (SPEC-0046 Fading objects).
+        self.fade = (self.fade + 1).min(128);
         // 1. Timers.
         self.t_slip = (self.t_slip - 1).max(0);
         self.t_attack = (self.t_attack - 1).max(0);
