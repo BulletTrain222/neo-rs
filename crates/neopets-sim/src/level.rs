@@ -9342,13 +9342,19 @@ fn brightvale_talk(routine: u8, s: &mut GameState) -> Vec<Action> {
 
 /// SPEC-0041 1353 proximity routines. P16: the package hand-in (612, 686, line 53), else the map
 /// shop by its counter S (word 1): held maps skipped, S 0 the greeting 54, S 1 to 3 prompts 55 to
-/// 57 for maps 36, 40 and 38 (200, 200, 300 NP), S 4 line 58 and back to 1. P17 and P20 to P24
-/// (with 690 and 688 clear): one of their three lines by Random(1, 3). P18 and P19: lines 20 / 23
-/// and 8 / 11 by flags 688 and 690 (Medium in the spec for the line pairing).
+/// 57 for maps 36, 40 and 38 (200, 200, 300 NP), S 4 line 58 and back to 1. P17 and P20 to P24, the
+/// residents (SPEC-0069 J3): with 690 off a draw of 1 to 3, 1 the worry of the Park; else with 688 off
+/// a second draw, 1 the worry of the Arena; else the ordinary set; three lines each, one step counter per
+/// person (words 50 to 57). P18 and P19: 20 to 22 and 8 to 10 in turn with 688 and 690 on, else 23 to
+/// 25 and 11 to 13.
 fn shrine_talk(routine: u8, s: &mut GameState) -> Vec<Action> {
     let talk = |line| vec![Action::Talk { line }];
-    let roll = (s.talk_roll.clamp(1, 3) - 1) as u16;
-    let quiet = !s.flag(690) && !s.flag(688);
+    let step = |s: &mut GameState, first: u16| {
+        let w = 50 + routine - 17;
+        let c = s.word(1353, w).rem_euclid(3);
+        s.set_word(1353, w, (c + 1) % 3);
+        vec![Action::Talk { line: first + c as u16 }]
+    };
     match routine {
         16 if s.flag(612) && !s.flag(686) => {
             s.remove_all(33);
@@ -9377,7 +9383,7 @@ fn shrine_talk(routine: u8, s: &mut GameState) -> Vec<Action> {
                 }
             }
         }
-        17 | 20..=24 if quiet => {
+        17 | 20..=24 => {
             let first = match routine {
                 17 => 87,
                 20 => 69,
@@ -9386,11 +9392,19 @@ fn shrine_talk(routine: u8, s: &mut GameState) -> Vec<Action> {
                 23 => 26,
                 _ => 78,
             };
-            talk(first + 3 * roll)
+            let set = if !s.flag(690) && draw(s, 1353, 1, 3) == 1 {
+                0
+            } else if !s.flag(688) && draw(s, 1353, 1, 3) == 1 {
+                3
+            } else {
+                6
+            };
+            step(s, first + set)
         }
-        18 | 19 if s.flag(688) => {
+        18 | 19 => {
             let (a, b) = if routine == 18 { (20, 23) } else { (8, 11) };
-            talk(if s.flag(690) { a } else { b })
+            let first = if s.flag(688) && s.flag(690) { a } else { b };
+            step(s, first)
         }
         _ => Vec::new(),
     }
@@ -9422,12 +9436,13 @@ fn delivery_talk(s: &mut GameState) -> Vec<Action> {
     }
     let n = list.len() as u32;
     let r = if n == 1 { 1 } else { 1 + s.talk_raw % n } as usize;
-    match list.get(r) {
+    // The original counts from the second one: the first open task never comes up.
+    match list.get(r - 1) {
         Some(&k) => {
             s.set_word(1358, 1, k as i32);
             vec![Action::Prompt { line: 12 + k, routine: 1 }]
         }
-        None => Vec::new(),
+        None => talk(28 + s.talk_roll.clamp(1, 3) as u16),
     }
 }
 
@@ -14002,7 +14017,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // SPEC-0041 1353 Z0 to Z2 (triggers 0, 1, 2; statues 2, 1, 0; angle words 10 to 12):
         // while inside and the door word (13) is 0, the Square context 4; a press turns the statue
         // by 45 degrees over 30 ticks with sound 7, then 0.5 s (word 14 while it turns).
-        (1353, 0) if call.state != 0 && state.word(pack, 13) == 0 && state.word(pack, 14) == 0 => {
+        (1353, 0) if call.object && call.state != 0 && state.word(pack, 13) == 0 && state.word(pack, 14) == 0 => {
             out.prompt = Some(4);
             if call.square && !state.talking && call.index <= 2 {
                 let k = call.index as u8;
@@ -14026,8 +14041,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.blackboard.insert((2, 158), 10);
             out.actions.push(Action::ReplaceExterior { slot: 168, plane: -1 });
         }
-        // Z78 (triggers 7 and 8, every new contact, flag 104): thread Y reloads slot 0 with set 1
-        // (7) or 3 (8).
+        // Z78 (triggers 7 and 8, every new contact, flag 104): thread Y loads slot 1 with set 1 (7) or 3 (8).
         // SPEC-0041 1353 Z4 to Z6, the shop signs (R-0192): the prompt in the hero's body volume; the
         // press shows the sign's name (index 4 line 3, 5 line 2, 6 line 1).
         (1353, 4) if call.object && call.state != 0 => {
@@ -14037,8 +14051,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         (1353, 7) if call.state == 1 && call.object && state.flag(104) => {
+            // The second place: set 2 (slot 0) stays, and a box whose set is in does nothing (SPEC-0069 C12.3).
             let arg = if call.index == 8 { 3 } else { 1 };
-            out.actions.extend([Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(1354 + arg) }]);
+            if state.word(pack, 15) != arg {
+                state.set_word(pack, 15, arg);
+                out.actions.extend([Action::LoadRegion { slot: 1, region: None }, Action::LoadRegion { slot: 1, region: Some(1354 + arg as u32) }]);
+            }
         }
         // SPEC-0043 1358 latch (trigger 1, entering with the body, latch word 2 clear): entity
         // 21's line 87 the first time, 88 the second (word 3 counts), then nothing; trigger 2
@@ -14059,7 +14077,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             let choice = if call.index == 3 { 0 } else { 1 };
             if state.word(pack, 4) != choice + 1 {
                 state.set_word(pack, 4, choice + 1);
-                out.actions.extend([Action::LoadRegion { slot: 1, region: None }, Action::LoadRegion { slot: 1, region: Some(1361 + choice as u32) }]);
+                // This build loads both sets at the first box and keeps them: in the original Postmaster Tilbar (set 3)
+                // is swapped out as the hero walks up to him, so his deliveries can never be started (SPEC-0069 C12.2
+                // leaves the choice to a rewrite; SPEC-0059 section 7).
+                if state.word(pack, 30) == 0 {
+                    state.set_word(pack, 30, 1);
+                    out.actions.extend([Action::LoadRegion { slot: 1, region: Some(1361) }, Action::LoadRegion { slot: 2, region: Some(1362) }]);
+                }
             }
         }
         // 1358 routine 20, the signs (triggers 5 and 7): the Square context 3; a press shows line
@@ -16588,7 +16612,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // closed: flag 694, sound 8, objects 3 and 4 played, 6 off and 5 on, camera 6 (wait), 1 s,
         // the normal camera, the door open.
         1353 => {
-            if state.word(pack, 13) == 0 && (10..=12).all(|w| state.word(pack, w) % 360 == 0) && state.word(pack, 14) == 0 {
+            // Not again with 694 set: after the shrine (104 and 353) the word is 0 with the statues already turned
+            // (SPEC-0069 F3.1).
+            if state.word(pack, 13) == 0 && !state.flag(694) && (10..=12).all(|w| state.word(pack, w) % 360 == 0) && state.word(pack, 14) == 0 {
                 state.set_word(pack, 13, 1);
                 state.set(694, true);
                 out.extend([
@@ -21230,11 +21256,14 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
         return glade_talk(pack, routine, state);
     }
     if (pack, routine) == (1358, 2) {
-        return vec![Action::Talk { line: 90 }];
+        let k = state.word(pack, 42).rem_euclid(3);
+        state.set_word(pack, 42, (k + 1) % 3);
+        return vec![Action::Talk { line: 90 + k as u16 }];
     }
-    // SPEC-0043 1358 entities 16 to 19 (Medium for the pairing): with 105 set a Random(1, 4) of 1
-    // takes the first line set and any other value the second; 105 clear takes the third. The sets
-    // are taken as three lines each, in turn, as the bases three apart suggest.
+    // SPEC-0069 J4, the residents 16 to 19: with 105 set a Random(1, 4) of 1 the Park's set; else with 99
+    // set a second one of 1 the city's set; else the ordinary set; three lines each, one step counter per
+    // person. (Dolon tests 99 the wrong way round in the original, so he never spoke of the city; he does here.
+    // Line 44, the third of Centurius's, is an empty text: his set goes on with its first.)
     if pack == 1358 && (3..=6).contains(&routine) {
         let [a, b, c] = match routine {
             3 => [75, 78, 81],
@@ -21242,14 +21271,15 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
             5 => [39, 42, 45],
             _ => [51, 54, 57],
         };
-        let base: u16 = if !state.flag(105) {
-            c
-        } else if state.talk_raw % 4 == 0 {
+        let base: u16 = if state.flag(105) && draw(state, pack, 1, 4) == 1 {
             a
-        } else {
+        } else if state.flag(99) && draw(state, pack, 1, 4) == 1 {
             b
+        } else {
+            c
         };
         let k = state.word(pack, 40 + routine).rem_euclid(3);
+        let k = if base == 42 && k == 2 { 0 } else { k };
         state.set_word(pack, 40 + routine, (k + 1) % 3);
         return vec![Action::Talk { line: base + k as u16 }];
     }
@@ -21576,12 +21606,24 @@ mod tests {
     fn the_1358_watchers_talk() {
         let mut s = GameState::default();
         let r = proximity_routine(1358, 16).unwrap();
-        assert_eq!(on_talk(1358, r, &mut s), vec![Action::Talk { line: 81 }], "105 clear");
-        s.set(105, true);
-        s.talk_raw = 4;
-        assert_eq!(on_talk(1358, r, &mut s), vec![Action::Talk { line: 76 }], "a draw of 1, in turn");
-        s.talk_raw = 5;
-        assert_eq!(on_talk(1358, r, &mut s), vec![Action::Talk { line: 80 }]);
+        assert_eq!(on_talk(1358, r, &mut s), vec![Action::Talk { line: 81 }], "105 and 99 clear");
+        // One step counter for the person's three sets. The draw's counter is word 40: with 0 a raw 0 draws 1.
+        s.trigger_raw = 0;
+        for (flag, line) in [(105, 76), (99, 80)] {
+            s.set(105, flag == 105);
+            s.set(99, true);
+            s.set_word(1358, 40, 0);
+            assert_eq!(on_talk(1358, r, &mut s), vec![Action::Talk { line }], "a draw of 1 with {flag}");
+        }
+        s.trigger_raw = 1 << 8;
+        s.set_word(1358, 40, 0);
+        assert_eq!(on_talk(1358, r, &mut s), vec![Action::Talk { line: 81 }], "a draw of 2: the ordinary set");
+        // Centurius's third ordinary line is empty: his first again.
+        s.set(99, false);
+        let c = proximity_routine(1358, 19).unwrap();
+        let said: Vec<_> = (0..4).map(|_| on_talk(1358, c, &mut s)).collect();
+        let lines = if c == 5 { [45, 46, 47, 45] } else { [57, 58, 59, 57] };
+        assert_eq!(said, lines.map(|line| vec![Action::Talk { line }]));
         assert!(proximity_routine(1056, 22).is_some());
     }
 
@@ -24561,9 +24603,9 @@ mod tests {
 
     #[test]
     fn module_1358_tasks_and_wheel() {
-        // SPEC-0059 vector: 604 and 100 set, tasks 1 to 4 open, n = 4; r = 2 offers task 3
-        // (prompt 15), yes sets 607 with line 23.
-        let mut s = GameState { talk_raw: 1, ..Default::default() };
+        // SPEC-0059 vector: 604 and 100 set, tasks 1 to 4 open, n = 4. The original's r = 2 offers task 3 (it
+        // leaves out the first); here r = 3 does: prompt 15, and yes sets 607 with line 23.
+        let mut s = GameState { talk_raw: 2, ..Default::default() };
         assert_eq!(on_talk(1358, 1, &mut s), vec![Action::Talk { line: 32 }]);
         s.set(100, true);
         assert_eq!(on_talk(1358, 1, &mut s), vec![Action::Prompt { line: 15, routine: 1 }]);
@@ -24571,11 +24613,13 @@ mod tests {
         assert!(s.flag(607));
         // Task 3 taken: its reminder line 7.
         assert_eq!(on_talk(1358, 1, &mut s), vec![Action::Talk { line: 7 }]);
-        // Only task 2 left (n = 1): r = 1 reads past the list, no offer.
+        // Only task 2 left (n = 1): it is offered (the original reads past the list). None left: 33, 34 or 35.
         let mut t = GameState::default();
         t.set(604, true);
         t.set(679, true);
-        assert!(on_talk(1358, 1, &mut t).is_empty());
+        assert_eq!(on_talk(1358, 1, &mut t), vec![Action::Prompt { line: 14, routine: 1 }]);
+        t.set(680, true);
+        assert!(matches!(on_talk(1358, 1, &mut t)[..], [Action::Talk { line: 33..=35 }]));
         // The 1358 wheel copy: fee 100, too-poor line 109.
         let mut w = GameState { neopoints: 99, ..Default::default() };
         let call = TriggerCall { index: 0, state: 2, object: true, square: true, block: -1 };
