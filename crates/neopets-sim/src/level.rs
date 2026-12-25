@@ -13950,13 +13950,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.push(Action::PlayFmv { movie: 24 });
         }
         (1344, 6) if call.state == 1 && call.object && state.flag(236) && !state.flag(239) => out.actions.extend([Action::Message { line: 3 }, Action::Message { line: 4 }]),
-        // SPEC-0039 1248 triggers 16 to 18 (handlers 5, 4, 3; the body): a camera sequence that
+        // SPEC-0039 1248 triggers 16 to 18 (handlers 5, 4, 3; a shot, record word +0x20): a camera sequence that
         // plays two levers and removes two of objects 0 to 5 (PlayLookAtAnimObjCamera is played
         // as its camera track; Medium for the roles). Words 3 to 5 keep each from repeating
         // while it runs. Handler 7 (trigger 0): line 0 once while the module stays loaded, with
         // 269 clear and objects 6 and 12 finished (their finish is taken as given). Handler 6
         // (triggers 1 to 3) sets the hold-off word 6 to 5.
-        (1248, 3..=5) if call.object && state.word(pack, routine) == 0 => {
+        (1248, 3..=5) if state.shot_hits.contains(&call.index) && state.word(pack, routine) == 0 => {
             state.set_word(pack, routine, 1);
             let (c1, a, b, c2, o1, c3, o2) = match routine {
                 5 => (8, 31, 33, 7, 5, 5, 1),
@@ -13985,7 +13985,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // Trigger 27: the look at 30, objects 43 and 45 play, 25 goes back and 26 stands; 8 s later 44
         // and 46 play and 43 and 45 stand again (word 8: object 43 plays or is finished).
-        (1248, 2) if call.object && state.word(pack, 8) == 0 => {
+        (1248, 2) if state.shot_hits.contains(&call.index) && state.word(pack, 8) == 0 => {
             state.set_word(pack, 8, 1);
             let play = |obj, speed, wait| Action::PlayAnim { obj, speed, wait };
             let on = |obj, end| Action::InitObjOn { obj, end };
@@ -24692,6 +24692,9 @@ mod tests {
         w.hero.tick = 5;
         let back = on_update(1248, &mut w, false);
         assert!(back.contains(&Action::InitObjOn { obj: 26, end: false }) && back.last() == Some(&Action::Bits { word: 10, set: 0, clear: 4 }));
+        // The eye at 27 answers to a shot, not to the body.
+        assert!(on_trigger(1248, 2, TriggerCall { index: 27, ..near }, &mut w).actions.is_empty());
+        w.shot_hits.insert(27);
         assert!(on_trigger(1248, 2, TriggerCall { index: 27, ..near }, &mut w).actions.contains(&Action::PlayAnim { obj: 46, speed: 1.0, wait: true }));
         // 1248 Exit: 0 and 2 inactive, 1 active sets 79.
         on_exit(1248, &mut t, &|o| o == 1);

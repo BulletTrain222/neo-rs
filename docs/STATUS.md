@@ -3024,6 +3024,7 @@
 - **Kill marks (SPEC-0025, SPEC-0048 Persistence; this build's own rule, December 2026):** a level's own character whose number a set also uses gets the mark 255 less its number; bit 0 of a row's last byte says that the row was written so (cleared on a card for an emulator). Older rows: both stay beaten, 1074's Wizard comes back while his quest is open, and the Crypt Keys are given where 685's spirit is beaten and they are missing.
 - **The Black Knight (SPEC-0012; December 2026 specs):** under-arms on their own sides, one hit per swing and part, the reflected strike only within 10, the flying sword's launch, orbit, homing and wall test, his turn rates and his short steps. Not built: the sword's ribbon, the lock marker on exposed parts, the solid sword while he lies. Unit tests in knight.rs; not fought in a window yet.
 - **934, 1077, 989, 1130 (SPEC-0045, SPEC-0042, SPEC-0041; December 2026 specs):** as given there. By unit tests and reading.
+- **1248 (SPEC-0039; December 2026 specs):** triggers 16, 17, 18 and 27 act on a shot. Unit test `modules_1344_1248`.
 
 ## Verified
 
