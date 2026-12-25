@@ -1927,9 +1927,13 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend([3, 4].map(|obj| Action::AddAnimObjSound { obj, cue: 13, a: 0.0, b: 1.0 }));
             v.extend((0..=10).map(|i| reg(i, 0)));
             v.extend([reg(11, 11), reg(12, 12), reg(13, 13), reg(14, 14), reg(15, 15), reg(16, 16), reg(17, 17), reg(18, 18)]);
-            // SPEC-0055 section 5: swap mode 2 when game-state flag 0 is set, else 3.
-            let mode = if state.flag(0) { 2 } else { 3 };
-            v.extend([Action::InitObjOn { obj: 9, end: false }, Action::StopEffect { slot: 3 }, Action::SwapMode { mode }]);
+            // SPEC-0055 section 5: swap mode 2 when game-state flag 0 is set, else 3. The lock (3) waits for the opening
+            // scene: taken here, where the original has it, it is on as soon as the pack is read behind the hero's back,
+            // and turning round in 1396 keeps it, also in a save (SPEC-0069 F8, an original bug).
+            v.extend([Action::InitObjOn { obj: 9, end: false }, Action::StopEffect { slot: 3 }]);
+            if state.flag(0) {
+                v.push(Action::SwapMode { mode: 2 });
+            }
             state.set_word(pack, 22, 2);
             v
         }
@@ -8944,7 +8948,7 @@ const WARNING_1394: [u8; 4] = [220, 40, 40, 128];
 fn respawn_1394(s: &mut GameState) -> Vec<Action> {
     let p = 1394;
     if s.word(p, 3) != 0 {
-        return vec![Action::FadeOut { seconds: 1.0, wait: true }, Action::MoveHero { locator: 8 }, wait(1.0), Action::FadeIn { seconds: 1.0, wait: true }];
+        return vec![Action::PlaySoundNoRestart { cue: 5, locator: None }, Action::FadeOut { seconds: 1.0, wait: true }, Action::MoveHero { locator: 8 }, wait(1.0), Action::FadeIn { seconds: 1.0, wait: true }];
     }
     let mut v = vec![
         Action::PlaySoundNoRestart { cue: 5, locator: None },
@@ -8961,6 +8965,15 @@ fn respawn_1394(s: &mut GameState) -> Vec<Action> {
         v.push(Action::ActivateTimer { start: 50.0, limit: 0.0, up: false });
     }
     v
+}
+
+/// A fall in 1394: the respawn, or, during the run-out scene (word 4), only the move to the checkpoint.
+fn fallen_1394(s: &mut GameState) -> Vec<Action> {
+    if s.word(1394, 4) == 0 {
+        respawn_1394(s)
+    } else {
+        vec![Action::MoveHero { locator: s.word(1394, 21).max(0) as usize }, Action::HoldHero]
+    }
 }
 
 /// SPEC-0059 section 6: the offer's line and time limit by the one-target results.
@@ -13291,7 +13304,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // SPEC-0041 1394 triggers. Words: 1 exit open, 2 room, 3 final, 4 busy, 5 to 8 the lever
         // once-words, 9 the intro done, 20 the countdown armed, 21 and 22 the checkpoint.
-        (1394, 0) if call.state == 1 && state.word(pack, 4) == 0 => out.actions.extend(respawn_1394(state)),
+        // The fall boxes ask for the hero's body, not a shot. While the clock's run-out scene plays he can still drop into
+        // one: he is put back at once and the scene goes on, which frees him at its end (SPEC-0069 F8.4, F8.6, I3.8).
+        (1394, 0) if call.object && call.state == 1 => out.actions.extend(fallen_1394(state)),
         (1394, 14) if call.object && state.word(pack, 1) == 0 => {
             state.set_word(pack, 1, 1);
             state.set_word(pack, 3, 1);
@@ -13326,6 +13341,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         ]),
         (1394, 13) if call.object && call.state == 1 && state.word(pack, 9) == 0 => {
             let slow = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 0.5 };
+            if !state.flag(0) {
+                out.actions.push(Action::SwapMode { mode: 3 });
+            }
             out.actions.extend([
                 Action::FadeOut { seconds: 0.5, wait: false },
                 Action::HoldHero,
@@ -17065,7 +17083,7 @@ pub fn on_hero_death(pack: u32, hero: usize, s: &mut GameState) -> Option<(bool,
     match pack {
         // SPEC-0041 1394 (flag 0): the kill-zone handler (the respawn at the checkpoint).
         1394 => {
-            let v = if s.word(pack, 4) == 0 { respawn_1394(s) } else { Vec::new() };
+            let v = fallen_1394(s);
             busy(s, false, v)
         }
         // SPEC-0041 1371 in an arena round (flag 1): the first hero down switches to the partner

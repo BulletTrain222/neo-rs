@@ -3003,6 +3003,7 @@
 - **1023, the cloak scene (SPEC-0071 D9.1, SPEC-0045 1023; December 2026 specs):** one scene at a time, its state written by its last action, none on an arrival with the cloak on. The talk that asks for the cloak ends with flag 13. Unit test `cloak_watcher_1023`.
 - **909, 753, 777, 886, 1017 (SPEC-0045, SPEC-0042 1017, SPEC-0071; December 2026 specs):** order of loads, waits and fades as given there. Unit test `module_777_library`; the rest by reading and the existing scenarios.
 - **The arena, 1350 and 1371 (SPEC-0069 A4 to A6; December 2026 specs):** the living of a set are those without a kill mark (a skeleton on its way up again has fallen), each keeps his own word of the greeting table, the round starts with everybody held, and a hero who was down before the round doesn't count as fallen. Unit test `hero_death_callbacks`.
+- **1394 (SPEC-0069 F8.4, SPEC-0055 section 5; December 2026 specs):** the falls, the run-out scene and the swap mode as given there. Unit test `act4_guide_rules`.
 
 ## Verified
 
