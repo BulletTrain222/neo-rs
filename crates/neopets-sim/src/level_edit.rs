@@ -15769,7 +15769,7 @@ lightzone 5 ambient 200 100 100 at 0 0 -40 size 4 4 4
         let own = |kind: i32, flag: i32, colour: [f32; 4]| Entry { position: [0.0; 3], direction: [0.0, -1.0, 0.0], colour, kind, strength: 1.0, flag, radius: -1.0, radius_sq: -1.0, zone: 0 };
         let world = Record { gate: false, a: vec![own(2, 1, [0.0, 0.0, 255.0, 0.0])], b: Vec::new(), c: vec![own(1, 0, [9.0, 9.0, 9.0, 0.0])] };
         let mut s = State::default();
-        s.walk(&[world, light_record(Some(noon), Some([10, 20, 30])).unwrap()], &[], [0.0; 3], &|_| true);
+        s.walk(crate::charlight::defaults(), &[world, light_record(Some(noon), Some([10, 20, 30])).unwrap()], &[], [0.0; 3], &|_| true);
         s.fill();
         assert_eq!(s.slots[0].stored, [10.0, 20.0, 30.0, 0.0]);
         assert_eq!(s.slots[1].stored, [127.5, 0.0, 0.0, 0.0]);

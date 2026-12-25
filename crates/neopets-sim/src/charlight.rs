@@ -57,7 +57,8 @@ pub fn defaults() -> [Entry; 4] {
     ]
 }
 
-/// The four base lights every character's walk starts from (SPEC-0046 Character lights step 2, SPEC-0028 section 2): the
+/// The four base lights every character's walk starts from in the original (SPEC-0046 Character lights step 2, SPEC-0028
+/// section 2; this build starts from `defaults` unless Character brightness is set to Original): the
 /// defaults, overridden by the world's first gated record. Its first type 1 entry goes to slot 0; its type 2 entries to
 /// slot 1 when flagged (a later one wins), else to 2, then 3; its type 3 entries to what is still not set. Reading stops
 /// once slots 1 to 3 are set.
@@ -229,17 +230,17 @@ impl State {
         }
     }
 
-    /// One walk (Character lights, order of the walk): reset, the base lights as own entries (`base`),
+    /// One walk (Character lights, order of the walk): reset, the base lights `own` as own entries (`base` or `defaults`),
     /// pass 1 (type 2 entries, then the first type 1 entry, of each ungated record), pass 2
     /// (type 3 entries), then the dynamic point lights.
-    pub fn walk(&mut self, records: &[Record], dynamic: &[Entry], at: [f32; 3], zone: &impl Fn(u8) -> bool) {
+    pub fn walk(&mut self, own: [Entry; 4], records: &[Record], dynamic: &[Entry], at: [f32; 3], zone: &impl Fn(u8) -> bool) {
         for s in &mut self.slots {
             s.entry = None;
             s.weight = 0.0;
             s.locked = false;
             s.dynamic = false;
         }
-        for (s, e) in base(records).into_iter().enumerate() {
+        for (s, e) in own.into_iter().enumerate() {
             self.accept(s, e, e.strength, false);
         }
         for r in records.iter().filter(|r| !r.gate) {
@@ -310,7 +311,7 @@ mod tests {
 
     fn walked() -> State {
         let mut s = State::default();
-        s.walk(&[], &[], [0.0; 3], &ALL);
+        s.walk(defaults(), &[], &[], [0.0; 3], &ALL);
         s
     }
 
@@ -361,25 +362,28 @@ mod tests {
         let record = Record { gate: false, b: vec![point([1.0, 0.0, 0.0], 0.5, 10.0), point([0.0, 1.0, 0.0], 0.3, 10.0)], ..Record::default() };
         let later = Record { gate: false, b: vec![point([0.0, 0.0, 1.0], 0.9, 10.0)], ..Record::default() };
         let mut s = State::default();
-        s.walk(&[record.clone(), later], &[], [0.0; 3], &ALL);
+        s.walk(defaults(), &[record.clone(), later], &[], [0.0; 3], &ALL);
         assert_eq!(s.slots[2].entry.unwrap().strength, 0.5);
         assert_eq!(s.slots[3].entry.unwrap().strength, 0.3);
         // A dynamic light with no candidate replaces the weaker of slots 2 and 3.
-        s.walk(&[record], &[point([0.0, 0.0, 2.0], 0.4, 10.0)], [0.0; 3], &ALL);
+        s.walk(defaults(), &[record], &[point([0.0, 0.0, 2.0], 0.4, 10.0)], [0.0; 3], &ALL);
         assert_eq!(s.slots[3].entry.unwrap().strength, 0.4);
         assert!(s.slots[3].dynamic && !s.slots[2].dynamic);
     }
 
     #[test]
     fn gates_and_type_rules() {
-        // A gated record is not walked: the first one gives the base lights.
+        // A gated record is not walked: the first one gives the original's base lights, and nothing with the defaults.
         let ambient = Entry { colour: [128.0, 110.0, 83.0, 255.0], strength: 0.2, radius: 10.0, radius_sq: 100.0, ..defaults()[0] };
         let mut s = State::default();
         let sun = |strength: f32, flag: i32| Entry { strength, flag, ..defaults()[1] };
         let first = Record { gate: true, a: vec![sun(0.15, 1), sun(0.3, 0), sun(0.4, 0), sun(0.9, 1)], c: vec![ambient], ..Record::default() };
         let later = Record { gate: true, c: vec![Entry { strength: 0.7, ..ambient }], ..Record::default() };
-        s.walk(&[first, later], &[], [50.0, 0.0, 0.0], &ALL);
+        let gated = [first, later];
+        s.walk(base(&gated), &gated, &[], [50.0, 0.0, 0.0], &ALL);
         assert_eq!(s.slots.map(|s| s.entry.unwrap().strength), [0.2, 0.15, 0.3, 0.4]);
+        s.walk(defaults(), &gated, &[], [50.0, 0.0, 0.0], &ALL);
+        assert_eq!(s.slots.map(|s| s.entry.unwrap().strength), defaults().map(|e| e.strength));
         // With only an ambient light in it the other three keep the defaults; a second flagged light wins.
         assert_eq!(base(&[Record { gate: true, c: vec![ambient], ..Record::default() }])[1..], defaults()[1..]);
         assert_eq!(base(&[Record { gate: true, a: vec![sun(0.15, 1), sun(0.9, 1)], ..Record::default() }])[1].strength, 0.9);

@@ -8009,6 +8009,7 @@ fn play_trace(
     // NEOPETS_ATTACK_TURN=original (diagnostic): the trace's attack turn as the original's.
     play.steady_turn = crate::envs::var("NEOPETS_ATTACK_TURN").as_deref() != Ok("original");
     play.camera_waits = crate::envs::var("NEOPETS_CAMERA_TURN").as_deref() != Ok("original");
+    play.original_char_light = crate::envs::var("NEOPETS_CHAR_LIGHT").as_deref() == Ok("original");
     play.coop_bump = crate::envs::var("NEOPETS_COOP_BUMP").as_deref() == Ok("1");
     play.split_sound_all = crate::envs::var("NEOPETS_SPLIT_SOUND").as_deref() != Ok("player1");
     play.others_volume = crate::coop::others_volume(100);

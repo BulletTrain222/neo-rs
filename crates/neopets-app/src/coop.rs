@@ -298,6 +298,8 @@ pub fn read_coop(
     play.play.coop_range = crate::envs::var("NEOPETS_COOP_RANGE").ok().and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(settings.coop_range as f32);
     // NEOPETS_COOP_KEEP (diagnostic): Menus set to Keep playing.
     play.play.coop_keep_playing = settings.coop_keep_playing || crate::envs::var_os("NEOPETS_COOP_KEEP").is_some();
+    // Character brightness (display.rs `CHAR_LIGHT_ROW`); NEOPETS_CHAR_LIGHT=original|improved for a run (diagnostic).
+    play.play.original_char_light = crate::envs::var("NEOPETS_CHAR_LIGHT").map_or(settings.original_char_light, |v| v.trim() == "original");
     // Talk boxes (display.rs `TALK_ROW`, report 448); NEOPETS_COOP_TALK_OWN=1 for a run (diagnostic).
     play.play.coop_talk_own = settings.coop_talk_own || crate::envs::var("NEOPETS_COOP_TALK_OWN").is_ok_and(|v| v.trim() == "1");
     if (play.play.coop_revive, play.play.coop_partner, play.play.coop_together, play.play.coop_doors_alone) != (settings.coop_revive, settings.coop_partner, settings.coop_together, alone) {

@@ -3044,6 +3044,8 @@ pub struct Play {
     pub coop_keep_playing: bool,
     /// The Multiplayer page's Talk boxes set to Only the talker (online; `own_talk`).
     pub coop_talk_own: bool,
+    /// The Display page's Character brightness set to Original (`display::CHAR_LIGHT_ROW`).
+    pub original_char_light: bool,
     /// The player whose talk is starting a script thread (`talk_step`; None player 1, Some(i)
     /// `others[i]`): the thread keeps it (`Thread::talk`).
     talk_starting: Option<Option<usize>>,
@@ -4635,6 +4637,7 @@ impl Play {
             coop_range: 60.0,
             coop_keep_playing: false,
             coop_talk_own: false,
+            original_char_light: false,
             talk_starting: None,
             coop_doors_alone: false,
             net_apart_ok: false,
@@ -27522,7 +27525,10 @@ impl Play {
                 _ => records,
             };
             let s = self.char_lights.entry(key).or_default();
-            s.walk(records, &dynamic, at, &entry_zone);
+            // Character brightness: Original takes the world's own base lights, Improved the defaults (`draw_tint` then
+            // darkens with the ground).
+            let base = if self.original_char_light { neopets_sim::charlight::base(records) } else { neopets_sim::charlight::defaults() };
+            s.walk(base, records, &dynamic, at, &entry_zone);
             s.fill();
         };
         walk(None, self.player.loco.position(), Some(&self.world));
@@ -27679,10 +27685,11 @@ impl Play {
     /// The colour-slot vector of the hero (None) or a character (SPEC-0034 5.4 and section 21):
     /// its colour-override slot 0's stored colour, None while it is white.
     /// A character's draw tint at `at`: its status colour times the ground's baked shade near its
-    /// feet (ground_shade.rs; this build's choice), or None when both are 1.
+    /// feet (ground_shade.rs; this build's choice, left out with Character brightness set to Original), or None when both
+    /// are 1.
     pub fn draw_tint(&self, id: Option<u64>, at: [f32; 3]) -> Option<[f32; 3]> {
         let packs: Vec<u32> = [Some(self.world.pack), self.other.as_ref().map(|w| w.pack)].into_iter().flatten().collect();
-        let k = crate::ground_shade::factor(&packs, at);
+        let k = if self.original_char_light { 1.0 } else { crate::ground_shade::factor(&packs, at) };
         let t = self.status_tint(id).unwrap_or([1.0; 3]).map(|v| v * k);
         (t != [1.0; 3]).then_some(t)
     }

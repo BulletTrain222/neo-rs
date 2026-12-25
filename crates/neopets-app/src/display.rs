@@ -35,7 +35,7 @@ const MODES: [&str; 3] = ["Windowed", "Borderless", "Fullscreen"];
 /// Window sizes offered when the monitor lists no video modes.
 const FALLBACK_SIZES: [(u32, u32); 8] = [(3840, 2160), (2560, 1440), (1920, 1200), (1920, 1080), (1600, 900), (1280, 960), (1280, 720), (1024, 768)];
 /// The settings window's rows (the Display, Gameplay, Multiplayer, Sound and Mods pages').
-pub const ROWS: usize = 106;
+pub const ROWS: usize = 107;
 /// The Sound page's rows (page 3): Master, Music, Ambience, Sound effects, Voices, Jingles,
 /// Menu sounds, Movies.
 pub const SOUND_ROWS: [usize; 8] = [53, 54, 55, 56, 57, 58, 59, 60];
@@ -85,7 +85,7 @@ pub type Tabs = [(&'static str, &'static [usize])];
 /// things are drawn.
 pub static DISPLAY_TABS: [(&str, &[usize]); 3] = [
     ("Screen", &[0, MONITOR_ROW, 1, 2, FOV_ROW, 3, 4, 16, 22]),
-    ("Graphics", &[5, 6, 7, 10, 9, 24]),
+    ("Graphics", &[5, 6, 7, 10, 9, CHAR_LIGHT_ROW, 24]),
     ("Shadows & distance", &[12, 13, 14, 15, 11, 21]),
 ];
 /// The Multiplayer page's tabs.
@@ -218,6 +218,12 @@ pub const DOORS_ROW: usize = 36;
 /// as before; Only the talker shows it in the window of the player who talked alone, and the other players play on
 /// meanwhile (play.rs `own_talk`). Online only; the host's choice counts.
 pub const TALK_ROW: usize = 105;
+/// The Display page's Character brightness row (the user's request of 2026-12-25: "a setting that lets me choose ...
+/// between the improved character brightness vs the original character brightness"): Improved, the default, starts every
+/// character from the default lights and darkens it with the ground it stands on (ground_shade.rs, this build's own);
+/// Original starts it from the world's first gated light record (SPEC-0046 Character lights step 2) and leaves the ground
+/// out. Never both: together they made characters nearly black in dim rooms. Each window's own choice online.
+pub const CHAR_LIGHT_ROW: usize = 106;
 /// Co-op: how far another player may get from player 1 before Stay together brings it back
 /// (this build's option; the user's request).
 pub const RANGE_ROW: usize = 61;
@@ -575,6 +581,8 @@ pub struct DisplaySettings {
     /// The Gameplay page's Opening movies (`OPENING_ROW`): true skips them (off by default).
     /// NEOPETS_SKIP_OPENING=1 turns it on for a run (diagnostic).
     pub skip_opening: bool,
+    /// The Display page's Character brightness (`CHAR_LIGHT_ROW`): true is Original, false Improved (the default).
+    pub original_char_light: bool,
     /// The Gameplay page's Difficulty (`DIFFICULTY_ROW`; neopets_sim::difficulty's levels,
     /// Normal by default). NEOPETS_DIFFICULTY (normal, 2 players, 3 players, 4 players or auto)
     /// sets it for a run (diagnostic, coop.rs).
@@ -588,7 +596,7 @@ pub struct DisplaySettings {
 
 impl Default for DisplaySettings {
     fn default() -> Self {
-        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_talk_own: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, skip_opening: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
+        Self { mode: 0, size: (1000, 600), aspect: 0, scale: 4, smooth: true, aa: 2, sharp_textures: true, bloom: 0, colour: 1, ao: true, original_foliage: false, char_shadows: 1, world_shadows: false, shadow_quality: 2, shadow_distance: 2, fps: 2, movies: true, buttons: 3, dpad_hud: true, menu_edges: true, original_neighbour: false, graphics_api: 0, light_shafts: false, water_reflections: false, coop_revive: true, coop_split: 0, coop_partner: true, upnp: false, net_port: crate::net::PORT, coop_together: true, coop_doors_alone: false, coop_talk_own: false, coop_range: 60, coop_keep_playing: false, coop_bump: false, coop_sound_all: true, coop_others_volume: 100, coop_scene_full: true, coop_players: 2, coop_pads: [0; 4], coop_join_pad: 0, coop_tags: true, steady_turn: true, camera_waits: true, coop_colours: [0, 1, 2, 3], fov: ORIGINAL_FOV, dev_mode: false, skip_opening: false, original_char_light: false, difficulty: neopets_sim::difficulty::NORMAL, monitor: None, sound: SoundLevels::default() }
     }
 }
 
@@ -653,6 +661,7 @@ impl DisplaySettings {
                 "camera turning" => s.camera_waits = v != "original",
                 "dev mode" => s.dev_mode = v == "on",
                 "opening movies" => s.skip_opening = v == "skip",
+                "character brightness" => s.original_char_light = v == "original",
                 "difficulty" => s.difficulty = neopets_sim::difficulty::parse(v).unwrap_or(s.difficulty),
                 "field of view" => s.fov = v.parse::<u8>().map_or(s.fov, |d| d.clamp(FOV_RANGE.0, FOV_RANGE.1)),
                 "monitor" => s.monitor = (!v.is_empty() && v != "current").then(|| v.to_string()),
@@ -737,6 +746,7 @@ impl DisplaySettings {
             + if self.dev_mode { "dev mode = on\n" } else { "dev mode = off\n" }
             + if self.skip_opening { "opening movies = skip\n" } else { "opening movies = play\n" }
             + if self.coop_talk_own { "coop talk boxes = only the talker\n" } else { "coop talk boxes = everyone\n" }
+            + if self.original_char_light { "character brightness = original\n" } else { "character brightness = improved\n" }
             + &format!("difficulty = {}\n", neopets_sim::difficulty::key(self.difficulty))
     }
 
@@ -975,6 +985,7 @@ impl DisplaySettings {
             ("Strafe lock-on".into(), String::new()),
             ("Opening movies".into(), if self.skip_opening { "Skip".into() } else { "Play".into() }),
             ("Talk boxes".into(), if self.coop_talk_own { "Only the talker".into() } else { "Everyone".into() }),
+            ("Character brightness".into(), if self.original_char_light { "Original".into() } else { "Improved".into() }),
         ]
     }
 
@@ -1047,6 +1058,7 @@ impl DisplaySettings {
             DEV_MODE_ROW => self.dev_mode = !self.dev_mode,
             OPENING_ROW => self.skip_opening = !self.skip_opening,
             TALK_ROW => self.coop_talk_own = !self.coop_talk_own,
+            CHAR_LIGHT_ROW => self.original_char_light = !self.original_char_light,
             DIFFICULTY_ROW => self.difficulty = neopets_sim::difficulty::step(self.difficulty, delta),
             // The chart button opens the chart (take_requests); it changes no setting.
             CHART_ROW => {}
@@ -1769,6 +1781,7 @@ const HELP: [&str; ROWS + 1] = [
     "On: holding L2 (strafe) locks onto the enemy nearest the middle of your view, within about 25 steps, and an arrow over its head shows which. While you hold L2 you face it, strafing circles it, your attacks turn to it and the camera swings behind you to keep it in view. Let go to drop it; let go and press L2 again within a second to move to the next enemy. In co-op each player has their own lock and arrow, in their colour; online the host's choice counts. A built-in mod. Not in the original game.",
     "Play: when the game starts, its two opening movies play before the title screen, as in the original game. Skip: the game goes straight on to the title after the company logo. The title left alone stays on the title instead of going back to them. The movies in the game itself still play. Not in the original game.",
     "Online: who sees a talk box. Everyone: every window shows it and every player waits until it is read, as in one player's game. Only the talker: only the window of the player who talked to someone shows it, and the other players play on meanwhile. Story scenes show for everyone either way. The host's choice counts. Not in the original game.",
+    "How bright characters are in dark places. Improved keeps them easy to see and darkens them in shade; Original lights them as the PS2 game does, darker in dungeons and rooms.",
     "Back to Options.",
 ];
 
@@ -2608,6 +2621,14 @@ mod tests {
         c.change(TALK_ROW, 1, &[]);
         assert!(c.coop_talk_own && c.rows()[TALK_ROW].1 == "Only the talker" && DisplaySettings::parse(&c.text()).coop_talk_own);
         assert!(!DisplaySettings::parse("coop talk boxes = everyone\n").coop_talk_own && HELP[TALK_ROW].starts_with("Online: who sees a talk box"));
+        // Character brightness: Improved by default (and in a settings file from before it), Original kept; on the Graphics tab.
+        let mut c = DisplaySettings::default();
+        assert!(!c.original_char_light && c.rows()[CHAR_LIGHT_ROW] == ("Character brightness".to_string(), "Improved".to_string()));
+        assert!(!DisplaySettings::parse("colour = 1\n").original_char_light && DISPLAY_TABS[1].1.contains(&CHAR_LIGHT_ROW));
+        c.change(CHAR_LIGHT_ROW, 1, &[]);
+        assert!(c.rows()[CHAR_LIGHT_ROW].1 == "Original" && DisplaySettings::parse(&c.text()).original_char_light);
+        c.change(CHAR_LIGHT_ROW, 1, &[]);
+        assert!(!DisplaySettings::parse(&c.text()).original_char_light && HELP[CHAR_LIGHT_ROW].starts_with("How bright characters are"));
         // The Cutscenes row: Full screen by default, kept in the settings file.
         let mut c = DisplaySettings::default();
         assert!(c.coop_scene_full && c.rows()[CUTSCENE_ROW].1 == "Full screen");
@@ -2668,7 +2689,7 @@ mod tests {
         let mut display = page_rows(0);
         display.sort();
         assert_eq!(display, (0..ROWS).filter(|k| !GAMEPLAY_ROWS.contains(k) && !MULTI_ROWS.contains(k) && !SOUND_ROWS.contains(k) && !RETIRED_ROWS.contains(k) && !page_rows(MODS_PAGE).contains(k)).collect::<Vec<_>>());
-        assert_eq!(visible_rows(0, 1, 2, 0, 0), [TAB_FOCUS, 5, 6, 7, 10, 9, 24, ROWS]);
+        assert_eq!(visible_rows(0, 1, 2, 0, 0), [TAB_FOCUS, 5, 6, 7, 10, 9, CHAR_LIGHT_ROW, 24, ROWS]);
         assert!(tabs(1).is_empty() && visible_rows(1, 0, 2, 0, 0)[0] == 17);
         // Every heading comes before a row of a tabbed page.
         assert!(HEADINGS.iter().all(|h| page_rows(0).contains(&h.0) || page_rows(2).contains(&h.0) || page_rows(MODS_PAGE).contains(&h.0)));
