@@ -7126,9 +7126,14 @@ impl Play {
                 }
                 Action::ActivateEntity { entity } => {
                     self.pending_off.remove(&(pack, entity));
+                    // 1393's guards are hidden again each time they are switched on (SPEC-0069 F6.1).
+                    let hide = self.script_pack(pack) == 1393;
                     if let Some(c) = self.characters.iter_mut().find(|c| c.pack == pack && c.entity == Some(entity) && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead())) {
                         c.deactivated = false;
                         c.inactive = false;
+                        if let Some(e) = c.enemy.as_mut().filter(|_| hide) {
+                            e.visible = false;
+                        }
                         return None;
                     }
                     // A dead or released embedded entity is bound again from its record (the

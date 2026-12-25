@@ -2757,7 +2757,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 v.extend([29, 30, 31].map(on));
                 v.extend([Action::StopEffect { slot: 12 }, reg(12, 12), reg(13, 13), on(35)]);
             }
-            v.extend((0..=4).map(|entity| Action::DeactivateEntity { entity }));
+            // The original also takes AI 0 to 4 away here and in the Update, but nobody is bound yet at that moment, so
+            // the calls do nothing and the five archers are there (SPEC-0069 E5.4, E8). They are left out.
             v.extend((5..=7).map(|entity| Action::MoveEntity { entity, locator: 72 + entity, face: true }));
             v
         }
@@ -3783,7 +3784,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 .flat_map(|r| [r.statue.1, r.plate, r.entry, r.door.1, r.forms.1, r.gates[0].1, r.gates[1].1])
                 .map(|obj| Action::InitObjOn { obj, end: false })
                 .collect();
-            v.extend((0..8).map(|entity| Action::DisableInvisibility { entity }));
+            // Invisibility off for entities 0 to 7 is left out: nobody is bound at that moment, so in the original the calls
+            // do nothing and every guard waits hidden (SPEC-0069 F6.1).
             v.extend((0..=24u16).filter(|i| !matches!(i, 6 | 20)).map(|i| reg(i, i as u8)));
             v
         }
@@ -7403,11 +7405,11 @@ fn alarm_1393(i: usize, s: &mut GameState) -> Vec<Action> {
     if gate {
         v.push(Action::PlaySoundNoRestart { cue: 5, locator: None });
         for &(entity, _) in r.guards {
-            v.extend([Action::Agro { entity }, Action::DisableInvisibility { entity }]);
+            v.extend([Action::DisableInvisibility { entity }, Action::Agro { entity }]);
         }
     }
     if s.word(1393, W1393_OPEN + i as u8) != 0 && s.word(1393, W1393_STAND + i as u8) == 0 {
-        v.extend(close_1393(i, s, false));
+        v.extend(close_1393(i, s, true));
     }
     if gate {
         s.set_word(1393, W1393_GATE + i as u8, 0);
@@ -7421,6 +7423,9 @@ fn alarm_1393(i: usize, s: &mut GameState) -> Vec<Action> {
     if s.word(1393, W1393_ALARMED + i as u8) == 0 {
         s.set_word(1393, W1393_ALARMED + i as u8, 1);
         v.extend([camera(r.camera), wait(2.0), Action::InitObjOn { obj: r.statue.1, end: false }, Action::DeactivateObj { obj: r.statue.0 }, release_camera()]);
+    } else if gate {
+        // The original changes the statues back after the first alarm alone.
+        v.extend([Action::WaitObj { obj: r.statue.0 }, Action::InitObjOn { obj: r.statue.1, end: false }, Action::DeactivateObj { obj: r.statue.0 }]);
     }
     if s.word(1393, W1393_GATE + i as u8) == 0 {
         v.push(Action::AlignObj { obj: r.statue.1, t: ALIGN_1393 });
@@ -7717,7 +7722,7 @@ fn coin_room_1397(b7: bool) -> Vec<Action> {
         on(55),
     ];
     v.extend(turning.map(|(obj, _)| on(obj)));
-    v.extend([Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 1.0, wait: false }, Action::LoopSound { cue: 73, locator: Some(5) }]);
+    v.extend([Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 }, Action::FadeIn { seconds: 1.0, wait: false }, Action::LoopSound { cue: 5, locator: Some(73) }]);
     for n in 0..ticks {
         let a = n as f32 * 0.15;
         v.extend(turning.map(|(obj, by)| Action::ObjYaw { obj, degrees: by * a }));
@@ -7726,7 +7731,7 @@ fn coin_room_1397(b7: bool) -> Vec<Action> {
         }
         v.push(Action::Sleep { ticks: 1 });
     }
-    v.extend([Action::KillSound { cue: 73, locator: Some(5) }, Action::ReturnCamera { preset: -1, release: true }, on(new), off(55)]);
+    v.extend([Action::KillSound { cue: 5, locator: Some(73) }, Action::ReturnCamera { preset: -1, release: true }, on(new), off(55)]);
     v.extend(turning.map(|(obj, _)| off(obj)));
     v.extend(turning.map(|(obj, _)| Action::ObjYaw { obj, degrees: 0.0 }));
     v.push(Action::Bits { word: 44, set: if b7 { 1 } else { 2 }, clear: 0 });
@@ -11191,11 +11196,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             Action::InitObjOn { obj: 2, end: false },
             Action::FadeIn { seconds: 0.5, wait: false },
             wait(1.0),
-            Action::LoopSound { cue: 72, locator: Some(4) },
+            Action::LoopSound { cue: 4, locator: Some(72) },
             Action::PlayAnim { obj: 3, speed: 0.5, wait: false },
             Action::PlayAnim { obj: 0, speed: 0.5, wait: false },
             Action::PlayAnim { obj: 2, speed: 0.5, wait: true },
-            Action::KillSound { cue: 72, locator: Some(4) },
+            Action::KillSound { cue: 4, locator: Some(72) },
             Action::InitObjOn { obj: 7, end: false },
             Action::DeactivateObj { obj: 6 },
             wait(1.0),
@@ -13288,7 +13293,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     33 => (24, 23, 31, 6),
                     35 => (26, 27, 33, 7),
                     36 => (27, 30, 34, 8),
-                    _ => (25, 32, 32, 9),
+                    _ => (25, 25, 32, 9),
                 };
                 state.set_word(pack, routine + 2, 1);
                 out.actions.extend([
@@ -13313,7 +13318,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     32 => Some(15),
                     _ => None,
                 };
-                out.actions.extend(guard.map(|entity| Action::AiBehavior { entity, code: 8 }));
+                // Its data (0, 10.0, 1, 0): he notices the hero from 10 units (SPEC-0069 F4.6).
+                let block = [0, 10.0f32.to_bits(), 1, 0, 0, 0, 0];
+                out.actions.extend(guard.map(|entity| Action::AiBehaviorBlock { entity, code: 8, block }));
                 out.actions.push(Action::ReturnCamera { preset: -1, release: true });
             }
         }
@@ -16177,7 +16184,6 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 if !state.flag(687) {
                     out.push(Action::ReacquireBlock { block: 0, ceiling: 500.0 });
                 }
-                out.extend((0..=4).map(|entity| Action::DeactivateEntity { entity }));
             }
             if state.flag(700) {
                 out.extend([Action::ObjOffset { obj: 48, y: 10.0 }, Action::ObjOffset { obj: 41, y: 25.1 }]);
@@ -21757,7 +21763,7 @@ mod tests {
         let init = on_init(1393, &mut s);
         assert_eq!(init.iter().filter(|a| matches!(a, Action::InitObjOn { .. })).count(), 35);
         assert_eq!(init.iter().filter(|a| matches!(a, Action::RegisterTrigger { .. })).count(), 23);
-        assert_eq!(init.iter().filter(|a| matches!(a, Action::DisableInvisibility { .. })).count(), 8);
+        assert!(!init.iter().any(|a| matches!(a, Action::DisableInvisibility { .. })), "the guards wait hidden (SPEC-0069 F6.1)");
         let fire = |index, state| TriggerCall { index, state, object: true, square: false, block: -1 };
         // The opening runs once, before the area is active.
         let a = on_trigger(1393, 0, fire(0, 1), &mut s).actions;

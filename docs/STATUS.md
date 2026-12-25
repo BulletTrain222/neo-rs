@@ -3005,6 +3005,7 @@
 - **The arena, 1350 and 1371 (SPEC-0069 A4 to A6; December 2026 specs):** the living of a set are those without a kill mark (a skeleton on its way up again has fallen), each keeps his own word of the greeting table, the round starts with everybody held, and a hero who was down before the round doesn't count as fallen. Unit test `hero_death_callbacks`.
 - **1394 (SPEC-0069 F8.4, SPEC-0055 section 5; December 2026 specs):** the falls, the run-out scene and the swap mode as given there. Unit test `act4_guide_rules`.
 - **1353 and 1358 (SPEC-0069 C12.2, J4; SPEC-0059 section 7; December 2026 specs):** the residents' and the shrine's lines with their draws, the second place of the stands. Original bugs fixed: both sets of the stands stay, so the delivery giver can be reached; the draw counts from the first open task; one resident's city set. Unit tests `the_1358_watchers_talk`, `module_1358_tasks_and_wheel`.
+- **1392, 1393 and 1397 (SPEC-0044, SPEC-0069; December 2026 specs):** guard 147's own walk and data, 1393's guards hidden on every bind, sound and place no longer exchanged in 1397. Original bug fixed: after a second alarm in a room the waking statue stayed. Unit test `module_1393_rooms`.
 
 ## Verified
 
