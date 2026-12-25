@@ -19476,7 +19476,7 @@ impl Play {
         let pool: Vec<(u64, [f32; 3])> = self.characters.iter().filter(|c| !c.inactive).map(|c| (c.id, c.position)).collect();
         // SPEC-0038 Behaviors 9 and 39: the current world's items for the map search, and the
         // items enemies consume this tick.
-        let world_items: Vec<(usize, u16, [f32; 3])> = self.pools.get(&world.pack).map(|pool| pool.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|it| (i, it.id, it.position))).collect()).unwrap_or_default();
+        let world_items: Vec<(usize, u16, [f32; 3], bool)> = self.pools.get(&world.pack).map(|pool| pool.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|it| (i, it.id, it.position, it.ready()))).collect()).unwrap_or_default();
         let mut consumed = Vec::new();
         let mut strikes = Vec::new();
         let mut grabs = Vec::new();

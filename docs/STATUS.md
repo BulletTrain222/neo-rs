@@ -2989,6 +2989,7 @@
 - **A goal off the walk mesh (SPEC-0056 Navigation step; December 2026 specs):** while the search for the triangle nearest to the goal runs, each step counts as a change (one turn of the facing). Unit test in walker.rs.
 - **The throw of a grab (SPEC-0038 Behavior 15; December 2026 specs):** it is a landed hit and goes to the end path. Unit test `grab_seizes_holds_and_throws`.
 - **Spell casters (SPEC-0064 Map-search casts; December 2026 specs):** after a cast from the map search the drawn recovery is cleared, so the caster may attack at once; character keys 1362, 1364 and 1365 are never picked. Unit test `map_search_casts_at_a_candidate`.
+- **Item fetching by enemies (SPEC-0038 Map search, R-0386; December 2026 specs):** the item is taken once it can be picked up, and the enemy waits at it until then. Unit test `map_search_fetches_coins`.
 
 ## Verified
 

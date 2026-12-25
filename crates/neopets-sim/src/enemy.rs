@@ -341,7 +341,8 @@ pub struct View<'a> {
     pub mesh: Option<&'a crate::nav::NavMesh>,
     /// The world items of the enemy's world: (pool index, item id, position), for the map
     /// search of types 0 and 1 (Behaviors 9 and 39).
-    pub items: &'a [(usize, u16, Vec3)],
+    /// and whether it can be picked up yet (R-0386: in state 1, or past its age while not in state 2).
+    pub items: &'a [(usize, u16, Vec3, bool)],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2142,7 +2143,7 @@ impl Enemy {
         let mut target = None;
         for &id in ids {
             let nearest = v.items.iter().filter(|it| it.1 == id).min_by(|a, b| len(sub(a.2, v.position)).total_cmp(&len(sub(b.2, v.position))));
-            let Some(&(index, _, at)) = nearest else { continue };
+            let Some(&(index, _, at, _)) = nearest else { continue };
             if rng.range(1, 100) as f32 >= m.chance {
                 continue;
             }
@@ -2365,9 +2366,12 @@ impl Enemy {
         }
         let item = self.map_target.and_then(|t| v.items.iter().find(|it| it.0 == t)).copied();
         match item {
-            Some((index, _, at)) => {
+            Some((index, _, at, ready)) => {
                 // Arrival is horizontal (SPEC-0038 Behavior 39 step 2).
-                if hdist(at, v.position) < 1.0 {
+                if hdist(at, v.position) < 1.0 && !ready {
+                    // Not ready yet (a coin still flying up): it waits beside it.
+                    a.anim = Some(self.idle(false, v, rng));
+                } else if hdist(at, v.position) < 1.0 {
                     a.consume = Some(index);
                     a.anim = Some(self.idle(false, v, rng));
                     self.map_target = None;
@@ -3996,7 +4000,7 @@ mod tests {
         let mut rng = Rng::seeded(3);
         let mut p = skeleton();
         p.map_search = Some(MapSearch { distance: 0.0, chance: 101.0, timer: (15, 120), kind: 1, greedy: 10.0 });
-        let items = [(4usize, 137u16, [6.0, 0.0, 0.0]), (2, 200, [1.0, 0.0, 0.0])];
+        let items = [(4usize, 137u16, [6.0, 0.0, 0.0], true), (2, 200, [1.0, 0.0, 0.0], true)];
         let mut v = view([-20.0, 0.0, 0.0], &has);
         v.items = &items;
         let mut e = Enemy::new(p, Spawn { default_state: 8, home: [0.0; 3], ..Spawn::default() }, &mut rng);
