@@ -867,7 +867,7 @@ fn update_1089(state: &mut GameState) -> Vec<Action> {
     if state.word(pack, 4) != 0 {
         state.set_word(pack, 4, 0);
         for &(b, _, _) in &RECORDS_1089 {
-            out.extend((1..=5).map(|k| Action::InitObjOn { obj: b + k, end: false }));
+            out.extend((1..=5).map(|k| Action::InitObjOn { obj: b + k, end: true }));
         }
     } else {
         let hold = |o: usize| Action::SetObjTime { obj: o, seconds: state.obj_times.get(&o).copied().unwrap_or(0.0) };
@@ -1688,7 +1688,8 @@ fn reset_1089(state: &mut GameState) -> Vec<Action> {
     }
     let mut v = Vec::new();
     for &(b, _, g) in &RECORDS_1089 {
-        v.extend((1..=5).map(|k| Action::InitObjOn { obj: b + k, end: false }));
+        // At their end pose; trigger 0 folds them by playing them backward.
+        v.extend((1..=5).map(|k| Action::InitObjOn { obj: b + k, end: true }));
         v.push(Action::GroupEffectsStop { group: g });
     }
     // ActivateObj(false) (SPEC-0030 row 3): at time zero, stopped.
@@ -3570,7 +3571,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // load of set 0 (region 1258). Handler 2 (triggers 1 to 16) is not registered: its
         // GetCollisInfo tests are not specified.
         1257 => {
-            let mut v = vec![reg(17, 1), reg(0, 7), Action::LoadRegion { slot: 0, region: Some(1258) }];
+            // Without the keep flag nobody of the set stands there until the scene turns the Assassin on.
+            let mut v = vec![reg(17, 1), reg(0, 7), Action::LoadRegion { slot: 0, region: Some(1258) }, Action::SlotCharacter { region: 1258, n: 0, on: false }];
             v.extend((1..=16).map(|i| reg(i, 2)));
             v
         }
@@ -5109,7 +5111,7 @@ fn talk_772(routine: u8, s: &mut GameState) -> Vec<Action> {
         2 => {
             s.set(592, true);
             let walk = |entity, locator, wait| Action::WalkEntity { entity, locator, wait, orient: false, stop: 1.1, free: false };
-            let mut v = vec![Action::Talk { line: 18 }, Action::LoadRegion { slot: 0, region: Some(774) }, walk(9, 2, false), walk(10, 3, false), walk(13, 8, false), walk(12, 6, false), walk(11, 4, true), Action::Talk { line: 19 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::LoadRegion { slot: 1, region: None }];
+            let mut v = vec![Action::Talk { line: 18 }, Action::LoadRegion { slot: 0, region: Some(774) }, walk(9, 2, false), walk(10, 3, false), walk(13, 8, false), walk(12, 6, false), Action::WalkEntity { entity: 11, locator: 4, wait: false, orient: true, stop: 1.1, free: true }, Action::Talk { line: 19 }, Action::FadeOut { seconds: 0.7, wait: true }, Action::LoadRegion { slot: 1, region: None }];
             v.extend((9..=13).map(|entity| Action::ReleaseEntity { entity }));
             v.extend((9..=13).map(|entity| Action::Agro { entity }));
             v.push(Action::FadeIn { seconds: 0.7, wait: true });
@@ -8323,10 +8325,14 @@ fn bob_offset(n: i32, b: f32, a: f32) -> f32 {
 /// still running; word 99 the generator.
 fn bob_init_1327(s: &mut GameState) {
     let mut seed = (s.hero.tick as u32).wrapping_mul(2_654_435_761).wrapping_add(12_345);
+    let mut delay = 0;
     for m in 0..12u8 {
-        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        let delay = ((seed >> 16) % 301) as i32;
         let a_side = m % 2 == 0;
+        // One draw for the two books of a pair: they meet in the middle.
+        if a_side {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            delay = ((seed >> 16) % 301) as i32;
+        }
         s.set_word(1327, 100 + 4 * m, if a_side { 0 } else { BOB_LEG_1327 });
         s.set_word(1327, 101 + 4 * m, if a_side { 1 } else { -1 });
         s.set_word(1327, 102 + 4 * m, delay);
@@ -11658,9 +11664,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 out.actions.push(Action::Message { line: 3 });
             }
         }
-        // Trigger 5 (193 clear, entering, the hero not occupied): line 59, then he walks back to
-        // point 134.
-        (893, 5) if call.object && call.state == 1 && !state.flag(193) && !state.hero.occupied => {
+        // Trigger 5 (193 clear, on every tick inside: SPEC-0070 C6; on the first alone, or not in the air, a jump
+        // got past him): line 59, then he walks back to point 134.
+        (893, 5) if call.object && call.state != 0 && !state.flag(193) && !state.talking && !state.hero.held => {
             out.actions.extend([Action::Message { line: 59 }, Action::HoldHero, Action::WalkHero { locator: 134, wait: true, orient: true }, Action::ReturnCamera { preset: -1, release: true }]);
         }
         // Triggers 2 and 3: the sign prompt; with the button line 60 or 61.
@@ -13862,7 +13868,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.set(238, true);
             out.actions.extend([Action::PlayFmv { movie: 22 }, Action::Sleep { ticks: 30 }, Action::Message { line: 10 }]);
         }
-        (1344, 3) if call.state != 0 && state.flag(239) && !state.flag(240) => {
+        (1344, 3) if call.state == 1 && call.object && state.flag(239) && !state.flag(240) => {
             state.set(240, true);
             out.actions.push(Action::PlayFmv { movie: 24 });
         }
@@ -14244,7 +14250,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // the camera track (L6 waits for it); sound 11 looped at the lever's locator; the gate
         // object played (waited); L5 and L7 stop the sound and wait 1.0 s, L6 waits 1.0 s and then
         // stops it; a 0.5 s fade out, the normal camera and a 0.5 s fade in.
-        (1171, 5..=7) if call.state != 0 && state.word(pack, routine) == 0 => {
+        (1171, 5..=7) if call.object && call.state != 0 && state.word(pack, routine) == 0 => {
             let (a, b, point, track, gate) = match routine {
                 5 => (11, 12, 56, 4, 2),
                 6 => (13, 14, 57, 7, 0),
@@ -14328,7 +14334,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // Triggers 1 and 2 (handlers 2 and 3), 273 clear: line 13 (12) and the walk to locator 13
         // (14). The hero is held by the walk and the box, so a stay inside does not repeat it.
-        (1244, 2 | 3) if call.state != 0 && call.object && !state.flag(273) && !state.talking && !state.hero.occupied => {
+        // On every tick inside, also in the air: a jump got past them.
+        (1244, 2 | 3) if call.state != 0 && call.object && !state.flag(273) && !state.talking && !state.hero.held => {
             let (line, locator) = if routine == 2 { (13, 13) } else { (12, 14) };
             out.actions.extend([Action::Message { line }, Action::WalkHero { locator, wait: true, orient: false }]);
         }
@@ -14983,7 +14990,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // SPEC-0037 947 thread G: while 375 is clear, AI 3 dead sets 375 and shows lines 1 and 2.
         947 => {
             // SPEC-0037 947 thread H (flag 1): line 3 once when the hero's hit points fall below 20 %.
-            if state.flag(1) && state.word(pack, 30) == 0 && state.hero.hp_fraction < 0.2 {
+            if state.flag(1) && state.word(pack, 30) == 0 && state.hero.hp_fraction > 0.0 && state.hero.hp_fraction < 0.2 {
                 state.set_word(pack, 30, 1);
                 out.push(Action::Message { line: 3 });
             }

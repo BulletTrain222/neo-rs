@@ -3028,6 +3028,7 @@
 - **990's walkway (SPEC-0042 990 handler S and the record thread; December 2026 specs):** the twelve platforms use the shared rocking pieces (`ROCKS_990`), switched by the lever. Unit test `module_990_prompts`; not looked at in a picture.
 - **1381 station 1 (SPEC-0042 1381; December 2026 specs):** effects 2 to 13 are stopped at the start and the fire moves with its object. Original bug fixed: hazards 2 and 3 hurt at each other's places.
 - **1428, 1324, 985 (SPEC-0041; December 2026 specs):** effects 2 to 10 stop in both branches, one camera return behind the chimes. A save made between 327 and 328 arms the meter again (SPEC-0069 K6.2).
+- **772, 893, 947, 1089, 1171, 1244, 1257, 1327, 1344 (SPEC-0037, 0039, 0042, 0044; December 2026 specs):** as given there: waits, first ticks, body tests and one random delay per pair of books. By unit tests and reading.
 
 ## Verified
 
