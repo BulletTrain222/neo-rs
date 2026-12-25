@@ -3018,6 +3018,7 @@
 - **1023, the way back from the arena (SPEC-0063, SPEC-0045 1023; R-0388; December 2026 specs):** the result's flag is set behind its line. Unit test `arena_return_1023`.
 - **1174, 1432 and 1300 (SPEC-0068, SPEC-0054, SPEC-0049; December 2026 specs):** as given there; the fades of 1432 and of the ritual in 1300 have the spec's lengths.
 - **1391, 1382, 1398 (SPEC-0037, SPEC-0042, SPEC-0043; December 2026 specs):** as given there. Original bug fixed: a shot could shut 1398's gate with the hero outside. Unit test `module_1382_switches_and_sets`.
+- **The Darkest Faerie's pause (SPEC-0019), the Whinny pens (SPEC-0066) and the Mortogs (SPEC-0063; December 2026 specs):** as given there; the two last ones fix original bugs that could stop a puzzle. Unit tests in darkest.rs, mortog.rs and whinny.rs.
 
 ## Verified
 

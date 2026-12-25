@@ -158,6 +158,17 @@ impl Mortog {
         self.idle = 60 * rng.range(words.idle.0, words.idle.1);
     }
 
+    /// Taken out of play by distance: one that sat on the target no longer counts (in the original it counted on, and
+    /// with five or more the plate of the Mortog shrine could never read its four: SPEC-0069 K5). It idles when it is
+    /// back.
+    pub fn released(&mut self, count: &mut u8) {
+        if self.state == State::Hold {
+            self.state = State::Idle;
+            self.idle = 0;
+            *count = count.saturating_sub(1);
+        }
+    }
+
     /// One tick: the state, the walker's steering; returns the animation id.
     pub fn tick(&mut self, w: &mut Walker, meshes: &[NavMesh], zone: &Zone, words: &Words, count: &mut u8, hero: Vec3, rng: &mut Rng) -> u32 {
         let p = w.position();

@@ -325,7 +325,11 @@ impl Whinny {
 /// 107 + p, p the number penned (a flag already on is not set again).
 pub fn group_count(state: &mut GameState, members: usize, penned: usize) {
     if members == 3 {
-        state.set(107 + penned.min(3) as u16, true);
+        // The lower ones too: two penned in the same tick skipped one, and the next return to the farm let all of them
+        // out again (SPEC-0070 A4.1).
+        for n in 0..=penned.min(3) as u16 {
+            state.set(107 + n, true);
+        }
     }
 }
 

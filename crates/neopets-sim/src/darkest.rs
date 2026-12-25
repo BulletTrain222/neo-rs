@@ -486,11 +486,13 @@ impl Faerie {
                 }
                 if event(7) && !self.fired {
                     self.fired = true;
-                    self.launch(0, self.kind, v.mouth);
+                    // A hero on guard at the release gets a bolt in place of the orb (SPEC-0054, Orb volley).
+                    self.launch(v.hero_guard as u8, if v.hero_guard { 0 } else { self.kind }, v.mouth);
                     a.glow = Some(None);
-                    self.cooldown = rng.range(ticks(w.cooldown.0), ticks(w.cooldown.1));
                 }
+                // The pause is drawn as the cast plays to its end: one cut off draws none (SPEC-0069 B6).
                 if ended(7) && !first {
+                    self.cooldown = rng.range(ticks(w.cooldown.0), ticks(w.cooldown.1));
                     self.enter(0);
                 }
             }
@@ -500,9 +502,9 @@ impl Faerie {
                 if event(8) && !self.fired {
                     self.fired = true;
                     self.launch(1, 0, v.mouth);
-                    self.cooldown = rng.range(ticks(w.cooldown.0), ticks(w.cooldown.1));
                 }
                 if ended(8) && !first {
+                    self.cooldown = rng.range(ticks(w.cooldown.0), ticks(w.cooldown.1));
                     self.enter(0);
                 }
             }

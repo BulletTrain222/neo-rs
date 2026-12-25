@@ -17898,6 +17898,9 @@ impl Play {
         if zone.l > 0.0 && !crate::envs::var("NEOPETS_MORTOG_LEASH").is_ok_and(|v| v.trim() == "0") {
             zone.leash = neopets_sim::mortog::LEASH;
         }
+        for m in self.characters.iter_mut().filter(|c| c.pack == world.pack && c.inactive).filter_map(|c| c.mortog.as_mut()) {
+            m.released(&mut self.state.mortogs_on_target);
+        }
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
             let (Some(wk), Some(m)) = (c.walker.as_mut(), c.mortog.as_mut()) else { continue };
             let before = m.state;
