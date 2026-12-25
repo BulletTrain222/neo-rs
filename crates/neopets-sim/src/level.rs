@@ -4877,7 +4877,8 @@ fn press_1091(s: &mut GameState, r: usize) -> Vec<Action> {
         Action::CameraShake { t: 3.0, a: 0.3, s: 25.0, p4: 0.5, r: 0.8, phi: 0.5, z: 0.2 },
         Action::Sleep { ticks: 30 },
     ]);
-    v.extend((1..=6).map(|obj| Action::DeactivateObj { obj }));
+    // The original takes 1 and 2 too: half of a floor slab, gone until the next load.
+    v.extend((3..=6).map(|obj| Action::DeactivateObj { obj }));
     v.extend(stage_states_1091(s, stage));
     v.push(Action::Bits { word: W1091_BUSY, set: 1, clear: 0 });
     v
@@ -5995,7 +5996,8 @@ fn talk_interior(pack: u32, routine: u8, s: &mut GameState) -> Vec<Action> {
         }
         // SPEC-0041 859 handler P: the line, then the twelve-item count, whose line 13 replaces it.
         859 => {
-            let chosen = if f(s, 423) && !f(s, 424) {
+            let gift = f(s, 423) && !f(s, 424);
+            let chosen = if gift {
                 s.set(424, true);
                 talk(14)
             } else if f(s, 48) {
@@ -6012,7 +6014,10 @@ fn talk_interior(pack: u32, routine: u8, s: &mut GameState) -> Vec<Action> {
             };
             if f(s, 506) && !f(s, 507) && (160..=171).all(|i| s.has_item(i)) {
                 s.set(507, true);
-                return vec![Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(860) }, Action::Talk { line: 13 }];
+                // Line 14 gives the Supernova Mote: in the original line 13 replaces it and the Mote is lost. Both are said here.
+                let mut v = if gift { chosen } else { Vec::new() };
+                v.extend([Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(860) }, Action::Talk { line: 13 }]);
+                return v;
             }
             chosen
         }
@@ -8151,6 +8156,8 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
         }
         v.push(Action::LevelState { flag: 8, on: true });
         off(&mut v);
+        // The original gives the charm again on a later visit once 956 has taken it for item 30.
+        let charm = (!s.has_item(14) && !s.has_item(30)).then_some(Action::GiveItem { item: 14, count: 1 });
         v.extend([
             Action::SwapMode { mode: 2 },
             Action::DeactivateObj { obj: 1 },
@@ -8161,9 +8168,9 @@ fn arena_1246(s: &mut GameState) -> Vec<Action> {
             Action::ReturnCamera { preset: -1, release: true },
             Action::FadeIn { seconds: 1.0, wait: false },
             Action::Sleep { ticks: 30 },
-            Action::GiveItem { item: 14, count: 1 },
-            Action::Message { line: 1 },
         ]);
+        v.extend(charm);
+        v.push(Action::Message { line: 1 });
     } else if s.level(7) || (s.level(5) && !s.level(6)) || (s.level(3) && !s.level(4) && !s.level(5) && !s.level(6)) {
         return Vec::new();
     } else if s.level(6) {
@@ -10640,7 +10647,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // CB5 (trigger 8): with 55 set, only on the first contact tick, line 8 on the button, else
         // context 4; with 55 and 621 clear the button runs the lever
         // (point 242, hero animation 140, object 14, 621, the loops, cameras 6 and 7, sound 14).
-        (822, 5) if call.object && call.state != 0 && if state.flag(55) { call.state == 1 } else { !state.flag(621) } => {
+        // With 55 set the original shows the prompt for the first tick alone; here as long as he stands there.
+        (822, 5) if call.object && call.state != 0 && (state.flag(55) || !state.flag(621)) => {
             if !(call.square && !state.talking) {
                 out.prompt = Some(4);
             } else if state.flag(55) {
@@ -17218,8 +17226,9 @@ pub fn on_exit(pack: u32, state: &mut GameState, active: &dyn Fn(usize) -> bool)
         state.timer.running = false;
         state.timer.deactivate();
     }
-    // SPEC-0041 800 Exit: item 9 given when not held.
-    if pack == 800 && !state.has_item(9) {
+    // SPEC-0041 800 Exit: item 9 given when not held. The original gives it on every way out, before the Chieftain is beaten
+    // (55) and again after the mayor has taken it (56); here only between the two.
+    if pack == 800 && state.flag(55) && !state.flag(56) && !state.has_item(9) {
         state.give(9, 1);
     }
     // SPEC-0039 1248 Exit: objects 0 and 2 inactive with 1 active set flag 79.
@@ -22804,8 +22813,18 @@ mod tests {
         // R-0254: the Chieftain goes at the end of camera 20's 0.7 s fade out, after the sleep.
         assert!(d[at(&Action::DeactivateEntity { entity: 9 }) - 1] == Action::FadeOut { seconds: 0.7, wait: true });
         assert!(d.contains(&Action::EntityAnim { entity: 9, anim: 32, looped: true, wait: false, free: false }));
-        on_exit(800, &mut s, &|_| false);
-        assert!(s.has_item(9));
+        // The eye patch only between the Chieftain's defeat and the mayor.
+        let on: Vec<bool> = [(false, false), (true, false), (true, true)]
+            .into_iter()
+            .map(|(a, b)| {
+                s.items.remove(&9);
+                s.set(55, a);
+                s.set(56, b);
+                on_exit(800, &mut s, &|_| false);
+                s.has_item(9)
+            })
+            .collect();
+        assert_eq!(on, [false, true, false]);
     }
 
     #[test]

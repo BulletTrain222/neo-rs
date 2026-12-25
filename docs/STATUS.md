@@ -3029,6 +3029,7 @@
 - **1381 station 1 (SPEC-0042 1381; December 2026 specs):** effects 2 to 13 are stopped at the start and the fire moves with its object. Original bug fixed: hazards 2 and 3 hurt at each other's places.
 - **1428, 1324, 985 (SPEC-0041; December 2026 specs):** effects 2 to 10 stop in both branches, one camera return behind the chimes. A save made between 327 and 328 arms the meter again (SPEC-0069 K6.2).
 - **772, 893, 947, 1089, 1171, 1244, 1257, 1327, 1344 (SPEC-0037, 0039, 0042, 0044; December 2026 specs):** as given there: waits, first ticks, body tests and one random delay per pair of books. By unit tests and reading.
+- **Faults of the original mended (SPEC-0042 859 and 1091, SPEC-0041 800 and 822, SPEC-0039 1246; December 2026 specs):** 859 says both lines, 800 gives item 9 only between flags 55 and 56, 1246 gives item 14 only when neither 14 nor 30 is held, 1091's buttons leave objects 1 and 2, 822's prompt stays. Unit test `modules_986_800`.
 
 ## Verified
 
