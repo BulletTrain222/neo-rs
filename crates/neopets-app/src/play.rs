@@ -3643,6 +3643,8 @@ pub struct Play {
     monster_words: neopets_sim::hud::MonsterWords,
     name_font: Option<(neopets_data::frontend::Font, i32)>,
     pub panel_latch: neopets_sim::quick::PanelInput,
+    /// Player 1's controller has just gone (button_style.rs `pad_lost`); cleared once a menu page is up.
+    pub pad_lost: bool,
     /// The second quick panel, the Mote picker (SPEC-0021), its boot direction table, and the
     /// Square edge it reads (latched like the first panel's buttons).
     pub mote_panel: neopets_sim::quick::MotePanel,
@@ -4998,6 +5000,7 @@ impl Play {
             monster_words,
             name_font,
             panel_latch: Default::default(),
+            pad_lost: false,
             mote_panel: Default::default(),
             mote_table,
             textbox: Default::default(),

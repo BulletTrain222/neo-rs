@@ -315,6 +315,20 @@ pub fn track_device(keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<Mous
     }
 }
 
+/// Player 1's controller unplugged or gone flat while it was the device in use: the game pauses, as Select does it
+/// (`menus::Ctx::pad_lost`). Not online, where nothing can be paused; and the keyboard goes on working, so the original's
+/// "no controller" message is left out.
+pub fn pad_lost(pads: Query<(Entity, &Gamepad)>, exclude: Res<crate::bindings::PadExclude>, last: Res<LastDevice>, play: Option<ResMut<crate::PlayState>>, mut mine: Local<Vec<Entity>>) {
+    let now: Vec<Entity> = pads.iter().filter(|(e, _)| exclude.p1(*e)).map(|(e, _)| e).collect();
+    if *mine == now {
+        return;
+    }
+    if let Some(mut play) = play.filter(|p| last.pad && !p.play.coop_remote && !p.play.net_follow && mine.iter().any(|e| pads.get(*e).is_err())) {
+        play.play.pad_lost = true;
+    }
+    *mine = now;
+}
+
 /// When the pictures shown change (the choice; for Auto the last device; for the keys their
 /// bindings and whether a menu page is up): the HUD art's overrides are replaced and its picture
 /// caches are marked stale (the HUD, the dialogue box and the menus rebuild their icons). The

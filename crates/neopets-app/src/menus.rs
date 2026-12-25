@@ -1134,6 +1134,8 @@ impl Flow {
         } else {
             text.open_choice(&body);
         }
+        // These messages are whole at once (SPEC-0022 G11).
+        text.instant = true;
         let [a, b] = m.labels;
         self.card = Some(CardBox { record, text, labels: [a.unwrap_or_default(), b.unwrap_or_default()], colour: m.colour, busy, passes: 0, answer: None });
     }
@@ -1186,14 +1188,17 @@ impl Flow {
         }
     }
 
-    /// The picker's Down and Up (Down tested first); every move sets the pulse to its maximum.
+    /// The picker's Down and Up (Down tested first), each with its cue; a move sets the pulse to its maximum.
     fn picker_moves(&mut self, edge: u16, load: bool) {
         let filled = self.shown_filled();
         let down = edge & DOWN != 0;
         if down || edge & UP != 0 {
             self.sounds.push(0x9A);
+            let was = self.picker.cursor;
             self.picker.cursor = save::cursor_step(self.picker.cursor, down, load, &filled, self.slot_count());
-            self.picker.pulse = self.rows.pulse_max;
+            if self.picker.cursor != was {
+                self.picker.pulse = self.rows.pulse_max;
+            }
         }
     }
 
@@ -1366,9 +1371,9 @@ impl Flow {
                 } else if ctx.box_busy {
                     // A busy overlay box hands play to the box host (code 0x17C).
                     result = Some(BOX_HOST);
-                } else if second & SELECT != 0 {
+                } else if second & SELECT != 0 || ctx.pad_lost {
                     result = Some(PAUSE);
-                } else if (edge | second) & START != 0 {
+                } else if (edge | second) & START != 0 && !ctx.scene {
                     // SPEC-0035: Start opens the item screen on its current tab (Tor's records).
                     result = Some(self.items() + self.item_tab);
                 } else if ctx.shortcuts && ctx.dpad & LEFT != 0 {
@@ -1406,8 +1411,8 @@ impl Flow {
             7 if second & SELECT != 0 => result = Some(PLAY),
             // SPEC-0035 section 6.1: the book reader. With no index it leaves at once (the cursor
             // to -1, the music override cleared, no cue); Cross, once the book is loaded, plays
-            // 0x9A, closes the book and returns to play. Triangle is left to the generic back
-            // rule, so play's gate opens the reader again (the bounce quirk).
+            // 0x9A, closes the book and returns to play. Triangle closes it too, with its own cue: in
+            // the original it goes back to play with the book still chosen, which opens it again.
             24 => match ctx.book_index {
                 None => {
                     command = Some(Command::BookClose(false));
@@ -1420,7 +1425,13 @@ impl Flow {
                     self.book = None;
                     result = Some(PLAY);
                 }
-                _ => {}
+                Some(_) if edge & TRIANGLE != 0 && self.pass >= 2 => {
+                    self.sounds.push(0x99);
+                    command = Some(Command::BookClose(true));
+                    self.book = None;
+                    result = Some(PLAY);
+                }
+                _ => generic = false,
             },
             // The box host: the world runs while the box is up; when the box is idle it returns
             // to play (its cue 0x97 and its bars are the box's open and close in play).
@@ -1849,6 +1860,10 @@ pub struct Ctx {
     pub book_index: Option<usize>,
     /// The overlay (dialogue) box is busy: a page is shown or one follows (Behavior 6).
     pub box_busy: bool,
+    /// A scene holds the hero (`Play::in_scene`): Start waits. Select's pause page doesn't, unlike the original's.
+    pub scene: bool,
+    /// Player 1's controller has gone while it was in use: the pause page opens (SPEC-0035 sections 2b and 6).
+    pub pad_lost: bool,
 }
 
 /// The Quest-items tab's cursor move (SPEC-0035 section 14.1, R-0130): the cursor is an index
@@ -3494,13 +3509,14 @@ mod tests {
         flow.sounds.clear();
         assert_eq!(flow.tick(&f, CROSS, CROSS, &open), Some(Command::BookClose(true)));
         assert_eq!((flow.current, flow.sounds.clone(), flow.book.is_none()), (PLAY, vec![0x9A], true));
-        // Triangle (from pass 2) pops to play, and the gate opens the reader again.
+        // Triangle (from pass 2) closes the book as well.
         flow.tick(&f, 0, 0, &open);
         for _ in 0..2 {
             flow.tick(&f, 0, 0, &open);
         }
-        flow.tick(&f, TRIANGLE, TRIANGLE, &open);
-        assert_eq!(flow.current, PLAY);
+        flow.sounds.clear();
+        assert_eq!(flow.tick(&f, TRIANGLE, TRIANGLE, &open), Some(Command::BookClose(true)));
+        assert_eq!((flow.current, flow.sounds.clone()), (PLAY, vec![0x99]));
         flow.tick(&f, 0, 0, &open);
         assert_eq!(flow.current, BOOK);
         // No index: the reader leaves at once with no cue.

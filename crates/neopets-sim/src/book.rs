@@ -183,15 +183,23 @@ pub fn wrap(body: &[u8], width: i32, advance: &dyn Fn(u8) -> Option<i32>) -> Vec
 }
 
 /// Rules 9 and 10: the lines of a book's body on its flat page by its style's template row,
-/// block A first, then block B; lines past both limits are not drawn.
+/// block A first, then block B. A body with more lines than they hold is set closer together, so that all of it fits: the
+/// original leaves the last lines of two books out (index 1's six and index 50's one; SPEC-0035 6.1 Edge cases).
 pub fn layout(body: &[u8], style: u32, w: &PageWords, pitch: i32, advance: &dyn Fn(u8) -> Option<i32>) -> Vec<Line> {
     let lines = wrap(body, w.width, advance);
     let row = ROWS.get(style as usize).copied().unwrap_or(ROWS[0]);
     let mut out = Vec::new();
+    let (n, room) = (lines.len() as i32, row.iter().flatten().map(|b| w.limit[b.2 as usize].max(0)).sum::<i32>());
     let mut it = lines.into_iter();
     for (xi, yi, li) in row.into_iter().flatten() {
-        let (x, y, limit) = (w.x[xi as usize], w.y[yi as usize], w.limit[li as usize]);
-        for j in 0..limit.max(0) {
+        let (x, y, limit) = (w.x[xi as usize], w.y[yi as usize], w.limit[li as usize].max(0));
+        let (limit, pitch) = if n > room && limit > 0 {
+            let more = (limit * n + room - 1) / room;
+            (more, pitch * limit / more)
+        } else {
+            (limit, pitch)
+        };
+        for j in 0..limit {
             let Some((start, end, e, s)) = it.next() else { return out };
             out.push(Line { start, end, glyph_extra: e, space_extra: s, x, y: y + pitch * j });
         }
@@ -231,12 +239,15 @@ mod tests {
         let body: Vec<u8> = (0..30).flat_map(|_| b"a\n".iter().copied()).collect();
         let adv = |_| Some(5);
         let l = layout(&body, 12, &WORDS, 18, &adv);
-        assert_eq!(l.len(), 26, "7 + 19 lines fit; the rest are not drawn");
-        assert_eq!((l[0].x, l[0].y, l[6].y), (20, 256, 256 + 6 * 18));
-        assert_eq!((l[7].x, l[7].y, l[25].y), (234, 54, 54 + 18 * 18));
+        // 7 + 19 lines fit 18 apart; 30 lines are 9 and 21 of them, 14 and 15 apart, in the same room.
+        assert_eq!(l.len(), 30);
+        assert_eq!((l[0].x, l[0].y, l[8].y), (20, 256, 256 + 8 * 14));
+        assert_eq!((l[9].x, l[9].y, l[29].y), (234, 54, 54 + 20 * 15));
+        let l = layout(&body[..52], 12, &WORDS, 18, &adv);
+        assert_eq!((l.len(), l[6].y, l[7].y, l[25].y), (26, 256 + 6 * 18, 54, 54 + 18 * 18));
         // Style 6: only block B, on the right page.
-        let l = layout(&body, 6, &WORDS, 18, &adv);
-        assert_eq!((l.len(), l[0].x), (19, 234));
+        let l = layout(&body[..38], 6, &WORDS, 18, &adv);
+        assert_eq!((l.len(), l[0].x, l[18].y), (19, 234, 54 + 18 * 18));
     }
 
     #[test]

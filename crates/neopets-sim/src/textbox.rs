@@ -5,7 +5,7 @@
 //! advance ("Next") or close ("Finish") once a page is complete; choice mode (Circle answers 1,
 //! Triangle 0, on the complete last page) and the substitution codes (Substitution codes).
 //!
-//! Not covered: the instant flag, the box owner's action beyond the override clear, the
+//! Not covered: the box owner's action beyond the override clear, the
 //! same-text reopen. The emote, give-items and progress-flag codes are the caller's to take.
 
 const RATE: f32 = 10.0;
@@ -31,6 +31,8 @@ pub struct TextBox {
     pub open: bool,
     /// The speaker override (type 32 sets it, type 34 clears it).
     pub override_hero: bool,
+    /// The instant flag: each page is whole at its first update (the card, save, load and quit messages).
+    pub instant: bool,
     /// Choice mode, and the result: -1 after a new text, 1 (Circle) or 0 (Triangle) after a
     /// choice.
     pub choice: bool,
@@ -237,7 +239,7 @@ impl TextBox {
             return None;
         }
         let m = self.visible();
-        if square && self.p > 0.0 {
+        if (square && self.p > 0.0) || self.instant {
             self.p = self.page().len() as f32 / RATE;
         } else {
             self.p += STEP * if cross_held { 5.0 } else { 1.0 };

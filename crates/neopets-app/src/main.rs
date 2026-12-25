@@ -1405,7 +1405,7 @@ fn main() {
     app.add_systems(Update, lock_arrow::lock_arrows.after(coop::player_tags));
     app.add_systems(Update, (story_run::goal_walk_step.before(play_frame), story_run::show_goal_panel));
     app.add_systems(PostUpdate, ui_fit::fit_to_window.after(bevy::ui::UiSystems::Layout));
-    app.init_resource::<button_style::LastDevice>().add_systems(Update, (button_style::track_device, button_style::apply).chain());
+    app.init_resource::<button_style::LastDevice>().add_systems(Update, (button_style::pad_lost, button_style::track_device, button_style::apply).chain());
     app.add_systems(Last, (display::pace_frames, display::limit_frame).chain());
     // NEOPETS_PERF_GPU: Bevy's render diagnostics (CPU and GPU time per render pass), logged
     // every 4 seconds (diagnostic).
@@ -2064,7 +2064,12 @@ fn step_sim(
                     book_gate: play.play.books.gate(),
                     book_index: play.play.books.index(),
                     box_busy: play.play.dialogue_open && play.play.textbox.open,
+                    scene: play.play.in_scene(),
+                    pad_lost: play.play.pad_lost,
                 };
+                if !matches!(m.flow.current, menus::PLAY | menus::BOX_HOST) {
+                    play.play.pad_lost = false;
+                }
                 m.flow.held = held;
                 // Back in play the menu is player 1's again (player 2's Start sets it to 2's).
                 if m.flow.current == menus::PLAY {
