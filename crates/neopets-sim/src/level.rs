@@ -960,6 +960,10 @@ pub struct HeroView {
     pub hits: Vec<usize>,
     /// The hero is occupied (a busy state or a scripted hold).
     pub occupied: bool,
+    /// A script holds the hero (occupied counts a jump too).
+    pub held: bool,
+    /// How many times the current attack chained too early (attack state 6 again and again).
+    pub repeats: u8,
     /// The Motes in equipment words 2 (attack) and 1 (shield).
     pub attack_mote: Option<u16>,
     pub shield_mote: Option<u16>,
@@ -19111,11 +19115,11 @@ fn yard_activate(state: &mut GameState) -> Vec<Action> {
     let v = state.take_message(2, 92);
     state.blackboard.insert((2, 92), 0);
     match v {
-        // SetToNormalCamera(10.0, 0.0, true) is called BEFORE the move, so the eye is placed from
-        // the hero's position at that moment (SPEC-0027 Scripted door arrivals, order quirks).
-        30 => vec![Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }, Action::MoveHero { locator: 4 }],
-        40 => vec![Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }, Action::MoveHero { locator: 2 }],
-        50 => vec![Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }, Action::MoveHero { locator: 3 }],
+        // The original calls SetToNormalCamera(10.0, 0.0, true) BEFORE the move, so its eye starts far from
+        // the hero (SPEC-0027 Scripted door arrivals, order quirks). Here the move comes first.
+        30 => vec![Action::MoveHero { locator: 4 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }],
+        40 => vec![Action::MoveHero { locator: 2 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }],
+        50 => vec![Action::MoveHero { locator: 3 }, Action::NormalCamera { distance: 10.0, angle: 0.0, release: true }],
         _ => Vec::new(),
     }
 }
@@ -19147,6 +19151,13 @@ fn trainer_talk(s: &mut GameState, rot: &mut Rotation) -> Vec<Action> {
             return say(rot.pick(0, &cycle(&[0, 1, 2])));
         }
         if s.flag(189) {
+            // The talk starts the fire shots: after a load with 189 on nothing else does (SPEC-0070 D5.5; he kept
+            // sending the player to the ring and no shot came).
+            if s.word(1056, 12) == 0 {
+                s.set_word(1056, 12, 1);
+                s.set_word(1056, 13, 0);
+            }
+            s.set_word(1056, 14, 2);
             return say(Some(3));
         }
         if s.flag(188) {
@@ -19347,7 +19358,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                 // Remarks (SPEC-0044 1056 spin lesson; correction answered 2026-11-28): every tick a
                 // spin is active makes remark 11 the pending one, replacing any other, wherever
                 // the hero stands; with no remark pending and the hero in the spin area, a chain
-                // gives 8, the last jab 7, attack state 12 9 and a lunge 10. A spin that marks all
+                // gives 8, a jab after a jab (pressing too early again and again) 7, attack state 12 9 and a lunge 10. A spin that marks all
                 // three dummies passes, and its pending remark is dropped.
                 if marks == 7 {
                     s.set(161, true);
@@ -19358,7 +19369,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                 } else if inside(6) && w(s, 3) == 0 {
                     remark = match sub {
                         4 if started => 8,
-                        0 if prev == 3 => 7,
+                        6 if s.hero.repeats > 1 => 7,
                         12 if started => 9,
                         9 if started => 10,
                         _ => 0,
@@ -19372,6 +19383,7 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
             } else if !s.flag(155) {
                 if sub == 4 && hit(s, 4) {
                     s.set(155, true);
+                    s.set_word(1056, 3, 0);
                     talk_now = true;
                 } else if inside(5) {
                     if sub == 4 && s.hero.hits.contains(&4) {
@@ -19379,10 +19391,10 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
                     }
                     remark = match sub {
                         _ if ended && prev == 4 && w(s, 4) == 0 => 5,
+                        6 if s.hero.repeats > 1 => 1,
                         _ if started && matches!(sub, 7 | 8) => 2,
                         12 if started => 3,
                         9 if started => 4,
-                        0 if prev == 3 => 1,
                         _ => 0,
                     };
                     if ended && prev == 4 {
@@ -19420,7 +19432,6 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
         s.set_word(1056, 3, remark);
     }
     if w(s, 9) != 0 && sub == 0 {
-        s.set_word(1056, 9, 0);
         talk_now = true;
     }
     let mut out = Vec::new();
@@ -19440,8 +19451,12 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
     };
     let free = !dialog && !s.hero.occupied && !s.talking;
     // An opening talk needs the zone, a hero not occupied and not talking (its branch asks again
-    // every tick); a later talk needs only a hero not talking, and one skipped is not retried.
+    // every tick); a later talk needs only a hero not talking, and one that comes while a box is open waits
+    // for its end (word 9; SPEC-0070 D5.2, D5.4: the last talk of the Mote lesson was lost behind line 9).
     let go = if opening { free && inside(zone) } else { !dialog && !s.talking };
+    if talk_now && !opening {
+        s.set_word(1056, 9, !(go && trainer >= 0) as i32);
+    }
     if talk_now && trainer >= 0 && go {
         let mut rot = s.rotations.get(&(1056, 0)).copied().unwrap_or_default();
         out.extend(trainer_talk(s, &mut rot));
@@ -19451,6 +19466,12 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
     let pending = w(s, 3);
     if out.iter().all(|a| matches!(a, Action::ItemActivate { .. })) && pending > 0 && sub == 0 && trainer >= 0 && free {
         s.set_word(1056, 3, 0);
+        // Any remark of the chain lesson clears the three recorded swing times, or "too slow" comes again at once.
+        if pending <= 6 {
+            for k in [5, 6, 8] {
+                s.set_word(1056, k, 0);
+            }
+        }
         let mut rot = s.rotations.get(&(1056, 60)).copied().unwrap_or_default();
         let lines = REMARKS[(pending - 1) as usize];
         if let Some(line) = rot.pick(pending as u16, &cycle(&lines)) {
@@ -19459,8 +19480,8 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
         s.rotations.insert((1056, 60), rot);
     }
     // The shield launcher (word 12 on; word 13 the ticks to the next shot): LaunchFireMote from
-    // locator 101 toward 102 at 0.9, Wait 3.0 s, repeated.
-    if s.word(1056, 12) != 0 {
+    // locator 101 toward 102 at 0.9, Wait 3.0 s, repeated; not while a box is open (SPEC-0070 D5.5).
+    if s.word(1056, 12) != 0 && !dialog && !s.talking {
         let left = w(s, 13);
         if left <= 0 {
             out.push(Action::LaunchFireMote { from: 101, to: 102, speed: 0.9 });
@@ -19561,6 +19582,10 @@ fn castle_init(state: &mut GameState) -> Vec<Action> {
     // Init stops effect slots 0 to 3; Update restarts 0 to 2 while 642 is clear and 3 while 642
     // is set and 632 clear (SPEC-0045 1098).
     let mut out: Vec<Action> = (0..4).map(|slot| Action::StopEffect { slot }).collect();
+    // The two star glints 9 and 10 burn only between 30 and 91 (SPEC-0045 1098).
+    if !state.flag(30) || state.flag(91) {
+        out.extend([9, 10].map(|slot| Action::StopEffect { slot }));
+    }
     // Triggers 7 and 8 set the transition maps 48 and 49 (registered in every case).
     out.extend([reg(0, 1), reg(7, 7), reg(8, 8), reg(4, 4), reg(5, 5), reg(6, 6), reg(9, 9), reg(10, 10), reg(17, 17), reg(18, 18), reg(19, 19), reg(20, 20)]);
     let (f30, f31) = (state.flag(30), state.flag(31));
@@ -23564,8 +23589,8 @@ mod tests {
         assert_eq!(s.transition_map, Some(73));
         // 685 and 1098 register their map triggers.
         assert_eq!(on_init(685, &mut s), vec![reg(0, 0), reg(1, 1)]);
-        // (after the stops of effect slots 0 to 3)
-        assert!(on_init(1098, &mut GameState::default()).iter().skip(4).take(3).eq([reg(0, 1), reg(7, 7), reg(8, 8)].iter()));
+        // (after the stops of effect slots 0 to 3, 9 and 10)
+        assert!(on_init(1098, &mut GameState::default()).iter().skip(6).take(3).eq([reg(0, 1), reg(7, 7), reg(8, 8)].iter()));
         on_trigger(1098, 8, call, &mut s);
         assert_eq!(s.transition_map, Some(49));
     }

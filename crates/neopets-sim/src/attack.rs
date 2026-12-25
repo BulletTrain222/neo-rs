@@ -68,6 +68,11 @@ pub fn power_clip(mote: Option<u16>) -> u32 {
 }
 
 impl TorAttack {
+    /// How many times the jab was chained too early in a row (sub-state 6 started again).
+    pub fn repeats(&self) -> u8 {
+        self.repeats
+    }
+
     /// The attack start (the R2 or Circle press edge entering state 13): the reset, then the
     /// hold (gesture mode 0).
     pub fn start() -> Self {

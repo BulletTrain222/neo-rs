@@ -17472,7 +17472,9 @@ impl Play {
             let pack = self.world.pack;
             self.state.entity_hp = self.characters.iter().filter(|c| c.pack == pack).filter_map(|c| Some((c.entity?, c.hp.max(0)))).collect();
             self.state.hero.sub = self.player.attack.as_ref().map_or(0, |a| a.sub);
+            self.state.hero.repeats = self.player.attack.as_ref().map_or(0, |a| a.repeats());
             self.state.hero.occupied = self.hero_busy() || self.held;
+            self.state.hero.held = self.held;
             self.state.hero.attack_mote = self.equipment.motes[0][2];
             self.state.hero.hp = self.player.hero_hp;
             self.state.hero.hp_max = self.player.hero_max;
