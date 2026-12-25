@@ -3011,6 +3011,7 @@
 - **Scripted walks (SPEC-0033, SPEC-0071; this build's own guard):** a hero who comes no nearer to the point for 5 s is put there.
 - **Talks (SPEC-0070 B9, SPEC-0045 909, SPEC-0039 thread 2 and 748; December 2026 specs):** the farm family's lines by hero, the greeting of 1133, the talk partner in 748 with flag 10 (the original asks the wrong one: fixed). By reading and unit tests.
 - **678, 800 and 842 (SPEC-0070 A7.3, C10; SPEC-0041 800; December 2026 specs):** the road fight and the Chieftain start again after a save made inside them; with the Chieftain beaten the raid is over too. The Raider scene is a helper of its own.
+- **893, 956 and 732 (SPEC-0070 F9, SPEC-0044 893 and 956, SPEC-0041 732; December 2026 specs):** the exchange sets load by the trades made. Original bug fixed: a first trade of 25 or more teeth skipped the lower steps. Effects are bound before a script switches one of them. Unit test `module_893_exchange`.
 
 ## Verified
 

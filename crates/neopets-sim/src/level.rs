@@ -2227,14 +2227,13 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             vec![Action::InitObjOn { obj: 0, end: state.flag(35) }]
         }
         // SPEC-0039 732 Init: handler 1 on the triggers of the kind-0 group 2 (0, 1 and 2); thread
-        // 4 loads slot 0 with set 0 (region 733) when 561 is set and 562 clear, or set 1 (734)
-        // when both are set; its watch of AI 0 is in Update.
+        // 4 loads slot 0 with set 0 (region 733) when 561 is set and 562 clear, else set 1 (734);
+        // its watch of AI 0 is in Update.
         732 => {
             let mut v = vec![reg(0, 1), reg(1, 1), reg(2, 1)];
             match (state.flag(561), state.flag(562)) {
                 (true, false) => v.push(Action::LoadRegion { slot: 0, region: Some(733) }),
-                (true, true) => v.push(Action::LoadRegion { slot: 0, region: Some(734) }),
-                _ => {}
+                _ => v.push(Action::LoadRegion { slot: 0, region: Some(734) }),
             }
             v
         }
@@ -2648,6 +2647,10 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             if f(524) && f(525) && !f(526) {
                 v.push(load(1, 6));
             }
+            // The exchange's own thread: the ridge's Drackonacks, by how many teeth were traded (SPEC-0044 893 Init).
+            v.extend(drackonacks_893(state).map(|j| load(2, j)));
+            // Gershwin waits at locator 2 when he comes back with the last item still to give.
+            let gershwin = f(524) && f(525) && !f(526);
             let mut boss = false;
             if !f(47) {
                 v.push(load(3, if f(490) && !f(491) && !f(64) { 9 } else { 10 }));
@@ -2660,6 +2663,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             if boss {
                 state.set_word(pack, 1, 1);
+            }
+            if gershwin {
+                v.extend([Action::WaitLoads, wait(1.0), Action::MoveEntity { entity: 41, locator: 2, face: true }]);
             }
             v
         }
@@ -7960,6 +7966,87 @@ fn add_score_893(s: &mut GameState, n: u32) {
 }
 
 /// SPEC-0044 893's proximity routines: 59 (the item 8 exchange), 41 and 58.
+/// SPEC-0044 893's exchange sets (slot 2): the ridge's Drackonacks thin out with 394 and 395.
+fn drackonacks_893(s: &GameState) -> Option<u32> {
+    match (s.flag(394), s.flag(395)) {
+        (false, false) => Some(1),
+        (true, false) => Some(2),
+        (true, true) => Some(3),
+        (false, true) => None,
+    }
+}
+
+/// SPEC-0041 800 stage A, from trigger 1 on the ramp; also for a hero already down in the basin (Update).
+fn chieftain_800(state: &mut GameState) -> Vec<Action> {
+    state.set_word(800, 1, 1);
+    // SPEC-0041 800 Stage A in the spec's order (correction answered 2026-11-28): the
+    // first slot reset (the three ambient Henchmen released), entity 10's animation 0
+    // twice before and after the cuts, the hero's walk, the cuts to cameras 13 (speed 1.6)
+    // and 11, lines 0 to 6 under cameras 11, 10, 8, 9, 8, 10, 11 (8 and 9 waited at speed
+    // 1.5) with lines 0, 3 and 6 spoken by entity 10, 2 and 4 by entity 11, and 1 and 5
+    // shown while entity 9 loops animation 31; then camera 7, the Henchmen's animations
+    // 10 and 44, the hero to locator 14, the camera back, SetAI_Agro on 10 and 11, the
+    // weapon ready, the letterbox off, 9, 10 and 11 back to idle and a 0.7 s fade in.
+    // The default idle animation calls and the 1.7 s and 1.5 s loop lengths are not
+    // reproduced (the loops are left to the return to idle).
+    let cut = |track, speed| [Action::FadeOut { seconds: 0.7, wait: true }, Action::PlayCamera { track, wait: false, end: 1, speed }, Action::FadeIn { seconds: 0.4, wait: false }];
+    let anim = |entity, anim, looped| Action::EntityAnim { entity, anim, looped, wait: false, free: false };
+    let mut v = Vec::new();
+    v.extend([
+        Action::HoldHero,
+        Action::FadeOut { seconds: 0.5, wait: true },
+        Action::BossFight { instance: 2 },
+        Action::LoadRegion { slot: 0, region: None },
+        Action::MoveEntity { entity: 10, locator: 25, face: true },
+        Action::MoveEntity { entity: 11, locator: 26, face: true },
+        anim(10, 0, false),
+        anim(10, 0, false),
+        Action::LetterBox { on: true, seconds: 1.0, wait: false },
+        Action::FadeIn { seconds: 0.3, wait: false },
+        Action::PlayCamera { track: 6, wait: false, end: 1, speed: 0.8 },
+        anim(9, 8, false),
+        Action::WalkHero { locator: 13, wait: true, orient: false },
+        wait(0.5),
+    ]);
+    v.extend(cut(13, 1.6));
+    v.extend([anim(10, 8, true), Action::Sleep { ticks: 45 }, anim(11, 8, true), wait(2.5)]);
+    v.extend(cut(11, 1.0));
+    v.extend([anim(10, 0, false), anim(10, 0, false)]);
+    for (line, track) in (0..=6u16).zip([11usize, 10, 8, 9, 8, 10, 11]) {
+        if line > 0 {
+            let waited = matches!(track, 8 | 9);
+            v.push(Action::PlayCamera { track, wait: waited, end: 1, speed: if waited { 1.5 } else { 1.0 } });
+        }
+        match line {
+            0 | 3 | 6 => v.push(Action::Converse { entity: 10, line }),
+            2 | 4 => v.push(Action::Converse { entity: 11, line }),
+            _ => v.extend([anim(9, 31, true), Action::Message { line }, Action::ReleaseEntity { entity: 9 }]),
+        }
+    }
+    v.extend([
+        Action::PlayCamera { track: 7, wait: false, end: 1, speed: 1.0 },
+        anim(10, 10, false),
+        Action::Sleep { ticks: 15 },
+        Action::EntityAnim { entity: 11, anim: 10, looped: false, wait: true, free: false },
+        anim(10, 44, true),
+        wait(0.2),
+        anim(11, 44, true),
+        wait(1.0),
+        Action::FadeOut { seconds: 0.5, wait: true },
+        Action::MoveHero { locator: 14 },
+        Action::ReturnCamera { preset: -1, release: true },
+        Action::Agro { entity: 10 },
+        Action::Agro { entity: 11 },
+        Action::Equip { on: true },
+        Action::LetterBox { on: false, seconds: 1.0, wait: false },
+        Action::ReleaseEntity { entity: 9 },
+        Action::ReleaseEntity { entity: 10 },
+        Action::ReleaseEntity { entity: 11 },
+        Action::FadeIn { seconds: 0.7, wait: false },
+    ]);
+    v
+}
+
 fn talk_893(routine: u8, s: &mut GameState) -> Vec<Action> {
     let talk = |lines: &[u16]| lines.iter().map(|&line| Action::Talk { line }).collect::<Vec<_>>();
     match routine {
@@ -7974,23 +8061,22 @@ fn talk_893(routine: u8, s: &mut GameState) -> Vec<Action> {
             s.remove_all(8);
             let v = score_893(s);
             let exchange = |s: &GameState| {
-                let set = match (s.flag(394), s.flag(395)) {
-                    (false, false) => Some(1),
-                    (true, false) => Some(2),
-                    (true, true) => Some(3),
-                    (false, true) => None,
-                };
                 let mut v = vec![Action::LoadRegion { slot: 2, region: None }];
-                v.extend(set.map(|j| Action::LoadRegion { slot: 2, region: Some(894 + j) }));
+                v.extend(drackonacks_893(s).map(|j| Action::LoadRegion { slot: 2, region: Some(894 + j) }));
                 v
             };
             let mut out;
+            // One big trade passes the lower steps too: without 392 and 394 the journal's row stayed open and no more
+            // Drackonacks fitted (SPEC-0070 F9).
+            if v >= 25 {
+                s.set(392, true);
+                s.set(394, true);
+            }
             if v >= 40 {
                 s.set(395, true);
                 out = talk(&[6, 15]);
                 out.extend(exchange(s));
             } else if v >= 25 {
-                s.set(394, true);
                 out = talk(&[7, 14]);
                 out.extend(exchange(s));
             } else if v >= 15 {
@@ -11779,7 +11865,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // trigger 9 (lift at the bottom)"). The build had them the other way round, so the
         // hero standing at the foot sent the lift up without him (user's report 63). Object 17
         // and entity 6's loop, object 9 played, sound 8 going up.
-        (956, 8 | 9) if call.object && call.state == 1 && !state.animating.contains(&9) && state.word(pack, 5) == 0 && lift_ready_956(state) => {
+        (956, 8 | 9) if call.object && call.state != 0 && !state.animating.contains(&9) && state.word(pack, 5) == 0 && lift_ready_956(state) => {
             let up = state.word(pack, 2) == 0;
             if (routine == 9) == up {
                 out.actions.extend(lift_move_956(state));
@@ -23366,14 +23452,13 @@ mod tests {
         assert!(out.contains(&Action::Talk { line: 9 }) && out.contains(&Action::GiveItem { item: 139, count: 12 }));
         assert_eq!(score_893(&s), 12);
         assert!(!s.flag(731) && s.flag(727) && s.flag(728) && !s.has_item(8));
-        // 30 more: S capped at 40 and 395 set; with 394 clear the exchange thread only empties
-        // its slot (the spec's jump straight to 40).
+        // 30 more: S capped at 40, 395 set and with it 392 and 394; set 3 for the ridge.
         s.give(8, 30);
         let out = on_talk(893, 59, &mut s);
         assert!(out.contains(&Action::Talk { line: 15 }) && out.contains(&Action::LoadRegion { slot: 2, region: None }));
-        assert!(!out.iter().any(|a| matches!(a, Action::LoadRegion { slot: 2, region: Some(_) })));
+        assert!(out.contains(&Action::LoadRegion { slot: 2, region: Some(897) }));
         assert_eq!(score_893(&s), 40);
-        assert!(s.flag(395));
+        assert!(s.flag(395) && s.flag(394) && s.flag(392));
         // Then lines 16, 17, 18 in turn.
         assert_eq!(on_talk(893, 59, &mut s), vec![Action::Talk { line: 16 }]);
         // Trigger 1 with 405 set loads eW 66.

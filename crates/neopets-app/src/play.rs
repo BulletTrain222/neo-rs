@@ -6605,7 +6605,12 @@ impl Play {
                     self.return_transition = self.boot.areas.packs.get(slot).copied();
                 }
                 Action::StartEffect { slot, camera } => self.start_placed(pack, slot, camera),
-                Action::SwitchEffect { slot, on } => self.switch_placed(pack, slot, on),
+                Action::SwitchEffect { slot, on } => {
+                    // The pack's effects are bound first, as for StopEffect: a dig place's sparks switched off by Init came
+                    // on again with the later bind (SPEC-0051 section 10, Site set-up).
+                    self.placed_bind();
+                    self.switch_placed(pack, slot, on);
+                }
                 Action::AddAnimObjSound { obj, cue, a, b } => {
                     let w = if self.world.pack == pack { Some(&mut self.world) } else { self.other.as_mut().filter(|o| o.pack == pack) };
                     if let Some(w) = w.filter(|w| obj < w.object_anims.len()) {
