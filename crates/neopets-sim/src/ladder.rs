@@ -78,11 +78,27 @@ pub struct Ladder {
     pub rail: usize,
     pub sub: u8,
     mount_clip: bool,
+    /// The climber is Roberta: her climb off the top ends with a step of 0.05 along the facing.
+    pub roberta: bool,
+}
+
+/// The nearest rung to height `y` on the ladder (0.45 + 1.25 k, the first with the height below it plus 0.6).
+fn rung(y: f32) -> f32 {
+    0.45 + 1.25 * (((y - 0.6 - 0.45) / 1.25).floor().max(-1.0) + 1.0)
+}
+
+/// The rung snap (Behavior 13; as a rung step or the top exit starts, and as a step ends): more than 0.05 above the rung
+/// he goes 0.05 down, else exactly onto it.
+fn snapped(r: &Rail, hero: Vec3) -> Vec3 {
+    let y = plane(r.v, hero);
+    let e = y - rung(y);
+    let d = if e > 0.05 { -0.05 } else { -e };
+    std::array::from_fn(|k| hero[k] + d * r.v[k])
 }
 
 impl Ladder {
     pub fn new(rail: usize) -> Self {
-        Self { rail, sub: 1, mount_clip: false }
+        Self { rail, sub: 1, mount_clip: false, roberta: false }
     }
 
     /// One tick. `forward` is the stick's forward value (positive pushed up), `jump` the Cross
@@ -109,12 +125,11 @@ impl Ladder {
                         self.sub = 2;
                         self.mount_clip = false;
                         step.request = Some(93);
+                        step.cue = true;
                     }
                     return step;
                 }
-                let k = ((y - 0.6 - 0.45) / 1.25).floor().max(-1.0) + 1.0;
-                let rung = 0.45 + 1.25 * k;
-                let targets = [(r.normal, 0.9), (r.u, 0.8), (r.v, rung)];
+                let targets = [(r.normal, 0.9), (r.u, 0.8), (r.v, rung(y))];
                 let mut p = hero;
                 let mut aligned = true;
                 for (q, t) in targets {
@@ -144,6 +159,7 @@ impl Ladder {
                 let a = self.sub == 2;
                 step.request = Some(if a { 93 } else { 92 });
                 if forward > 0.0 {
+                    step.place = Some(snapped(&r, hero));
                     if y >= r.lv - HEIGHT - if a { 1.3 } else { 1.27 } {
                         self.sub = 8;
                         step.request = Some(59);
@@ -156,6 +172,7 @@ impl Ladder {
                         self.sub = 0;
                         step.leave = Some(false);
                     } else {
+                        step.place = Some(snapped(&r, hero));
                         self.sub = if a { 6 } else { 7 };
                         step.request = Some(if a { 95 } else { 94 });
                     }
@@ -173,11 +190,15 @@ impl Ladder {
                     self.sub = next;
                     step.request = Some(req);
                     step.cue = true;
+                    step.place = Some(snapped(&r, hero));
                 }
             }
             _ => {
                 step.request = Some(135);
                 if action == 135 && progress >= 0.99 {
+                    if self.roberta {
+                        step.place = Some(std::array::from_fn(|k| hero[k] - 0.05 * n[k]));
+                    }
                     self.sub = 0;
                     step.leave = Some(false);
                 }
@@ -234,6 +255,13 @@ mod tests {
         assert_eq!(l.tick(&r, p, 1.0, false, 0.0, (93, 0.5)).request, Some(91));
         let s = l.tick(&r, p, 1.0, false, 0.0, (91, 0.99));
         assert_eq!((l.sub, s.request, s.cue), (3, Some(92), true));
+        // The rung snap: 0.12 over a rung goes 0.05 down, 0.03 over or any way under goes onto it.
+        for (y, want) in [(1.82, 1.77), (1.73, 1.70), (1.40, 1.70)] {
+            l.sub = 4;
+            let q = l.tick(&r, [0.8, y, 0.9], 1.0, false, 0.0, (91, 0.99)).place.unwrap();
+            assert!((q[1] - want).abs() < 1e-4, "{y}: {q:?}");
+        }
+        assert_eq!(l.sub, 3);
         // Near the top (y >= 8 - 3.5 - 1.27): climb off with 59, then 135, then state 1.
         let s = l.tick(&r, [0.8, 3.3, 0.9], 1.0, false, 3.0, (92, 0.5));
         assert_eq!((l.sub, s.request), (8, Some(59)));

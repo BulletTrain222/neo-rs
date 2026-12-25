@@ -91,8 +91,9 @@ pub struct Step {
     pub place: Option<Vec3>,
     /// The grab cooldown to set.
     pub cooldown: Option<u32>,
-    /// Leave to state 1.
+    /// Leave to state 1 (`run`: to state 4, already running).
     pub leave: bool,
+    pub run: bool,
 }
 
 /// What the climb reads this tick: the hero position, the stick's forward and side values
@@ -105,6 +106,8 @@ pub struct View {
     pub s: f32,
     pub gap: f32,
     pub clip: (u32, f32),
+    /// The frame bits of the clips now playing (0x40 lets the stick cut the climb over the top).
+    pub bits: u32,
     pub cooldown: u32,
     /// Sub-mode 4: the hero's forward row, the stick's heading and its speed value (0 in the dead zone).
     pub facing: Vec3,
@@ -192,10 +195,13 @@ impl Climb {
         match self.sub {
             0 => step.leave = true,
             1 => {
-                // The approach: the hold, the grab clip 121, then the free climb.
-                Self::hold(&t, p, &mut step);
+                // The approach: the hold, his top at most at the panel's, and the free climb at once from the ground
+                // (a gap of 1.5 or less), else after the grab clip 121.
+                let q = Self::hold(&t, p, &mut step);
+                let over = (ht - (t.lv - HEIGHT)).max(0.0);
+                step.place = Some(std::array::from_fn(|k| q[k] - over * t.v[k]));
                 step.request = Some(121);
-                if action == 121 && progress >= 0.99 {
+                if v.gap <= 1.5 || (action == 121 && progress >= 0.99) {
                     self.enter(2);
                     step.request = Some(49);
                 }
@@ -384,14 +390,17 @@ impl Climb {
             7 => {
                 // The climb over the top: 59 to progress 0.95, then off to state 1.
                 step.request = Some(59);
-                if action == 59 && progress >= 0.95 {
+                let run = action == 59 && v.bits & 0x40 != 0 && f > 0.0;
+                if run || (action == 59 && progress >= 0.95) {
+                    step.run = run;
                     step.cooldown = Some(120);
                     self.enter(0);
                     step.leave = true;
                 }
             }
             8 | 9 | 11 | 12 => {
-                // A corner: its clip to the end, then the queued panel with the hold.
+                // A corner: its clip to the end (0.95 of 44 and 43, 0.99 of 51 and 50, which then step 0.75 back), then
+                // the queued panel with the hold. (The clamp onto the panel is this build's own net.)
                 let clip = match self.sub {
                     8 => 44,
                     9 => 43,
@@ -399,16 +408,20 @@ impl Climb {
                     _ => 50,
                 };
                 step.request = Some(clip);
-                if action == clip && progress >= 0.99 {
+                let back = self.sub >= 11;
+                if action == clip && progress >= if back { 0.99 } else { 0.95 } {
                     if let Some(q) = self.queued.take() {
                         self.target = q;
                         let r = panels[q];
+                        let p: Vec3 = if back { std::array::from_fn(|k| p[k] - 0.75 * v.facing[k]) } else { p };
                         let u = plane(r.u, p);
-                        let du = u.clamp(RADIUS, (r.lu - RADIUS).max(RADIUS)) - u;
+                        let du = u.clamp(0.0, r.lu.max(0.0)) - u;
                         let moved = std::array::from_fn(|k| p[k] + du * r.u[k]);
                         Self::hold(&r, moved, &mut step);
                     }
-                    step.cooldown = Some(0);
+                    if !back {
+                        step.cooldown = Some(0);
+                    }
                     step.request = Some(49);
                     let back = if self.ret == 13 { 13 } else { 2 };
                     self.sub = back;
@@ -632,7 +645,7 @@ mod tests {
     }
 
     fn panel_view(hero: Vec3, facing: Vec3, cooldown: u32) -> View {
-        View { hero, f: 0.0, s: 0.0, gap: 1.0, clip: (0, 0.0), cooldown, facing, heading: facing, speed: 1.0 }
+        View { hero, f: 0.0, s: 0.0, gap: 1.0, clip: (0, 0.0), bits: 0, cooldown, facing, heading: facing, speed: 1.0 }
     }
 
     #[test]
@@ -705,7 +718,7 @@ mod tests {
     }
 
     fn view(hero: Vec3, f: f32, s: f32, clip: (u32, f32)) -> View {
-        View { hero, f, s, gap: 1.0, clip, cooldown: 0, facing: [0.0, 0.0, 1.0], heading: [0.0; 3], speed: 0.0 }
+        View { hero, f, s, gap: 1.6, clip, bits: 0, cooldown: 0, facing: [0.0, 0.0, 1.0], heading: [0.0; 3], speed: 0.0 }
     }
 
     #[test]
@@ -740,6 +753,12 @@ mod tests {
         assert!((s.place.unwrap()[2] - RADIUS).abs() < 1e-6);
         c.tick(&w, view([-2.0, 0.0, RADIUS], 0.0, 0.0, (121, 0.99)));
         assert_eq!(c.sub, 2);
+        // From the ground he climbs at once; one above the panel's hold height is pulled down to it.
+        let mut g = Climb::new(0);
+        let low = View { gap: 1.5, ..view([-2.0, 0.0, 2.0], 0.0, 0.0, (0, 0.0)) };
+        assert_eq!((g.tick(&w, low).request, g.sub), (Some(49), 2));
+        let s = Climb::new(0).tick(&w, view([-2.0, 7.0, RADIUS], 0.0, 0.0, (0, 0.0)));
+        assert!((s.place.unwrap()[1] - 6.5).abs() < 1e-5);
         // Up below the top climbs (56 at max(f, 0.3)); at LV - H the top face hands to 17.
         let s = c.tick(&w, view([-2.0, 3.0, RADIUS], 0.2, 0.0, (49, 0.5)));
         assert_eq!((s.request, s.rate), (Some(56), 0.3));
@@ -756,7 +775,11 @@ mod tests {
         assert_eq!(c.sub, 17);
         c.tick(&w, view(q, 0.5, 0.1, (73, 0.5)));
         assert_eq!(c.sub, 7);
-        assert!(c.tick(&w, view(q, 0.0, 0.0, (59, 0.95))).leave);
+        assert!(!c.tick(&w, View { bits: 0x40, ..view(q, 0.0, 0.0, (59, 0.6)) }).leave);
+        let s = Climb { sub: 7, ..c }.tick(&w, View { bits: 0x40, ..view(q, 1.0, 0.0, (59, 0.6)) });
+        assert!(s.leave && s.run);
+        let s = c.tick(&w, view(q, 0.0, 0.0, (59, 0.95)));
+        assert!(s.leave && !s.run);
     }
 
     #[test]

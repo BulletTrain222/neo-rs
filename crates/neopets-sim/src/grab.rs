@@ -4,13 +4,9 @@
 //! line end, on Square or on ground contact, leaving at the slide speed (u times 15.0) into air
 //! phase 5.
 //!
-//! The reach probe is the spec's measured result rather than its three probe segments (whose
-//! combination is Medium): a hero is caught when the line, taken as centred on A (so only its
-//! first half, plus 0.5, counts), is ahead of A along the flattened axis, within 1.5 of the hero
-//! sideways, and inside the height band for that side offset (1.5 to 4.0 above the hero up to
-//! 1.0 sideways, 1.0 to 4.5 up to 1.25, -0.5 to 6.0 up to 1.5). Not built: the exact-plane case
-//! (side offset below 0.001). The host lifts the hero's contact reference point by `LIFT` on
-//! the slide's ticks while 113 plays (SPEC-0033 Behavior 9).
+//! The reach probe is the original's three segments (`Line::reaches`), which don't make a clean shape: exactly under the
+//! line's first half he is caught from 1.5 to 4.0 below it, and further to the side over a taller band, up to 1.6 out.
+//! The host lifts the hero's contact reference point by `LIFT` on the slide's ticks while 113 plays (Behavior 9).
 //! The leap to a parallel line (modes 2 and 3), request 113 with Cross held, and (in the host)
 //! cue 141 and the touched-flag exit to state 48 are built.
 
@@ -24,6 +20,9 @@ pub const DROP: f32 = 3.25;
 pub const COOLDOWN: u32 = 60;
 /// The Y-lane add to the reference-point offset on each slide tick while 113 plays.
 pub const LIFT: f32 = 3.0;
+/// The reach probe's radius (the line's and the hero's) and the hero's height in it.
+const REACH: f32 = 1.5;
+const TALL: f32 = 5.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {
@@ -46,36 +45,50 @@ impl Line {
         std::array::from_fn(|k| self.a[k] + self.length * self.u[k])
     }
 
-    /// The measured reach (see the module note) for a hero at `p`.
+    /// Where the segment from `o` along the unit way `d`, `len` long, crosses the tested cylinder (1.5 round the line,
+    /// centred on A): whether it does, and its two crossings of the round side (parameters, whether past the caps).
+    fn crosses(&self, o: Vec3, d: Vec3, len: f32) -> (bool, Option<[(f32, bool); 2]>) {
+        let half = 0.5 * self.length;
+        let w: Vec3 = std::array::from_fn(|k| o[k] - self.a[k]);
+        let (du, wu, wd) = (dot(d, self.u), dot(w, self.u), dot(w, d));
+        let (a, b, c) = (1.0 - du * du, wd - du * wu, dot(w, w) - wu * wu - REACH * REACH);
+        let root = b * b - a * c;
+        let side = (a > 1e-6 && root >= 0.0).then(|| [-1.0, 1.0].map(|s| (s * root.sqrt() - b) / a).map(|t| (t, (wu + t * du).abs() > 0.99 * half)));
+        let mut hit = side.is_some_and(|s| s.iter().any(|&(t, past)| 0.0 < t && t < len && !past));
+        if du.abs() > 1e-6 {
+            for cap in [-half, half] {
+                let t = (cap - wu) / du;
+                let q: Vec3 = std::array::from_fn(|k| w[k] + t * d[k] - cap * self.u[k]);
+                hit |= 0.0 < t && t < len && dot(q, q) < REACH * REACH;
+            }
+        }
+        (hit, side)
+    }
+
+    /// Whether a jumping hero at `p` is caught (Behavior 9 item 4): the overlap of the line, taken as a cylinder of radius
+    /// 1.5 and its own length centred on A (so its first half counts), and the hero, one of radius 1.5 and height 5.5,
+    /// ahead of A. The original casts three segments: across the hero's top and bottom toward A, and up his side nearest A.
     pub fn reaches(&self, p: Vec3) -> bool {
         let flat = [self.u[0], 0.0, self.u[2]];
         let fl = dot(flat, flat).sqrt();
         if fl < 1e-6 {
             return false;
         }
-        let f = flat.map(|c| c / fl);
-        let c = [p[0], p[1] + 2.75, p[2]];
+        let c = [p[0], p[1] + 0.5 * TALL, p[2]];
         let d = [c[0] - self.a[0], 0.0, c[2] - self.a[2]];
-        let along = dot(d, f);
-        // Forward of A, and inside the tested half (the line cylinder centred on A, with the
-        // hero cylinder's 1.5 radius).
-        if along <= 0.0 || along >= 0.5 * self.length * fl + 0.5 {
+        if dot(d, flat) <= 0.0 {
             return false;
         }
-        let side = (d[0] - along * f[0]).hypot(d[2] - along * f[2]);
-        // The line's height at the hero's place along it, above the hero's position.
-        let s = along / fl;
-        let h = self.a[1] + s * self.u[1] - p[1];
-        let band = if side <= 1.0 {
-            (1.5, 4.0)
-        } else if side <= 1.25 {
-            (1.0, 4.5)
-        } else if side <= 1.5 {
-            (-0.5, 6.0)
-        } else {
-            return false;
-        };
-        h >= band.0 && h <= band.1
+        let far = dot(d, d).sqrt();
+        let to = d.map(|v| -v / far);
+        let at = |side: f32, y: f32| [p[0] + side * to[0], p[1] + y, p[2] + side * to[2]];
+        let chords = [TALL, 0.0].map(|y| self.crosses(at(-REACH, y), to, 2.0 * REACH).0);
+        let (side, pair) = self.crosses(at(REACH, 0.0), [0.0, 1.0, 0.0], TALL);
+        match chords {
+            [true, true] => true,
+            [false, false] => side && pair.is_some_and(|s| s.iter().all(|&(t, _)| 0.0 < t && t < TALL) && !(s[0].1 && s[1].1)),
+            _ => side || pair.is_some_and(|s| (s[0].0 < 0.0) != (s[1].0 < 0.0)),
+        }
     }
 
     /// The point on the line nearest `p` (A + ((P - A) . u) u).
@@ -256,13 +269,20 @@ mod tests {
         let l = line();
         // On the first half, 0.5 to the side, the line 3.0 above: caught; past the middle: not.
         assert!(l.reaches([20.0, 0.0, 0.5]));
-        assert!(!l.reaches([51.0, 0.0, 0.5]));
+        assert!(!l.reaches([52.0, 0.0, 0.5]));
         assert!(!l.reaches([-1.0, 0.0, 0.5]));
         // 2.0 to the side: not; the line 1.0 above (below the 1.5 band at 0.5): not.
         assert!(!l.reaches([20.0, 0.0, 2.0]));
         assert!(!l.reaches([20.0, 2.0, 0.5]));
-        // At 1.45 to the side the band is -0.5 to 6.0.
-        assert!(l.reaches([20.0, 2.5, 1.45]));
+        // The spec's main bands 25 along: (side offset, lowest and highest line over his feet).
+        for (s, lo, hi) in [(0.0, 1.5, 4.0), (0.25, 1.48, 4.02), (0.5, 1.40, 4.10), (1.0, 1.06, 4.44), (1.25, 0.70, 4.80), (1.4, 0.22, 5.28), (1.45, -0.63, 6.13), (1.5, -0.51, 6.01)] {
+            let caught = |h: f32| l.reaches([25.0, 3.0 - h, s]);
+            assert!(caught(lo + 0.02) && caught(hi - 0.02) && caught(2.75), "{s} inside");
+            assert!(!caught(lo - 0.2) && !caught(hi + 0.2), "{s} outside");
+        }
+        assert!(!l.reaches([25.0, 0.0, 1.6]));
+        // Near A the side limit is wider.
+        assert!(l.reaches([0.5, 0.0, 2.5]) && !l.reaches([0.5, 0.0, 3.1]));
     }
 
     #[test]

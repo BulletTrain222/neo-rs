@@ -10340,7 +10340,7 @@ impl Play {
         let hero = self.player.loco.position();
         if self.player.loco.state != hero_states::PANEL {
             self.player.panel = None;
-            let ground = (1..=6).contains(&self.player.loco.state);
+            let ground = matches!(self.player.loco.state, 1..=6 | 20 | 22 | 32 | 39 | 40);
             let jumping = (7..=10).contains(&self.player.loco.state) || (43..=46).contains(&self.player.loco.state);
             // NEOPETS_TRACE_CLIMB also prints the wall-panel grab test of each type -2 panel near the
             // hero (diagnostic).
@@ -10400,7 +10400,7 @@ impl Play {
             let (cf, cl) = (flat(cf), flat(cl));
             unit(std::array::from_fn(|k| input.forward * cf[k] + input.side * cl[k]))
         };
-        let view = neopets_sim::climb::View { facing: self.player.loco.facing, heading, speed, hero, f, s, gap: self.player.loco.body.gap, clip: (clip.action, clip.progress), cooldown: self.player.grab_cooldown };
+        let view = neopets_sim::climb::View { facing: self.player.loco.facing, heading, speed, hero, f, s, gap: self.player.loco.body.gap, bits: self.player.hero.frame_bits(), clip: (clip.action, clip.progress), cooldown: self.player.grab_cooldown };
         let sub = c.sub;
         let step = c.tick(&self.world.panels, view);
         self.player.panel = Some(c);
@@ -10425,6 +10425,9 @@ impl Play {
         if step.leave {
             self.player.panel = None;
             self.leave_ladder();
+            if step.run {
+                self.player.loco.enter_state(hero_states::RUN, 4);
+            }
             self.trace_edge("panel off", c.target, 0);
         }
     }
@@ -10478,6 +10481,10 @@ impl Play {
                 self.trace_edge("line touched: long fall", h.line, 0);
                 return;
             }
+        }
+        // The attach sets the 60-tick cooldown: something touched in the first second doesn't drop him.
+        if h.mode == 0 {
+            self.player.line_cooldown = grab::COOLDOWN;
         }
         let mut step = h.tick(&self.world.grab_lines, hero, self.player.loco.body.gap, square);
         if let Some(r) = launch {
@@ -10537,7 +10544,7 @@ impl Play {
                 self.player.loco.body.no_gravity = false;
                 self.player.loco.body.no_snap = false;
             }
-            let ground = (1..=6).contains(&self.player.loco.state);
+            let ground = matches!(self.player.loco.state, 1..=6 | 20 | 22 | 32 | 39 | 40);
             let jumping = (7..=10).contains(&self.player.loco.state) || (43..=46).contains(&self.player.loco.state);
             if self.player.grab_cooldown > 0 || !(ground || jumping) || self.world.rails.is_empty() {
                 return;
@@ -10567,6 +10574,7 @@ impl Play {
             return;
         };
         let c = self.player.hero.clip_state();
+        l.roberta = self.hero_index == 1;
         let step = l.tick(&self.world.rails, hero, input.forward, input.jump, self.player.loco.body.gap, (c.action, c.progress));
         if crate::envs::var_os("NEOPETS_TRACE_CLIMB").is_some() {
             let r = self.world.rails[l.rail];
@@ -11825,7 +11833,7 @@ impl Play {
     }
 
     /// SPEC-0040 Behavior 29 per tick: the L1 guard with a shield sets both flags; states 25 and
-    /// 28 and a talk clear them.
+    /// 28, a hang from a ledge (30), a ladder (41) and a talk clear them.
     fn items_flags_step(&mut self) {
         if self.player.loco.state == hero_states::GUARD && self.shield.is_some() {
             self.draw_items(true);
@@ -11834,7 +11842,7 @@ impl Play {
         // the showcase's own text box is not one: a new sword stays in the hand through it
         // (SPEC-0021 Full-showcase task; the user's report 179).
         let showing = self.showcase.as_ref().is_some_and(|s| s.seat == self.running_seat());
-        if matches!(self.player.loco.state, 25 | 28) || (self.box_holds(self.running_seat()) && !showing) {
+        if matches!(self.player.loco.state, 25 | 28 | neopets_sim::ledge::HANG | hero_states::LADDER) || (self.box_holds(self.running_seat()) && !showing) {
             self.draw_items(false);
         }
     }
