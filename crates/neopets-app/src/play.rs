@@ -7082,8 +7082,14 @@ impl Play {
                     c.script_walk = None;
                     // SPEC-0016 Start of the fight: the serpent's controller starts here, in its
                     // initial state.
+                    // (Build guide 1: with the hero nearest its first place, the usual way in, it goes on in a
+                    // belch whose cloud has already gone.)
                     if c.serpent.is_some() {
-                        c.serpent = Some(neopets_sim::serpent::Serpent::default());
+                        let mut s = neopets_sim::serpent::Serpent::default();
+                        if near_first {
+                            s.state = neopets_sim::serpent::State::Belch { fired: true };
+                        }
+                        c.serpent = Some(s);
                     }
                     // ReleaseEntityControl (row 107) requests no animation; ReturnEntityAnimToIdle
                     // (row 110) asks for the entity's own idle, which is animation 0 for
@@ -12869,7 +12875,8 @@ impl Play {
             // SPEC-0029 Behavior 35 and SPEC-0036 Damage step 5: a landed swing plays the shared
             // hit flash (effect 222) on the target. Its point is not given; this build uses the
             // target's main attach point (7), else 1.5 above its feet.
-            if let Some(at) = self.characters.get(i).map(|c| Self::attach_point(c, 7).unwrap_or(add(c.position, [0.0, 1.5, 0.0]))) {
+            // (The Plague Serpent's own step plays it, before the hero, and a Faerie Sister's, 1.5 above her.)
+            if let Some(at) = self.characters.get(i).filter(|c| c.serpent.is_none() && c.sister.is_none()).map(|c| Self::attach_point(c, 7).unwrap_or(add(c.position, [0.0, 1.5, 0.0]))) {
                 let table = self.effect_table.clone();
                 self.effects.one_shot(&table, 222, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
@@ -24339,12 +24346,19 @@ impl Play {
                     let l = dx.hypot(dz).max(1e-6);
                     [dx / l, 0.0, dz / l]
                 };
-                if self.boss_hit(damage as f32, 0.0, false, d, "the Plague Serpent's lunge".into()) {
-                    let table = self.effect_table.clone();
-                    self.effects.one_shot(&table, 222, add(hero, [0.0, 1.5, 0.0]), neopets_sim::effect::IDENTITY, &mut self.rng);
+                let hp = self.player.hero_hp;
+                self.boss_hit(damage as f32, 0.0, false, d, "the Plague Serpent's lunge".into());
+                // SPEC-0016: the lunge writes state 54 over what the hit left, on this tick. Not on a hero it did not
+                // hurt, nor on one it killed (who stood up again with no health).
+                let p = &mut self.player;
+                if p.hero_hp < hp && p.hero_hp > 0 && p.loco.state != hero_states::DEAD && p.down.is_none() {
+                    p.loco.state = hero_states::GET_UP;
                 }
-                // SPEC-0016: the lunge writes state 54 over what the hit left, on this tick.
-                self.player.loco.state = hero_states::GET_UP;
+            }
+            // SPEC-0016 11B: the spark of the strike on its stunned head, before the hero.
+            if act.hp_loss > 0 {
+                let table = self.effect_table.clone();
+                self.effects.one_shot(&table, 222, add(add(hero, scale(hf, 2.0)), [0.0, 1.5, 0.0]), neopets_sim::effect::IDENTITY, &mut self.rng);
             }
         }
     }

@@ -15957,11 +15957,14 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 out.push(Action::EffectToObjLocator { slot: 2, host: 2, locator: 0 });
             }
             // The breaker thread: each set level state 1 to 7 plays its group's break scene, in
-            // order, and is cleared (state 0's group is empty and not posted in play).
-            for k in 1..=7u16 {
-                if state.level(k) {
-                    state.set_level(k, false);
+            // order, and is cleared at its end (state 0's group is empty and not posted in play).
+            // One scene at a time, and its level state is cleared when it is over, so the serpent's event bit, on for
+            // two ticks, cannot start it again. Word 10 is set while a scene plays.
+            if state.word(pack, 10) == 0 {
+                if let Some(k) = (1..=7u16).find(|&k| state.level(k)) {
+                    state.set_word(pack, 10, 1);
                     out.extend(break_scene_735(k as usize));
+                    out.extend([Action::LevelState { flag: k, on: false }, Action::Bits { word: 10, set: 0, clear: 1 }]);
                 }
             }
             if !state.flag(263) && state.word(pack, 1) == 0 {
@@ -15981,14 +15984,15 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                         Action::FadeColour { out: false, colour: [255; 3], seconds: 0.5, wait: false },
                         wait(2.0),
                         Action::MoveEntity { entity: 73, locator: 28, face: true },
-                        Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: true, free: false },
+                        // Neither animation is waited for: 4 starts 60 ticks after 3, camera 23 60 after that (SPEC-0016 11C).
+                        Action::EntityAnim { entity: 73, anim: 3, looped: false, wait: false, free: false },
                         Action::DeactivateObj { obj: 54 },
                         Action::DeactivateObj { obj: 12 },
                         Action::LevelState { flag: 13, on: true },
                         Action::SetBreakableActive { id: 0, on: true },
                         Action::Break { id: 0 },
                         wait(1.0),
-                        Action::EntityAnim { entity: 73, anim: 4, looped: false, wait: true, free: false },
+                        Action::EntityAnim { entity: 73, anim: 4, looped: false, wait: false, free: false },
                         wait(1.0),
                         Action::PlayCamera { track: 23, wait: true, end: 1, speed: 1.0 },
                         Action::LetterBox { on: false, seconds: 1.0, wait: false },

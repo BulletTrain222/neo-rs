@@ -346,7 +346,7 @@ impl Serpent {
             }
             State::Belch { fired } => {
                 a.anim = Some(10);
-                if v.clip.0 == 10 && v.frame_bits != 0 && !fired {
+                if v.clip.0 == 10 && v.frame_bits & 0x20 != 0 && !fired {
                     a.launch = Some(self.cloud(v, w));
                     self.state = State::Belch { fired: true };
                 }
@@ -371,9 +371,13 @@ impl Serpent {
 
     fn phase_tick(&mut self, v: &View, pass: u8, step: u8, a: &mut Act) {
         let Some(k) = self.stored[pass as usize] else {
-            // A pass with no slot: the second pass alone, or (both none) the soft-lock.
+            // A pass with no slot: the second pass alone, or (both none, where the original's serpent waits for
+            // ever) the change ends with no pillar.
             if pass == 0 && self.stored[1].is_some() {
                 self.state = State::Phase { pass: 1, step: 0 };
+            } else {
+                self.state = State::Idle;
+                self.phase += 1;
             }
             return;
         };
@@ -451,7 +455,7 @@ impl Serpent {
             Bite::Spit { fired } => {
                 a.anim = Some(12);
                 let mut fired = fired;
-                if v.clip.0 == 12 && v.frame_bits != 0 && !fired {
+                if v.clip.0 == 12 && v.frame_bits & 0x20 != 0 && !fired {
                     fired = true;
                     a.launch = Some(self.cloud(v, w));
                 }
@@ -717,14 +721,15 @@ mod tests {
         v.clip = (21, true);
         s.tick(&v, &w, &mut rng);
         assert_eq!((s.state, s.phase), (State::Idle, 2));
-        // Both slots none: the change stays in state 11.
+        // Both slots none: the change ends with no pillar (the original stays in state 11 for good).
         let mut s = Serpent { slot: 0, belch: 1000, ..Serpent::default() };
         let mut v = view(&no, &ground, [0.0, 0.0, 300.0]);
         v.hp = 50;
+        let from = s.phase;
         for _ in 0..5 {
             s.tick(&v, &w, &mut rng);
         }
-        assert!(matches!(s.state, State::Phase { pass: 1, .. }));
+        assert!(!matches!(s.state, State::Phase { .. }) && s.phase > from, "{:?} {}", s.state, s.phase);
     }
 
     #[test]

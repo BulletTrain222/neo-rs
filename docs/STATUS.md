@@ -3052,6 +3052,7 @@
 - **Enemies wait during a talk (SPEC-0029 Behavior 2; December 2026 specs):** with a dialogue box or a book page open every common enemy stands in the wait state and then goes on; Gnarfas and the Undead Draik wait as well. Checked by unit tests and the headless scenarios.
 - **The Undead Draik (SPEC-0029 6.0 to 6.8, R-0356; December 2026 specs):** his breath uses effects 436 to 438 and 441, 445 and 446 with the charge glow in the chest, broken parts fall as pieces (pack 1096), the blade is tested on every tick of an attack, his bite can be blocked, and a reflected breath needs a longer guard. Looked at in pictures of both breaths; a breaking part has not been pictured yet.
 - **The Werelupe King (SPEC-0019 G3, G9, G14; December 2026 specs):** the statuses of Motes run on him (stun doubles hits), only the fallen hero sets off his laugh, his ring is effect 300. This build's own repair: on a later visit to 1246 with him beaten the arena is empty. Unit tests in werelupe.rs and enemy.rs.
+- **The Plague Serpent (SPEC-0016; December 2026 specs):** a blocked lunge no longer throws the hero down, the release events are the key's own, the start in 735 follows the spec. This build's own repair: a phase change with no free place ends (the original stood still for good). Unit tests in serpent.rs, headless trace of 735.
 
 ## Verified
 
