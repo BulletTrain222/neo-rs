@@ -2991,6 +2991,7 @@
 - **Spell casters (SPEC-0064 Map-search casts; December 2026 specs):** after a cast from the map search the drawn recovery is cleared, so the caster may attack at once; character keys 1362, 1364 and 1365 are never picked. Unit test `map_search_casts_at_a_candidate`.
 - **Item fetching by enemies (SPEC-0038 Map search, R-0386; December 2026 specs):** the item is taken once it can be picked up, and the enemy waits at it until then. Unit test `map_search_fetches_coins`.
 - **Chats between enemies (SPEC-0038 Behavior 10; December 2026 specs):** the talk and quiet countdowns are drawn at the end of a chat. Unit test `socialize_pairs_walks_chats_and_returns`.
+- **Confusion (SPEC-0038 outer state 11; December 2026 specs):** the random turn comes before the walking step's own, and the attack choice runs only within the two radii. Unit test `confusion_wanders_then_recovers`.
 
 ## Verified
 

@@ -19793,6 +19793,9 @@ impl Play {
                     }
                 }
             }
+            if let Some((t, w)) = act.face_first {
+                wk.steer_to(t, w);
+            }
             match act.go {
                 // The walking step picks the clip: the walk, or the idle when it arrived.
                 Some(enemy::Go::Toward(t)) => {

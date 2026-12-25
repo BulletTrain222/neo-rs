@@ -422,6 +422,8 @@ pub struct Act {
     pub go: Option<Go>,
     /// Turn toward a point with a weight.
     pub face: Option<(Vec3, f32)>,
+    /// A turn made before the walking step's (a confused enemy's random one).
+    pub face_first: Option<(Vec3, f32)>,
     /// Turn toward each live hero shot's position in slot order with this weight, after `face`
     /// (the missile block, outer 8).
     pub face_shots: Option<f32>,
@@ -2421,10 +2423,6 @@ impl Enemy {
         if ![1, 3, 4, 11].contains(&self.outer) || self.recovery >= 1 {
             return;
         }
-        // Confused (outer 11): the choice runs only within the two radii plus 0.25.
-        if self.outer == 11 && hdist(v.position, v.hero) > v.radii + 0.25 {
-            return;
-        }
         // R-0198: horizontal, the height difference dropped before the length and the normalisation.
         let d = hdist(v.hero, v.position);
         let cos = dot(v.facing, hdir(v.position, v.hero));
@@ -2860,19 +2858,25 @@ impl Enemy {
             5..=8 => self.defence(v, rng, a),
             12 => self.wait_in_line(v, rng, a),
             // Outer 11, confused (Behavior 44; SPEC-0029 Behavior 27.2 step 7): each tick a
-            // random horizontal direction (x and z from [-1, 1), normalized) blended in at 0.05
-            // and animation 69; outer 0 once the status has ended. The sub-state sets no goal:
-            // the walking step still runs toward the goal held when the confusion began, with
-            // every gait playing 69, so the enemy keeps walking there and idles on arrival
-            // (correction pass). Here the random turn comes after the walking step's turn.
+            // random horizontal direction (x and z from [-1, 1), normalized) blended in at 0.05, before
+            // the walking step's own turn, and animation 69; outer 0 once the status has ended. The sub-state
+            // sets no goal: the walking step still runs toward the goal held when the confusion began, with
+            // every gait playing 69, so the enemy keeps walking there and idles on arrival. The attack choice
+            // has run as in any fight; touching the hero (the two radii plus 0.25) it runs a second time.
             11 => {
+                if self.status(6) && hdist(v.position, v.hero) < v.radii + 0.25 {
+                    self.choose(v, rng);
+                    if self.outer != 11 {
+                        return;
+                    }
+                }
                 if self.status(6) {
                     let dir = unit([rng.frange(-1.0, 1.0), 0.0, rng.frange(-1.0, 1.0)]);
                     a.anim = Some(69);
                     if let Some(g) = self.walk_goal {
                         a.go = Some(Go::Toward(g));
                     }
-                    a.face = Some(([v.position[0] + dir[0], v.position[1], v.position[2] + dir[2]], 0.05));
+                    a.face_first = Some(([v.position[0] + dir[0], v.position[1], v.position[2] + dir[2]], 0.05));
                 } else {
                     self.enter(0, 0);
                     a.anim = Some(self.idle(false, v, rng));
@@ -4125,7 +4129,7 @@ mod tests {
         let v = view([8.0, 0.0, 0.0], &has);
         let a = e.tick(&v, &mut rng);
         assert_eq!((e.outer, a.anim), (11, Some(69)));
-        assert!(a.face.is_some_and(|(_, w)| w == 0.05));
+        assert!(a.face_first.is_some_and(|(_, w)| w == 0.05) && a.face.is_none());
         // It keeps walking to the goal it held, not to the hero.
         let a = e.tick(&v, &mut rng);
         assert_eq!(a.go, Some(Go::Toward([5.0, 0.0, 5.0])));
