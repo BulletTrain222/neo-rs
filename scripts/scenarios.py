@@ -47,6 +47,17 @@ def brendel(out):
     return None if ok else f'rests at {x}, {z}, clip {r[4]}'
 
 
+def claw_after_claw(out):
+    # The claw asked for on tick 740, while one runs: it starts two ticks after that one ends and lasts as long.
+    began = [int(t) for t in re.findall(r'-> Claw \{ hit: false \} \(hp 200\) on tick (\d+)', out)]
+    ended = [int(t) for t in re.findall(r'Claw \{ hit: true \} -> Idle \(hp 200\) on tick (\d+)', out)]
+    runs = [(a, next((b for b in ended if b > a), None)) for a in began]
+    for (a, b), (c, d) in zip(runs, runs[1:]):
+        if b and d and a < 740 < b:
+            return None if c == b + 2 and d - c == b - a else f'claws {a} to {b}, then {c} to {d}'
+    return f'no claw ran on tick 740 with one behind it: {runs}'
+
+
 def ixi_keep_moving(out):
     # Report 224: of the ticks on which a wall pushed an Ixi back while it moved, those with no
     # movement at all, and the stretches of 20 ticks or more in which one asked for steps and
@@ -4985,7 +4996,7 @@ SCENARIOS = [
     ("985: the rainbow dash's sparkles, effect 429, run on him from the dash's first tick to the first tick of its end clip (R-0310 (b))", 'SPEC-0013 4.8 Rainbow sparkles (429 from the tick that builds the visiting order; detached on the first tick of animation 45)', 1300, 985, ['--seed', '1'], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_DEV_BOSS_ATTACK': 'rainbow@600', 'NEOPETS_TRACE_GOD': '1', **STILL}, rainbow_sparkles),
     ("985: a boss attack asked while the script still holds the Gelert Assassin waits for him, then starts the light arc", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0013 4.8 (the light arc)", 1300, 985, ['--seed', '1'], {'NEOPETS_TRACE_BOSS': '8', 'NEOPETS_DEV_BOSS_ATTACK': 'light arc@600', **STILL}, both(has(r'developer boss attack on tick 600: Gelert Assassin: Slip: light arc next \(when free\)'), has(r'Gelert Assassin Wait -> Slip\(0, LightArc\) .* on tick 789'))),
     ("985: a boss attack goes to Gnarfas, who fights, not the Werelupe King the script holds; a whip asked mid-whip starts a tick after that whip ends", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0029 (Gnarfas's whip)", 800, 985, [], {'NEOPETS_TRACE_BOSS': '2', 'NEOPETS_DEV_BOSS_ATTACK': 'whip@600', **STILL}, both(has(r'developer boss attack on tick 600: Gnarfas: Whip next'), both(has(r'Gnarfas Idle -> Whip \{ hit: false \} .* on tick 658'), lacks(r'Gnarfas Whip \{ hit: \w+ \} -> \w+ .* on tick 6(5[89]|6[0-6])')))),
-    ("1096: the Undead Draik refuses an attack its stage lacks; a claw asked mid-claw starts a tick after that claw ends, and runs whole", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0013 6.3 (the stage lists); the held tick lets the claw's clip restart", 1000, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'bite@700,claw@800', **STILL}, both(both(has(r'tick 700: Undead Draik has no Bite in this stage'), has(r'Claw \{ hit: true \} -> Idle \(hp 200\) on tick 849')), both(has(r'Idle -> Claw \{ hit: false \} \(hp 200\) on tick 851'), has(r'Claw \{ hit: true \} -> Idle \(hp 200\) on tick 928')))),
+    ("1096: the Undead Draik refuses an attack its stage lacks; a claw asked mid-claw starts a tick after that claw ends, and runs whole", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0013 6.3 (the stage lists); the held tick lets the claw's clip restart", 1000, 1096, [], {'NEOPETS_TRACE_BOSS': '9', 'NEOPETS_DEV_BOSS_ATTACK': 'bite@690,claw@700,claw@740', **STILL}, both(has(r'tick 690: Undead Draik has no Bite in this stage'), claw_after_claw)),
     ("1217: the Act 1 Juppie Monster has no spit to ask for", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0013 (the spit is Act 3's)", 600, 1217, [], {'NEOPETS_TRACE_BOSS': '0', 'NEOPETS_DEV_BOSS_ATTACK': 'spit@500,slam@550', **STILL}, both(has(r'tick 500: Juppie Monster has no Spit in this fight \(Act 3 only\)'), has(r'tick 550: Juppie Monster: Head slam next'))),
     # Stage 1 starts from level flag 1 set on tick 1010, as in the stage-1 fruit check above.
     ("1217: the Act 3 Juppie Monster's spit asked in the hub waits for stage 1", "this build's own developer tool (the developer menu's Boss attack row, NEOPETS_DEV_BOSS_ATTACK); SPEC-0013 (the Juppie's free step)", 1300, 1217, ['--seed', '4'], {'NEOPETS_TRACE_BOSS': '5', 'NEOPETS_TRACE_AUTO': '2', 'NEOPETS_TRACE_GOD': '1', 'NEOPETS_DEV_BOSS_ATTACK': 'spit@900', 'NEOPETS_TRACE_LEVEL': '1@1010'}, both(has(r'tick 900: Juppie Monster: Spit next'), has(r'Juppie Free -> Spit\(0\) \(stage 1, .* on tick 1170'))),

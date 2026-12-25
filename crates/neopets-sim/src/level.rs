@@ -7792,7 +7792,8 @@ fn dispensers_1096(s: &mut GameState) -> Vec<Action> {
         }
         let picked = s.word(1096, 45 + k);
         let held = s.items.get(&item).copied().unwrap_or(0);
-        if held != 0 && !(picked >= 0 && s.hero.tick as i32 - picked >= 1800) {
+        // (The first one comes whatever he holds: SPEC-0029, both start with a placement waiting.)
+        if held != 0 && s.word(1096, 41 + k) >= 0 && !(picked >= 0 && s.hero.tick as i32 - picked >= 1800) {
             continue;
         }
         let last = s.word(1096, 41 + k);
@@ -10918,7 +10919,17 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // CB2 (0 to 4, entering; by index): once the hero is not occupied the normal camera (3, 0),
         // the hold, 0.3 s, the case's animations at speed 0.7, control back. 0 needs CB1's word; 2 needs index 3's word (2).
-        (1096, 2) if call.object && call.state == 1 => {
+        // Here it waits for that inside the trigger (words 30 + index: this contact's run): in the original a hero who jumps
+        // across is waited for, and the lift goes without him (SPEC-0071, faults of the original).
+        (1096, 2) if call.object && call.state != 0 => {
+            let ran = 30 + call.index as u8;
+            if call.state == 1 {
+                state.set_word(pack, ran, 0);
+            }
+            if state.word(pack, ran) != 0 || state.hero.occupied && call.index != 3 {
+                return out;
+            }
+            state.set_word(pack, ran, 1);
             let play = |obj, wait| Action::PlayAnim { obj, speed: 0.7, wait };
             let case: Vec<Action> = match call.index {
                 0 if state.word(pack, 1) != 0 => vec![Action::DeactivateObj { obj: 6 }, play(7, true)],
@@ -15473,9 +15484,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     // SetToNormalCamera (SPEC-0041 1096 finale: (5.0, 3.14)).
                     out.extend([wait(4.0), Action::SetFlag { flag: 45, on: true }, Action::SetFlag { flag: 316, on: true }, Action::NormalCamera { distance: 5.0, angle: std::f32::consts::PI, release: true }, Action::LevelState { flag: 14, on: true }]);
                 }
-            } else if state.flag(45) && l(15) && !l(16) && !dialog && state.word(pack, 4) == 0 {
-                // Word 4 (this build's): the helper is running (it blocks the original's thread).
-                state.set_word(pack, 4, 1);
+            } else if state.flag(45) && l(15) && !l(16) && !dialog && state.word(pack, 6) == 0 {
+                // Word 6 (this build's): the helper is running (it blocks the original's thread).
+                state.set_word(pack, 6, 1);
                 out.extend([
                     wait(0.7),
                     Action::PlayCamera { track: 4, wait: false, end: 1, speed: 1.0 },
@@ -17147,6 +17158,11 @@ pub fn admits(pack: u32, ordinal: usize, s: &GameState) -> Option<bool> {
         // Fyora waits for her and nothing fights before the scene (user report 410); with 322
         // clear a second filter refuses every ordinal.
         1428 => Some(s.flag(322) && ordinal != 1),
+        // SPEC-0041 1096 CB6: every record but 0, the Undead Draik, whom only the boss's start (45 clear) activates: a
+        // beaten boss is not fought again (SPEC-0071 G3).
+        1096 => Some(ordinal != 0),
+        // SPEC-0044 1056: with the castle occupied (30) the courtyard's four visitors, 0 to 3, are away.
+        1056 => Some(!(s.flag(30) && ordinal <= 3)),
         _ => None,
     }
 }
