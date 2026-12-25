@@ -12718,7 +12718,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // Routine 3 (trigger 33): stage 1 done, 720, thread 6 with argument 3.
-        (1398, 3) if state.word(pack, 21) == 0 => {
+        // (Only by the hero's body: a shot left its doors 3 and 4 shut behind him, SPEC-0069 K5.)
+        (1398, 3) if call.object && state.word(pack, 21) == 0 => {
             state.set_word(pack, 21, 1);
             state.set(720, true);
             out.actions.extend(thread6_1398(3));
@@ -12726,7 +12727,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // Routine 4 (trigger 35, entering): stage 4 armed: camera 10, object 8 played to its
         // end with a shake after 0.3 s, 1 s, the camera back, thread 7 (thread 6 with argument 4),
         // the armed word last. The avoidance points do nothing in the original and are not built.
-        (1398, 4) if call.state == 1 && state.word(pack, 30) == 0 => {
+        // (The body again: a shot could shut the gate with the hero outside, SPEC-0069 K3.2.)
+        (1398, 4) if call.object && call.state == 1 && state.word(pack, 30) == 0 => {
             out.actions.extend([
                 Action::PlayCamera { track: 10, wait: false, end: 1, speed: 1.0 },
                 Action::PlayAnim { obj: 8, speed: 1.0, wait: false },
@@ -12811,18 +12813,20 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // SPEC-0037 1391 S2 (trigger 2, entering): the look-at-player camera 4, the shake, object
-        // 0 played, the hero held until it ends. The normal camera returns after the poll (in the
-        // original it returns before the hold).
+        // 0 played; after 5.5 s the normal camera, and the hero held until the lift has stopped
+        // (SPEC-0069 G2). The camera comes back before the hold: the end of camera 4, half way down, let
+        // him walk off into the hub with the lift gone.
         (1391, 2) if call.object && call.state == 1 => out.actions.extend([
             Action::PlayTarget { track: 4, wait: false, end: 0, speed: 1.0, target: CameraTarget::Hero },
             Action::CameraShake { t: 5.5, a: 0.3, s: 25.0, p4: 0.5, r: 0.8, phi: 1.5708, z: 0.2 },
             wait(1.5),
             Action::PlayAnim { obj: 0, speed: 1.0, wait: false },
             wait(4.0),
+            // SetToNormalCamera (SPEC-0037 1391 S2 step 6: (10.0, 3.14159)).
+            Action::NormalCamera { distance: 10.0, angle: std::f32::consts::PI, release: false },
             Action::HoldHero,
             Action::WaitObj { obj: 0 },
-            // SetToNormalCamera (SPEC-0037 1391 S2 step 6: (10.0, 3.14159)).
-            Action::NormalCamera { distance: 10.0, angle: std::f32::consts::PI, release: true },
+            Action::ReturnCamera { preset: -1, release: true },
         ]),
         // S1 (trigger 1, any state): the pending slot 165.
         (1391, 1) if call.object => out.actions.push(Action::LoadOverride { slot: 165 }),
@@ -13118,8 +13122,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     if state.hero.attack_mote.is_some_and(|m| p.motes.contains(&m)) {
                         out.actions.push(wait(0.5));
                         out.actions.extend(lit_1382(state, r));
-                    } else if state.word(pack, 40 + r as u8) == 0 {
-                        state.set_word(pack, 40 + r as u8, 1);
+                    } else if state.word(pack, 40 + r as u8) == 0 || state.hero.tick as i32 >= state.word(pack, 40 + r as u8) + 600 && !p.motes.iter().any(|&m| state.has_item(m)) {
+                        // The original drops it once per load; here again, 10 s later at the soonest, while neither
+                        // fitting Mote is held (SPEC-0069 K5: the temple could not be finished without a load).
+                        state.set_word(pack, 40 + r as u8, state.hero.tick.max(1) as i32);
                         out.actions.push(Action::AddItem { locator: p.drop, item: p.motes[0] });
                     }
                 }
@@ -13183,8 +13189,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::KillSound { cue: 6, locator: None },
                 Action::LoadRegion { slot: 1, region: Some(1390) },
             ]);
-            // Keep false: nobody of the set stands there until his pedestal is lit.
-            out.actions.extend((0..12).map(|n| Action::SlotCharacter { region: 1390, n, on: false }));
+            // Keep false: nobody of the set stands there until his pedestal is lit, and records 12 to 17 have none
+            // (SPEC-0069 G6.3: the last two, Wizards, are never woken).
+            out.actions.extend((0..18).map(|n| Action::SlotCharacter { region: 1390, n, on: false }));
         }
         // The exit routine (trigger 28, registered by the completion): a 0.5 s fade to white
         // (waited) and the replacement load of eW 178 (pack 1411) with the white load colour
@@ -22689,7 +22696,7 @@ mod tests {
         let sink = on_trigger(1382, 4, enter(2), &mut s).actions;
         assert!(sink.contains(&Action::LoadRegion { slot: 1, region: Some(1390) }) && sink.contains(&Action::PlayAnim { obj: 20, speed: -0.7, wait: false }));
         // The set waits out of sight; a lit pedestal brings in its own two.
-        assert!((0..12).all(|n| sink.contains(&Action::SlotCharacter { region: 1390, n, on: false })));
+        assert!((0..18).all(|n| sink.contains(&Action::SlotCharacter { region: 1390, n, on: false })));
         let lit = lit_1382(&mut s, 1);
         assert!([1, 8].iter().all(|&n| lit.contains(&Action::SlotCharacter { region: 1390, n, on: true })));
         // CB6: trigger 9 loads region 1384 once; trigger 14 then region 1389.
