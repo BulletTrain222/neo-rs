@@ -2998,6 +2998,7 @@
 - **The attack manager (SPEC-0038 Behavior 45; December 2026 specs):** its distances are the ones of the spec's member list, and a stand-off point still off the mesh after ten halvings becomes the home point. An ambusher woken by an alarm comes out of hiding.
 - **Limit on summoned enemies (SPEC-0030 row 205, SPEC-0029 Behavior 31; December 2026 specs):** 6 for a set loaded with the keep flag (corpses count, characters near the hero only), 15 for one loaded without, by the spec's list of regions (`slot_keeps`).
 - **864, the Black Mines (SPEC-0071 D4.1, D4.6; SPEC-0044 864 Init; December 2026 specs):** with 293 or 58 set the fight is over (an original bug fixed: a save between the two locked the hero in), set 0 stays in the freed mines, and objects 159 to 163 loop. What those five look like was not checked in a picture.
+- **986 and the crypts (SPEC-0071 D2, SPEC-0039; December 2026 specs):** triggers 2, 3 and 6 of 986 need the hero's body (one of Roberta's shots started them in the original: fixed), and the exits of 1247 to 1249 pass their own arrival value.
 
 ## Verified
 

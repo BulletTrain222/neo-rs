@@ -1214,8 +1214,16 @@ pub fn on_teleport(pack: u32, door: usize, state: &mut GameState) -> Vec<Action>
         }
         // SPEC-0039 1248 and SPEC-0041 1247 and 1249 teleport 0 (context 13): the replacement to
         // eW 147 (pack 1257) (1247 and 1249 then wait 3 s).
-        (1247 | 1249, 0) => vec![Action::ReplaceExterior { slot: 147, plane: -1 }, wait(3.0)],
-        (1248, 0) => vec![Action::ReplaceExterior { slot: 147, plane: -1 }],
+        // The value that says which crypt he comes out of is still there: reading it on the way in does not reset it
+        // (SPEC-0041 CB9). It is written again here, so it also holds after a load inside.
+        (1247..=1249, 0) => {
+            state.blackboard.insert((2, 147), 10 * (pack as i32 - 1246));
+            let mut v = vec![Action::ReplaceExterior { slot: 147, plane: -1 }];
+            if pack != 1248 {
+                v.push(wait(3.0));
+            }
+            v
+        }
         // SPEC-0039 706 teleport 0 (context 13): with 67 clear and 64 set line 1; else the entry
         // into eW 76 (pack 984), 3 s.
         (706, 0) if !state.flag(67) && state.flag(64) => vec![Action::Message { line: 1 }],
@@ -10466,7 +10474,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // T2 and T3 (any fire, not while running): camera 7; the first run with 88 clear removes
         // breakable 0 and object 7 (the floor) and sets 88; every run plays hero
         // animation 136, moves the hero to locator 11 and starts the long fall.
-        (986, 2) if state.word(pack, 20) == 0 => {
+        (986, 2) if call.object && state.word(pack, 20) == 0 => {
             state.set_word(pack, 20, 1);
             out.actions.extend([Action::PlayCamera { track: 7, wait: false, end: 1, speed: 0.5 }, Action::Sleep { ticks: 10 }]);
             let first = state.word(pack, 12) == 0;
@@ -10481,7 +10489,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.push(Action::Bits { word: 20, set: 0, clear: 1 });
         }
         // T6 (entering, once per load): the walk to point 13, camera 9, the camera preset 14.
-        (986, 6) if call.state == 1 && state.word(pack, 21) == 0 => {
+        // It asks for the hero's body: in the original one of Roberta's shots starts it too, from places he cannot walk
+        // from (SPEC-0071 B8.6).
+        (986, 6) if call.object && call.state == 1 && state.word(pack, 21) == 0 => {
             state.set_word(pack, 21, 1);
             out.actions.extend([Action::HoldHero, Action::WalkHero { locator: 13, wait: true, orient: false }, Action::PlayCamera { track: 9, wait: true, end: 0, speed: 1.0 }]);
             out.actions.extend([Action::ReturnCamera { preset: 14, release: true }, Action::Sleep { ticks: 1 }, Action::ReturnCamera { preset: 14, release: true }]);
