@@ -2934,10 +2934,13 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 }
                 v.extend(extra.iter().chain(objs.iter()).filter(|&&o| !(set && o == 14 && f(255))).map(|&obj| Action::InitObjOn { obj, end: set }));
             }
+            // After book two (254), before book three (255): 15 stands at its start, 14 is hidden (SPEC-0071 A9.6).
+            if f(254) && !f(255) {
+                v.extend([Action::InitObjOn { obj: 15, end: false }, Action::DeactivateObj { obj: 14 }]);
+            }
             let hint = f(253) as i32;
             v.extend([reg(0, 13), reg(1, 1)]);
             v.extend((4..=8).map(|i| reg(i, 11)));
-            let b_valid = quest || !f(591);
             state.set_word(pack, 1, hint);
             if quest {
                 v.push(Action::LoadRegion { slot: 0, region: Some(778) });
@@ -2949,9 +2952,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 v.extend((0..=2).flat_map(|entity| [Action::GrabEntity { entity }, Action::EntityAnim { entity, anim: 53, looped: true, wait: false, free: false }]));
             } else {
                 v.push(Action::LoadRegion { slot: 0, region: Some(779) });
-                if b_valid {
-                    v.push(Action::LoadRegion { slot: 1, region: Some(782) });
-                }
+                // Always: the original leaves King Hagen and his people out on every visit after 591 (SPEC-0045 777).
+                v.push(Action::LoadRegion { slot: 1, region: Some(782) });
             }
             v
         }
@@ -3707,7 +3709,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 let walk = |entity, locator, stop| Action::WalkEntity { entity, locator, wait: false, orient: true, stop, free: false };
                 let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait, free: false };
                 let ten = Action::Sleep { ticks: 10 };
-                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, cam(4, false, 0.7), Action::FadeIn { seconds: 0.7, wait: false }, wait(2.5)]);
+                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeColour { out: true, colour: [255; 3], seconds: 0.7, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, cam(4, false, 0.7), Action::FadeColour { out: false, colour: [255; 3], seconds: 0.7, wait: false }, wait(2.5)]);
                 v.extend([walk(3, 7, 1.1), ten, walk(2, 6, 1.1), ten, walk(1, 4, 1.1), wait(2.0), cam(5, false, 1.0), anim(0, 82, true), wait(0.5), cam(7, false, 1.0)]);
                 v.extend([Action::WalkHero { locator: 8, wait: false, orient: false }, anim(0, 82, false), anim(1, 55, false), anim(2, 54, true), anim(3, 55, true), wait(0.5)]);
                 // Each line's speaker has its own AI conversation target: Guildmaster Marl (entity
@@ -3723,7 +3725,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             if state.flag(298) && !state.flag(300) {
                 let cam = |track| Action::PlayCamera { track, wait: false, end: 1, speed: 1.0 };
                 let anim = |entity, anim, wait| Action::EntityAnim { entity, anim, looped: false, wait, free: false };
-                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::FadeIn { seconds: 0.7, wait: false }]);
+                v.extend([Action::WaitLoads, Action::HoldHero, Action::FadeColour { out: true, colour: [255; 3], seconds: 1.0, wait: true }, Action::LetterBox { on: true, seconds: 0.0, wait: false }, Action::FadeColour { out: false, colour: [255; 3], seconds: 0.7, wait: false }]);
                 v.extend((4..=7).map(|entity| Action::DefaultIdle { entity, anim: 24 }));
                 v.extend([Action::Sleep { ticks: 1 }, cam(7)]);
                 v.extend([anim(5, 64, false), anim(6, 36, false), anim(4, 30, false), anim(7, 37, true), anim(5, 37, false), anim(6, 43, false), anim(4, 30, false), anim(7, 30, true)]);
@@ -13887,8 +13889,11 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // state 2.
         (753, 8) if call.state == 1 && call.object && !state.flag(252) => out.actions.push(Action::Message { line: 36 }),
         (753, 3) if call.object => {
-            if !state.movies.contains(&36) {
-                state.queue_movie(36);
+            // By 258, not by the movie: a state saved between the two movies would never see the Assassin (SPEC-0071 A8).
+            if !state.flag(258) && !state.level(1) {
+                if !state.movies.contains(&36) {
+                    state.queue_movie(36);
+                }
                 // SetToNormalCamera (SPEC-0039 753 trigger 1: (5.0, 3.14)).
                 out.actions.extend([
                     Action::MoveHero { locator: 3 },
@@ -14879,7 +14884,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // alive, 2 s and line 3 (word 2).
         886 => {
             let dead = |e: usize| state.ai_dead.contains(&e);
-            if !state.flag(250) && dead(16) && dead(17) && dead(18) {
+            // Not while the hint's box is open.
+            if !state.flag(250) && dead(16) && dead(17) && dead(18) && !state.talking {
                 state.set(250, true);
                 out.extend([Action::DeactivateObj { obj: 3 }, wait(6.0), Action::FadeOut { seconds: 1.0, wait: true }, Action::PlayFmv { movie: 32 }, Action::Sleep { ticks: 1 }, Action::FadeIn { seconds: 1.0, wait: false }]);
             } else if !state.flag(250) {
@@ -15668,29 +15674,31 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 state.set(217, true);
                 out.extend(thread3_956(state));
                 let cam = |track, wait, speed| Action::PlayCamera { track, wait, end: 1, speed };
+                // The darkness falls: this scene's eight fades are dark purple (SPEC-0070 E7).
+                let dark = |out, seconds, wait| Action::FadeColour { out, colour: [62, 3, 73], seconds, wait };
                 out.extend([
                     Action::Sleep { ticks: 1 },
                     Action::HoldHero,
-                    Action::FadeOut { seconds: 0.0, wait: true },
+                    dark(true, 0.0, true),
                     Action::LetterBox { on: true, seconds: 1.0, wait: false },
-                    Action::FadeIn { seconds: 1.8, wait: false },
+                    dark(false, 1.8, false),
                     cam(30, true, 1.0),
                     Action::Equip { on: false },
                     Action::MoveHero { locator: 2 },
                     Action::HeroAnim { anim: 137, wait: false },
                     Action::Sleep { ticks: 20 },
-                    Action::CameraShakeMode { kind: 0, duration: 0.6, strength: 0.5 },
+                    Action::CameraShakeMode { kind: 0, duration: 0.5, strength: 0.6 },
                     Action::Sleep { ticks: 30 },
                     Action::HeroAnim { anim: 158, wait: true },
                     Action::Sleep { ticks: 30 },
                     cam(31, false, 1.0),
                     Action::Message { line: 63 },
-                    Action::FadeOut { seconds: 0.5, wait: true },
-                    Action::FadeIn { seconds: 0.5, wait: false },
+                    dark(true, 0.5, true),
+                    dark(false, 0.5, false),
                     cam(32, true, 0.6),
-                    Action::FadeOut { seconds: 0.5, wait: true },
+                    dark(true, 0.5, true),
                     Action::ActivateEntity { entity: 28 },
-                    Action::FadeIn { seconds: 0.5, wait: false },
+                    dark(false, 0.5, false),
                     Action::MoveType { entity: 28, kind: 7 },
                     Action::WalkEntity { entity: 28, locator: 46, wait: false, orient: false, stop: 1.5, free: false },
                     cam(33, true, 1.0),
@@ -15699,11 +15707,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     Action::Equip { on: true },
                     wait(1.2),
                     Action::Message { line: 72 },
-                    Action::FadeOut { seconds: 0.5, wait: true },
+                    dark(true, 0.5, true),
                     Action::Agro { entity: 28 },
                     Action::LetterBox { on: false, seconds: 1.0, wait: false },
                     Action::ReturnCamera { preset: -1, release: true },
-                    Action::FadeIn { seconds: 0.5, wait: false },
+                    dark(false, 0.5, false),
                 ]);
             }
         }
@@ -18017,11 +18025,13 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                 state.set_word(pack, 12, 0);
             }
             let message = state.take_message(2, 68);
+            // The freed family waits whichever way he comes in (SPEC-0071 C13): the Rope Gun is needed later.
+            let rope_scene = state.stage() == Some(6) && !state.has_item(36);
             let locator = match message {
+                _ if rope_scene => Some(28),
                 10 => Some(2),
                 30 => Some(1),
                 40 => Some(3),
-                50 if state.stage() == Some(6) && !state.has_item(36) => Some(28),
                 50 => Some(4),
                 _ => None,
             };
@@ -18033,7 +18043,6 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             // SPEC-0021 Item 36: the stage-6 return to locator 28 grants one Rope Gun when flag 6
             // (Free Tor's Farm) is set, in its scene after the slots.
-            let rope_scene = locator == Some(28) && state.flag(6);
             actions.extend(farm_slots(state, message == 10));
             if rope_scene {
                 actions.extend(rope_gun_scene());
@@ -23825,7 +23834,8 @@ mod tests {
     #[test]
     fn module_777_library() {
         // The library set-up vector: 252 and 254 set, 253 and 255 clear: objects 7, 8, 9, 13 and
-        // 14 at their end pose, 10 to 12 at their start, 15 not set up.
+        // 14 at their end pose, 10 to 12 at their start; then 15 at its start and 14 hidden
+        // (after book two, before book three: SPEC-0071 A9.6).
         let mut s = GameState::default();
         s.set(252, true);
         s.set(254, true);
@@ -23836,7 +23846,7 @@ mod tests {
         for obj in [10, 11, 12] {
             assert!(v.contains(&Action::InitObjOn { obj, end: false }));
         }
-        assert!(!v.iter().any(|a| matches!(a, Action::InitObjOn { obj: 15, .. })));
+        assert!(v.contains(&Action::InitObjOn { obj: 15, end: false }) && v.contains(&Action::DeactivateObj { obj: 14 }));
         // The soft-lock vector: 252 set, 253 to 256 clear; the middle book (8) sets 256 with line
         // 240; the south book then does nothing; the door shows line 235.
         let mut s = GameState::default();

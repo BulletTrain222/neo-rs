@@ -3001,6 +3001,7 @@
 - **986 and the crypts (SPEC-0071 D2, SPEC-0039; December 2026 specs):** triggers 2, 3 and 6 of 986 need the hero's body (one of Roberta's shots started them in the original: fixed), and the exits of 1247 to 1249 pass their own arrival value.
 - **735 (SPEC-0071 B2.3, SPEC-0044 735; December 2026 specs):** white fades in the boss scenes, TriggerBaggus on records 1 to 5 (the original's own list points past the five: fixed), scenes 4 and 5 start on any tick of contact, and effect 2 moves with object 2. Not looked at in a picture.
 - **1023, the cloak scene (SPEC-0071 D9.1, SPEC-0045 1023; December 2026 specs):** one scene at a time, its state written by its last action, none on an arrival with the cloak on. The talk that asks for the cloak ends with flag 13. Unit test `cloak_watcher_1023`.
+- **909, 753, 777, 886, 1017 (SPEC-0045, SPEC-0042 1017, SPEC-0071; December 2026 specs):** order of loads, waits and fades as given there. Unit test `module_777_library`; the rest by reading and the existing scenarios.
 
 ## Verified
 
