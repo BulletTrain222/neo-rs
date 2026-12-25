@@ -9538,6 +9538,10 @@ impl Play {
         self.weapon = self.equipment.entries[0][self.hero_index];
         self.shield = self.equipment.entries[1][self.hero_index];
         self.spawned = false;
+        // The bars show the new hero's health and magic with no loss: the original compares them with the last hero's, and
+        // flashes as if he had been hurt.
+        self.hud_prev = [self.player.hero_hp, self.player.hero_mp];
+        self.hud.new_hero();
         self.last_swap = format!("hero {} selected on tick {}", self.hero_index, self.ticks);
         // Co-op: a partner player 2 that is now the same hero as player 1 becomes the other one
         // (the one just parked); a second Tor stays Tor.
@@ -20910,9 +20914,9 @@ impl Play {
             h.1 -= 1;
             h.1 > 0
         });
-        if st.timer >= 0 {
+        if st.timer > 0 {
             st.timer -= 1;
-            if st.timer < 0 {
+            if st.timer == 0 {
                 let main = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, 4020, st.at, neopets_sim::effect::IDENTITY));
                 let second = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, 568, st.at, neopets_sim::effect::IDENTITY));
                 st.objects = Some((main, second));
@@ -20924,9 +20928,10 @@ impl Play {
         let Some((main, second)) = st.objects else { return };
         self.effects.update(&table, main, None, &mut self.rng);
         self.effects.update(&table, second, None, &mut self.rng);
-        let age = st.age as f32 / 60.0;
+        // The radius steps n = 1 to 41 (SPEC-0021 Starlight Potion).
         st.age += 1;
-        if age + 1.0 / 60.0 >= 0.7 {
+        let age = st.age as f32 / 60.0;
+        if st.age > 41 {
             self.starlight = Some(st);
             self.starlight_free();
             return;
@@ -21028,10 +21033,12 @@ impl Play {
         if id == 50 {
             let revive = self.swap_mode == 2 && self.parked.as_ref().is_some_and(|p| p.hp <= 0);
             if revive {
-                if let Some(p) = self.parked.as_mut() {
+                // (Not while a switch runs: the partner would stand up and the potion be kept.)
+                let up = self.swap.is_none();
+                if let Some(p) = self.parked.as_mut().filter(|_| up) {
                     p.hp = p.hp_max;
                 }
-                if self.request_switch(true, true, true) {
+                if up && self.request_switch(true, true, true) {
                     let left = {
                         let n = self.state.items.entry(id).or_insert(0);
                         *n = n.saturating_sub(1);
@@ -21130,11 +21137,11 @@ impl Play {
             return;
         }
         // A heal plays 0x9F (0xA0 for 58 and 59), then 0x9B or 0x9C above 10 percent (pool B's
-        // replaces pool A's).
+        // replaces pool A's), by the item's own percents alone.
         self.cue(if matches!(id, 58 | 59) { 160 } else { 159 });
-        if pb > 10 && b.is_some() {
+        if pb > 10 {
             self.cue(156);
-        } else if pa > 10 && a.is_some() {
+        } else if pa > 10 {
             self.cue(155);
         }
         if let Some(hp) = a {

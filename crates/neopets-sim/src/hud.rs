@@ -412,6 +412,11 @@ impl Hud {
         self.seen = None;
     }
 
+    /// The other hero is in: his values are no loss of the last one's.
+    pub fn new_hero(&mut self) {
+        self.watched = [-1; 4];
+    }
+
     /// One in-play tick. `hold` keeps G0, G1 and C at 240 (the quick panel is open).
     pub fn tick(&mut self, v: Values, hold: bool, w: &Words) {
         // A health or pool change through the character accessors re-arms C.
