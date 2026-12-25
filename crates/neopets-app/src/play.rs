@@ -5644,10 +5644,28 @@ impl Play {
         self.land_other_at(landing)
     }
 
+    /// SPEC-0069 Part I, I3.1: the script volumes of the world just left are marked once, 3 to 0 and every other to 3, so
+    /// back on foot in one he had touched he gets no first tick; out of an interior the ones outside start afresh, so
+    /// the one he lands in gives its first tick again (it loads the Park's people). A user's world keeps its own.
+    fn left_volumes(&mut self) {
+        let Some(o) = self.other.as_mut() else { return };
+        if quests::is_user_world(o.pack) || quests::is_user_world(self.world.pack) {
+            return;
+        }
+        if o.buffer == Buffer::Interior {
+            self.world.records.values_mut().for_each(|r| *r = Default::default());
+        }
+        // (Those of placed objects, from 0x8000 on, are left out.)
+        for (_, r) in o.records.iter_mut().filter(|(k, _)| **k < 0x8000) {
+            r.state = if r.state == 3 { 0 } else { 3 };
+        }
+    }
+
     fn land_other_at(&mut self, landing: ([f32; 3], [f32; 3])) -> bool {
         if let Some(o) = self.other.take() {
             self.other = Some(std::mem::replace(&mut self.world, o));
         }
+        self.left_volumes();
         self.atmos_load_reset();
         self.arrive(landing);
         self.activated();
@@ -7809,7 +7827,13 @@ impl Play {
                         Action::LoopSound { .. } => {
                             self.sound.play(AREA, cue, Cue { emitter: at, keep_alive: true, ..Default::default() });
                         }
-                        Action::VisitLoopSound { .. } => self.sound.refresh(AREA, cue, at),
+                        // (The original only refreshes a voice still sounding, so a loop that ran out during the pause page
+                        // never came back: its bug, fixed here.)
+                        Action::VisitLoopSound { .. } => {
+                            if !self.sound.refresh(AREA, cue, at) {
+                                self.sound.play(AREA, cue, Cue { emitter: at, keep_alive: true, ..Default::default() });
+                            }
+                        }
                         _ => self.sound.stop(AREA, cue, at),
                     }
                 }
@@ -11359,8 +11383,9 @@ impl Play {
     /// while the fight is active (word 13), when the Update holds them stopped. Thread 11: every 3.0 s
     /// sound 14 at each of the objects 0 to 14, at the object's position pointer (its reference
     /// centre, SPEC-0030 row 26), which the voice keeps and reads on each update (row 223): the
-    /// sound follows its object and stops once the object is out of range. Not built: their
-    /// camera shake (its parameter set is not given).
+    /// sound follows its object and stops once the object is out of range. Their camera shake: every
+    /// 0.05 s the next chain's first object with its locator 0 within 35.0 of him shakes for 0.1 s, the
+    /// harder the nearer (no harder than at 5.0, this build's own), but for the fight and its scenes.
     fn chains_864(&mut self) {
         const P: u32 = 864;
         if self.world.pack != P {
@@ -11374,6 +11399,14 @@ impl Play {
                         self.move_placed(P, base + o, at);
                     }
                 }
+            }
+        }
+        if self.ticks % 3 == 0 && self.state.word_of(P, 13) == 0 && self.cut.is_none() && !self.held {
+            let objs = [0..=3usize, 4..=8, 9..=14][(self.ticks / 3 % 3) as usize].clone();
+            let near = objs.into_iter().filter_map(|o| self.anim_locator(P, o, 0, 0)).map(|l| sub(l, hero).iter().map(|v| v * v).sum::<f32>().sqrt()).find(|&d| d < 35.0);
+            if let Some(d) = near {
+                let k = 35.0 / d.max(5.0);
+                self.shake.start(0.1, 0.05 * k, 10.0 * k, 0.0, 0.0, 1.570795, 0.2);
             }
         }
         // Report 259: before, each voice kept the point where its object was when it started, so
@@ -13265,6 +13298,14 @@ impl Play {
         if let Some(c) = self.characters.get_mut(i).filter(|c| c.dummy.is_some()) {
             c.hp = c.row.map_or(c.hp, |r| r.hit_points as i32);
             c.pending_hit = Some(damage);
+            // It turns to whoever hit it and stays so (SPEC-0029 Behavior 29).
+            let d = [hero_at[0] - c.position[0], 0.0, hero_at[2] - c.position[2]];
+            if d[0] * d[0] + d[2] * d[2] > 1e-6 {
+                c.facing = unit(d);
+                if let Some(wk) = c.walker.as_mut() {
+                    wk.facing = c.facing;
+                }
+            }
             return;
         }
         // The script's undamageable entities (SPEC-0044 1056 Update) take no damage.
@@ -17157,7 +17198,7 @@ impl Play {
         let p = self.player.loco.position();
         let n = self.world.touched_door(p)?;
         if self.world.scripted_doors {
-            return match level::teleport_context(self.script_pack(self.world.pack), n) {
+            return match level::door_context(self.script_pack(self.world.pack), n, &self.state) {
                 None => None,
                 Some(0) => Some(n),
                 Some(c) => {
@@ -17306,7 +17347,7 @@ impl Play {
             if self.trigger_running(key) {
                 return;
             }
-            match level::teleport_context(self.script_pack(self.world.pack), n) {
+            match level::door_context(self.script_pack(self.world.pack), n, &self.state) {
                 None => self.last_door = format!("door {n}: script door of {} not described yet", self.world.pack),
                 Some(0) => {
                     let actions = level::on_teleport(self.script_pack(self.world.pack), n, &mut self.state);
@@ -18065,6 +18106,7 @@ impl Play {
         if swap_hit {
             if let Some(o) = self.other.take() {
                 self.other = Some(std::mem::replace(&mut self.world, o));
+                self.left_volumes();
                 self.swaps += 1;
                 self.activated();
             }
@@ -21392,8 +21434,10 @@ impl Play {
         self.player.hero_mp = (self.player.hero_mp + t.mp).min(self.player.hero_mp_max);
         let poisoned = self.player.statuses.active(st::POISON);
         // SPEC-0047 Passive bonuses: the petpet point is added to the item trickle of the same
-        // tick before the cap, with no alive or poison gate.
-        let (kind, t) = (self.petpet.as_ref().map(|p| p.kind), self.petpet.as_ref().map_or(0, |p| p.t));
+        // tick before the cap, with no alive or poison gate. Its time stands still in a talk, so nothing is given then
+        // (the original gives a point every tick of a talk that starts on a whole second: its bug, fixed here).
+        let talking = self.dialogue_open;
+        let (kind, t) = (self.petpet.as_ref().filter(|_| !talking).map(|p| p.kind), self.petpet.as_ref().map_or(0, |p| p.t));
         let (mut hp, mut mp) = (self.pet_bonus.hp_point(kind, t), self.pet_bonus.mp_point(kind, t));
         if !poisoned {
             mp += neopets_sim::status::trickle(self.player.hero_mp, self.player.hero_mp_max, self.ticks, false);
@@ -25662,7 +25706,7 @@ impl Play {
         // update and starts again only after its stop has ended: pulses, not a steady loop.
         if self.rope.reel_cue(m) {
             use neopets_sim::sound::{Play, MAIN};
-            self.sound.refresh(MAIN, rp::CUE_REEL, Some(m));
+            let _ = self.sound.refresh(MAIN, rp::CUE_REEL, Some(m));
             self.sound.play(MAIN, rp::CUE_REEL, Play { do_not_restart: true, keep_alive: true, ..Default::default() });
         }
         let c = self.player.hero.clip_state();

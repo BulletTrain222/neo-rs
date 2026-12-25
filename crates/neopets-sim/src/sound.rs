@@ -343,12 +343,14 @@ impl SoundManager {
         self.voices.iter().filter(|v| v.owner == Some(owner)).filter_map(|v| v.emitter).collect()
     }
 
-    /// VisitLoopSound: refresh the matching voice's keep-alive counter; starts nothing.
-    pub fn refresh(&mut self, slot: usize, cue: i32, emitter: Option<[f32; 3]>) {
+    /// VisitLoopSound: refresh the matching voice's keep-alive counter; false where there is none (it starts nothing).
+    pub fn refresh(&mut self, slot: usize, cue: i32, emitter: Option<[f32; 3]>) -> bool {
         let block = self.slots.get(slot).copied().flatten();
         if let Some(v) = self.voices.iter_mut().find(|v| Some(v.block) == block && v.cue == cue && (emitter.is_none() || v.emitter == emitter)) {
             v.counter += 1;
+            return true;
         }
+        false
     }
 
     /// Stop the first matching voice of a slot (KillSound; the same-voice test).

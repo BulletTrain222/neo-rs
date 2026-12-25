@@ -1095,7 +1095,8 @@ impl Gelert {
                     return;
                 }
                 let max = v.max_hp.max(1);
-                let step = (0.01 * max as f32) as i32;
+                // (The console cuts the product short: 7 of 800, not 8.)
+                let step = (f64::from(0.01f32) * f64::from(max)) as i32;
                 let target = max as f32 / self.pattern.max(1) as f32;
                 if target < (v.hp + step) as f32 {
                     a.heal = (target - v.hp as f32) as i32;
@@ -1370,7 +1371,8 @@ mod tests {
 
     #[test]
     fn heal_arithmetic() {
-        // Max 900, pattern 3, target 300, HP 150: 16 full heals of 9 to 294, then +6 and phase 3.
+        // Max 900, pattern 3, target 300, HP 150: 18 full heals of 8 (the console cuts 0.01 x 900 to 8.999999) to 294, then +6
+        // and phase 3.
         let w = words();
         let (lv, wk) = (|_: u16| true, |_: Vec3| true);
         let mut rng = Rng::seeded(6);
@@ -1389,7 +1391,7 @@ mod tests {
                 break;
             }
         }
-        assert_eq!((hp, heals, g.state), (300, 17, State::Heal(3)));
+        assert_eq!((hp, heals, g.state), (300, 19, State::Heal(3)));
     }
 
     #[test]

@@ -20,7 +20,7 @@ TICKS = {'WAIT': 3000, 'FIGHT': 3000}
 TUPLE = re.compile(r'\((-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?|\.|y),\s*(-?\d+(?:\.\d+)?)\)')
 
 doors = {}
-m = re.search(r'Town doors of pack 1023[^:]*: (.*)', spec)
+m = re.search(r'Town doors of pack 1023 \(door index[^:]*: (.*)', spec)
 if m:
     for k, pack, x, y, z in re.findall(r'(\d+) pack (\d+) \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)', m.group(1)):
         doors[int(k)] = (float(x), float(y), float(z))

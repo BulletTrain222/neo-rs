@@ -22,6 +22,8 @@ fn main() {
     if os != "windows" || env != "msvc" {
         return;
     }
+    // A larger stack for the main thread: a traced run loads a save state on it, which overflowed the usual 1 MB.
+    println!("cargo:rustc-link-arg-bins=/STACK:16777216");
     let ico = out.join("neo-rs.ico");
     if let Err(e) = std::fs::write(&ico, icon_file(&[16, 20, 24, 32, 40, 48, 64, 128, 256])) {
         println!("cargo:warning=icon not written: {e}");

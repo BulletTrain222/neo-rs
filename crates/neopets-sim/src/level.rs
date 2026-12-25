@@ -1133,6 +1133,15 @@ impl GameState {
     }
 }
 
+/// A door's prompt context as the story stands: 1023's door 10 and 1139's door 1 show "Examine" (3) while flag 35 is off
+/// (SPEC-0045 1023, SPEC-0043 1139), every other door what its callback was registered with.
+pub fn door_context(pack: u32, door: usize, s: &GameState) -> Option<u16> {
+    match (pack, door) {
+        (1023, 10) | (1139, 1) if !s.flag(35) => Some(3),
+        _ => teleport_context(pack, door),
+    }
+}
+
 /// The registered teleport callback of a pack's door: its prompt context (13 "Enter", 26
 /// "Exit"; 0 starts on contact), or None when no handler is described.
 pub fn teleport_context(pack: u32, door: usize) -> Option<u16> {
@@ -1156,7 +1165,7 @@ pub fn teleport_context(pack: u32, door: usize) -> Option<u16> {
         (1156 | 1159 | 1170, 0) => Some(13),
         (1397, 0 | 1) => Some(13),
         // SPEC-0045 1023: every teleport shows context 13 (index 10 shows 3 while flag 35 is
-        // clear; taken as 13 here).
+        // clear: `door_context`).
         (1023, 0..=10) => Some(13),
         // SPEC-0045 1163: index 0 is registered with kind 26 (the routine itself shows no
         // prompt; the door step posts context 26 and starts it on a Square press), index 1
@@ -14474,10 +14483,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 state.set_word(pack, latch, 1);
                 if call.index == 37 {
                     if state.word(pack, 26) == 0 {
+                        // His second pair of lines starts at its first one, whichever of the old pair was next.
+                        if state.flag(380) && state.word(pack, 27) < 2 {
+                            state.set_word(pack, 27, 2);
+                        }
                         let line = [(385u16, 28u16), (384, 29), (383, 30), (382, 31), (381, 32)].iter().find(|(f, _)| state.flag(*f)).map(|&(_, l)| l).unwrap_or_else(|| {
                             let k = state.word(pack, 27);
-                            state.set_word(pack, 27, 1 - k);
-                            if state.flag(380) { 33 + k as u16 } else { 35 + k as u16 }
+                            state.set_word(pack, 27, k ^ 1);
+                            if state.flag(380) { 33 + (k & 1) as u16 } else { 35 + k as u16 }
                         });
                         out.actions.push(Action::Converse { entity: 66, line });
                     }
