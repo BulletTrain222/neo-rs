@@ -3045,6 +3045,7 @@
 - **Chests (SPEC-0048 Press rule; December 2026 specs):** the press needs the feet on the ground and a free hero; a second reward value of 0 or more summons its character in front of the chest. The chest's and digging spot's effects turn with them (`effect_frame`). Checked by scenario.
 - **Breakables and shots (SPEC-0048 Stage drawing, Break effect; SPEC-0031; December 2026 specs):** a fuse's stage loops its clip, pieces fly away from the middle of a Mote's power, a shot's sound is the surface's own before the volume's, and a switch hit by a shot is noted for body-only tests. Not checked by ear.
 - **Shops (SPEC-0059, SPEC-0021 World items step 7; December 2026 specs):** the item a Buy prompt is on is drawn brighter (x1.98), prices are written with commas, and the money goes only when the item is taken (original bug fixed). Unit test `grouped_digits`.
+- **Quick panels and the item notice (SPEC-0021, SPEC-0022 G; December 2026 specs):** the opening rules, the marker's rules for a used and a found item, each player's own panel in co-op, and the notice's place on the screen. The held attack and jump buttons stay hidden until let go.
 
 ## Verified
 

@@ -6334,7 +6334,8 @@ fn sync_items(
         let anchor = Some((cam_e, crate::coop::view_layer(seat)));
         if let Some(c) = corner {
             let k = c.z / 512.0;
-            let origin = Vec3::new(640.0 * (c.x - 0.5) * k, 480.0 * (c.y - 0.5) * k, -c.z);
+            // (The screen's y counts down: it comes up from below the middle.)
+            let origin = Vec3::new(640.0 * (c.x - 0.5) * k, 480.0 * (0.5 - c.y) * k, -c.z);
             wanted.push((base | c.id as u32, c.id, c.pack, Transform { translation: origin, rotation: Quat::from_rotation_y(std::f32::consts::PI - c.angle), scale: Vec3::splat(c.s.max(1e-4)) }, anchor));
         }
         if line.1 == 0 || panel || p.menu_open {

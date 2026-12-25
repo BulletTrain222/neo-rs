@@ -2816,6 +2816,10 @@ pub struct Player {
     pub quick: neopets_sim::quick::QuickPanel,
     pub mote_panel: neopets_sim::quick::MotePanel,
     pub dpad: neopets_sim::quick::PanelInput,
+    /// The held attack and jump buttons a quick panel has hidden until they are let go (`Play::hide_held`).
+    pub hidden_held: [bool; 2],
+    /// The shop item this player's Buy prompt is on (world and place; co-op, not player 1, whose is `Play::buyable`).
+    pub buy_pick: Option<(u32, usize)>,
     /// This player's Square captions as the HUD shows them (co-op, not player 1): the door
     /// prompt shown, and the talk, book and save captions and the buy caption, which only player
     /// 1 has (they stay off here; the HUD swap trades them in). And the door's confirm latch.
@@ -11462,6 +11466,29 @@ impl Play {
     /// presses `panel`, with Cross and Circle (and Square) from `input`. Returns whether the quick
     /// panel took the presses (it was open or consumed them), whether the Mote panel did, and the
     /// item to use.
+    /// SPEC-0035 section 6: what refuses the item screen in play besides a box: a script's hold, a switch, a door's load
+    /// and the talk, held, one-shot and death states. A fade alone doesn't.
+    pub fn in_scene(&self) -> bool {
+        self.held || self.swap.is_some() || self.job.is_some() || matches!(self.player.loco.state, 0x19 | 0x21 | 0x32..=0x34 | 0x37)
+    }
+
+    /// SPEC-0033 Behavior 1A rule 3: a button held while a quick panel is open stays hidden from the hero, after the
+    /// panel closes too, until it is let go.
+    fn hide_held(&mut self, busy: bool, input: &mut HeroInput) {
+        let hidden = &mut self.player.hidden_held;
+        *hidden = [(busy || hidden[0]) && input.attack_held, (busy || hidden[1]) && input.cross_held];
+        input.attack_held &= !hidden[0];
+        input.cross_held &= !hidden[1];
+    }
+
+    /// Whether the quick panels may open for the running player: SPEC-0021's states and box, and what else takes the
+    /// hero's input here (a hold, a cut, a fade, a door, a switch).
+    fn panels_ready(&self) -> bool {
+        let scene = self.held || self.world.user_lock || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() || self.job.is_some();
+        let switch = self.swap.is_some() && self.running_seat().is_none();
+        !matches!(self.player.loco.state, 0x19 | 0x21 | 0x30 | 0x32..=0x35 | 0x37) && !self.box_holds(self.running_seat()) && !scene && !switch
+    }
+
     fn panels_step(&mut self, mut panel: neopets_sim::quick::PanelInput, input: &HeroInput) -> (bool, bool, Option<i32>) {
         if self.quick.open {
             panel.cross |= input.jump;
@@ -11473,7 +11500,15 @@ impl Play {
         // in-play gate passes (cue 0x9A); while it is open (the first closed) its handler runs,
         // takes Cross, Square and Circle, and re-arms the equipment panels each call.
         let mote_was_open = self.mote_panel.open;
-        if !self.quick.open && !self.mote_panel.open && panel.down && self.player.loco.state != 0x19 && !self.dialogue_open {
+        // SPEC-0021 Quick-item panel, Opening: neither panel opens in a scene or a switch; one left open closes. (Triangle
+        // uses nothing then either; the original lets it, and in a switch it doesn't: SPEC-0053 3.13.)
+        let ready = self.panels_ready();
+        if !ready {
+            panel = Default::default();
+            self.quick.open = false;
+            self.mote_panel.open = false;
+        }
+        if !self.quick.open && !self.mote_panel.open && panel.down && ready {
             self.mote_panel.open = true;
             panel.down = false;
             self.cue_fixed(0x9A);
@@ -11527,7 +11562,9 @@ impl Play {
         }
         let inv = &self.state.items;
         let owns = |id: i32| id >= 0 && inv.get(&(id as u16)).is_some_and(|&n| n > 0);
-        let out = self.quick.tick(panel, self.player.loco.state != 0x19 && !self.mote_panel.open, &self.quick_rows, &owns);
+        // Cross or Circle in the open panel, and Triangle with it closed, show the HUD again whatever comes of them.
+        let shows = if self.quick.open { (panel.cross || panel.circle) && !panel.triangle } else { panel.triangle };
+        let out = self.quick.tick(panel, ready && !self.mote_panel.open, &self.quick_rows, &owns);
         if self.quick.open {
             self.mote_panel.open = false;
         }
@@ -11544,7 +11581,7 @@ impl Play {
         if self.quick.marker != marker && self.quick.marker >= 0 && self.quick.selection < 4 {
             self.hud.tween_requests.push(neopets_sim::hud::TweenRequest::Quick { entry: self.quick.selection });
         }
-        if out.use_item.is_some() || self.quick.marker != marker {
+        if shows {
             self.hud.rearm_quick();
         }
         (out.consumed || was_open, mote_was_open || self.mote_panel.open, out.use_item)
@@ -12086,9 +12123,38 @@ impl Play {
             self.last_pickup = format!("stat-up item {id} on tick {}: hp max {}, mp max {}", self.ticks, self.player.hero_max, self.player.hero_mp_max);
             return true;
         }
+        let held = self.state.items.get(&id).copied().unwrap_or(0);
         self.state.give(id, n as u32);
         self.equipment_step();
+        // More of the marked quick item shows the bars and the item again (SPEC-0021 Inventory add; not when the carry
+        // limit cuts it).
+        if held > 0 && self.state.items.get(&id).copied().unwrap_or(0) == held + n as u32 {
+            let (quick, hud) = self.own_panels();
+            if quick.marker == id as i32 {
+                hud.rearm_quick();
+            }
+        }
         true
+    }
+
+    /// The running player's quick panel and HUD record: player 1's are the game's own, another's its `Player`'s.
+    fn own_panels(&mut self) -> (&mut neopets_sim::quick::QuickPanel, &mut neopets_sim::hud::Hud) {
+        if self.coop_running { (&mut self.player.quick, &mut self.player.hud) } else { (&mut self.quick, &mut self.hud) }
+    }
+
+    /// SPEC-0021 Auto-collect step 5, the quick-item auto-select: a picked up or bought item that restores health (stat E
+    /// of 1 or more; types 1 to 6 and 17 read as 0) becomes the quick item when there is none, with cue 0xA3.
+    fn auto_quick(&mut self, id: u16) {
+        let heals = self.items.get(id).is_some_and(|i| !(1..=6).contains(&i.kind) && i.kind != 17 && i.stats[4] >= 1);
+        let held = |s: &Self, id: i32| u16::try_from(id).ok().and_then(|id| s.state.items.get(&id)).is_some_and(|&n| n > 0);
+        let marker = self.own_panels().0.marker;
+        if !heals || held(self, marker) || !held(self, id as i32) {
+            return;
+        }
+        let (quick, hud) = self.own_panels();
+        quick.marker = id as i32;
+        hud.rearm_quick();
+        self.cue_fixed(0xA3);
     }
 
     /// SPEC-0021 Auto-collect step 7: after a pickup's add and its popup (which raised the
@@ -12263,10 +12329,10 @@ impl Play {
             let l = (forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]).sqrt().max(1e-6);
             let fw = forward.map(|v| v / l);
             let right = unit([fw[1] * up[2] - fw[2] * up[1], fw[2] * up[0] - fw[0] * up[2], fw[0] * up[1] - fw[1] * up[0]]);
-            // The camera's true up, and the same signs as the model's draw (sync_items): the spec's rows point left and
-            // down, so its minus signs are plus along these axes (user's report: a Mote's effect off its model).
+            // The camera's true up, and the same signs as the model's draw (sync_items): the screen's y counts down (user's
+            // report: a Mote's effect off its model).
             let true_up = [right[1] * fw[2] - right[2] * fw[1], right[2] * fw[0] - right[0] * fw[2], right[0] * fw[1] - right[1] * fw[0]];
-            let (dx, dy) = (640.0 * (c.x - 0.5) * c.z / 512.0, 480.0 * (c.y - 0.5) * c.z / 512.0);
+            let (dx, dy) = (640.0 * (c.x - 0.5) * c.z / 512.0, 480.0 * (0.5 - c.y) * c.z / 512.0);
             std::array::from_fn(|k| eye[k] + c.z * fw[k] + dx * right[k] + dy * true_up[k])
         } else {
             self.showcase_effect_stop();
@@ -17246,7 +17312,13 @@ impl Play {
         // SPEC-0033 Behavior 1A: the chain's attack part and the jump do nothing for a busy hero; during stun a press is lost.
         // SPEC-0022 chooser step 3: with the weapon out, a held attack button with no press edge
         // and no Square press enters the attack state again (holding the button repeats it).
+        self.hide_held(quick_busy || mote_busy, &mut input);
         let mut repeat = input.attack_held && !input.attack && !input.square && self.player.weapon_drawn;
+        if quick_busy || mote_busy {
+            self.square_now = false;
+            self.confirm = false;
+            input.square = false;
+        }
         if quick_busy || self.player.statuses.active(neopets_sim::status::STUN) {
             input.jump = false;
             input.attack = false;
@@ -20910,7 +20982,13 @@ impl Play {
             return;
         }
         let before = self.state.items.get(&id).copied().unwrap_or(0);
+        let marker = self.quick.marker;
         self.use_item_apply(id);
+        // Only a use through the marker clears it at the last copy; the item screen's leaves it, so the next one found is
+        // the quick item again (SPEC-0021 Quick-item selection marker).
+        if !notify {
+            self.quick.marker = marker;
+        }
         let left = self.state.items.get(&id).copied().unwrap_or(0);
         if left < before {
             // SPEC-0021 1a (the user's report 388, "When I use a healing item it doesn't have the animated effect around
@@ -21501,14 +21579,17 @@ impl Play {
                 // vetoed (handled before the take) when that map is held.
                 if user_map {
                     self.user_map_pickup(pack, it.token);
+                    self.start_showcase(it.id, pack);
                     return;
                 }
                 self.map_held(it.map as u32 + 1);
+                self.start_showcase(it.id, pack);
                 self.last_pickup = format!("picked up map {} on tick {}", it.map as u32 + 1, self.ticks);
                 return;
             }
             let count = if it.charm { 100 } else { 1 };
             self.party_add(it.id, count);
+            self.auto_quick(it.id);
             self.last_pickup = format!("picked up item {} (held {}) on tick {}", it.id, self.state.items.get(&it.id).copied().unwrap_or(0), self.ticks);
             let hook = level::on_pickup(self.script_pack(pack), it.id, &mut self.state);
             self.apply(&hook);

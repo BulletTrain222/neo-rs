@@ -732,7 +732,7 @@ fn hud_pass<const VIEW: u8>(
     // SPEC-0035 9c slot 62 (the busy test of SPEC-0023 section 4.1: the letterbox or a screen
     // fade is up).
     let busy = p.bars_drawn() > 0.0 || p.fade.moving() || p.fade.opacity() > 0.0;
-    let hint_ok = !p.quick.open && !(mb.t != 0 && !p.quick.open) && !busy;
+    let hint_ok = !p.quick.open && !p.mote_panel.open && mb.t == 0 && !busy;
     // On the item screens the bars are laid out from the live values (user reports 201 and
     // 212: a new game's item screen showed empty bars until a health change).
     let (health, pool) = if items_open {
@@ -1955,7 +1955,7 @@ pub fn sync_textbox(
         node.height = Val::Px(*ih as f32 * s);
         image.image = handle.clone();
         image.color = match part {
-            BoxPart::Frame => Color::srgba(colour[0] as f32 / 128.0, colour[1] as f32 / 128.0, colour[2] as f32 / 128.0, 45.0 / 128.0),
+            BoxPart::Frame => Color::srgba(colour[0] as f32 / 128.0, colour[1] as f32 / 128.0, colour[2] as f32 / 128.0, if on_card { 1.0 } else { 45.0 / 128.0 }),
             _ => Color::WHITE,
         };
     }
