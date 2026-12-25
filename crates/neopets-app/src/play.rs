@@ -5526,6 +5526,30 @@ impl Play {
         (self.player.ladder, self.player.ledge, self.player.hang, self.player.climb, self.player.panel, self.player.hold) = (None, None, None, None, None, None);
     }
 
+    /// A script's MoveHero. The move itself wakes a hero whom a script killed, his health unchanged, and what his death
+    /// had started ends (SPEC-0055 Where the player resumes and section 9: the crusher tower 1089 and the traps of 1091,
+    /// which put him back and end no game). A hero at 0 health stays down; only where the pack's own death callback moves
+    /// him (1394, 735) does he get up, with 1 health.
+    fn script_place(&mut self, pack: u32, to: ([f32; 3], [f32; 3])) {
+        if matches!(self.script_pack(pack), 1394 | 735) {
+            self.player.hero_hp = self.player.hero_hp.max(1);
+        }
+        if self.player.loco.state == hero_states::DEAD && self.player.hero_hp > 0 {
+            self.player.loco.enter_state(hero_states::STANCE, 0);
+            self.death.timer_e.stop();
+            self.death.timer_f.stop();
+            self.death.f_index = 0xFF;
+            self.death.mode = 0;
+        }
+        self.place_hero(to);
+    }
+
+    /// The hero lies dead at 0 health: a script's animation or idle call does not lift him out of it (SPEC-0055 8C lists
+    /// the calls that do in the original).
+    fn hero_down(&self) -> bool {
+        self.player.loco.state == hero_states::DEAD && self.player.hero_hp <= 0
+    }
+
     /// SPEC-0028 section 11 step 1 (correction pass): a door or teleport landing, an interior
     /// entry or exit, or a load that makes a world with a type-41 chunk current clears the
     /// atmosphere's stored world and crossfade flag, so its atmosphere shows at once. Walking
@@ -6429,7 +6453,7 @@ impl Play {
                         }
                         // MoveHero moves no camera (SPEC-0027 Return to normal): the script's
                         // SetToNormalCamera places it, or the follow camera glides in.
-                        self.place_hero(([l[0], y, l[2]], g));
+                        self.script_place(pack, ([l[0], y, l[2]], g));
                         self.last_door = format!("script: hero moved to locator {locator} of {p}");
                     }
                 }
@@ -6448,7 +6472,7 @@ impl Play {
                     self.refresh_owner_poses();
                     if let Some(&(l, g)) = self.world.entries.get(locator) {
                         let y = self.ground_in(pack, l[0], l[2], l[1] + 4.0).unwrap_or(l[1]);
-                        self.place_hero(([l[0], y, l[2]], g));
+                        self.script_place(pack, ([l[0], y, l[2]], g));
                         self.last_door = format!("script: hero moved to locator {locator} of {} on the ground", self.world.pack);
                     }
                 }
@@ -6458,6 +6482,7 @@ impl Play {
                     self.open_line(line);
                     return Some(Wait::Dialog);
                 }
+                Action::HeroIdle if self.hero_down() => {}
                 Action::HeroIdle => self.player.loco.enter_state(hero_states::STANCE, 0),
                 Action::MessageNoWait { line } => {
                     self.talk_partner = None;
@@ -7175,8 +7200,10 @@ impl Play {
                 // tick, and with WAIT while the hero stays in state 51. The scripts' CTL is taken
                 // as 1 (the hero returns to state 1).
                 Action::HeroAnim { anim, wait } => {
-                    self.player.loco.play_one_shot(anim, true);
-                    self.player.hero.request(anim, true);
+                    if !self.hero_down() {
+                        self.player.loco.play_one_shot(anim, true);
+                        self.player.hero.request(anim, true);
+                    }
                     return Some(if wait { Wait::HeroOneShot } else { Wait::Ticks(1) });
                 }
                 Action::PayCoins { amount } => {
@@ -7190,8 +7217,10 @@ impl Play {
                 Action::HeroLoop { anim, seconds, control } => {
                     // SPEC-0030 Seconds to ticks; a negative time is one tick and it does not wait.
                     let ticks = if seconds < 0.0 { 1 } else { (seconds * 60.0) as i32 };
-                    self.player.loco.play_loop(anim, ticks, control);
-                    self.player.hero.request(anim, true);
+                    if !self.hero_down() {
+                        self.player.loco.play_loop(anim, ticks, control);
+                        self.player.hero.request(anim, true);
+                    }
                 }
                 Action::ItemDeactivate { slot, ordinal } => {
                     if let Some(key) = self.slot_items.get(&(pack, slot)).and_then(|v| v.get(ordinal)).map(|p| p.key) {
@@ -7387,6 +7416,7 @@ impl Play {
                         self.player.hero_mp = self.player.hero_mp_max;
                     }
                 }
+                Action::LongFall if self.hero_down() => {}
                 Action::LongFall => {
                     self.player.attack = None;
                     self.player.loco.long_fall_start();
@@ -11057,6 +11087,11 @@ impl Play {
     /// SPEC-0036 Knockback on the hero: the long fall with the new velocity, and any ledge
     /// hold dropped (the hero is no longer on it).
     fn knock_hero(&mut self, velocity: [f32; 3]) {
+        // A dead or dying hero is not thrown: in the original the push takes him out of his death, so he stands there at
+        // 0 health and can't be beaten or go on (SPEC-0055 2 and 8B).
+        if self.player.loco.state == hero_states::DEAD || self.player.hero_hp <= 0 {
+            return;
+        }
         self.player.ledge = None;
         self.player.loco.knock(velocity);
     }
