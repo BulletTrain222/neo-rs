@@ -26,8 +26,8 @@ pub struct Hazard {
     pub age: i32,
     pub wait: i32,
     pub strikes: i32,
-    /// The serial of the last swing counted.
-    pub swing: Option<u32>,
+    /// The hero's attack going on has been counted.
+    pub struck: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,6 +40,8 @@ pub struct Pool {
 pub enum Event {
     /// The hero touched hazard `i` and takes the thorn damage.
     Contact(usize),
+    /// A swing reached hazard `i` and counted (a spark and the hero's hit cue).
+    Struck(usize),
     /// Hazard `i` took its last strike and was removed.
     Removed(usize),
 }
@@ -49,7 +51,7 @@ impl Pool {
     /// are in use.
     pub fn spawn(&mut self, at: Vec3) -> Option<usize> {
         let k = self.records.iter().position(|r| r.is_none())?;
-        self.records[k] = Some(Hazard { position: at, age: 0, wait: 0, strikes: 0, swing: None });
+        self.records[k] = Some(Hazard { position: at, age: 0, wait: 0, strikes: 0, struck: false });
         Some(k)
     }
 
@@ -72,9 +74,9 @@ impl Pool {
     }
 
     /// One tick: `touches(p)` is the hero body test against a hazard at `p`; `swing` is the
-    /// current swing's serial and `reaches(p)` its weapon volume test (None without a live
-    /// swing window); `max_hits` is the strike count that removes a hazard.
-    pub fn tick(&mut self, touches: &dyn Fn(Vec3) -> bool, swing: Option<(u32, &dyn Fn(Vec3) -> bool)>, max_hits: i32) -> Vec<Event> {
+    /// weapon test of the hero's attack (None while he is in no attack state: an attack counts
+    /// once, however many swings it chains); `max_hits` is the strike count that removes a hazard.
+    pub fn tick(&mut self, touches: &dyn Fn(Vec3) -> bool, swing: Option<&dyn Fn(Vec3) -> bool>, max_hits: i32) -> Vec<Event> {
         let mut out = Vec::new();
         for (i, slot) in self.records.iter_mut().enumerate() {
             let Some(h) = slot.as_mut() else { continue };
@@ -85,11 +87,13 @@ impl Pool {
                 h.wait = REHIT;
                 out.push(Event::Contact(i));
             }
+            h.struck &= swing.is_some();
             if h.age > GROW {
-                if let Some((serial, reaches)) = swing {
-                    if h.swing != Some(serial) && reaches(h.position) {
-                        h.swing = Some(serial);
+                if let Some(reaches) = swing {
+                    if !h.struck && reaches(h.position) {
+                        h.struck = true;
                         h.strikes += 1;
+                        out.push(Event::Struck(i));
                         if h.strikes >= max_hits {
                             *slot = None;
                             out.push(Event::Removed(i));
@@ -113,18 +117,20 @@ mod tests {
         let no = |_: Vec3| false;
         let yes = |_: Vec3| true;
         // A swing during the growth does not count.
-        p.tick(&no, Some((1, &yes)), 3);
+        p.tick(&no, Some(&yes), 3);
         for _ in 0..GROW {
             p.tick(&no, None, 3);
         }
-        // Two separate swings, each held for several ticks, count twice.
-        for serial in [2, 3] {
+        // Two separate attacks, each held for several ticks, count twice.
+        for _ in 0..2 {
+            assert_eq!(p.tick(&no, Some(&yes), 3), vec![Event::Struck(0)]);
             for _ in 0..4 {
-                assert!(p.tick(&no, Some((serial, &yes)), 3).is_empty());
+                assert!(p.tick(&no, Some(&yes), 3).is_empty());
             }
+            p.tick(&no, None, 3);
         }
         assert_eq!(p.live().next().map(|h| h.strikes), Some(2));
-        assert_eq!(p.tick(&no, Some((4, &yes)), 3), vec![Event::Removed(0)]);
+        assert_eq!(p.tick(&no, Some(&yes), 3), vec![Event::Struck(0), Event::Removed(0)]);
         assert_eq!(p.live().count(), 0);
     }
 

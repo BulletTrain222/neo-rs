@@ -2477,6 +2477,12 @@ impl Character {
         self.gnarfas.is_some() || self.serpent.is_some() || self.sister.is_some() || self.knight.is_some() || self.draik.is_some() || self.boss.is_some() || self.faerie.is_some()
     }
 
+    /// A Faerie Sister whose death clip has ended: from then on no lock and no homing shot takes her (SPEC-0011).
+    pub fn laid_out(&self) -> bool {
+        let clip = self.anim.clip_state();
+        self.sister.as_ref().is_some_and(|s| s.dead()) && clip.action == 26 && clip.progress >= 0.99
+    }
+
     /// The guard query (base state 20; SPEC-0029 Open question 171): a blocking common enemy
     /// (outer 7 or 8), the Black Knight outside an open stun gate, the guarding Undead Draik and
     /// Werelupe King, and the Ixi Chief in idle, hold, the stage transition and its blocks. A hero
@@ -3603,6 +3609,8 @@ pub struct Play {
     /// Each hazard record's effect object (definition 467), while the record is in use.
     thorn_fx: [Option<usize>; neopets_sim::thorn::RECORDS],
     thorn_radius: f32,
+    /// The hero's weapon axis on the previous tick, for the thorns' swept test.
+    thorn_axis: Option<[f32; 3]>,
     thorn_shots: [Option<[f32; 3]>; neopets_sim::projectile::SLOTS],
     /// The last hit, for the status line.
     pub last_hit: String,
@@ -4982,6 +4990,7 @@ impl Play {
             thorns: Default::default(),
             thorn_fx: [None; neopets_sim::thorn::RECORDS],
             thorn_radius,
+            thorn_axis: None,
             thorn_shots: [None; neopets_sim::projectile::SLOTS],
             last_hit: String::new(),
             bands,
@@ -8780,7 +8789,7 @@ impl Play {
             let aim = if s.hostile {
                 Some(hero_aim)
             } else {
-                s.target.and_then(|id| self.characters.iter().find(|c| c.id == id && c.dying.is_none())).map(|c| c.id).and_then(|id| self.aim_point(id))
+                s.target.and_then(|id| self.characters.iter().find(|c| c.id == id && c.dying.is_none() && !c.laid_out())).map(|c| c.id).and_then(|id| self.aim_point(id))
             };
             let before = s.position;
             if !s.step(aim) {
@@ -8843,7 +8852,7 @@ impl Play {
             // SPEC-0036 Hit on characters: a candidate passes the eligibility test, or guards
             // while the shot is armed (a guarding target is tested even when not hittable).
             let armed = s.armed();
-            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !birds.contains(&c.id) && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
+            let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !birds.contains(&c.id) && !c.inactive && c.dying.is_none() && !c.sister.as_ref().is_some_and(|s| s.dead()) && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
                 let place = placement(c.position, c.facing);
                 let frames = c.anim.bone_frames();
                 let touches = c.anim.bones().hurt.iter().zip(&frames).any(|(&(base, length, radius), f)| {
@@ -12724,6 +12733,17 @@ impl Play {
             if !hit {
                 continue;
             }
+            // SPEC-0011 Taking damage: a dead sister is not struck at all, nor one who dodges or flinches once the shield is
+            // down; on the shield her own step answers (its flash and the recoil), with no hit sound and no white flash.
+            if let Some(s) = c.sister.as_ref() {
+                if s.dead() || (s.immune() && !self.sister_group.shielded) {
+                    continue;
+                }
+                if self.sister_group.shielded {
+                    c.sister_hit = c.sister_hit.or(Some((0, false)));
+                    continue;
+                }
+            }
             // SPEC-0047 Class 20 item test: the hero's attack touching the creature (the reach and
             // contact test) starts its reaction; it takes no damage (user's report 34: it did
             // nothing when hit).
@@ -12975,7 +12995,7 @@ impl Play {
         // SPEC-0046 step 6 and SPEC-0038 Behavior 37: a hit through the enemy class's hit
         // method starts the 14-frame flash, unless defence cancelled the damage (corrected
         // 2026-11-28; a ghost's absorb returned above).
-        if let Some(c) = self.characters.get_mut(i).filter(|_| damage > 0) {
+        if let Some(c) = self.characters.get_mut(i).filter(|c| damage > 0 && c.sister.is_none()) {
             c.flash = HIT_FLASH;
         }
         // SPEC-0029 Behavior 29: every hit restores a Target Dummy's hit points, so it cannot die.
@@ -18586,7 +18606,7 @@ impl Play {
         let chars: Vec<(u64, [f32; 3])> = self
             .characters
             .iter()
-            .filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead() || e.lock_vetoed(c.anim.clip_state().action)) && c.townsfolk.is_none() && c.row.is_some() && neopets_sim::petpet::kind(c.pet_type).is_none() && !c.invulnerable && c.ghost.as_ref().is_none_or(|g| g.targetable))
+            .filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.laid_out() && !c.enemy.as_ref().is_some_and(|e| e.is_dead() || e.lock_vetoed(c.anim.clip_state().action)) && c.townsfolk.is_none() && c.row.is_some() && neopets_sim::petpet::kind(c.pet_type).is_none() && !c.invulnerable && c.ghost.as_ref().is_none_or(|g| g.targetable))
             .map(|c| (c.id, c.position))
             .collect();
         let attacking = self.player.loco.state == hero_states::ATTACK;
@@ -18848,7 +18868,7 @@ impl Play {
         let h = self.player.loco.position();
         let eye = add(h, [0.0, 1.5, 0.0]);
         let mut found = Vec::new();
-        for c in self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some() && !c.unhittable()) {
+        for c in self.characters.iter().filter(|c| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.laid_out() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some() && !c.unhittable()) {
             if found.len() >= 10 {
                 break;
             }
@@ -23288,7 +23308,8 @@ impl Play {
         if self.sister_group.recount(alive) {
             self.state.set_level(2, true);
         }
-        let shots: Vec<([f32; 3], [f32; 3], f32)> = self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0), s.radius)).collect();
+        let shots: Vec<([f32; 3], [f32; 3])> = self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0))).collect();
+        let (hero_attacking, hero_window) = (self.hero_in_attack(), self.player.hero.frame_bits() & 1 != 0);
         // SPEC-0044 1174 Checkpoints: the fourth word is a locator for 40 percent of the balls.
         let aim_point = usize::try_from(self.state.act1_indices[3]).ok().filter(|_| pack == 1174).and_then(|k| self.locator(pack, k)).map(|l| l.0);
         for id in ids {
@@ -23296,10 +23317,8 @@ impl Play {
             let level_flags = self.state.level_flags.clone();
             let level = |f: u16| level_flags.contains(&f);
             let c = &mut self.characters[i];
-            let body = c.row.map_or(1.0, |r| r.radius);
-            let height = c.row.map_or(3.0, |r| r.height);
-            let (a, b) = (c.position, add(c.position, [0.0, height, 0.0]));
-            let near = shots.iter().take(6).filter(|&&(p, v, r)| neopets_sim::gnarfas::segment_distance(p, add(p, scale(v, 30.0)), a, b) <= body + r).count();
+            let body = neopets_sim::combat::Cylinder { center: add(c.position, [0.0, 3.0, 0.0]), axis: UP, radius: 2.0, length: 6.0 };
+            let near = shots.iter().take(6).filter(|&&(p, v)| neopets_sim::combat::segment_meets(p, add(p, scale(v, 30.0)), &body)).count();
             let clip = c.anim.clip_state();
             // The alternate loops' avoid point: the far centroid pick of her ground mesh, 10 from
             // the hero, while the hero is within 5.0 of her.
@@ -23312,7 +23331,10 @@ impl Play {
             };
             let v = neopets_sim::sisters::View {
                 position: c.position,
+                facing: c.facing,
                 hero,
+                hero_attacking,
+                hero_window,
                 hp: c.hp,
                 max_hp: c.row.map_or(1, |r| r.hit_points as i32),
                 hit: c.sister_hit.take(),
@@ -23442,13 +23464,24 @@ impl Play {
             if std::mem::discriminant(&before) != std::mem::discriminant(&after) {
                 self.last_boss = format!("{} {:?} -> {:?} (hp {}, alive {}, shield {}) on tick {}", c.name, before, after, c.hp, self.sister_group.alive, self.sister_group.shielded, self.ticks);
             }
-            let at = c.position;
+            if act.hp_loss > 0 {
+                c.flash = HIT_FLASH;
+            }
+            let (at, ahead) = (c.position, unit([c.facing[0], 0.0, c.facing[2]]));
             for &f in &act.set_level {
                 self.state.set_level(f, true);
             }
             if let Some((fx, up)) = act.effect {
                 let table = self.effect_table.clone();
-                self.effects.one_shot(&table, fx, add(at, [0.0, up, 0.0]), neopets_sim::effect::IDENTITY, &mut self.rng);
+                // The shield's flash stands 2.4 before her, turned her way.
+                let (p, frame) = if act.shield_melee { (add(at, scale(ahead, 2.4)), effect_frame(ahead)) } else { (at, neopets_sim::effect::IDENTITY) };
+                self.effects.one_shot(&table, fx, add(p, [0.0, up, 0.0]), frame, &mut self.rng);
+            }
+            // Tor's sword bounces off the shield.
+            if act.shield_melee && self.hero_index == 0 {
+                if let Some(a) = self.player.attack.as_mut().filter(|a| a.sub != 10) {
+                    a.recoil();
+                }
             }
             if let Some(setup) = act.launch {
                 self.shots.submit(setup);
@@ -23463,8 +23496,8 @@ impl Play {
     /// a live Malice (kind selector 0) claims a hazard record at the shot's last position, its
     /// height from the ground probe started 8 above (Medium-Low). The hazards then tick: contact
     /// with the hero's body (radius word 0x2DCB20) deals the thorn damage (10) and waits 120
-    /// ticks; after the 60-tick growth each swing whose weapon volume (radius 1.0, length 2.5
-    /// from the grip) reaches one counts a strike, and the third removes it. The hazard is drawn
+    /// ticks; after the 60-tick growth each attack whose weapon meets one (an upright cylinder of
+    /// radius 1.0, height 2.5) counts a strike, with a spark and the hero's hit cue, and the third removes it. The hazard is drawn
     /// as effect definition 467, started at its position when claimed and its particle held at
     /// age 1.0 s once the growth ends; the removal releases it and plays 470 there (SPEC-0011
     /// Thorn hits, G-021).
@@ -23496,12 +23529,21 @@ impl Play {
         }
         let r = self.thorn_radius;
         let touches = |p: [f32; 3]| neopets_sim::projectile::sphere_meets_body(p, r, hero, contact::HERO_RADIUS, HERO_HEIGHT);
-        let blade = self.weapon_segment().map(|c| {
-            let p0 = add(c.center, scale(c.axis, -0.5 * c.length));
-            (p0, add(p0, scale(c.axis, 2.5)))
-        });
-        let reaches = move |p: [f32; 3]| blade.is_some_and(|(a, b)| neopets_sim::combat::segment_distance(a, b, p, p) <= 1.0);
-        let swing = blade.map(|_| (self.player.swing_serial, &reaches as &dyn Fn([f32; 3]) -> bool));
+        // Any tick of an attack state counts, in the damage window or not: a moving blade as the triangle it swept, a still one
+        // as a cylinder.
+        let blade = self.weapon_now().filter(|_| self.hero_in_attack());
+        let was = std::mem::replace(&mut self.thorn_axis, blade.as_ref().map(|c| c.axis));
+        let reaches = |p: [f32; 3]| {
+            let thorn = neopets_sim::combat::Cylinder::from_base(p, UP, 1.0, 2.5);
+            blade.as_ref().is_some_and(|c| {
+                let p0 = add(c.center, scale(c.axis, -0.5 * c.length));
+                match was.filter(|w| *w != c.axis) {
+                    Some(w) => neopets_sim::combat::swept(p0, add(p0, scale(w, c.length)), add(p0, scale(c.axis, c.length)), &thorn),
+                    None => neopets_sim::combat::finite_overlap(&neopets_sim::combat::Cylinder { radius: 0.5, ..*c }, &thorn),
+                }
+            })
+        };
+        let swing = blade.as_ref().map(|_| &reaches as &dyn Fn([f32; 3]) -> bool);
         let at: Vec<Option<[f32; 3]>> = (0..neopets_sim::thorn::RECORDS).map(|k| self.thorns.get(k).map(|h| h.position)).collect();
         let events = self.thorns.tick(&touches, swing, self.sister_words.thorn_max_hits);
         let grown: Vec<usize> = self.thorns.grown().collect();
@@ -23519,6 +23561,14 @@ impl Play {
                     let raw = self.foe_scale(self.sister_words.special_damage[0] as f32, f);
                     let d = self.enemy_damage(raw, false, -1, 1.0);
                     self.hero_hit(d, 0.0, false, [0.0, 0.0, 1.0], "a thorn".into());
+                }
+                neopets_sim::thorn::Event::Struck(i) => {
+                    if let Some(p) = at[i] {
+                        let table = self.effect_table.clone();
+                        self.effects.one_shot(&table, 222, add(p, UP), neopets_sim::effect::IDENTITY, &mut self.rng);
+                        let cue = if self.hero_index == 1 { 9 } else { 14 };
+                        self.sound.play(neopets_sim::sound::WEAPON, cue, neopets_sim::sound::Play { emitter: Some(p), ..Default::default() });
+                    }
                 }
                 neopets_sim::thorn::Event::Removed(i) => {
                     if let Some(h) = self.thorn_fx[i].take() {
@@ -25213,6 +25263,11 @@ impl Play {
         if (self.player.attack.is_none() && self.player.loco.air_sub == 0 && !roberta) || self.player.hero.frame_bits() & 1 == 0 {
             return None;
         }
+        self.weapon_now()
+    }
+
+    /// The weapon in the hero's hand this tick, whatever he does with it.
+    fn weapon_now(&self) -> Option<neopets_sim::combat::Cylinder> {
         let place = placement(self.player.loco.position(), self.player.loco.facing);
         let frames = self.player.hero.bone_frames();
         let &(Some(bone), angles, offset) = self.player.hero.bones().attach.first()? else { return None };

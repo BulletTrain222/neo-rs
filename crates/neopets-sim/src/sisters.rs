@@ -99,6 +99,11 @@ fn label(alive: i32) -> usize {
     (3 - alive.clamp(1, 3)) as usize
 }
 
+/// A dodge chance by the alive count: 0 for any count but 1 to 3 (the draw is made all the same).
+fn dodge_chance(chances: &[i32; 3], alive: i32) -> i32 {
+    if (1..=3).contains(&alive) { chances[by_alive(alive)] } else { 0 }
+}
+
 /// The main-loop projectile speed label (R-0065): 0.9 with 1 alive, 0.75 with 2, and the 3-alive
 /// word otherwise (3 alive, and the boot value -1 and 0).
 fn speed_label(alive: i32) -> usize {
@@ -163,12 +168,17 @@ pub enum State {
 /// What a sister sees this tick.
 pub struct View<'a> {
     pub position: Vec3,
+    pub facing: Vec3,
     pub hero: Vec3,
+    /// The hero is in an attack state (the wide test), and his damage window is open.
+    pub hero_attacking: bool,
+    pub hero_window: bool,
     pub hp: i32,
     pub max_hp: i32,
     /// The hero's hit on her this tick: damage, and whether it was a shot (else the swing).
     pub hit: Option<(i32, bool)>,
-    /// The hero projectiles (up to 6) passing the proximity test.
+    /// The hero projectiles (up to 6) passing the proximity test: the next 30 ticks of flight cross her upright cylinder
+    /// (radius 2.0, length 6.0).
     pub missiles_near: usize,
     /// The playing clip: action and whether it has ended; the frame's event bits.
     pub clip: (u32, bool),
@@ -238,6 +248,9 @@ pub struct Sister {
     pub status: i32,
     pub special: i32,
     pub dodge: i32,
+    /// The hero's attack has been seen (one melee dodge roll per attack), and a swing has reached her in this window.
+    seen: bool,
+    struck: bool,
     /// The orbit's target radius while moving radially, and the sideways direction.
     pub radius: Option<f32>,
     pub dir: f32,
@@ -314,7 +327,7 @@ impl Sister {
             16 => 2,
             _ => 0,
         };
-        Self { class, dev_attack: None, dev_gap: 0, kind, state: State::Idle, energy: 0, status: 0, special: 0, dodge: 0, radius: None, dir: 1.0, taken: 0, alternate: false, aim_at: None, started: false, group: 0, avoid: None }
+        Self { class, dev_attack: None, dev_gap: 0, kind, state: State::Idle, energy: 0, status: 0, special: 0, dodge: 0, seen: false, struck: false, radius: None, dir: 1.0, taken: 0, alternate: false, aim_at: None, started: false, group: 0, avoid: None }
     }
 
     /// The controller start (R-0065): energy, status, group and special drawn in that order by
@@ -333,6 +346,11 @@ impl Sister {
 
     pub fn dead(&self) -> bool {
         self.state == State::Dead
+    }
+
+    /// She takes no damage in a dodge or the flinch (Taking damage).
+    pub fn immune(&self) -> bool {
+        matches!(self.state, State::DodgeMissile(_) | State::DodgeMelee(_) | State::Flinch(_))
     }
 
     /// Whether a pending developer request waits this tick (called at the free point).
@@ -354,15 +372,40 @@ impl Sister {
         if !self.started {
             self.start(alive, w, rng);
         }
-        // Taking damage (not in the dodges, the flinch or death).
-        let immune = matches!(self.state, State::DodgeMissile(_) | State::DodgeMelee(_) | State::Flinch(_) | State::Dead);
-        if let (Some((d, is_shot)), false) = (v.hit, immune) {
+        // The hit and dodge test (Dodges): the melee dodge is rolled once per hero attack, the missile dodge for every shot
+        // that will pass her, and a dodge that starts ends the test.
+        if !v.hero_attacking || (self.struck && !v.hero_window) {
+            (self.seen, self.struck) = (false, false);
+        }
+        let able = |s: &Self| matches!(s.state, State::Idle | State::Move);
+        if able(self) && v.hero_attacking && !self.seen {
+            self.seen = true;
+            let d = hdist(v.position, v.hero);
+            let ahead = d > 1e-6 && ((v.hero[0] - v.position[0]) * v.facing[0] + (v.hero[2] - v.position[2]) * v.facing[2]) / d > 0.5;
+            if ahead && d < 7.0 && roll(rng, dodge_chance(&w.dodge_melee, alive)) {
+                self.state = State::DodgeMelee(rng.range(15, 16) as u32);
+            }
+        }
+        if able(self) && self.dodge < 1 {
+            for _ in 0..v.missiles_near.min(6) {
+                // The wait starts with the shot's passing, whatever the roll.
+                self.dodge = 60 * rng.range(1, 3);
+                if roll(rng, dodge_chance(&w.dodge_missile, alive)) {
+                    self.state = State::DodgeMissile(rng.range(13, 14) as u32);
+                    break;
+                }
+            }
+        }
+        // Taking damage: not in the dodges, the flinch or death, but the shield answers even then.
+        let hit = v.hit.filter(|&(_, is_shot)| is_shot || !self.struck);
+        if let Some((d, is_shot)) = hit.filter(|_| !self.dead() && (g.shielded || !self.immune())) {
+            self.struck |= !is_shot;
             if g.shielded {
                 if is_shot {
                     g.shielded = false;
                     a.set_level.push(1);
                 } else {
-                    a.effect = Some((4008, 0.0));
+                    a.effect = Some((4008, 3.9));
                     a.shield_melee = true;
                 }
             } else {
@@ -386,21 +429,6 @@ impl Sister {
         // (level state 4) is set (SPEC-0029 Behavior 4 Counters, correction pass).
         if !(v.level)(4) {
             self.dodge = (self.dodge - 1).max(0);
-        }
-        // The dodges.
-        if !self.dead() && self.dodge == 0 {
-            let near = ((v.hero[0] - v.position[0]).powi(2) + (v.hero[1] - v.position[1]).powi(2) + (v.hero[2] - v.position[2]).powi(2)).sqrt() < 7.0;
-            let dodged = if near && roll(rng, w.dodge_melee[by_alive(alive)]) {
-                Some(State::DodgeMelee(rng.range(15, 16) as u32))
-            } else if (0..v.missiles_near.min(6)).any(|_| roll(rng, w.dodge_missile[by_alive(alive)])) {
-                Some(State::DodgeMissile(rng.range(13, 14) as u32))
-            } else {
-                None
-            };
-            if let Some(s) = dodged {
-                self.state = s;
-                self.dodge = 60 * rng.range(1, 3);
-            }
         }
         // The chooser. Its region-bit branch is tested first and applies in any state: while
         // level state 4 holds the sisters, state 0 (SPEC-0029 Behavior 4, correction pass). Its
@@ -744,7 +772,7 @@ mod tests {
     }
 
     fn view(level: &dyn Fn(u16) -> bool, hp: i32) -> View<'_> {
-        View { position: [20.0, 0.0, 0.0], hero: [0.0; 3], hp, max_hp: 100, hit: None, missiles_near: 0, clip: (1, false), progress: 0.0, frame_bits: 0, blocked: false, level, far: None, aim_point: None, hero_climbing: false }
+        View { position: [20.0, 0.0, 0.0], facing: [-1.0, 0.0, 0.0], hero: [0.0; 3], hero_attacking: false, hero_window: false, hp, max_hp: 100, hit: None, missiles_near: 0, clip: (1, false), progress: 0.0, frame_bits: 0, blocked: false, level, far: None, aim_point: None, hero_climbing: false }
     }
 
     #[test]
@@ -845,7 +873,7 @@ mod tests {
         // Shielded melee 20: no damage, effect 4008, reaction 13.
         let mut s = Sister::new(15);
         let a = hit(&mut s, &mut g, &mut w, &mut rng, 30, 20, false);
-        assert_eq!((a.hp_loss, a.effect, a.shield_melee, g.shielded), (0, Some((4008, 0.0)), true, true));
+        assert_eq!((a.hp_loss, a.effect, a.shield_melee, g.shielded), (0, Some((4008, 3.9)), true, true));
         // Shielded shot 10: no damage, level event 1, the shield off for all.
         let a = hit(&mut s, &mut g, &mut w, &mut rng, 30, 10, true);
         assert_eq!((a.hp_loss, a.set_level.clone(), g.shielded), (0, vec![1], false));
@@ -866,10 +894,54 @@ mod tests {
         s.state = State::Flinch(23);
         let a = hit(&mut s, &mut g, &mut w, &mut rng, 30, 10, true);
         assert_eq!(a.hp_loss, 0);
+        // While the shield is up a shot breaks it even on a flinching sister.
+        let mut up = Group::default();
+        up.recount(3);
+        let mut s = Sister::new(15);
+        s.state = State::Flinch(23);
+        hit(&mut s, &mut up, &mut w, &mut rng, 30, 10, true);
+        assert!(!up.shielded);
         // The group posts event 2 once.
         assert!(!g.recount(1));
         assert!(g.recount(0));
         assert!(!g.recount(0));
+    }
+
+    /// SPEC-0011 Dodges: one melee roll per hero attack, from the front within 7, with no wait after it; the missile roll
+    /// waits 1 to 3 s after every shot that passes, dodged or not; an alive count of 0 never dodges.
+    #[test]
+    fn dodge_rolls() {
+        let mut w = Words::read(&block(), 50).unwrap();
+        let no = |_: u16| false;
+        let mut g = Group::default();
+        g.recount(3);
+        (w.dodge_melee, w.dodge_missile) = ([101; 3], [101; 3]);
+        let mut rng = Rng::seeded(5);
+        let near = |hero: Vec3, attacking: bool| View { position: [6.5, 0.0, 0.0], hero, hero_attacking: attacking, hero_window: attacking, ..view(&no, 100) };
+        let step = |s: &mut Sister, v: &View, g: &mut Group, w: &mut Words, rng: &mut Rng| {
+            (s.energy, s.status, s.special) = (100, 100, 100);
+            s.tick(v, g, w, 1, rng);
+            s.state
+        };
+        // Standing beside her is no reason to dodge; an attack is, once.
+        let mut s = Sister { started: true, ..Sister::new(13) };
+        assert_eq!(step(&mut s, &near([0.0; 3], false), &mut g, &mut w, &mut rng), State::Move);
+        assert!(matches!(step(&mut s, &near([0.0; 3], true), &mut g, &mut w, &mut rng), State::DodgeMelee(15 | 16)));
+        assert_eq!(s.dodge, 0);
+        s.state = State::Idle;
+        assert_eq!(step(&mut s, &near([0.0; 3], true), &mut g, &mut w, &mut rng), State::Move);
+        // From behind her, or 7.0 away, there is no roll.
+        for hero in [[13.0, 0.0, 0.0], [-0.5, 0.0, 0.0]] {
+            let mut s = Sister { started: true, ..Sister::new(13) };
+            assert_eq!(step(&mut s, &near(hero, true), &mut g, &mut w, &mut rng), State::Move);
+        }
+        // A failed missile roll still starts the wait; no sister alive: never.
+        w.dodge_missile = [0; 3];
+        let mut s = Sister { started: true, ..Sister::new(13) };
+        let shot = View { missiles_near: 1, ..view(&no, 100) };
+        assert_eq!(step(&mut s, &shot, &mut g, &mut w, &mut rng), State::Move);
+        assert!([59, 119, 179].contains(&s.dodge), "{}", s.dodge);
+        assert_eq!([dodge_chance(&[50, 60, 75], 1), dodge_chance(&[50, 60, 75], 3), dodge_chance(&[50, 60, 75], 0)], [50, 75, 0]);
     }
 
     #[test]
