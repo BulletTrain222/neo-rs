@@ -5370,16 +5370,15 @@ impl Play {
         }
     }
 
-    /// The neighbour pack the cell under (x, z) names (tag 0x0B, tables B and A), unless it is
-    /// paired with the current pack.
-    /// The pack of a world id (eW), unless it pairs with the current pack.
-    fn world_pack(&self, id: u32) -> Option<u32> {
-        let areas = &self.boot.areas;
-        let slot = areas.world_ids.iter().position(|&w| w == id)?;
-        let target = areas.packs[slot];
+    /// The pack of a script's pending slot, unless it pairs with the current pack: the number is the slot itself
+    /// (SPEC-0006 Pending step, item 1), a place in table A, not a world id of table B.
+    fn slot_pack(&self, slot: u32) -> Option<u32> {
+        let target = *self.boot.areas.packs.get(slot as usize)?;
         (!self.boot.paired(self.world.pack, target)).then_some(target)
     }
 
+    /// The neighbour pack the cell under (x, z) names (tag 0x0B, tables B and A), unless it is
+    /// paired with the current pack.
     fn neighbour_at(&self, x: f32, z: f32) -> Option<u32> {
         let v = self.world.ground.as_ref().map_or(-1, |g| g.cell_value(x, z));
         let id = self.world.neighbours.get(v);
@@ -5438,7 +5437,7 @@ impl Play {
         // The pending slot (SetWorldLoadOverRide) stands in for the cell's exit value, and is
         // set back to -1 whatever the step decides.
         let target = match self.pending_slot.take() {
-            Some(slot) => self.world_pack(slot),
+            Some(slot) => self.slot_pack(slot),
             None => self.neighbour_at(p[0], p[2]),
         };
         let Some(target) = target else { return };
