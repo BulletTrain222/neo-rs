@@ -293,6 +293,8 @@ pub struct View<'a> {
     pub hero_stunned: bool,
     /// The hero's melee swing class while it swings (swing_class), None otherwise.
     pub hero_swing: Option<u8>,
+    /// The swing query itself, true in Tor's sub-states 10 and 11 too, which have no class (SPEC-0038 Melee defence).
+    pub hero_swinging: bool,
     /// The active hero's recover window: table-B bit 0x800 on one of its playing clips this tick
     /// (SPEC-0038 Behavior 14).
     pub hero_recover: bool,
@@ -2602,7 +2604,7 @@ impl Enemy {
         // an attack past its wind-up): a swing that began while the enemy was cutting is judged on
         // the first tick he is free. It was used up unjudged before, and a Death Knight, who
         // attacks nearly without a pause, hardly ever defended (user report 242).
-        let swinging = v.hero_swing.is_some();
+        let swinging = v.hero_swinging || v.hero_swing.is_some();
         let barred = self.outer == 10 || (self.outer == 2 && ![0, 1, 5].contains(&self.seq));
         let edge = !barred && swinging && !self.swing_latch && self.defence_hold < 1;
         if !barred {
@@ -2630,7 +2632,9 @@ impl Enemy {
             }
         }
         if let (true, Some(class)) = (edge, v.hero_swing) {
-            let off = sub(v.position, v.hero);
+            // Horizontal: the height is dropped before the length and the direction (D775).
+            let mut off = sub(v.position, v.hero);
+            off[1] = 0.0;
             let reach = len(off) < DEFENCE_REACH && dot(v.hero_facing, unit(off)) > DEFENCE_ARC;
             if reach {
                 let (r1, r2) = (rng.range(1, 100), rng.range(1, 100));
@@ -2683,7 +2687,7 @@ impl Enemy {
                 }
             }
             7 => {
-                if v.hero_swing.is_some() {
+                if v.hero_swinging || v.hero_swing.is_some() {
                     self.blocking = true;
                     if self.block_hit && (v.has)(126) {
                         if self.through(126, v, a) {
@@ -3430,6 +3434,7 @@ mod tests {
             hero_held: false,
             hero_stunned: false,
             hero_swing: None,
+            hero_swinging: false,
             hero_recover: false,
             l1_held: false,
             missile_threat: false,

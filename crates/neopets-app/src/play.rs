@@ -2784,7 +2784,10 @@ struct HeroSight {
     caps: Vec<Cylinder>,
     bands: (f32, f32),
     attackable: bool,
-    swing: Option<u8>,
+    /// The swing query and its class (`Play::swing_seen`).
+    swing: (bool, Option<u8>),
+    /// A spinning Roberta, who blocks from every side.
+    spins: bool,
     recover: bool,
     shot_paths: Vec<([f32; 3], [f32; 3])>,
     guarding: bool,
@@ -11403,6 +11406,31 @@ impl Play {
         neopets_sim::hero::in_attack(roberta, p.loco.state, sub, p.loco.phase)
     }
 
+    /// The enemies' swing query and the swing's class (SPEC-0038 Melee defence): the plunge is a swing too, by its
+    /// air sub-state; Roberta's shots, spins and charge are none.
+    fn swing_seen(&self) -> (bool, Option<u8>) {
+        let swinging = self.hero_in_attack();
+        let sub = match self.hero_index {
+            0 => self.player.attack.as_ref().map(|a| a.sub).or((self.player.loco.air_sub != 0).then_some(self.player.loco.air_sub)),
+            _ => self.player.r_attack.as_ref().map(|a| a.sub),
+        };
+        (swinging, sub.filter(|_| swinging).and_then(|s| enemy::swing_class(self.hero_index, s)))
+    }
+
+    /// Roberta's spin (sub-states 6 and 7).
+    fn hero_spins(&self) -> bool {
+        self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 6 | 7))
+    }
+
+    /// SPEC-0038 state 4: the cue of a blocked strike, number 1 of the struck hero's voice bank, not placed.
+    fn blocked_cue(&mut self) {
+        use neopets_sim::sound as snd;
+        let bank = Some(if self.hero_index == 1 { 349 } else { 348 });
+        let kept = std::mem::replace(&mut self.sound.slots[snd::VOICE], bank);
+        self.sound.play(snd::VOICE, 1, snd::Play::default());
+        self.sound.slots[snd::VOICE] = kept;
+    }
+
     /// The narrower strike-active test (SPEC-0036; the Black Knight's under-arm and neck).
     pub fn hero_strike_active(&self) -> bool {
         let p = &self.player;
@@ -19367,10 +19395,6 @@ impl Play {
                 Cylinder::from_base(w.apply(base), w.cols[1], radius, length)
             })
             .collect();
-        let swing_sub = match self.hero_index {
-            0 => self.player.attack.as_ref().map(|a| a.sub),
-            _ => self.player.r_attack.as_ref().map(|a| a.sub),
-        };
         let roberta_leap = self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 8 | 13));
         HeroSight {
             hero,
@@ -19378,10 +19402,11 @@ impl Play {
             caps,
             bands: enemy::band_factors(self.player.loco.state, &self.bands.0, &self.bands.1),
             attackable: !matches!(self.player.loco.state, 16 | 17 | 25 | 33 | 36 | 48 | 50..=55 | 57 | 59 | 60) && !roberta_leap && !self.held && !self.dialogue_open,
-            swing: swing_sub.filter(|_| self.hero_in_attack()).and_then(|s| enemy::swing_class(self.hero_index, s)),
+            swing: self.swing_seen(),
             recover: self.player.hero.frame_bits() & 0x800 != 0,
             shot_paths: self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0))).collect(),
             guarding: self.hero_guarding(),
+            spins: self.hero_spins(),
             held: self.player.loco.state == hero_states::HELD,
             stunned: self.player.touched,
             down: self.player.down.is_some() || self.player.loco.state == hero_states::DEAD,
@@ -19423,13 +19448,10 @@ impl Play {
         let bands = enemy::band_factors(self.player.loco.state, &self.bands.0, &self.bands.1);
         // SPEC-0038 Behavior 44 defences: the hero's swing class (attack sub-state +0xF90 by
         // hero) and the live hero shots as (position, velocity per tick).
-        let swing_sub = match self.hero_index {
-            0 => self.player.attack.as_ref().map(|a| a.sub),
-            _ => self.player.r_attack.as_ref().map(|a| a.sub),
-        };
         // The swing query is the wide in-attack test (SPEC-0038 Melee defence): Roberta's shots,
         // spins and charge are not swings, so they draw no block or dodge.
-        let hero_swing = swing_sub.filter(|_| self.hero_in_attack()).and_then(|s| enemy::swing_class(self.hero_index, s));
+        let hero_swing = self.swing_seen();
+        let hero_spins = self.hero_spins();
         let hero_recover = self.player.hero.frame_bits() & 0x800 != 0;
         let shot_paths: Vec<([f32; 3], [f32; 3])> = self.player.hero_shots.iter().map(|s| (s.position, scale(s.dir, s.speed / 60.0))).collect();
         let guarding = self.hero_guarding();
@@ -19554,6 +19576,7 @@ impl Play {
                 let d = |k: usize| (sights[k].hero[0] - p[0]).powi(2) + (sights[k].hero[2] - p[2]).powi(2);
                 skip(a).cmp(&skip(b)).then(d(a).total_cmp(&d(b)))
             });
+            let hero_spins = target.map_or(hero_spins, |k| sights[k].spins);
             let (hero, hero_facing, caps, bands, attackable, hero_swing, hero_recover, shot_paths, guarding, hero_is_held, hero_is_stunned) = match target.map(|k| &sights[k]) {
                 Some(t) => (t.hero, t.facing, &t.caps, t.bands, t.attackable, t.swing, t.recover, &t.shot_paths, t.guarding, t.held, t.stunned),
                 None => (hero, hero_facing, &caps, bands, attackable, hero_swing, hero_recover, &shot_paths, guarding, hero_is_held, hero_is_stunned),
@@ -19637,13 +19660,14 @@ impl Play {
             // SPEC-0036 Guard timer and per-attacker block: the guard predicate and dot(hero
             // facing, attacker facing) at most -0.5.
             let wf = wk.facing;
-            v.hero_blocks = guarding && hero_facing[0] * wf[0] + hero_facing[1] * wf[1] + hero_facing[2] * wf[2] <= -0.5;
+            // A spinning Roberta blocks from every side (SPEC-0038 Behavior 13).
+            v.hero_blocks = hero_spins || guarding && hero_facing[0] * wf[0] + hero_facing[1] * wf[1] + hero_facing[2] * wf[2] <= -0.5;
             v.hero_held = hero_is_held;
             v.hero_stunned = hero_is_stunned;
             v.hero_attackable = v.hero_attackable && !hero_is_held;
             // The missile defence: each live hero shot's path from its position to position +
             // velocity x the defend time (ticks) against the enemy's body capsule.
-            v.hero_swing = hero_swing;
+            (v.hero_swinging, v.hero_swing) = hero_swing;
             v.hero_recover = hero_recover;
             v.l1_held = self.player.l1_held;
             v.waits = mgr.waits(*id);
@@ -20202,7 +20226,12 @@ impl Play {
             // SPEC-0036 Spin and SPEC-0029 Behavior 10.2 (correction answered 2026-11-28): a
             // spinning Roberta (sub-states 6 and 7) blocks a strike that is not unblockable from
             // any side: no damage, no take-hit, no hit-list entry, only the block spark 221.
-            if !s.unblockable && self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 6 | 7)) {
+            // Its sound: not for a kind-2 charge and not for a grab.
+            let heard = !s.looped && self.characters.iter().find(|c| c.id == at).and_then(|c| c.enemy.as_ref()).is_some_and(|e| e.p.slots[s.slot].charge != 2);
+            if !s.unblockable && self.hero_spins() {
+                if heard {
+                    self.blocked_cue();
+                }
                 let h = self.player.loco.position();
                 let table = self.effect_table.clone();
                 self.effects.one_shot(&table, 221, [h[0], h[1] + 1.5, h[2]], neopets_sim::effect::IDENTITY, &mut self.rng);
@@ -20247,6 +20276,9 @@ impl Play {
                 let table = self.effect_table.clone();
                 if damage > 0.0 {
                     self.effects.one_shot(&table, 220, spark_at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                }
+                if s.blocked && heard {
+                    self.blocked_cue();
                 }
                 if s.blocked {
                     self.effects.one_shot(&table, 221, spark_at, neopets_sim::effect::IDENTITY, &mut self.rng);
@@ -31812,6 +31844,7 @@ fn enemy_view<'a>(
         hero_held: false,
         hero_stunned: false,
         hero_swing: None,
+        hero_swinging: false,
         hero_recover: false,
         l1_held: false,
         missile_threat: false,
