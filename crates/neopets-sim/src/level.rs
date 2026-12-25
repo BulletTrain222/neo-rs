@@ -4059,6 +4059,8 @@ const W1023_CLOAK: u8 = 40;
 const W1023_CLOAK_WAIT: u8 = 41;
 const W1023_CLOAK_FOR: u8 = 42;
 const W1023_CLOAK_LOAD: u8 = 43;
+/// Its scene is running.
+const W1023_CLOAK_SCENE: u8 = 44;
 /// The two cloak slots (Init creates them when flag 11 is set; slots 0 to 3 are the zone
 /// loader's and the load thread's here).
 const CLOAK_SLOTS_1023: [u8; 2] = [4, 5];
@@ -4076,20 +4078,36 @@ fn cloak_watch_1023(s: &mut GameState) -> Vec<Action> {
         return Vec::new();
     }
     let worn = s.cloak_worn as i32;
+    // No watch while its scene runs.
+    if s.word(1023, W1023_CLOAK_SCENE) != 0 {
+        return Vec::new();
+    }
     let left = s.word(1023, W1023_CLOAK_WAIT);
     if left == 0 {
-        if s.word(1023, W1023_CLOAK_LOAD) != 0 || worn != s.word(1023, W1023_CLOAK) {
+        // On arrival with the cloak on there is no scene and there are no guards.
+        if s.word(1023, W1023_CLOAK_LOAD) != 0 && worn == 1 {
             s.set_word(1023, W1023_CLOAK_LOAD, 0);
+            s.set_word(1023, W1023_CLOAK, 1);
+        }
+        if s.word(1023, W1023_CLOAK_LOAD) != 0 || worn != s.word(1023, W1023_CLOAK) {
             s.set_word(1023, W1023_CLOAK_WAIT, 300);
             s.set_word(1023, W1023_CLOAK_FOR, worn);
         }
         return Vec::new();
     }
-    s.set_word(1023, W1023_CLOAK_WAIT, left - 1);
-    if left > 1 || worn != s.word(1023, W1023_CLOAK_FOR) {
+    // Changed while the wait runs: back to the state last acted on, nothing happens; else a wait of its own begins.
+    if worn != s.word(1023, W1023_CLOAK_FOR) {
+        let wanted = worn != s.word(1023, W1023_CLOAK) || s.word(1023, W1023_CLOAK_LOAD) != 0;
+        s.set_word(1023, W1023_CLOAK_WAIT, if wanted { 300 } else { 0 });
+        s.set_word(1023, W1023_CLOAK_FOR, worn);
         return Vec::new();
     }
-    s.set_word(1023, W1023_CLOAK, worn);
+    s.set_word(1023, W1023_CLOAK_WAIT, left - 1);
+    if left > 1 {
+        return Vec::new();
+    }
+    s.set_word(1023, W1023_CLOAK_LOAD, 0);
+    s.set_word(1023, W1023_CLOAK_SCENE, 1);
     let [a, b] = CLOAK_SLOTS_1023;
     let mut v = vec![
         Action::FadeOut { seconds: 1.0, wait: true },
@@ -4113,6 +4131,8 @@ fn cloak_watch_1023(s: &mut GameState) -> Vec<Action> {
         v.extend([Action::LoadRegion { slot: b, region: Some(1023 + 1 + 4) }, Action::LoadRegion { slot: a, region: Some(1023 + 1 + 3) }]);
     }
     v.push(Action::FadeIn { seconds: 1.0, wait: true });
+    // The state changes only now, at the scene's end (SPEC-0071 D9.1).
+    v.extend([Action::Bits { word: W1023_CLOAK, set: worn, clear: 1 - worn }, Action::Bits { word: W1023_CLOAK_SCENE, set: 0, clear: 1 }]);
     v
 }
 
@@ -20981,7 +21001,9 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
     // the map shop (prompts 890 to 895 for the first map not held, kept in word 4; line 896
     // when all are held), answered as routine 73.
     if (pack, routine) == (1023, 72) {
-        if state.cloak_worn && !state.flag(304) {
+        // Not once he has been paid (13): the original asks for 304 only, so he takes the 1000 again before the den is
+        // entered (SPEC-0071 D9.3).
+        if state.cloak_worn && !state.flag(304) && !state.flag(13) {
             let line = match state.word(pack, 21) {
                 1 => 882,
                 2 => 883,
@@ -24036,10 +24058,20 @@ mod tests {
         assert!(super::cloak_watch_1023(&mut s).is_empty() && s.word(1023, 41) == 0);
         // Flag 11 and the cloak just put on (word 0): 300 ticks, then the scene with line 21.
         s.set(11, true);
+        // The scene's last action writes the state; no watch before that.
+        let end = |s: &mut GameState, seen: &[Action]| {
+            for a in seen {
+                if let Action::Bits { word, set, clear } = *a {
+                    s.set_word(1023, word, (s.word(1023, word) | set) & !clear);
+                }
+            }
+        };
         let mut seen = Vec::new();
         for _ in 0..302 {
             seen.extend(super::cloak_watch_1023(&mut s));
         }
+        assert_eq!(s.word(1023, 40), 0);
+        end(&mut s, &seen);
         assert!(seen.contains(&Action::Message { line: 21 }) && !seen.contains(&Action::LoadRegion { slot: 5, region: Some(1027) }));
         assert_eq!(s.word(1023, 40), 1);
         // Taken off and put back on within the wait: no scene.
