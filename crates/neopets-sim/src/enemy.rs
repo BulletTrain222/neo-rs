@@ -184,11 +184,10 @@ pub struct Candidate {
     pub reanimating: bool,
 }
 
-/// The character keys the spell picker never takes (SPEC-0064 Map-search spells item 1: the
-/// minion kinds' own keys 2831 to 2837, 2851 to 2857, 2862, 2863, 2871 and 2874 to 2877). The
-/// spec names three more keys without giving them; asked as a request, not built.
+/// The character keys the spell picker never takes (SPEC-0038 Behavior 43 and SPEC-0064 Map-search spells item 1,
+/// R-0378: 1362, 1364 and 1365, and the minion kinds' own keys).
 pub fn spell_excluded_key(key: i16) -> bool {
-    matches!(key, 2831..=2837 | 2851..=2857 | 2862 | 2863 | 2871 | 2874..=2877)
+    matches!(key, 1362 | 1364 | 1365 | 2831..=2837 | 2851..=2857 | 2862 | 2863 | 2871 | 2874..=2877)
 }
 
 /// A row's map search (Behavior 9): types 0 and 1 look for items, 2 to 8 for a spell's target.
@@ -2337,8 +2336,9 @@ impl Enemy {
             return;
         }
         if v.clip.progress >= 0.99 {
+            // The recovery is drawn, then the setter clears it: the caster may attack on the next tick (R-0382).
+            rng.range(self.p.attack_timer_min as i32, self.p.attack_timer_max as i32);
             self.set(19, v, rng, a);
-            self.recovery = rng.range(self.p.attack_timer_min as i32, self.p.attack_timer_max as i32);
             return;
         }
         let target = self.cast_target.and_then(|t| v.candidates.iter().find(|c| c.id == t));
@@ -3970,7 +3970,8 @@ mod tests {
         v.clip = Clip { action: 137, progress: 0.995, ..v.clip };
         let mut a = Act::default();
         e.cast_step(&v, &mut r, &mut a);
-        assert_eq!((e.state, e.recovery), (19, 30));
+        // The recovery that was drawn is cleared again: it may attack on the next tick.
+        assert_eq!((e.state, e.recovery), (19, 0));
         // The contact: a corpse's countdown becomes -1.
         let mut c = Enemy::new(Params::default(), Spawn::default(), &mut r);
         c.state = 16;

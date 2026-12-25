@@ -2988,6 +2988,7 @@
 - **Back and side gaits, and walking round others (SPEC-0038 Behavior 51; SPEC-0029 Behavior 2a; SPEC-0056 Navigation step; December 2026 specs):** `Go::Back` and `Go::Side` run the navigation step with the facing opposite to or across the steered way; every character in play that is not hidden is an obstacle for the others, townsfolk too. Checks: walker.rs unit test, the report 224 scenario (now seed 13: held still on 9 of 178 wall ticks). Not compared with a recording.
 - **A goal off the walk mesh (SPEC-0056 Navigation step; December 2026 specs):** while the search for the triangle nearest to the goal runs, each step counts as a change (one turn of the facing). Unit test in walker.rs.
 - **The throw of a grab (SPEC-0038 Behavior 15; December 2026 specs):** it is a landed hit and goes to the end path. Unit test `grab_seizes_holds_and_throws`.
+- **Spell casters (SPEC-0064 Map-search casts; December 2026 specs):** after a cast from the map search the drawn recovery is cleared, so the caster may attack at once; character keys 1362, 1364 and 1365 are never picked. Unit test `map_search_casts_at_a_candidate`.
 
 ## Verified
 
