@@ -3222,6 +3222,8 @@ pub struct Play {
     /// The letterbox's colour over the whole picture (SPEC-0052 module 990 tint), 0 to 1.
     pub tint: [f32; 4],
     pub hero_walk: Option<([f32; 3], Option<[f32; 3]>, f32)>,
+    /// The script walk's goal, the nearest he has come to it and the ticks since.
+    walk_stall: ([f32; 3], f32, u32),
     pub held: bool,
     pub loads_out: usize,
     /// The pack last made current (the "last active world" of the next activation).
@@ -4663,6 +4665,7 @@ impl Play {
             bars: Default::default(),
             tint: [0.0; 4],
             hero_walk: None,
+            walk_stall: ([f32::MAX; 3], 0.0, 0),
             held: false,
             loads_out: 0,
             seen_pack: 0,
@@ -17002,6 +17005,18 @@ impl Play {
                 input.forward = 0.6 * (dx * f[0] + dz * f[2]) / d / fl;
                 input.side = 0.6 * (dx * l[0] + dz * l[2]) / d;
                 self.hero_walk = Some((t, face, d));
+                // A script's walk has no time limit in the original: started from behind a rail it holds him for ever. Here
+                // 5 s without coming any nearer put him at its end (SPEC-0069 C9 and SPEC-0071 B8.6 ask for a limit, with
+                // no number).
+                if self.walk_stall.0 != t || d < self.walk_stall.1 - 0.05 {
+                    self.walk_stall = (t, d, 0);
+                }
+                self.walk_stall.2 += 1;
+                if self.walk_stall.2 > 300 {
+                    let y = self.ground_in(self.world.pack, t[0], t[2], t[1] + 4.0).unwrap_or(t[1]);
+                    self.place_hero(([t[0], y, t[2]], face.unwrap_or(self.player.loco.facing)));
+                    (self.hero_walk, self.walk_stall) = (None, ([f32::MAX; 3], 0.0, 0));
+                }
             }
         }
         if self.prompt_shown.is_some() && input.square {

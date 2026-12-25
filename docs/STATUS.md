@@ -3008,6 +3008,7 @@
 - **1392, 1393 and 1397 (SPEC-0044, SPEC-0069; December 2026 specs):** guard 147's own walk and data, 1393's guards hidden on every bind, sound and place no longer exchanged in 1397. Original bug fixed: after a second alarm in a room the waking statue stayed. Unit test `module_1393_rooms`.
 - **1411 and 1414 (SPEC-0044 1411, SPEC-0043 1414, SPEC-0069; December 2026 specs):** order of the first loads, scene 17 for the hero's body only, entity 10's walk not waited for. Original bug fixed: the statues of 102 and 104 were lit crosswise. Unit tests `module_1411_mosaic_and_lines`, `modules_742_1414`.
 - **A hero who is down in a scene (SPEC-0055 2 and 8B; December 2026 specs):** hero clips, loops, idles, long falls and throws leave a dead or dying hero alone; a script's MoveHero ends what the scene had started. An original bug (he stands up at 0 health) is fixed.
+- **Scripted walks (SPEC-0033, SPEC-0071; this build's own guard):** a hero who comes no nearer to the point for 5 s is put there.
 
 ## Verified
 
