@@ -2561,16 +2561,18 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // the next taunt tick, 21 the taunt count, 22 the last taunt tick, 23 the last switch
         // press tick, 40 to 42 the switch states, 50 to 59 the shot stamps (tick + 1).
         1428 => {
-            let mut v: Vec<Action> = [0, 24, 25, 26, 1].into_iter().chain(11..=20).map(|slot| Action::StopEffect { slot }).collect();
+            let mut v: Vec<Action> = [0, 24, 25, 26, 1].into_iter().chain(11..=20).chain(2..=10).map(|slot| Action::StopEffect { slot }).collect();
             if state.flag(322) {
                 v.extend([reg(5, 1), reg(4, 2), reg(2, 3), reg(1, 4), reg(0, 5), reg(3, 6), reg(6, 7), reg(7, 8), reg(8, 9)]);
                 v.extend((0..3).map(|obj| Action::InitObjOn { obj, end: false }));
                 state.set_level(19, true);
                 if state.flag(328) {
                     v.extend(switch_start_1428(state));
+                } else if state.flag(327) {
+                    // A save made between the two (this build saves anywhere): only the scene that sets 327 arms the
+                    // meter, and it doesn't play again (SPEC-0069 K6.2).
+                    state.set_word(1428, 2, 1);
                 }
-            } else {
-                v.extend((2..=10).map(|slot| Action::StopEffect { slot }));
             }
             v
         }
@@ -5347,7 +5349,7 @@ fn thread_985(s: &mut GameState) -> Vec<Action> {
                     Action::DeactivateEntity { entity: 5 },
                     Action::ActivateEntity { entity: 6 },
                     Action::EntityAnim { entity: 6, anim: 3, looped: true, wait: false, free: false },
-                    Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
+                    Action::NormalCamera { distance: 10.0, angle: std::f32::consts::PI, release: true },
                     Action::FadeIn { seconds: 1.0, wait: true },
                 ]);
                 busy(s, &mut v);
@@ -6973,8 +6975,9 @@ fn plate2_1324(index: u16, s: &mut GameState) -> Vec<Action> {
     // The second stage-2 mark with stage 1 already finished runs the solved helper after its
     // own camera and 1.0 s (SPEC-0041 1324 Order of the two stages).
     if s.word(1324, 10) != 0 && s.word(1324, 8) != 0 && s.word(1324, 9) != 0 {
-        v.push(Action::ReturnCamera { preset: -1, release: true });
+        // One return, behind the chimes: he stays held through the fades.
         v.extend(solved_1324());
+        v.push(Action::ReturnCamera { preset: -1, release: true });
         return v;
     }
     v.extend([
@@ -11089,10 +11092,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 if a != b {
                     out.actions.extend(plate2_1324(if a { 1 } else { 0 }, state));
                 }
-                out.actions.push(Action::ReturnCamera { preset: -1, release: true });
                 if a && b {
                     out.actions.extend(solved_1324());
                 }
+                out.actions.push(Action::ReturnCamera { preset: -1, release: true });
             }
         }
         // SPEC-0042 1381 pads (context 13; the station unsolved and the block group not finished; a
