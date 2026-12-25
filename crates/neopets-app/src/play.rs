@@ -20317,7 +20317,6 @@ impl Play {
         }
         // SPEC-0038 Behavior 10: a passing peer goes to state 3 with its partner.
         for (peer, with) in chats {
-            let rng = &mut self.rng;
             if let Some(e) = self.characters.iter_mut().find(|c| c.id == peer).and_then(|c| c.enemy.as_mut()) {
                 // The peer test excludes states 1, 2, 3, 19 and 21: a hidden peer in state 8 is
                 // pulled out of hiding into the chat, and hides again after it (R-0184).
@@ -21307,7 +21306,12 @@ impl Play {
         let ground = |x: f32, z: f32, c: f32| world.and_then(|w| w.ground_at(x, z, c));
         let rng = &mut self.rng;
         let mut draw = |lo: f32, hi: f32| rng.frange(lo, hi);
-        self.pools.entry(pack).or_default().spawn(s, &ground, &mut draw)
+        let made = self.pools.entry(pack).or_default().spawn(s, &ground, &mut draw);
+        // A coin with no place left (50 a world) goes straight to the purse; in the original it is lost.
+        if !made && !s.placed && neopets_sim::items::is_coin(s.id) {
+            return self.party_add(s.id, 1);
+        }
+        made
     }
 
     /// SPEC-0038 Behavior 34 parts B and D for a first death tick (no direct-item word and no
@@ -21559,12 +21563,11 @@ impl Play {
         if it.id == level::TREASURE_MAP && !user_map && self.state.maps.contains(&(it.map as u32 + 1)) {
             return;
         }
+        // The take's own give is left out: in the original an important dropped item (8, 70, 78, 79, 80 and 82) counts
+        // twice when it is picked up (SPEC-0021 Important-item give).
         if let Some(pool) = self.pools.get_mut(&pack) {
-            pool.take(i);
+            pool.collect(i);
         }
-        // The take's slot reset gives an important dropped item first (SPEC-0021 Important-item
-        // give); the pickup's own add follows, so such a pickup adds 2 (capped).
-        self.reset_gives(pack);
         if coin {
             let value = self.coins.1.iter().position(|&c| c == it.id).map_or(0, |k| self.coins.0[k]);
             if value > 0 {

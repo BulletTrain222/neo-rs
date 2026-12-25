@@ -422,9 +422,13 @@ impl Play {
         }
         let here = self.world.pack;
         for (pack, k, item) in finds {
-            self.treasure.found.insert((pack, k));
             let spawn = neopets_sim::items::Spawn { id: item, point: hero, placed: false, charm: false, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
+            // With all 50 item places taken nothing comes out, and the bed keeps its find for another time (the original
+            // counts it as found).
             let made = self.spawn_item(here, spawn);
+            if made || self.at_carry_limit(item) {
+                self.treasure.found.insert((pack, k));
+            }
             if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() {
                 println!("      CLOVER bed {k} of {pack} found item {item} at {hero:?} on tick {} (spawned {made})", self.ticks);
             }
