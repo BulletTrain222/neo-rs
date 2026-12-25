@@ -194,6 +194,8 @@ pub enum Action {
     /// `free` is the call's CTL compared with 1: true frees the entity when a one-shot clip ends
     /// (a forever loop never ends, so its CTL is never applied; SPEC-0030 row 104).
     EntityAnim { entity: usize, anim: u32, looped: bool, wait: bool, free: bool },
+    /// LoopEntityAnim at speed 0: the entity stands in the clip's first pose (777's three guards).
+    HoldPose { entity: usize, anim: u32 },
     /// GrabEntityControl (row 109): the script hold, the entity's clip left to finish.
     GrabEntity { entity: usize },
     /// ReleaseEntityControl (row 107) or ReturnEntityAnimToIdle (row 110): base state 1, idle.
@@ -636,10 +638,6 @@ const FADE: f32 = 0.5;
 
 fn fade_out() -> Action {
     Action::FadeOut { seconds: FADE, wait: true }
-}
-
-fn fade_in() -> Action {
-    Action::FadeIn { seconds: FADE, wait: true }
 }
 
 /// A camera play whose end mode the spec leaves out: mode 1 (held until the scene's return),
@@ -2981,7 +2979,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                 v.push(Action::LoadRegion { slot: 2, region: Some(781) });
                 // Slot A's three Brightvale guards are held, animation 53 looped for good.
                 v.push(Action::WaitLoads);
-                v.extend((0..=2).flat_map(|entity| [Action::GrabEntity { entity }, Action::EntityAnim { entity, anim: 53, looped: true, wait: false, free: false }]));
+                v.extend((0..=2).flat_map(|entity| [Action::GrabEntity { entity }, Action::HoldPose { entity, anim: 53 }]));
             } else {
                 v.push(Action::LoadRegion { slot: 0, region: Some(779) });
                 // Always: the original leaves King Hagen and his people out on every visit after 591 (SPEC-0045 777).
@@ -12243,10 +12241,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::DeactivateObj { obj: 1 },
                 Action::InitObjOn { obj: 0, end: false },
                 Action::HeroAnim { anim: 0, wait: false },
-                fade_out(),
+                Action::FadeOut { seconds: 1.0, wait: true },
                 Action::MoveHero { locator: 10 },
-                fade_in(),
                 Action::PlayCamera { track: 5, wait: false, end: 1, speed: 1.0 },
+                Action::FadeIn { seconds: 1.0, wait: false },
             ]);
         }
         // Routine 39 (trigger 4, entering, 222 set, 397 clear): 397, 396, line 177, 398; entity 0
@@ -12318,7 +12316,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 9 if state.flag(417) => Some(18),
                 _ => None,
             };
-            if let Some(j) = j {
+            // (Word 46: the set picked last; the same one again is left alone.)
+            if let Some(j) = j.filter(|&j| state.word(pack, 46) != j as i32) {
+                state.set_word(pack, 46, j as i32);
                 out.actions.extend([Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(1301 + j) }]);
             }
         }
@@ -15829,11 +15829,11 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         777 => {
             if state.word(pack, 2) == 1 && (6..=10).all(|e| state.ai_dead.contains(&e)) {
                 state.set_word(pack, 2, 2);
-                out.extend([Action::HoldHero, Action::FadeOut { seconds: 0.7, wait: true }]);
+                out.extend([Action::HoldHero, Action::FadeColour { out: true, colour: [255; 3], seconds: 0.7, wait: true }]);
                 out.extend([4, 3, 5, 6, 1, 2].map(|obj| Action::InitObjOn { obj, end: true }));
                 out.extend([Action::DeactivateObj { obj: 0 }, Action::LoadRegion { slot: 1, region: None }, Action::LoadRegion { slot: 1, region: Some(782) }, Action::MoveHero { locator: 15 }]);
                 out.extend([(13, 9), (1, 10), (0, 11), (11, 12), (2, 13)].map(|(entity, locator)| Action::MoveEntity { entity, locator, face: true }));
-                out.extend([wait(1.0), Action::FadeIn { seconds: 0.7, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::SetFlag { flag: 593, on: true }, Action::Message { line: 105 }, Action::GiveItem { item: 152, count: 1 }]);
+                out.extend([wait(1.0), Action::FadeColour { out: false, colour: [255; 3], seconds: 0.7, wait: false }, Action::ReturnCamera { preset: -1, release: true }, Action::SetFlag { flag: 593, on: true }, Action::Message { line: 105 }, Action::GiveItem { item: 152, count: 1 }]);
             }
         }
         // SPEC-0041 1078 Update: with 670 set, 40; a plate whose firer has left closes its doors
@@ -16106,7 +16106,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 if n >= RITUAL_TICKS {
                     state.set_word(pack, W1300_RITUAL, 0);
                     state.set(594, true);
-                    out.extend([fade_out(), Action::ReturnCamera { preset: -1, release: true }, fade_in()]);
+                    out.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::ReturnCamera { preset: -1, release: true }, Action::FadeIn { seconds: 1.0, wait: false }]);
                 }
             }
         }
@@ -21251,9 +21251,9 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
     }
     if pack == 777 {
         let mut v = talk_777(routine, state);
-        // In the quest state routines 1 to 3 loop animation 53 again after the line.
+        // In the quest state routines 1 to 3 hold animation 53 again after the line.
         if (1..=3).contains(&routine) && state.flag(592) && !state.flag(593) {
-            v.push(Action::EntityAnim { entity: [0, 1, 2][routine as usize - 1], anim: 53, looped: true, wait: false, free: false });
+            v.push(Action::HoldPose { entity: [0, 1, 2][routine as usize - 1], anim: 53 });
         }
         return v;
     }
@@ -24078,8 +24078,8 @@ mod tests {
         let mut s = GameState::default();
         s.set(592, true);
         let held = on_init(777, &mut s);
-        assert!(held.contains(&Action::LoadRegion { slot: 2, region: Some(781) }) && held.contains(&Action::EntityAnim { entity: 2, anim: 53, looped: true, wait: false, free: false }));
-        assert_eq!(on_talk(777, 2, &mut s).last(), Some(&Action::EntityAnim { entity: 1, anim: 53, looped: true, wait: false, free: false }));
+        assert!(held.contains(&Action::LoadRegion { slot: 2, region: Some(781) }) && held.contains(&Action::HoldPose { entity: 2, anim: 53 }));
+        assert_eq!(on_talk(777, 2, &mut s).last(), Some(&Action::HoldPose { entity: 1, anim: 53 }));
         s.ai_dead.extend(6..=10);
         let end = on_update(777, &mut s, false);
         assert!(end.contains(&Action::SetFlag { flag: 593, on: true }) && end.last() == Some(&Action::GiveItem { item: 152, count: 1 }));

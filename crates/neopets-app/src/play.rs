@@ -3364,6 +3364,8 @@ pub struct Play {
     /// (entity 8) on its first tick, before the King's region has bound it (SPEC-0041 985 CB3
     /// rule 4); without this the hold was lost and the King fought beside Gnarfas.
     pending_holds: std::collections::HashMap<(u32, usize), (u32, bool, u64)>,
+    /// Those of them that hold a pose (`Action::HoldPose`).
+    pending_pose: std::collections::HashSet<(u32, usize)>,
     /// SetAI_Agro and DisableInvisibility asked for an entity not bound yet, by (pack, entity): whether each was asked
     /// and the tick they lapse (300 ticks on: this build's bridge for its own binding order, as `pending_holds`),
     /// run in that order when the entity is bound. 1122's waves load their region and at once send its AIs at the hero
@@ -4878,6 +4880,7 @@ impl Play {
             pending_off: Default::default(),
             slot_off: Default::default(),
             pending_holds: Default::default(),
+            pending_pose: Default::default(),
             pending_agro: Default::default(),
             pending_navmesh: Vec::new(),
             juppie_words,
@@ -7029,6 +7032,15 @@ impl Play {
                     c.anim.play(anim);
                     return wait.then_some(Wait::EntityAnim(pack, entity, anim));
                 }
+                Action::HoldPose { entity, anim } => {
+                    self.execute(Action::EntityAnim { entity, anim, looped: true, wait: false, free: false }, pack);
+                    match self.entity_mut(pack, entity) {
+                        Some(c) => c.anim.set_rate(0.0),
+                        None => {
+                            self.pending_pose.insert((pack, entity));
+                        }
+                    }
+                }
                 Action::GrabEntity { entity } => {
                     let c = self.entity_mut(pack, entity)?;
                     c.held = true;
@@ -7038,6 +7050,17 @@ impl Play {
                 }
                 Action::ReleaseEntity { entity } => {
                     self.pending_holds.remove(&(pack, entity));
+                    self.pending_pose.remove(&(pack, entity));
+                    let near_first = {
+                        let hero = self.player.loco.position();
+                        let place = |k: usize| self.world.tags.iter().position(|&t| t as usize == k).and_then(|i| self.world.entries.get(i)).map(|e| e.0);
+                        neopets_sim::serpent::ANCHORS
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(n, ids)| place(ids[0]).map(|p| (n, (p[0] - hero[0]).hypot(p[2] - hero[2]))))
+                            .min_by(|a, b| a.1.total_cmp(&b.1))
+                            .is_some_and(|(n, _)| n == 0)
+                    };
                     let c = self.entity_mut(pack, entity)?;
                     c.held = false;
                     c.script_walk = None;
@@ -17869,11 +17892,15 @@ impl Play {
             let due: Vec<((u32, usize), u32, bool)> = self.pending_holds.iter().filter(|((p, e), _)| self.characters.iter().any(|c| c.pack == *p && c.entity == Some(*e))).map(|(&k, &(a, l, _))| (k, a, l)).collect();
             for ((p, e), anim, looped) in due {
                 self.pending_holds.remove(&(p, e));
+                let pose = self.pending_pose.remove(&(p, e));
                 if let Some(c) = self.entity_mut(p, e) {
                     c.held = true;
                     c.script_loop = looped;
                     c.script_walk = None;
                     c.anim.play(anim);
+                    if pose {
+                        c.anim.set_rate(0.0);
+                    }
                 }
             }
         }
