@@ -3033,6 +3033,7 @@
 - **The way out of rooms 1405, 1409, 1419 and 1425 (SPEC-0006 Where an interior's own exit door leads; December 2026 specs):** a door number the exterior doesn't have takes its entry record 0, and the exterior's activate-world routine moves the hero to the entrance he used. Traced in all four rooms: he comes out in front of the door.
 - **Loading between areas (SPEC-0026 Loading screen and transition fades, Area loading; December 2026 specs):** `start_job` starts the fade with the request (6 frames for a replaced exterior, 18 into a room, black at once out of one); the load comes in once the fade is over, holds the game until then, and fades in after it. Traced on 758: full black before the load, the hero stays where he was.
 - **Two dead doors, and the hero as a camera's target (SPEC-0006 Doors; SPEC-0030; December 2026 specs):** no prompt at 986 door 1 and 989 door 0; `CameraTarget::Hero` is his position.
+- **Atmosphere crossfade (SPEC-0046; December 2026 specs):** the stored eye is written on every frame, not only outside a fade. Unit test in atmosphere.rs.
 
 ## Verified
 

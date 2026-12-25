@@ -124,9 +124,9 @@ impl Selector {
 
     /// One frame's output for the current world `world` and its zones, from the eye `q`.
     pub fn select(&mut self, world: u32, zones: &[Zone], q: [f32; 3], flag: &dyn Fn(u16) -> bool) -> Output {
-        // 1. World change crossfade. The eye is stored again on every frame in the stored world;
-        // while a crossfade runs the stored world, eye and previous output are kept, and only
-        // the d > 50 case ends it. Back in the stored world during a crossfade the weight is 0
+        // 1. World change crossfade. The eye is stored again on every frame in the stored world,
+        // also after an unfinished crossfade; elsewhere the stored world, eye and previous output
+        // are kept while one runs, and only the d > 50 case ends it. Back in the stored world during a crossfade the weight is 0
         // (the working record) but the previous output stays frozen (SPEC-0028 section 11,
         // SPEC-0027 Edge cases, correction pass).
         let mut cross = None;
@@ -134,9 +134,7 @@ impl Selector {
             self.world = Some(world);
             self.eye = q;
         } else if self.world == Some(world) {
-            if !self.fading {
-                self.eye = q;
-            }
+            self.eye = q;
         } else {
             let d = (q[0] - self.eye[0]).hypot(q[1] - self.eye[1]).hypot(q[2] - self.eye[2]);
             if d > RANGE {
@@ -257,11 +255,11 @@ mod tests {
         let out = s.select(2, &blue, [50.0, 0.0, 0.0], &|_| false);
         assert!((out.b[0] - 160.0).abs() < 1e-3, "{:?}", out.b);
         // Back in world 1 during the fade: the working record, the previous output frozen; the
-        // next change fades from it (red, not the blue-ish output).
+        // next change fades from it (red, not the blue-ish output), from the eye there (d 5, w 0.9).
         let out = s.select(1, &red, [45.0, 0.0, 0.0], &|_| false);
         assert_eq!(out.b[0], 200.0);
         let out = s.select(2, &blue, [50.0, 0.0, 0.0], &|_| false);
-        assert!((out.b[0] - 160.0).abs() < 1e-3, "{:?}", out.b);
+        assert!((out.b[0] - 180.0).abs() < 1e-3, "{:?}", out.b);
         // A reset: the new world at once.
         s.reset();
         let out = s.select(2, &blue, [50.0, 0.0, 0.0], &|_| false);
