@@ -3038,6 +3038,7 @@
 - **758 (SPEC-0045; December 2026 specs):** the result line is said by the keeper, the four signs say lines 202, 204, 205 and 203, and leaving the wheel gives the normal camera back. Unit test `time_trial_ladder`.
 - **842's scenes (SPEC-0045; December 2026 specs):** the opening fades through white, the walks after the raid start together, and the thanks scene opens and closes as given. Unit tests of level.rs.
 - **1300, 777, 880 (SPEC-0045, 0030 LoopEntityAnim; December 2026 specs):** `Action::HoldPose` keeps an entity in a clip's first frame; 1300's fades take 1 s and its camera set isn't loaded twice; the library scene fades in its own colour. Unit tests of level.rs.
+- **1217 (SPEC-0045; December 2026 specs):** the arrival's fade depends on the act, the fight's scenes open and close as given, and the gate's record goes after the others. Unit tests of level.rs.
 
 ## Verified
 

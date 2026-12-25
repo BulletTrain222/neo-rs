@@ -19972,17 +19972,18 @@ fn burrows_init(state: &mut GameState) -> Vec<Action> {
 }
 
 /// SPEC-0045 1217 activate-world: in Act 3 routine 3 (fight due) sets the start bit; routine 4
-/// (not due) sets it, fades out at once, stops effects 10 to 23 and requests state 2 on gate 0.
+/// (not due) sets it, fades out at once, stops effects 10 to 23 and requests state 2 on gate 0. In Act 1 the start bit is
+/// the way in's own, and nothing there would end the fade: only the effects and the gate.
 fn burrows_activate(state: &mut GameState) -> Vec<Action> {
-    if !state.flag(83) {
+    let (due, act3) = (state.word(1217, 1) != 0, state.flag(83));
+    if act3 {
+        let w = state.word(1217, 0);
+        state.set_word(1217, 0, w | 1);
+    }
+    if due {
         return Vec::new();
     }
-    let w = state.word(1217, 0);
-    state.set_word(1217, 0, w | 1);
-    if state.word(1217, 1) != 0 {
-        return Vec::new();
-    }
-    let mut v = vec![Action::FadeOut { seconds: 0.0, wait: false }];
+    let mut v: Vec<Action> = act3.then_some(Action::FadeOut { seconds: 0.0, wait: false }).into_iter().collect();
     v.extend((10..=23).map(|slot| Action::StopEffect { slot }));
     v.push(Action::BurrowsRequest { kind: 1, index: 0, request: 2, inner: -1 });
     v
@@ -20040,14 +20041,14 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         // after the hero camera and after each of cameras 19 to 21. The wait before entity 8's loop
         // is not given (0.5 s is this build's).
         let held = PlayCamera { track: 18, wait: false, end: 1, speed: 0.0 };
-        v.extend([wait(1.0), HoldHero, FadeOut { seconds: 0.5, wait: true }, WaitLoads, ActivateEntity { entity: 8 }, wait(0.5), EntityAnim { entity: 8, anim: 2, looped: true, wait: false, free: false }]);
+        v.extend([wait(1.0), HoldHero, FadeOut { seconds: 0.0, wait: true }, WaitLoads, ActivateEntity { entity: 8 }, wait(0.5), EntityAnim { entity: 8, anim: 2, looped: true, wait: false, free: false }]);
         v.extend([Sleep { ticks: 3 }, held, LetterBox { on: true, seconds: 1.0, wait: false }, BossFight { instance: 9 }, MoveHero { locator: 1 }, LongFall, FadeIn { seconds: 0.5, wait: false }]);
         v.extend([PlayTarget { track: 8, wait: false, end: 1, speed: 1.0, target: CameraTarget::Hero }, wait(1.5), held]);
         v.extend([EntityAnim { entity: 8, anim: 21, looped: false, wait: true, free: false }, Equip { on: true }, EntityAnim { entity: 8, anim: 6, looped: false, wait: true, free: false }]);
         v.extend([EntityAnim { entity: 8, anim: 7, looped: false, wait: false, free: false }, ReleaseEntity { entity: 8 }, Sleep { ticks: 60 }]);
         v.extend(burrows_spawn(1));
         v.extend([19, 20, 21].into_iter().flat_map(|t| [camera(t), wait(1.5)]));
-        v.extend([FadeOut { seconds: 0.5, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera()]);
+        v.extend([FadeOut { seconds: 0.7, wait: true }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera()]);
         v.extend([FadeIn { seconds: 0.5, wait: false }, done(1)]);
         return v;
     }
@@ -20097,7 +20098,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         // its first CTL 1 call, ending its forever loop's hold.
         v.extend(farmers.map(|(entity, locator)| MoveEntityFree { entity, locator, face: true }));
         v.extend(farmers.map(|(entity, locator)| WalkEntity { entity, locator, wait: true, orient: true, stop: 1.1, free: true }));
-        v.extend([FadeIn { seconds: 0.5, wait: false }, camera(22), Converse { entity: 4, line: 0 }, Converse { entity: 5, line: 1 }, Converse { entity: 6, line: 4 }]);
+        v.extend([FadeIn { seconds: 0.5, wait: true }, camera(22), Converse { entity: 4, line: 0 }, Converse { entity: 5, line: 1 }, Converse { entity: 6, line: 4 }]);
         v.extend([FadeOut { seconds: 0.7, wait: true }, DeactivateEntity { entity: 6 }, DeactivateEntity { entity: 5 }, DeactivateEntity { entity: 4 }, release_camera()]);
         v.extend([Equip { on: false }, LetterBox { on: false, seconds: 0.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, done(3)]);
         return v;
@@ -20109,17 +20110,17 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         state.set(147, true);
         let mut v = vec![HoldHero, FadeOut { seconds: 1.0, wait: true }, LetterBox { on: true, seconds: 1.0, wait: false }, camera(14), MoveHero { locator: 93 }];
         v.extend([FadeIn { seconds: 0.5, wait: false }, wait(0.5), anim(0, true), LevelState { flag: 18, on: true }, Sleep { ticks: 20 }, camera(10)]);
-        // The eleven main records closed one at a time; gate 1 and the cage are closed after
-        // them (their place in the outro is not given; Medium).
+        // The eleven main records closed one at a time; the cage and gate 1 each under their own camera.
         v.extend((0..11u8).flat_map(|index| [BurrowsClose { index }, Sleep { ticks: 15 }]));
-        v.extend([BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 }, BurrowsRequest { kind: 2, index: 0, request: 4, inner: -1 }]);
-        v.extend([wait(2.0), DeactivateEntity { entity: 7 }, camera(15), WalkHero { locator: 94, wait: true, orient: false }, wait(2.0)]);
+        v.extend([wait(2.0), DeactivateEntity { entity: 7 }, camera(15), WalkHero { locator: 94, wait: true, orient: false }]);
+        v.extend([BurrowsRequest { kind: 2, index: 0, request: 4, inner: -1 }, wait(2.0)]);
         v.extend(cut(17));
         v.extend([MoveHero { locator: 92 }, MoveEntity { entity: 3, locator: 91, face: true }, Converse { entity: 3, line: 10 }, camera(16)]);
         v.extend([Converse { entity: 3, line: 11 }, camera(17), Converse { entity: 3, line: 12 }, Converse { entity: 3, line: 13 }]);
         // Entity 3's CTL 0 placement at 91 is freed by this CTL 1 walk (SPEC-0045 1217).
         v.extend([WalkEntity { entity: 3, locator: 95, wait: false, orient: false, stop: 1.1, free: true }, wait(2.0)]);
         v.extend(cut(14));
+        v.push(BurrowsRequest { kind: 1, index: 1, request: 4, inner: -1 });
         v.extend([wait(2.0), FadeOut { seconds: 0.7, wait: true }, DeactivateEntity { entity: 3 }, release_camera()]);
         v.extend([LetterBox { on: false, seconds: 0.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, done(3)]);
         return v;
@@ -20147,7 +20148,8 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         }
         busy(state);
         let death = [BurrowsRequest { kind: 0, index: 0, request: -1, inner: 3 }, WaitInner { index: 0 }, BurrowsRequest { kind: 0, index: 0, request: -1, inner: 4 }];
-        let open = |track| [FadeOut { seconds: 0.7, wait: true }, camera(track), LetterBox { on: true, seconds: 1.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, wait(0.7)];
+        let open = |track| [FadeOut { seconds: 0.7, wait: true }, camera(track), LetterBox { on: true, seconds: 0.0, wait: false }, FadeIn { seconds: 0.5, wait: false }, wait(0.7)];
+        let close = |line| [Message { line }, FadeOut { seconds: 0.7, wait: true }, FadeIn { seconds: 0.4, wait: false }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera()];
         let mut v = Vec::new();
         match (act3, req) {
             (true, 4) => v.extend(death),
@@ -20156,11 +20158,11 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
                 v.extend(open(10));
                 v.extend(death);
                 v.extend(cut(6));
-                v.extend([Message { line }, FadeOut { seconds: 0.7, wait: true }, FadeIn { seconds: 0.4, wait: false }, LetterBox { on: false, seconds: 1.0, wait: false }, release_camera()]);
+                v.extend(close(line));
             }
             (false, _) => {
                 v.extend(open(6));
-                v.extend([Message { line }, LetterBox { on: false, seconds: 1.0, wait: false }, release_camera()]);
+                v.extend(close(line));
             }
         }
         v.extend([LevelState { flag, on: true }, Bits { word: 0, set: 1 << partner, clear: BUSY }]);
