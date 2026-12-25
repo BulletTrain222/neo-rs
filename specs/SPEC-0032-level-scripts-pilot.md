@@ -1,11 +1,11 @@
 # SPEC-0032: Level scripts (pilot set)
 
-- Answers: R-0318 (CTL per site, pack 1055); proactive (level script behavior; pilot of 20 modules), correction pass 2026-11-28, proactive (checklist pass 2026-11-29), D370
+- Answers: D995 (module 851 chooser, slot numbers of every load); R-0318 (CTL per site, pack 1055); proactive (level script behavior; pilot of 20 modules), correction pass 2026-11-28, proactive (checklist pass 2026-11-29), D370; D949
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
-- Confidence: per section. Host call names and argument order: High. Trigger record state values (1 = entered): Medium-High. Argument values listed per module: High unless marked. All host calls and arguments are as given by each module's host-call records. Slot rules: High for SlotCreate's return value, for the rejection of out-of-range slots and for the absence of any remap on the call path; a load through a slot word (file value -1, never written by any reachable part of the module) does nothing (High for 851). Remaining Medium items are the open questions below.
+- Confidence: per section. Host call names and argument order: High. Trigger record state values (1 = first fire): High (Open question 5). Argument values listed per module: High unless marked. All host calls and arguments are as given by each module's host-call records. Slot rules: High for SlotCreate's return value, for the rejection of out-of-range slots and for the absence of any remap on the call path; a load through a slot word (file value -1, never written by any reachable part of the module) does nothing (High for 851). No Medium item is left.
 
-## Revision, 2026-11-28
+## Revision, 2026-12-24
 
 Changed since the copy in the clean side's specs folder:
 
@@ -19,6 +19,9 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Open question 13: a slot below the created count always has a buffer; the open case is a slot from the created count up to the capacity.
 - (correction pass) Camera calls of packs 797, 950, 1055, 1080 and 1254: the first argument is a camera track index (the text called it a mode). Pack 950's SetToNormalCamera is the preset form (preset 10, hero not released), not a distance; pack 950 has no locator 10. Pack 1080's ReturnToNormalCamera preset 2 pulls the eye to locator 2.
 - (correction pass) Pack 1080 timing: the hero-animation call yields one tick, so the look-at camera lasts one tick before the shake and the preset-2 return end it.
+- (correction pass) The last value of the play calls is a speed factor, not seconds (packs 797, 950, 1055, 1080, 1254); pack 950's fall plays at speed 0.5.
+- (correction pass) The world-swap codes 1253, 753 and 1098 are pack numbers compared with an area slot number, so they can never match. Pack 851's chooser is not started by the host. The start and stop lists of all 20 modules are empty (High). Open question 13 resolved.
+- (correction pass) Module 851 chooser never starts, and every slot load on the disc uses a stored slot number: both now High.
 - (U2) Pack 1055: added the CTL value of every hero call (all four pass 1).
 - (U3) Modules 1080, 1159 and 1170 now state the control value of every hero and entity call that plays reach (all CTL 1; the loop in 1159 is a forever loop, so its value is never applied).
 - (U4) Module 1254 section: added the control argument of its hero calls (both 1).
@@ -40,7 +43,7 @@ Times are seconds unless marked as ticks or frames. The game tick is 60 Hz (SPEC
 
 - Each module has a load hook and an unload hook that run its own start and stop lists (function-pointer lists in module data, filled by the loader). In all 20 pilot modules these lists are empty at load, so the hooks have no observable effect and need no implementation.
 - A once-only guard keeps the lists from running twice. No behavior depends on it here.
-- Confidence: High for the list layout; Medium for "empty at load" (from each module's data, not observed at run time).
+- Confidence: High for the list layout and for "empty at load" (the first entry of both lists is zero in the file of each of the 20 modules, and nothing in a module writes to a list).
 
 ## Host API used by this set (names as in the host table)
 
@@ -49,6 +52,7 @@ Argument conventions (from the host signatures, values from the modules):
 - WAIT mode: 0 = do not wait for the action to finish, 1 = yield until it finishes (the host tests it for non-zero). One exception to "returns at once": PlayHeroAnim always yields one tick first, also with 0 (SPEC-0030). Other values not seen.
 - CONTROL mode, CAMERA_WAIT mode: passed through as raw integers (values 0 and 1 in this set). CONTROL is compared with 1; CAMERA_WAIT is the end mode of a scripted camera play, 0, 1 or 2 on disc (SPEC-0030, Layout 2.1).
 - Sleep(frames): yields that many ticks. Wait(seconds): yields trunc(seconds × 60) ticks, one single-precision multiply by the tick rate 60 (SPEC-0030, Seconds to ticks).
+- "speed s" as the last value of PlayCamera, PlayLookAtPlayerCamera and PlayAnim is a playback speed factor, not a time: a track or clip of length L seconds takes L / s seconds (SPEC-0030 rows 2 and 34; High). The fade calls take a length in seconds.
 - Boolean arguments are 0 or 1.
 - WORLD handle: the value passed to init (or to the registration call) is passed through as the world argument of later calls.
 - Trigger callbacks receive a COLLIS record. Its state word (offset 0x10 in the record) is 1 on the first fire (the other values are in SPEC-0030, section 3). Its object word (offset 0x1C) is non-zero only when the selected hero's own body contact fired the trigger; it is zero for hero shots, other characters, movable blocks, projectiles and forced fires (High). The tests are the callback's own: most callbacks of this set act only when the object pointer is non-null, some testing whether the state is 1 and others whether it is not zero, as written per module; the callbacks of 685 and 1255 test neither.
@@ -104,11 +108,11 @@ Each module section lists: family; init steps in order; each registered callback
 - Init: registers a world-swap callback (W1) on the world.
 - W1 (world swap, receives a record whose first word is an event code):
   - Always prints one debug line with the event code.
-  - If the event code is 1253: MoveHero(locator 0, flag 1, control 1, extra 1); PlayCamera(track 6, wait 0, camera wait 0, 1.0 s); PlayHeroAnim(animation 136, wait 0, control 1); Wait(3.0 s); ReturnToNormalCamera(-1, flag 1).
+  - If the event code is 1253: MoveHero(locator 0, flag 1, control 1, extra 1); PlayCamera(track 6, wait 0, camera wait 0, speed 1.0); PlayHeroAnim(animation 136, wait 0, control 1); Wait(3.0 s); ReturnToNormalCamera(-1, flag 1).
   - Any other code: debug line only.
 - Update and exit: nothing.
 - Confidence: High (all calls and arguments).
-- Open: what event code 1253 is (the sinkhole fall, most likely).
+- Resolved: 1253 is a world-pack number (the exterior Werelupe Sinkholes), but the word the engine passes is an area slot number from 0 to 193, so the comparison can never succeed; and no live script starts a transition scene, so W1 never runs in play (High; Open question 6).
 
 ### 685: Transition, two triggers set the transition map
 
@@ -117,7 +121,7 @@ Each module section lists: family; init steps in order; each registered callback
 - T0 (trigger 0): RegisterTransitionMap(54). No state test; fires on any call the engine makes for that trigger.
 - T1 (trigger 1): RegisterTransitionMap(43). No state test.
 - Update and exit: nothing.
-- Confidence: High for the calls and their order; Medium for "no state test" (the callbacks take no branch).
+- Confidence: High for the calls, their order and "no state test" (neither callback has a branch).
 
 ### 1255: Transition, flag-gated transition map
 
@@ -153,9 +157,9 @@ Each module section lists: family; init steps in order; each registered callback
   - Else if flag 57 is set: SlotLoad(W, slot, set 2, keep 1, activate 1), with debug lines.
   - Else if flag 53 is set: SlotLoad(W, slot, set 0, keep 1, activate 1), with debug lines before and after.
   - Else: print a debug line and load nothing.
-- Edge: the slot word the chooser reads has the file value -1, and no reachable part of the module writes a slot-create result into it. Each load would therefore do nothing in the original (Slot rules). The three loads sit in the module's first routine, which no named export or callback starts (Open). The fifth argument of each load is 1.
+- Edge: the slot word the chooser reads has the file value -1, and no reachable part of the module writes a slot-create result into it. Each load would therefore do nothing in the original (Slot rules). The three loads sit in the module's first routine, which no named export or callback starts (High; Open question 7). The fifth argument of each load is 1.
 - Confidence: High that nothing in the module calls it; High for the chooser rules.
-- Open: is this a leftover from a removed thread, or started by the host by name?
+- Resolved: the host does not start it by name; it looks up only the three family names (SPEC-0030, Which level routines run in play), so a rewrite leaves the chooser out (High).
 
 ### 816: Transition, breakable switch and pickup flag
 
@@ -191,7 +195,7 @@ Each module section lists: family; init steps in order; each registered callback
 - S2 (trigger 2): always prints a diagnostic line (text not given).
   - If the object is non-null and state is 1:
     1. Sleep(15 frames).
-    2. PlayLookAtPlayerCamera(track 4, wait 0, camera wait 1, 1.0 s).
+    2. PlayLookAtPlayerCamera(track 4, wait 0, camera wait 1, speed 1.0).
     3. PlayHeroAnim(animation 137, wait 0, control 1).
     4. StartCameraShakeMode(shake type 0, duration 0.3 s, strength 0.3).
     5. ReturnToNormalCamera(2, flag 1).
@@ -212,16 +216,16 @@ Each module section lists: family; init steps in order; each registered callback
   - If the event code is 1098:
     1. MoveHero(locator 1, flag 1, control 1, extra 1).
     2. ActivateObj(object 0, flag 0).
-    3. PlayCamera(track 4, wait 0, camera wait 1, 1.0 s).
-    4. PlayAnim(object 0, wait 0, 1.0 s).
+    3. PlayCamera(track 4, wait 0, camera wait 1, speed 1.0).
+    4. PlayAnim(object 0, wait 0, speed 1.0).
     5. Sleep(60 frames).
     6. WalkHero(locator 2, wait 1, control 1).
     7. Sleep(60 frames).
   - Otherwise:
     1. MoveHero(locator 3, flag 1, control 1, extra 1).
     2. ActivateObj(object 0, flag 0).
-    3. PlayCamera(track 5, wait 0, camera wait 1, 1.0 s).
-    4. PlayAnim(object 0, wait 0, 1.0 s).
+    3. PlayCamera(track 5, wait 0, camera wait 1, speed 1.0).
+    4. PlayAnim(object 0, wait 0, speed 1.0).
     5. Sleep(60 frames).
     6. WalkHero(locator 0, wait 1, control 1).
     7. Sleep(60 frames).
@@ -272,22 +276,22 @@ Each module section lists: family; init steps in order; each registered callback
 - W1 (world swap, first word is the event code): always prints a diagnostic line (text not given).
   - If the event code is 753:
     1. Debug line.
-    2. PlayCamera(track 4, wait 0, camera wait 0, 1.0 s).
+    2. PlayCamera(track 4, wait 0, camera wait 0, speed 1.0).
     3. MoveHero(locator 1, flag 1, control 1, extra 1).
     4. Debug line.
     5. ActivateObj(object 0, flag 0).
-    6. PlayAnim(object 0, wait 0, 1.0 s).
+    6. PlayAnim(object 0, wait 0, speed 1.0).
     7. Debug line.
     8. WalkHero(locator 0, wait 1, control 1).
     9. Debug line.
     10. ReturnToNormalCamera(-1, flag 1).
   - Otherwise:
     1. Debug line.
-    2. PlayCamera(track 5, wait 0, camera wait 0, 1.0 s).
+    2. PlayCamera(track 5, wait 0, camera wait 0, speed 1.0).
     3. MoveHero(locator 0, flag 1, control 1, extra 1).
     4. Debug line.
     5. ActivateObj(object 0, flag 0).
-    6. PlayAnim(object 0, wait 0, 1.0 s).
+    6. PlayAnim(object 0, wait 0, speed 1.0).
     7. Debug line.
     8. WalkHero(locator 1, wait 1, control 1).
     9. Debug line.
@@ -301,7 +305,7 @@ Each module section lists: family; init steps in order; each registered callback
 - Init: ControlThreadsAllocate(world, 1); ControlThreadStart(world, thread F, arg world); RegisterScriptTrigger(world, S0, index 0).
 - Thread F (runs once):
   1. StartHeroLongFall().
-  2. PlayCamera(track 4, wait 1, camera wait 1, 0.5 s).
+  2. PlayCamera(track 4, wait 1, camera wait 1, speed 0.5): the track runs at half speed, so the wait is twice the track's length.
   3. Wait(0.5 s).
   4. SetToNormalCamera(preset 10, release 0). This is the two-argument form, which behaves as ReturnToNormalCamera (SPEC-0030 rows 33 and 35): the 10 is a locator preset, not a distance. Pack 950 has only 2 locators, so no preset applies; the play stops, the camera returns to the normal follow and this call does not release the hero.
   5. ReturnHeroAnimToIdle().
@@ -396,7 +400,7 @@ No other pilot module reads or writes a flag. No module of this set clears a fla
 - Two registrations on the same trigger index (1255 index 4): the later one replaces the earlier one (SPEC-0030 row 250). High.
 - Callbacks that do not test the entered state fire on every engine call for that trigger (685, 1255). The clean side should follow the same rule.
 - Slot word with file value -1 (851, the only load of this set through a slot word that no reachable part of the module writes): the loads do nothing in the original (Slot rules). High for the reachable paths.
-- Slot numbers at or above the created count do not spawn characters on activation (Slot rules). Loads of slots without a SlotCreate buffer are not covered here (Open question 13).
+- Slot numbers at or above the created count do not spawn characters on activation (Slot rules). A load into a slot without a SlotCreate buffer loads nothing, and no shipped script makes one (Open question 13).
 - Debug lines are printed only in the original's debug path. The clean side may print them or skip them; they carry no game state.
 
 ## Test vectors
@@ -416,11 +420,11 @@ No other pilot module reads or writes a flag. No module of this set clears a fla
 3. Resolved: an eWorlds id is an area slot; the slot names its world pack and the pack's map area gives its name (SPEC-0006 "Area names", SPEC-0051 "Map area names"). 5 = pack 691 (transition), Farm Road; 68 = pack 909 (exterior), Ellis Family Farm; 72 = pack 951 and 73 = pack 955, both interiors inside Ellis Family Farm (SPEC-0045, pack 909 doors; High); 106 = pack 1098 (exterior), no map area of its own, and its script registers map areas 48 and 49 (Meridell Castle 1st Floor and Meridell Castle 2nd Floor); 107 = pack 1121 (transition), Meridell Castle 2nd Floor (High).
 4. Resolved: a later registration on the same index replaces the earlier one, because registering writes the callback into that index's trigger record (SPEC-0030 row 250). In 1255 index 4 runs TM5b; both routines set map 5 (High).
 5. Resolved: the trigger state values are 0 idle, 1 first fire, 2 repeated fire and 3 decaying toward 0 (SPEC-0030 Layout 3). The pilot uses only "1" (first tick of contact) and "non-zero", which is true for the ticks of contact and the short decay after the last fire (High).
-6. Resolved: the three codes are compared inside world-swap scene callbacks (registered by the transition packs 797, 908, 1055 and 1254), and those callbacks run only when a script starts a transition scene. No live script call does that, so the callbacks never run and the codes 1253, 753 and 1098 are never delivered in play (High; SPEC-0030 rows 268, 273 and 283). The numbers look like world-pack numbers (1098 is an exterior pack, 1253 sits next to the transition pack 1254), and the 1253 branch of pack 1254 reads as a sinkhole fall (hero to locator 0, camera 6, hero animation 136), but this is moot while the callbacks are unreachable (Medium).
-7. Module 851: Resolved (proactive (open close-out); Medium-High): no host path starts its chooser. The host runs only the load hook (whose start list is empty), the family Init, Update and Exit, and the callbacks and threads those register (SPEC-0030, Which level routines run in play); none of them reaches the routine that holds the three loads, so it is dead code and the no-op verdict stands. The intended slot id is not encoded anywhere (unknowable; the word is never stored).
+6. Resolved: the three codes are compared inside world-swap scene callbacks (registered by the transition packs 797, 908, 1055 and 1254), and those callbacks run only when a script starts a transition scene. No live script call does that, so the callbacks never run and the codes 1253, 753 and 1098 are never delivered in play (High; SPEC-0030 rows 268, 273 and 283). The numbers are world-pack numbers, while the word the engine passes is an area slot number (0 to 193), so none of the comparisons could succeed even if a scene were started (High; SPEC-0037, module 908 and Open question 5): 797 and 1055 would always take their "Otherwise" path, and 1254 would only print its debug line. Rewrite choice: leave these callbacks out.
+7. Module 851: Resolved (High): no host path starts its chooser. The host runs only the load hook (whose start list is empty), the family Init, Update and Exit, and the callbacks and threads those register (SPEC-0030, Which level routines run in play); none of them reaches the routine that holds the three loads, so it is dead code and the no-op verdict stands. The intended slot id is not encoded anywhere (unknowable; the word is never stored).
 8. Resolved for quest flags: a flag that is a quest row's start or done flag takes that row's title (SPEC-0049 "Titles and flag glosses"). 252 = done Audience with the King, start Need Research; 259 = start Repair Brightvale Bridge; 265 = done Repair Brightvale Bridge; 273 = done Get Illusen's Charm; 481 = start A Magic Skull; 482 = done/start A Magic Skull; 516 = start Mayor's Broken Watch; 517 = done/start Mayor's Broken Watch (High). The other flags used here (e.g. 39, 53, 57, 58, 220, 258, 266, 274, 659) are not quest start or done flags and have no name source on disc.
 9. Resolved: module 1080 passes 2 to ReturnToNormalCamera on all three paths (object null, state not 1, entered); the value is set on every path, so no stale argument is involved (High).
 10. Resolved: transition map ids are map-area ids, the name the map page shows, not world ids (SPEC-0051 "Map area names"). 43 = Ruined Caves; 54 = Oubliette; 5 = Werelupe Burrows Upper; 7 = Werelupe Burrows Lower (High).
 11. SlotCreate's return value is the slot number of the buffer it reserves, in creation order, or -1 when no buffer is left (Slot rules). The call path does not remap -1 (High). A load through a slot word (file value -1) does nothing only where no reachable part of the module writes a slot-create result into that word (module 851, dormant). This also answers SPEC-0037 open question 1.
 12. The fifth argument of SlotLoad (activate) is 1 in every pilot load.
-13. Every slot below the created count has a buffer, because the count rises only when SlotCreate reserves one. A slot number from the created count up to n - 1 (n as given to SlotAllocate) has no buffer, so a load into it has no read target; its result is not covered here (Open; SPEC-0030 row 205 and its Open question 28).
+13. Every slot below the created count has a buffer, because the count rises only when SlotCreate reserves one. A slot number from the created count up to n - 1 (n as given to SlotAllocate) has no buffer, so a load into it has no read target; nothing is loaded and the call returns 0. No shipped script makes such a call: every load takes its slot from a word that holds a SlotCreate result, or from one that is never stored and stays -1 (Resolved, High; SPEC-0030 row 205 and its Open question 28).

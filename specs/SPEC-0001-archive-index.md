@@ -1,18 +1,21 @@
 # SPEC-0001: GAMEFILE.DAT archive index
 
-- Answers: R-0001; proactive (open close-out); D142
+- Answers: R-0001; proactive (open close-out); D142; D958; D986
 - Status: Draft
 - Disc build: SCUS-97367 v1.00. Check before trusting fixed locations:
   - `SCUS_973.67` SHA-256 = `a8cc770cf6157f7a67672eea71ed1b631bf780e7d684802956ccab24b71d8f25` (required)
   - `GAMEFILE.DAT` SHA-256 = `8a25924d197693052382380e52115b6c9f32f21a4d2eaef2f61ea4fdd5ad98c7` (optional; 1.9 GB, so slow)
   - `SYSTEM.CNF` SHA-256 = `436c88f3136e4b4d9a942653f0cedd7bbbfa6bdf79acf0fcf614c19c20b17f19` (optional, cheap)
-- Confidence: High (the layout matches the real bytes exactly; see Behavior). Medium for the edge cases.
+- Confidence: High (the layout matches the real bytes exactly; see Behavior), also for the edge cases, which follow the archive reader's code.
 
-## Revision, 2026-11-28
+## Revision, 2026-12-24
 
 Changed since the copy in the clean side's specs folder:
 
 - (correction pass) Read queue: only whole-resource reads are queued (sound banks and streams are not); a blocking caller waits for the whole queue; the per-pass step pauses while a sound bank loads. The unchecked lookups include the size query; the one-past-the-end allowance belongs to a separate entry lookup used by the emote tables. The boot loader skips item-stream indices 0 and 2.
+- (correction pass) Behavior: Raised from Medium to High, with the difference between a blocking and a queued read.
+- (correction pass) Behavior: added: the step is also skipped while a movie is queued; 16 requests at most; four steps at least for a queued disc read.
+- (correction pass) Edge cases and the use of the three small index tables raised to High.
 
 ## Summary
 
@@ -57,9 +60,9 @@ Invariants on this build (good for self-checks):
   4. Reports `count[n] × 2048` as the number of bytes loaded.
 - Some callers ask only for the size (`count × 2048`) so they can reserve a buffer first. A few take the largest size over a range of resource numbers.
 - Sound banks and streamed audio use the same table. They take the resource's LBA and sector count from it and stream straight from the disc.
-- Whole-resource reads go through a first-in, first-out request queue. A request names the table, the resource number, a destination buffer and an optional completion callback. A blocking caller waits until the whole queue is empty (its own request is the last one), stepping the queue once per vertical blank, and gets its byte count back; a queued caller returns at once and the queue advances one step per main-loop pass (start the head read, poll it, then run the callback and drop the request). A request started by the per-pass step uses a non-blocking sector read that is polled; one started while a blocking caller is waiting uses a blocking sector read. The per-pass step is skipped while a sound bank is being read from the disc. Sound banks and audio streams do not go through this queue (next bullets). Every request reports `count[n] × 2048` taken from the index; the sector read itself is never compared with the buffer size the caller supplied, so callers size their buffers from the index (High; the sound-bank hold Medium-High).
-- A sector read that fails is repeated until it succeeds: the game prints a message, waits for the drive to settle and issues the same read again. There is no give-up path (Medium).
-- Three smaller index tables of the same 8-byte form exist inside the path-record resource 533 (its three type-43 chunks, SPEC-0024). In file order they belong to resource 144, resource 145 and resource 576. A table's payload holds a u32 entry count at payload offset 0x100, followed from payload offset 0x104 by (start sector, sector count) pairs. Each start is relative to the first sector of its resource, not of GAMEFILE.DAT: the base is that resource's own start. Lookup works as for the main table; the emote-clip queue first uses the checked entry lookup (Edge cases) and ignores a position whose length is zero. What the entries address in each resource is specified with the emote banks (SPEC-0009) and the book records (SPEC-0024) (Medium for the use; High for the table construction).
+- Whole-resource reads go through a first-in, first-out request queue. A request names the table, the resource number, a destination buffer and an optional completion callback. A blocking caller waits until the whole queue is empty (its own request is the last one), stepping the queue once per vertical blank, and gets its byte count back; a queued caller returns at once and the queue advances one step per main-loop pass (start the head read, poll it, then run the callback and drop the request). A request started by the per-pass step uses a non-blocking sector read that is polled; one started while a blocking caller is waiting uses a blocking sector read. The per-pass step is skipped while a sound bank or sound block is being loaded from the disc and while a movie is queued. At most 16 requests fit in the queue; a queued disc read takes at least four steps (SPEC-0008, Asynchronous read queue). Sound banks and audio streams do not go through this queue (next bullets). Every request reports `count[n] × 2048` taken from the index; the sector read itself is never compared with the buffer size the caller supplied, so callers size their buffers from the index (High).
+- A sector read that fails is repeated until it succeeds: the game prints a message, waits until the drive is ready and issues the same whole read again. A blocking read waits on the spot; a queued read asks for drive readiness once per queue step, so the game keeps running while the queue is held. There is no give-up path (High).
+- Three smaller index tables of the same 8-byte form exist inside the path-record resource 533 (its three type-43 chunks, SPEC-0024). In file order they belong to resource 144, resource 145 and resource 576. A table's payload holds a u32 entry count at payload offset 0x100, followed from payload offset 0x104 by (start sector, sector count) pairs. Each start is relative to the first sector of its resource, not of GAMEFILE.DAT: the base is that resource's own start. Lookup works as for the main table; the emote-clip queue first uses the checked entry lookup (Edge cases) and ignores a position whose length is zero. What the entries address in each resource is specified with the emote banks (SPEC-0009) and the book records (SPEC-0024) (High: start-up binds the first table to resource 144, the second to 145 and the third to 576, and the book reader reads its numbers through the third).
 
 ## Edge cases and error handling
 

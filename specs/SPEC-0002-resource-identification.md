@@ -1,11 +1,11 @@
 # SPEC-0002: Identifying resource types in GAMEFILE.DAT
 
-- Answers: R-0002; proactive (open close-out); proactive (load routes and walk steps re-check 2026-11-29); proactive (world walk and boot load re-check 2026-11-29); D142; D187
+- Answers: R-0002; proactive (open close-out); proactive (load routes and walk steps re-check 2026-11-29); proactive (world walk and boot load re-check 2026-11-29); D142; D187; D771; D958; D986
 - Status: Draft
 - Disc build: SCUS-97367 v1.00 (same fingerprint as SPEC-0001)
-- Confidence: per section. Chunk container layout: High. Family classification: High. Load routes of fixed resources: Medium (per line). Meaning of each chunk type: Low to Medium. Per-type steps of the chunk-tree walk (shader list, texture and object-container handlers): Medium. Boot pictures in the executable and the unused whole-resource expansion: High.
+- Confidence: per section. Chunk container layout: High. Family classification: High. Load routes of fixed resources: High. Meaning of each chunk type: High. Per-type steps of the chunk-tree walk (shader list, texture and object-container handlers): High. Boot pictures in the executable and the unused whole-resource expansion: High.
 
-## Revision, 2026-11-28
+## Revision, 2026-12-24
 
 Changed since the copy in the clean side's specs folder:
 
@@ -16,6 +16,12 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Per-type chunk walk steps: confidence raised to High for the character outfit walk, which was checked step by step.
 - (correction pass) Chunk walk: the world-pack walk confirmed (High); header byte 14 is read as the type-3 display slot and the type-8 child role id, so bytes 12 to 15 are not wholly unread.
 - (correction pass) Never-loaded claim for resources 0 and 528: all routes that give a resource number are listed and none can give them; a force flag on an area-load request would read resource 0 but is never set. Map-picture numbering confirmed on the disc.
+- (correction pass) Chunk-type table confidence raised where other specs settle the use: type 2 and 4 High; type 31 carries the same generic name on all 191 game-level packs and a different one on the front-end pack, and nothing selects behaviour by the name; type 33 is the stencil shadow hull block (SPEC-0046); the small world-pack effect groups of worlds 906, 1246, 1250 and 1254 are High. Resources 520 to 525 are the hero action tables, read by the hero resource set-up. Resources 492 to 503 are read six per hero; resource 526 is read right after header 492 by the skeleton loader as that skeleton's main clip group. The outfit loader pads its buffer reservation to the largest outfit resource of the ranges 504 to 511 and 512 to 519.
+- (correction pass) Per-type steps, resources 504 to 519: The reservation was given in sectors; it is the size in bytes, sector count times 2,048, of the largest outfit.
+- (correction pass) Chunk type table, row 34: It said nothing starts an effect from the groups of worlds 906, 1246, 1250 and 1254. Every definition is a standing effect of its world, shown while its zone is visible.
+- (correction pass) Chunk type 18 is the skeleton table (model-set wrapper), not model geometry.
+- (correction pass) Resource 491 identified: the memory-card icon file (standard save-icon format, one shape, one frame, 1,647 vertices).
+- (correction pass) Labels raised to High: types 30, 32, 33, 40 and 41, the front-end walk of resource 532, resources 528, 544 to 575 and 576, music stream layout, sound banks, headerless sections; type lists of the item, dome and book loaders added.
 - Corrections from the 2026-11-14 verification pass that had not reached that copy (each statement was re-checked against the game then). Sections: Behavior.
 
 ## Summary
@@ -39,8 +45,8 @@ Every resource is a sector-aligned slice of `GAMEFILE.DAT`, located through SPEC
 | Headerless clip banks | none | 7 | 493, 495, 497, 499, 501, 503, 526 (843 clip entries; SPEC-0005) |
 | Headerless skeleton headers | none | 6 | 492, 494, 496, 498, 500, 502 (SPEC-0005) |
 | Plain ASCII text | none | 1 | 527 |
-| Headerless hero action tables | none | 6 | 520–525 (role Medium) |
-| Headerless blob (card-file data) | none | 1 | 491 (51,200 bytes; its size equals the save array rounded up to whole sectors. The game reads it once at start-up, as the first step of creating the memory-card save file, into a work buffer. The card-file description it builds names the first 49,858 bytes of that buffer as file data. Its contents are not a save image and are not decoded; the rewrite does not need it, because it writes its own saves; Medium) |
+| Headerless hero action tables | none | 6 | 520–525 (role High: the six hero action tables, one per hero family of Tor and Roberta, 2,048 bytes each, read by the hero action-table loader; SPEC-0005) |
+| Headerless save icon | u32 LE 0x00010000 | 1 | 491 (51,200 bytes, of which the first 49,858 are the file). It is the memory-card icon file `icon1.ico` in the console's standard save-icon format: one shape of 1,647 vertices, one animation frame, then a packed 128 by 128 picture. The game reads it once at start-up into a work buffer and writes it unchanged beside the save, and the card description names it for all three icon states (normal, copy, delete; SPEC-0025). The rewrite does not need it, because it writes its own saves; High) |
 | Headerless item/drop configuration | no magic; little-endian item-record count 208 at +0x00 | 1 | 529 (format: SPEC-0021, “Item config table”) |
 | Headerless species/monster table | little-endian row-type count 112 at +0x00, followed by 112 first-row indexes | 1 | 530 (row schema: SPEC-0024 and SPEC-0029) |
 | Headerless villager/companion table | same count-and-index header; 0x60-byte rows | 1 | 531 (row schema: SPEC-0024) |
@@ -79,14 +85,14 @@ Counts are over all top-level chunks on the disc. The meanings come from loader 
 | Type | Seen in | Meaning | Confidence |
 | --- | --- | --- | --- |
 | 1 | none on this disc (no chunk of this type occurs at any nesting level) | the outfit walk ignores it silently, and the world walk skips it silently among type-8 children | High |
-| 2 | character files, world packs | shader/material list. It states how many texture bitmaps ("bits") it expects. | Medium |
-| 4 | everywhere | texture bitmap (format: SPEC-0003) | Medium |
+| 2 | character files, world packs | shader/material list. It states how many texture bitmaps ("bits") it expects (count at +0x1C, relocated slot-array pointer at +0x18; see the shader-list open question below). | High |
+| 4 | everywhere | texture bitmap (format: SPEC-0003) | High |
 | 8 | character files, world packs, sky domes, resources 9, 528 and 576 | container whose children are chunk types 12 and 13. Each child header has a separate u16 role id at byte 14 (+0x0E); type 12 is a child chunk type, not a role id. On this disc type-12 children occur only in resource 9; every child in a character file is type 13. The outfit loader takes the first child's payload as the model core whatever its type. At most one type-8 container per chunk chain. | High |
 | 13 | 544–575 (one chunk each), 7 (33 chunks) | mesh container: one node tree per chunk, in the SPEC-0004 node format (root group, visibility group, LOD group, mesh leaves). The SPEC-0004 node walk covers every payload byte of all 65 chunks. Not float data. Resources 544–575 are held-item display models drawn with resource 7's material list (see Behavior). | High (layout); High that resource 7 loads at boot with the item data; High for the 544–575 load rules |
-| 18 | character files, model sets | model geometry | Medium |
-| 31 | world packs | world-pack header; carries an ASCII name such as "IdolWorld" or "FrontendData" | Medium |
-| 32 | 165 resources; 86 of them with clip children | container. Its payload is a nested chunk file. Its children include clip chunks (types 25, 26, 27; SPEC-0005): 289 such children (111, 85, 93), holding 10,366 linked clip entries between them. | Medium (container); High (clip children and entries, by walk) |
-| 33 | character files and model sets (nested under type-18 wrappers in 571 of 1,339; flat in outfit resources 504–519) | optional per-model block, layout in SPEC-0004 | Medium (chunk and placement); Low (use) |
+| 18 | character files, model sets | not geometry: in an outfit file, and inside a model set, the skeleton table (SPEC-0004, SPEC-0005); at the top level of a character region, a wrapper whose payload is the nested chain of one model set (types 18, 4, 2, 33, 8 and 34) | High |
+| 31 | world packs | world-pack header; carries an ASCII name: the same generic name on all 191 game-level packs and a different one on the front-end pack (resource 532); nothing selects behaviour by the name | High |
+| 32 | 165 resources; 86 of them with clip children | container. Its payload is a nested chunk file. Its children include clip chunks (types 25, 26, 27; SPEC-0005): 289 such children (111, 85, 93), holding 10,366 linked clip entries between them. | High (the world loader hands the payload to the character-region walk) |
+| 33 | character files and model sets (nested under type-18 wrappers in 571 of 1,339; flat in outfit resources 504–519) | optional per-model block, layout in SPEC-0004; its use is the stencil shadow hulls: each unit is one bone-attached hull of at most 50 points (SPEC-0046, shadow pass) | High |
 | 38 | front-end pack (resource 532) | front-end database (SPEC-0035) | High (layout) |
 | 15 | world packs | tagged lookup tables and the entity-id and placement-id tables (SPEC-0006) | High (layout) |
 | 2000, 2001 | book records (resource 576) | book text (2000) and book glyph layout (2001); see SPEC-0024, Book records | High (layout) |
@@ -102,13 +108,13 @@ Counts are over all top-level chunks on the disc. The meanings come from loader 
 | 25, 26, 27 | character regions | animation clip entries paired with types 22, 23, 24 (SPEC-0005) | High |
 | 28 | world packs | camera track records (SPEC-0052, SPEC-0028) | High |
 | 29 | world packs | placed objects (SPEC-0028) | High |
-| 30 | world packs | light sets (SPEC-0028) | High (layout); Medium (use) |
-| 34 | resource 9 and 4 world packs | effect definitions; resource 9 holds the shared table (SPEC-0034) | High (resource 9); Low (the small world-pack groups) |
+| 30 | world packs | light sets, handed to the light scene that lights characters (SPEC-0028, SPEC-0046) | High |
+| 34 | resource 9 and 4 world packs | effect definitions; resource 9 holds the shared table (SPEC-0034) | High (resource 9); High (the small world-pack groups: worlds 906, 1246, 1250 and 1254 hold 1, 4, 18 and 6 definitions, loaded into the world's own 56-byte effect group; every definition is a standing effect of its world, shown while its zone is visible and updated on every pass; SPEC-0006, SPEC-0034 section 6) |
 | 35 | world packs | binary zone-visibility grids (SPEC-0006) | High |
 | 36 | 575 character regions | character region table: characters, checkpoints, animation tables, items, effects (SPEC-0004, SPEC-0005, SPEC-0006) | High |
 | 37 | 173 world packs | level script module, "SNR2" container (SPEC-0030) | High (container) |
 | 39 | world packs | placed effect spawns (SPEC-0034, SPEC-0028) | High |
-| 40, 41 | world packs | switch-keyed entries; atmosphere zones (SPEC-0028, SPEC-0006) | High (layout); Medium (use) |
+| 40, 41 | world packs | 40: the interaction records (chests, levers and other switch-keyed objects); 41: the atmosphere zones (SPEC-0028, SPEC-0006) | High |
 | 42, 43 | resource 533 (17 and 3 chunks) | design tables (42) and path records (43) (SPEC-0024) | High (layout) |
 | 1000 | world packs | dialogue line table (SPEC-0022, SPEC-0028) | High |
 | 1001 | world packs | zone id lookup (SPEC-0006) | High |
@@ -130,21 +136,21 @@ Header fields are **big-endian**:
 
 The ADPCM data starts at +0x30. For 19 of 21, `count == ceil((size + 0x30) / 2048)`. Numbers 144 and 145 have a VAG header that doesn't describe the whole resource; number 144 is 10,056 sectors long. Resources 144 and 145 are the emote clip banks: one VAG header, then many clips addressed by directory and position (SPEC-0009, Emote voice banks; SPEC-0024, Path records). Resource 145 also has header version 0 where the others have 32.
 
-### Stereo stream (` KPV`), Confidence: Medium
+### Stereo stream (` KPV`), Confidence: High
 
-Header fields are little-endian u32:
+Header fields are little-endian u32 (full layout in SPEC-0009):
 
 | Offset | Value seen |
 | --- | --- |
-| +0x04 | a size *S* (bytes per channel, probably) |
-| +0x08 | 2048 (interleave, probably) |
-| +0x0C | 0xA000 |
+| +0x04 | *S*, the bytes per channel |
+| +0x08 | 2048, the interleave block |
+| +0x0C | 0xA000 (not needed) |
 | +0x10 | sample rate: 22,050 Hz (104) or 44,100 Hz (6) |
 | +0x14 | channel count: 2 in all 110 |
 
-+0x20 to +0x3F are zero. The resource is about 2 × S plus slack long. The exact data start and the size relation are not confirmed.
++0x20 to +0x7FF are zero and the sample data starts at +0x800; every one of the 110 resources is at least 0x800 + 2 × S bytes long.
 
-### Sound banks and sound blocks, Confidence: Medium
+### Sound banks and sound blocks, Confidence: High
 
 Both families begin with a small little-endian u32 header followed by a tagged block:
 
@@ -155,37 +161,37 @@ In both, the third u32 is the offset of the tagged section, and the whole header
 
 The sound system loads and streams these by resource number, and it treats them as banks. Resolved: the formats are in SPEC-0031 (sound banks and sound blocks) and SPEC-0009 (streams and clips) (High).
 
-### Misc. headerless resources, Confidence: Medium for the flat-chain layout; High for the entries
+### Misc. headerless resources, Confidence: High
 
-Seven headerless resources (493, 495, 497, 499, 501, 503, 526) are flat clip banks: a bank header at byte 0, then clip entries linked by next pointers, with no chunk header. They hold 843 entries, 148 of them LZO-compressed. Each compressed entry is one LZO1X block, and each decodes to exactly its stated size. Six headerless resources (492, 494, 496, 498, 500, 502) are skeleton headers with no wrapper (SPEC-0005). Resources 729, 1119, 1165 and 1166 are chunk files, not headerless. Resources 520–525 are hero action tables, and resource 491 holds no model: it is card-file data read once at start-up (High for the structure; Medium for these roles). Resolved: an older count of 153 compressed entries included five blocks that are not clip entries of these banks; they sit in the unused tail bytes after the end of the chunk chain in resources 729, 1119, 1165 and 1166 (one, one, two and one), left over from the build tools, and no entry points at them (High).
+Seven headerless resources (493, 495, 497, 499, 501, 503, 526) are flat clip banks: a bank header at byte 0, then clip entries linked by next pointers, with no chunk header. They hold 843 entries, 148 of them LZO-compressed. Each compressed entry is one LZO1X block, and each decodes to exactly its stated size. Six headerless resources (492, 494, 496, 498, 500, 502) are skeleton headers with no wrapper (SPEC-0005). Resources 729, 1119, 1165 and 1166 are chunk files, not headerless. Resources 520–525 are hero action tables, and resource 491 holds no model: it is the save icon, read once at start-up (High). Resolved: an older count of 153 compressed entries included five blocks that are not clip entries of these banks; they sit in the unused tail bytes after the end of the chunk chain in resources 729, 1119, 1165 and 1166 (one, one, two and one), left over from the build tools, and no entry points at them (High).
 
 ## Behavior
 
 - The game does **not** probe a resource's bytes to decide its type. Each loader asks for a specific resource number (a constant, or one taken from game data) and expects one kind of data there. So the clean side should model resource numbers as typed slots once later specs map them. Byte-based classification is for tooling and validation.
 - **Resources that hold textures, meshes or skeletons** (counted by a walk of every resource with nested chunk files followed to depth 6; High): 926 resources. 882 hold texture chunks (type 4), 812 hold mesh chunks (types 8 or 13), and 679 hold skeleton data (chunk types 18 or 22 to 24, or one of the twelve headerless hero resources 492 to 503). Audio, text, save data and the item and monster tables are not among them.
 - **Fixed resources and the kind of routine that loads them** (Confidence per line):
-  - 492 to 503: loaded in play by the hero set-up. They hold the bone headers and clip banks of the two heroes' three families each. Medium-High.
-  - 526: a clip bank with no bones and no mesh, loaded together with header 492 by a second hero set-up. Medium.
-  - 504 to 511 (first hero) and 512 to 519 (second hero): outfit chains, loaded by the outfit routine as a base number plus an offset taken from the equipped item. Medium-High. Resolved: every offset 0 to 7 has an item (119 to 126 for the first hero, 127 to 134 for the second), but item 134 can never be put on, so the second hero's offset 7 shows only through the cloak (SPEC-0021, Outfit items; High).
+  - 492 to 503: loaded in play by the hero set-up. They hold the bone headers and clip banks of the two heroes' three families each. High: the hero set-up reads six resources per hero (a main skeleton header and its clip bank, then a sub-part header and its clip bank, then a face header and its clip bank), the numbers coming from a six-entry-per-hero table in the boot program's data.
+  - 526: a clip bank with no bones and no mesh. It is read straight after header 492 by one skeleton loader that takes 492 as the skeleton definition and 526 as the main clip group of that skeleton; the loader runs in the same hero resource set-up that reads the action tables 520 to 525 (Tor's three, then Roberta's three). High.
+  - 504 to 511 (first hero) and 512 to 519 (second hero): outfit chains, loaded by the outfit routine as a base number plus an offset taken from the equipped item. High (the outfit loader walks the chain with the character walk; when it is asked to size the hero's buffer it pads the reservation up to the size in bytes (sector count × 2,048) of the largest outfit resource of the two ranges 504 to 511 and 512 to 519, so any later outfit swap fits in place). Resolved: every offset 0 to 7 has an item (119 to 126 for the first hero, 127 to 134 for the second), but item 134 can never be put on, so the second hero's offset 7 shows only through the cloak (SPEC-0021, Outfit items; High).
   - 7 and 9: loaded at boot as part of the item data. Resource 7 holds 33 type-13 mesh containers; resource 9 holds five chunks in this order: a shader list, a type-8 mesh container, a type-34 effect-definition chunk of 837,856 bytes (SPEC-0034), and two textures (the effect sprite sheets). High for 7; High for 9.
-  - 491: read once at start-up by the routine that begins creating the memory-card save file, together with the card-file description (see the family table). Its bytes are not interpreted by any other code. High that it is read; Medium for what the card file does with it.
+  - 491: read once at start-up by the routine that begins creating the memory-card save file, together with the card-file description. It is the save's icon file (see the family table); the game itself never interprets its bytes. High.
   - 529, 530 and 531: read as whole resources by the item-data, monster-table and villager-table loaders (SPEC-0021, SPEC-0024). 520 to 525: read together by the hero action-table loader (six reads, one per table). 533: read by the design-table loader, which also builds the three secondary index tables of SPEC-0001. High.
-  - 532: the front-end world pack, loaded by the front end (SPEC-0035). Medium.
-  - 576: the book records, loaded by index by the book reader (SPEC-0024). Medium-High.
+  - 532: the front-end world pack, loaded by the front end (SPEC-0035). Its own walk takes the type-38 front-end tables and type-4 textures and skips every other type without a report. High.
+  - 576: the book records, loaded by index by the book reader (SPEC-0024). High.
   - 534 to 543: pet packages, one per pet kind k at 534 + k, each holding one character's models, skeletons and clips. A package loads only when a pet of that kind is activated: when a saved pet is restored at a load pass, or when a wild petpet that the hero feeds joins the party. An activation requested while the pet slot's read is still running is ignored (High). Resolved: play can create a first pet (a fed wild petpet joins the party; SPEC-0047), so the packages for kinds 0, 1, 3, 6, 7 and 8 load in a normal game and the others never do (High; see Open questions). The pet buffer is sized at boot from the largest of 534 to 543, excluding 536. High for the size rule; Medium for the reason (kind 2 is never activated, so package 536 never needs to fit).
   - 1, 2 and 3: the sky domes. Each holds a shader list, one mesh container with two mesh children, and one texture chunk. The game loads one per world, chosen by the world's slot index (its row in the 193-row world table): dome 2 for slots 151 to 156 and slot 186, dome 3 for slots 157 to 185, dome 1 for every other slot. When the chosen dome equals the one already loaded, nothing is read. Resources 1 and 2 are byte-identical, so dome 2 looks the same as dome 1. High.
-  - 544 to 575: held-item display models, one standalone type-13 mesh container each, drawn with the material list of resource 7 (SPEC-0004). Four display slots refresh them (SPEC-0021, "Equipment display indexes and item display models"). High for the rules; Medium-High for the item names.
+  - 544 to 575: held-item display models, one standalone type-13 mesh container each, drawn with the material list of resource 7 (SPEC-0004). Four display slots refresh them (SPEC-0021, "Equipment display indexes and item display models"). High for the rules and for the item kinds, which are the type words of the item table (SPEC-0021).
     - Weapon: index w = item id − 98 for ids up to 110, item id − 103 for ids 111 and above. For 0 ≤ w ≤ 15 the slot loads 544 + w (544 to 551 the eight swords, items 98 to 105; 552 to 559 the eight wands, items 111 to 118).
     - Shield: index s = item id − 106, used for 0 ≤ s ≤ 4; the slot loads 560 + s (items 106 to 110).
     - World item: when an item is spawned in the world and its index n inside its item-id range is 50 to 59, the slot loads 515 + n. The ten potions (items 50 to 59, n = id) give 565 to 574.
     - Resource 575 is the display model of item id 36. It is loaded once, on the hero's first update, whatever the inventory holds.
   - 577 to 677: the front end's full-screen pictures, one texture pack each (SPEC-0003). The front-end pack (resource 532) has an asset-path section of 136-byte records. A record whose field at +0x08 holds −1 is a picture not yet loaded, and its field at +0x0C holds the picture number v (2 to 102). The picture is resource 575 + v. 101 records carry such a v, each value once, so the 101 packs map one to one. 577 to 600 are menu and lead-in screens (options, inventory pages, title, load, save, game over, credits, controls, legal, logo); 601 to 677 are the 77 area-map backgrounds, picture 601 + map id (SPEC-0035; the 77 records with v = 26 + map id are consecutive on disc, asset records 268 to 344, and their stored picture names follow the map ids, for example id 8 the old farm road and id 76 the Altador transition). Resources 590 and 592 are byte-identical. High for the rule.
 - **Resources with no known loader.** Only two fixed resources are requested by no load route, so on this disc they are taken as never loaded. The numbers that reach the archive reader are: the fixed numbers listed above, including the bases of the three sub-banks held in resources 144, 145 and 576; the hero tables (492 to 503); the outfit bases 504 and 512 plus 0 to 7; domes 1 to 3; held-item models 544 to 575; pictures 575 + v with v from 2 to 102; pet packages 534 to 543; world packs from the 193-row world table (data address 0x31EFA8, all rows 678 to 1433); and character regions, numbered world pack + 1 + region index. None can give 0 or 528 (High for these routes; sound and stream requests take their own numbers and expect sound data). One unused route would read resource 0: an area-load request with its force flag set loads pack number 0 into the transition or exterior buffer, but every place that makes a load request leaves that flag clear (High).
-  - 0: a byte copy of domes 1 and 2. The dome rule never selects it (its smallest result is 1). High for the copy; Medium-High for "never loaded".
-  - 528: a chunk file with the dome layout (a shader list, one mesh container with 13 mesh children, two 256 by 256 textures and two 32 by 32 textures with palettes). Five of its material groups lack the GIF tag (SPEC-0003). No loader names it. Medium-High.
+  - 0: a byte copy of domes 1 and 2. The dome rule never selects it (its smallest result is 1). High, also for "never loaded" (by the routes listed above).
+  - 528: a chunk file with the dome layout (a shader list, one mesh container with 13 mesh children, two 256 by 256 textures and two 32 by 32 textures with palettes). Five of its material groups lack the GIF tag (SPEC-0003). No loader names it. High.
   The clean side should load them only on request, like any other resource.
 - The character outfit and world loaders check that the first 3 bytes are `IDM`. If they aren't, the outfit loader reports an error (text not recorded) and loads nothing. Then they walk the sibling chain and dispatch on chunk type. The outfit loader reports and skips an unknown chunk type. Character regions use two walks: the region walk (types 18, 22 to 27 and 36) reports and skips an unknown type, and the model walk that it runs on the chain inside each type-18 chunk (types 18, 4, 2, 33, 8 and 34) reports an unknown type and ends there, going straight to its completion checks (High). A character file or model chain must contain a model (18), a core object (inside 8), and a shader list (2). The shader list must come before the textures, and the number of type-4 textures must equal the count the shader list states. Otherwise the loader reports an error.
-- **Per-type steps of the chunk-tree walk** (Confidence: High for the character outfit walk and the world-pack walk; Medium for the other loaders). Each chunk is handled when the walk reaches it, in chain order. The first three bytes are checked first (for a world pack, when its read completes; a buffer that fails the test is reported and not walked), then for each sibling:
+- **Per-type steps of the chunk-tree walk** (Confidence: High). The other loaders walk the same way with fewer types: the item loader (resources 7 and 9) takes types 2, 4, 8, 12, 13 and 34; the sky-dome loader types 2, 4 and 8; the book loader types 2, 4, 8, 2000 and 2001 and has no three-letter test; each reports and skips any other type. Each chunk is handled when the walk reaches it, in chain order. The first three bytes are checked first (for a world pack, when its read completes; a buffer that fails the test is reported and not walked), then for each sibling:
   - **Type 2 (shader list).** It becomes the current shader list. Its offsets are fixed up. The texture count it states is kept, and it is checked against the number of texture slots filled by the type-4 chunks that follow it (the check described above).
   - **Type 4 (texture).** The texture is fixed up and stored in the next free texture slot of the current shader list, in walk order. The type-2 shader-list payload owns the texture-slot capacity at offset 0x1C and the relocated slot-array pointer at +0x18. Both world-pack and character-region walks log and drop a type-4 texture after capacity while continuing; both walks log a final count mismatch, which alone does not fail loading when required records and capacity checks pass (SPEC-0003 and SPEC-0006).
   - **Type 8 (object container).** Its children are chunk types 12 or 13. The character outfit loader walks the children. For a type-12 child, when no model core is set yet it sets the variant flag to 0; a second type-12 child only logs a message that the file has more than one core object and changes nothing. For any child that is not type 12 (type 13), it sets the variant flag to 1. In both branches the model-core pointer is set to the container payload plus 0x10, that is, the payload of the first child (assuming it has no extra header bytes), not the payload of the child that matched (High; so the last non-type-12 child only changes the flag). Character files on this disc hold only type-13 children, so the flag is always 1 there. A chunk of type 1 beside the container is ignored silently, and a chunk of type 0x21 (33) holds shadow-unit data that is handed to the model-attach step. This loader never reads child role ids. The world loader accepts types 12 and 13 alike, silently skips a child of type 1, and reports and skips any other child type. The chunk type is the u16 at header byte 4; the distinct role id is the u16 at header byte 14 (+0x0E). In the world loader, each ordinary child is relocated and registered under that role id; role-id values 1, 2, 3 and 10 are among the keys seen. Role id 401 takes a special world path. In the character loader, the first child becomes the root and later children with role ids 10–20 fill extra-part slots. Thus 1, 2, 3 and 10 are keys/role ids, not child chunk types; type 12/13 and role id are separate fields on a child. Role values 0, 100, 200 and 400 act as page parts only in the book-page loader of resource 576, and the sky-dome loader uses roles 1, 2, 3 and 10 to pick the dome part a child fills (a dome child with another role fills none). In the world and item loaders a role is a registry key (SPEC-0004, Mesh container).

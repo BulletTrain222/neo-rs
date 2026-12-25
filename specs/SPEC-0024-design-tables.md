@@ -1,14 +1,17 @@
 # SPEC-0024: Game design tables (resource 533)
 
-- Answers: proactive (open question sweep, leftovers); proactive (none requested); proactive (open close-out); R-0071 (Book records: body string, style index, page textures and meshes); proactive (spec consistency pass); proactive (design table check); test-vector pass 2026-11-28 (shop price note); D133; D143; D186; D271
+- Answers: D1077; D1071; proactive (open question sweep, leftovers); proactive (none requested); proactive (open close-out); R-0071 (Book records: body string, style index, page textures and meshes); proactive (spec consistency pass); proactive (design table check); test-vector pass 2026-11-28 (shop price note); D133; D143; D186; D271; D697; D770; D942; D987; D992; D1058
 - Status: Draft
 - Disc build: SCUS-97367 v1.00. Fingerprint to check: resource 533 of the game data archive is 112,640 bytes (55 sectors), its first chunk is a type-42 IDM chunk with format byte 0xCD, and it holds exactly 20 top-level chunks (17 of type 42, then 3 of type 43).
-- Confidence: per section. Species and villager tables: header layout High (counts read from disc); load check Medium; row fields belong to the enemy specs. Container, table counts and record sizes: High. Pointer relocation and string rules: High. Field meanings: per table, marked in the tables below. Emote tables 7 and 8: record counts, row layout, index ranges, chance and variance bytes: High (from disc). Emote clip lookup (character stride 74, hero shift 183, uniform random step): High; emote id as animation id: High; emote trigger (dialogue control codes): High (SPEC-0022). Villager row voice set (+0x14) and its survey: High. Table 2 progress-flag cues (rising edge, stinger, journal icon, stinger 4 cooldown): High. Table 13 labels: High for content and for the type-40 index field; Medium-High for use. Table 14 stinger identity for indices 0 to 18, and the dropped indices 19 and above: High. Table 4 field roles: High. Tables 11 and 12 (stage flag set and start-point item grant): High. Table 9 colour: Medium-High. Table 15 styles and scroll: High. Table 16 fields, index map and status request words: High; which objects send the requests: Medium-High. Type 43 layout and totals: High; unit use: Medium. Book records (resource 576) layout and values: High; book request (one-slot cache): High; layout chunk field roles: High (font descriptor format of SPEC-0022); text chunk field roles: Medium.
+- Confidence: per section. Species and villager tables: header layout High (counts read from disc); load check High (D697); row fields belong to the enemy specs. Container, table counts and record sizes: High. Pointer relocation and string rules: High. Field meanings: per table, marked in the tables below. Emote tables 7 and 8: record counts, row layout, index ranges, chance and variance bytes: High (from disc). Emote clip lookup (character stride 74, hero shift 183, uniform random step): High; emote id as animation id: High; emote trigger (dialogue control codes): High (SPEC-0022). Villager row voice set (+0x14) and its survey: High. Table 2 progress-flag cues (rising edge, stinger, journal icon, stinger 4 cooldown): High. Table 13 labels: High. Table 14 stinger identity for indices 0 to 18, and the dropped indices 19 and above: High. Table 4 field roles: High. Tables 11 and 12 (stage flag set and start-point item grant): High. Table 9 colour: High. Table 15 styles and scroll: High. Table 16 fields, index map, status request words and senders: High. Type 43 layout and totals: High; unit use: High (one unit is one 2,048-byte sector for the emote and book consumers; open question 23). Book records (resource 576) layout and values: High; book request (one-slot cache): High; layout chunk field roles: High (font descriptor format of SPEC-0022); text chunk field roles: High (its words at +0x08 and +0x0C are 1 and 0 in every book and are not read; open question 25).
 
-## Revision, 2026-11-28
+## Revision, 2026-12-24
 
 Changed since the copy in the clean side's specs folder:
 
+- (correction pass) Table 1: the range of the start and done flags on disc is given; no row has -1.
+- (correction pass) Villager table: 259 usable rows, and the count of rows per voice set corrected (155 without a voice, 10 with set 0). The 13 row places after them are leftover bytes.
+- (correction pass) Table 12, step 3: a Mote given by a start point gets the row's amount as its charge (200, 800, 500 or 100 by stage), not a fixed 100. The fixed 100 belongs to world pickups and purchases.
 - (correction pass) Book prompt: shown while the selected hero or the live petpet stands in a station.
 - (correction pass) Hero emote positions reached by disc dialogue restated (body 3 to 170 and 186 to 353, face 9 to 179); position 362 is never asked for.
 - (correction pass) Table 4: a stop value fades only the music bank (the stream and block fields still act), and the scale field sets the default cue volume.
@@ -23,15 +26,23 @@ Changed since the copy in the clean side's specs folder:
 - (correction pass) Open question 29: the dialogue stage command sets the item-grant argument rather than asking for a notification. Open question 31 narrowed: the pack 1300 Queen Fyora callback assigns her as partner; only her talk-candidate eligibility stays open.
 - (correction pass) Open question 27 resolved: a posted prompt label is read by the first hero update after the write and cleared at its end; the normal contact write follows the update, so it shows on the next tick.
 - (correction pass) Open question 31 resolved: the pack 1300 Queen Fyora passes the lock-on targetable test, so she can become the talk candidate and partner.
+- (correction pass) The species and villager size-check load routines have no call site and no stored address in the boot program: load-check confidence raised to High.
+- (correction pass) Companion row (resource 531) fields +0x10, +0x16 and +0x18 documented with disc values (default behaviour class 6 except row 4; social flag 1 on all rows; pair distance 0.0 except 20.0 on rows 255 to 258). The HUD journal icon's predicate (slot 65) is the second reader of the journal flag; the earlier note of a front-end handler with a save check is withdrawn. Labels 7, 15 and 35 are never shown (High). Confidence lines raised for the load check, type-43 unit use and text chunk roles.
 - (correction pass) Disc corrections: all 108 item description pointers resolve; item categories 3 and 4 never occur; book bodies have 0 to 3 padding bytes; the book layout chunk data starts at the next multiple of 16 after its header; the resource 531 tail is 12 zero bytes and nine 1.0 floats.
 - (correction pass) Emote choice: the picker draws the chance number for every valid row and never tests for clip 255 (such rows have chance 0); an out-of-range id draws nothing.
 - (correction pass) Id lookup: only table 3 shifts ids above 200 down by 200; table 6 is indexed by the row number itself. Table 0 text fields now say they follow the obtained count, not the number held.
 - (correction pass) The third path record points at the book records, which are not a sound bank; summary, container and path tables corrected.
+- (correction pass) Table 14 and Edge cases: the stored start of a class is its last record, not its first; the 15 classes where this matters are listed, and none can be reached in play.
+- (correction pass) Path records and Book index: closing the reader with Cross forgets the book, so the same book is read again on the next opening.
+- (correction pass) Item category, catalogue price, important flag and item text rules, map marker and treasure positions, emote chance, message colour, action labels, credits and the senders of Mote statuses are High: each was checked in the game code and on the disc.
+- (correction pass) The accepted word of the action labels is cleared only by a door or a world change, so a Square press in the first tick of contact can fire a list entry before its prompt is drawn.
+- (correction pass) The gates of a stinger now point to the start gate and the shared handle of SPEC-0009, and the program never asks the console for a language.
+- (correction pass) Item text by flag: three items whose flag is never on in a normal new game.
 - (test vectors) The shop price note now says that only the price multiplier changes a price in play.
 
 ## Summary
 
-Resource 533 is the game's bundle of design tables: 17 fixed-size record tables, most with a string pool behind them, plus 3 path records that each give a directory of entries in another resource (two emote sound banks and the book records). The book records in resource 576, which the third directory indexes, are described under Book records. Records are looked up by id (directly or with a split at id 200), and most string fields are pointers into the pool. The clean side can build the item database, quest journal, location names, pickup points, emote and message selection, credits, and several tuning arrays from this resource. Some tables are only partly understood; those are marked, and their use is listed under Open questions. The per-table fields below are facts to implement from; do not guess the unknown ones.
+Resource 533 is the game's bundle of design tables: 17 fixed-size record tables, most with a string pool behind them, plus 3 path records that each give a directory of entries in another resource (two emote sound banks and the book records). The book records in resource 576, which the third directory indexes, are described under Book records. Records are looked up by id (directly or with a split at id 200), and most string fields are pointers into the pool. The clean side can build the item database, quest journal, location names, pickup points, emote and message selection, credits, and several tuning arrays from this resource. The per-table fields below are facts to implement from; a field that nothing reads is marked so.
 
 ## Where it lives on the disc
 
@@ -141,7 +152,7 @@ Each of the three chunks is a path record. Its fields are payload-relative:
 | +0x100 | 4 | u32 | Entry count N. | H |
 | +0x104 | 8 x N | entries | Entry i for i = 0 to N - 1: u32 start in units, then u32 length in units. | H |
 
-Rules: the entries are contiguous. The start of entry i + 1 equals the start of entry i plus its length. Entry i covers units [start, start + length). Entries of length 0 are present and cover no units. The directory covers the whole resource: the lengths add up to the resource size. A unit is 2,048 bytes (M for the unit meaning).
+Rules: the entries are contiguous. The start of entry i + 1 equals the start of entry i plus its length. Entry i covers units [start, start + length). Entries of length 0 are present and cover no units. The directory covers the whole resource: the lengths add up to the resource size. A unit is 2,048 bytes, one sector (H).
 
 Counts and totals (H):
 
@@ -161,8 +172,8 @@ Text chunk (type 2000), offsets within the chunk payload:
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | u32 | Title length, counting the terminating NUL. | H |
 | +0x04 | 4 | u32 | Style index, 0 to 21 on disc: 7 in 20 books, 5 in 18, 2 and 11 and 1 in 7 books each, 10 in 6, 4 in 5, 6 and 12 in 4 each, 0 and 8 in 2 each, and 14, 16, 17, 18, 20 and 21 in one book each. It selects one row of the 23-row page template and one word of the 23-word part-mask table (SPEC-0035, section 6.1, rules 9 and 14), and nothing else. | H |
-| +0x08 | 4 | u32 | 1 in all 88 books. Not read by the reader. | M-H |
-| +0x0C | 4 | u32 | 0 in all 88 books. Not read by the reader. | M-H |
+| +0x08 | 4 | u32 | 1 in all 88 books. Not read by the reader. | H |
+| +0x0C | 4 | u32 | 0 in all 88 books. Not read by the reader. | H |
 | +0x10 | title length | bytes | Title, NUL-terminated (exactly one NUL, at the stated length). At most 255 bytes are copied to the shared text buffer. On disc the title length is 7 to 39 bytes including the NUL (27 distinct values), so no title reaches the 255-byte limit. | H |
 | after the title | to chunk end | bytes | The body: exactly one non-empty string in each of the 88 books, ended by a zero byte, followed by 0 to 3 more zero bytes of padding up to the chunk end (0 in 15 books, 1 in 27, 2 in 21, 3 in 25), so a count of NUL-separated "paragraphs" only counts padding. Its length is 175 to 643 bytes (without the zero byte). Newline bytes end lines (0 to 10 per book); two newline bytes in a row make one blank line, which is how paragraph gaps are made. The page layout is SPEC-0035, section 6.1, rules 9 and 10. | H |
 
@@ -181,9 +192,9 @@ Layout chunk (type 2001): a font descriptor in the 0x110-byte format of SPEC-002
 
 Bytes +0x04 to +0x10B are byte-identical to the descriptor of front-end font 2, so the book uses font 2's code map; the table is the same in all 88 records. Forty of its entries (codes 192 to 252) hold numbers from 92 to 131, past the 91 glyph records; no book title or body holds a byte of 128 or above, so a reader can treat those codes as having no glyph. The glyph records are the book's own, for its own glyph sheet. There is no separate metrics block or rectangle data: offset +0x0C of the glyph array (value 5) is glyph 0's advance, the space advance, and offset +0x1C (value 18) is glyph 1's height field, the line pitch in pixels at scale 1.0. The rest of the array is the other glyph records.
 
-Glyph coverage (High for the counts). In the title and paragraph strings (from text payload +0x10 to the chunk end, split at NUL), the only bytes without a glyph are newline (314 on disc, a line end in the text engine), one "{" and one "}". Codes 1, 4, 7, 8 and 12 occur only in the header words of the text chunk (+0x00 to +0x0F), not in the strings (Medium-High). Codes 144 and 148 do not occur in the strings. The clean side must keep the strings as raw bytes and must not treat a byte without a glyph as an error; such a byte draws nothing.
+Glyph coverage (High). In the title and paragraph strings (from text payload +0x10 to the chunk end, split at NUL), the only bytes without a glyph are newline (314 on disc, a line end in the text engine), one "{" and one "}". No other control code occurs in the strings. The clean side must keep the strings as raw bytes and must not treat a byte without a glyph as an error; such a byte draws nothing.
 
-Page data of a record (Medium-High; High for the counts and the texture roles). The type 2 chunk is a shader list of 6 material groups with 2 texture chunks (the two type 4 chunks, in order). The type 8 chunk holds four model children, told apart by the word at +0x0E of their chunk header (0, 100, 200 and 400). All 88 records have the same structure.
+Page data of a record (High). The reader keeps, from each child, the material number of its first mesh (children 0, 100 and 400) or the whole mesh for drawing (100 and 200). The type 2 chunk is a shader list of 6 material groups with 2 texture chunks (the two type 4 chunks, in order). The type 8 chunk holds four model children, told apart by the word at +0x0E of their chunk header (0, 100, 200 and 400). All 88 records have the same structure.
 - Group 0 (texture chunk 2, 128 x 128, 8-bit with a 16 x 16 palette): the paper picture, used by the child 0, whose only job is to name this material. Group 1 (texture chunk 2, 256 x 256, 4-bit with an 8 x 2 palette): the glyph sheet, named by child 400; the 8 bytes at +0xE0 of this group are the texture register template copied to the layout chunk's first word. Both pictures are in the second type 4 chunk; the second chunk is 66,432 bytes in every record, and its contents differ between books (66 distinct contents in 88 records, as the glyph sheet pixels are the book's own).
 - Group 2 (texture chunk 1, 32 x 32), the material of the page sheet (child 100): the game replaces its texture with the off-screen flat page image every frame, so the disc picture is never shown. Groups 3, 4 and 5 (texture chunk 1, 128 x 128, 8-bit) are the pictures of the decoration mesh (child 200); chunk 1 has 87 distinct contents in 88 records (records 86 and 87 are identical). So the first type 4 chunk is the per-book picture set and the second is the paper and the glyph sheet.
 - Child 100 is the curved page sheet and child 200 the decoration mesh with 20 switch parts (masks and rules in SPEC-0035, section 6.1, rule 12). Children 0 and 400 hold a small placeholder mesh each (one leaf of 4 vertices, naming group 0 and group 1). In all 88 records the decoration mesh has one always-drawn leaf (36 vertices, group 3) and 19 masked parts whose leaves use group 4 for masks 2, 4, 8, 16, 1024, 2048, 4096 and 8192; group 5 for masks 256, 512, 65536 and 131072; and both groups 4 and 5 for masks 32, 64, 128, 16384, 32768 and 262144 (High). Test vector: in book 0, child 100 has 86 vertices (two batches of 42 and 44) with x from -0.85 to 0.85, y from 0.03 to 1.15 and z from 0.94 to 1.04; child 200 has 20 switch parts using groups 3, 4 and 5.
@@ -192,18 +203,18 @@ Page data of a record (Medium-High; High for the counts and the texture roles). 
 
 Confidence labels: H = high, M = medium, L = low. "Runtime" marks a field that is zero on disc and set by the game during play.
 
-### Table 0: items (181 x 52) (purpose: item database, M-H)
+### Table 0: items (181 x 52) (purpose: item database, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | pointer | Item name. 163 of 181 records have one. | H |
-| +0x04 | 4 | u32 | Category code, values 0 to 9; 3 and 4 do not occur on disc. Category 7 is the most common (73 records); 0 (29) and 6 (23) are next. Some game checks test for category 7. | M |
+| +0x04 | 4 | u32 | Category code, values 0 to 9; 3 and 4 do not occur on disc. Records per category: 0: 29, 1: 16, 2: 11, 5: 14, 6: 23, 7: 73, 8: 14, 9: 1. It chooses the inventory list that holds the item (SPEC-0021, Item categories), and the item screen's Circle treats category 7 (quest items) apart. | H |
 | +0x08 | 4 | u32 | Carry limit Q: the most of this item the player can hold (SPEC-0021). Small (0 to 5 seen). | H |
-| +0x0C | 4 | u32 | Price in currency units. 110 records are 0; the maximum is 15,000. | M |
+| +0x0C | 4 | u32 | Catalogue price in Neopoints. 110 records are 0; the maximum is 15,000. Its only reader is the enemy theft of an item, which adds it to the Neopoints the thief carries; shops do not read it (open question 11). | H |
 | +0x10 to +0x18 | 12 | 3 x u32 | Zero in all records. | H |
 | +0x1C | 2 | s16 | Progress-flag id that selects between the texts at +0x2C and +0x30 (see Item text by flag); -1 in 163 records (no flag). | H |
-| +0x1E | 1 | s8 | Read as a signed byte and handed to the caller by the item text getter; values 0 to 4. The only reader is the item text getter, and its only caller discards the byte, so it has no effect; treat it as unused residue (Medium). | M |
-| +0x1F | 1 | u8 | Flag, 0 or 1: the important-item flag (SPEC-0021, Important-item give). | M |
+| +0x1E | 1 | s8 | Read as a signed byte and handed to the caller by the item text getter; values 0 to 4. The only reader is the item text getter, and its only caller discards the byte, so it has no effect. | H |
+| +0x1F | 1 | u8 | Flag, 0 (66 records) or 1 (115): the important-item flag (SPEC-0021, Important-item give). | H |
 | +0x20 | 4 | pointer | Item description. Zero in 73 records; all 108 others resolve to text. | H |
 | +0x24 | 4 | pointer | First-find text, used when the item's obtained count is below 1 (see Item text by flag; this is not the number held). | H |
 | +0x28 | 4 | pointer | Repeat text, used when the obtained count is 1 or more. | H |
@@ -212,28 +223,26 @@ Confidence labels: H = high, M = medium, L = low. "Runtime" marks a field that i
 
 Lookup: the record for item id n is at index n (direct). Ids outside 0 to 180 have no record.
 
-Item text by flag (Medium-High). When an item showcase starts, the game picks one text for the item. Let s be true when the item's obtained count (SPEC-0025 Count table, raised by each showcase start; not the number held) is below 1. +0x24 is the first-find line and +0x28 the repeat line.
+Item text by flag (High). When an item showcase starts, the game picks one text for the item. Let s be true when the item's obtained count (SPEC-0025 Count table, raised by each showcase start; not the number held) is below 1. +0x24 is the first-find line and +0x28 the repeat line.
 1. If s is true and +0x24 is non-zero, use +0x24.
 2. Otherwise, if s is false and +0x28 is non-zero, use +0x28.
-3. Otherwise, if +0x1C is 0 or more, use +0x2C when progress flag (+0x1C) is clear and +0x30 when it is set.
+3. Otherwise, if +0x1C is 0 or more, use +0x2C when progress flag (+0x1C) is clear and +0x30 when it is set. For three items the flag is never on in a normal new game, so their +0x30 text is never seen: item 35 (flag 465) and item 81 (flag 546), whose flags nothing sets, and item 49 (flag 458), whose flag only the stage table sets for a later start (High).
 4. Otherwise there is no text.
-The getter also hands +0x1E (signed) to the caller. The showcase passes the chosen text to the world script's item callback.
+The count is read before this start raises it, so the very first find uses the first-find line. An item with no text gets the short pop and not the full showcase (SPEC-0021, Item showcase). The full showcase passes the chosen text to the world script's item callback.
 
-Use: item name and description appear in use and inventory messages; the category and price are read by shop and inventory code.
-
-### Table 1: quest and journal entries (238 x 36) (purpose: quest journal with map markers, M)
+### Table 1: quest and journal entries (238 x 36) (purpose: quest journal with map markers, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | u32 | Row kind: 0 = main story (158 records), 1 = side quest (80 records) (SPEC-0049, SPEC-0058). The journal loop goes through all records. | H |
-| +0x04 | 4 | s32 | Quest start flag: a progress-flag id (0 to 742), or -1 for none (SPEC-0049). | H |
-| +0x08 | 4 | s32 | Quest done flag: a progress-flag id, or -1 for none (SPEC-0049). | H |
+| +0x04 | 4 | s32 | Quest start flag: a progress-flag id (0 to 742), or -1 for none (SPEC-0049). On disc 29 to 675; no row has -1. | H |
+| +0x08 | 4 | s32 | Quest done flag: a progress-flag id, or -1 for none (SPEC-0049). On disc 6 to 675; no row has -1. | H |
 | +0x0C | 4 | pointer | Short title. | H for text |
 | +0x10 | 4 | pointer | Longer objective text. All 238 resolve. | H for text |
 | +0x14 | 4 | u32 | Stage: 0 = no map marker, 1 on main-story rows, 2 on side-quest rows; fixed data (SPEC-0049). | H |
-| +0x18 | 4 | f32 | Map x position. | M |
-| +0x1C | 4 | f32 | Map z position. | M |
-| +0x20 | 4 | s32 | Scene id (an area index into table 5); -1 in 40 records. It is compared only for map markers: a row gets a marker when its scene id equals the displayed map area, so a -1 row gets none (SPEC-0049, Quest rows). The test that makes a row visible in the journal (start flag set, done flag clear) does not look at it. | M-H |
+| +0x18 | 4 | f32 | World x of the map marker, -1952 to 3012 on disc (projection in SPEC-0051). | H |
+| +0x1C | 4 | f32 | World z of the map marker, -1999 to 2413 on disc. | H |
+| +0x20 | 4 | s32 | Scene id (an area index into table 5); -1 in 40 records. It is compared only for map markers: a row gets a marker when its scene id equals the displayed map area, so a -1 row gets none (SPEC-0049, Quest rows). The test that makes a row visible in the journal (start flag set, done flag clear) does not look at it. 39 of the 40 rows with -1 have a non-zero stage; they still get no marker. | H |
 
 ### Table 2: progress-flag cues (732 x 8) (purpose: stinger and journal cue per progress flag, H)
 
@@ -246,13 +255,13 @@ Row i belongs to progress flag i (the flag bitmap of SPEC-0049).
 
 Indexed directly by flag id (0 to 731). Flag ids 732 to 742 exist in the bitmap but have no row (see Edge cases).
 
-### Table 3: pickup or treasure points (48 x 20) (purpose: named pickup points with a taken flag, M)
+### Table 3: pickup or treasure points (48 x 20) (purpose: treasure-map marks with a held-map flag, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | pointer | Point name. 44 of 48 records have one; all resolve. | H for text |
-| +0x04 | 4 | f32 | x position. | M |
-| +0x08 | 4 | f32 | z position. | M |
+| +0x04 | 4 | f32 | World x of the map icon. | H |
+| +0x08 | 4 | f32 | World z of the map icon. | H |
 | +0x0C | 4 | s32 | Map area of the point (table 5 index, 0 to 73 on disc); -1 in 4 records (skipped by scans). The map draws the point's icon at (+0x04, +0x08) only when this equals the displayed area, the held-map flag at +0x10 is set, and table 6 row (point row + 200) is not set. | H |
 | +0x10 | 4 | u32 | Runtime held-map flag: set when treasure map n (this row) is obtained, saved in the held-map set and restored by a load (SPEC-0030 section 2.1). Zero in all 48 records on disc. | H |
 
@@ -275,21 +284,21 @@ Lookup by id (shared rule, see Behavior): index = id when id <= 200, else index 
 
 None of these fields is a timing. The only times are the bank offsets -3600 and -6000, which are fade times in milliseconds; in the block offset the same values only stop the block (SPEC-0009).
 
-### Table 5: location names (77 x 8) (purpose: area names, M-H)
+### Table 5: location names (77 x 8) (purpose: area names, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | pointer | Location name. All 77 resolve. | H |
-| +0x04 | 4 | u32 | Runtime total: the number of table-6 rows whose location index is this row, whether or not they are flagged. Zero on disc; filled once when the resource is read. The map page shows it as the total next to the collected count (the number of table-6 rows of the location whose flag is set, summed live). | M-H |
+| +0x04 | 4 | u32 | Runtime total: the number of table-6 rows whose location index is this row, whether or not they are flagged. Zero on disc; filled once when the resource is read. The map page shows it as the total next to the collected count (the number of table-6 rows of the location whose flag is set, summed live). | H |
 
 A save-slot list shows the location name; if the id is missing the game shows a generic "unknown location" label (text not copied here).
 
-### Table 6: per-id collected or visited flag (248 x 8) (purpose: collected or visited marks grouped by location, M)
+### Table 6: collected-treasure flags (248 x 8) (purpose: treasures taken, grouped by location, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | s32 | Location index into table 5, or -1 for none. Values -1 to 73. | H for range |
-| +0x04 | 4 | u32 | Runtime flag: 0 to 1 when obtained or visited. Zero on disc in all records. | M |
+| +0x04 | 4 | u32 | Runtime flag: 1 when the treasure has been taken, else 0. Zero on disc in all records. | H |
 
 Behavior: the collected count of a location sums the flags of the table-6 entries whose location index matches, and is recomputed each time it is needed; the location's total (table 5 +0x04) is fixed at load and counts rows with indices 0 up to the table-5 row count minus 1 only (a row with -1 or an out-of-range index counts for no location). Writers (High):
 
@@ -305,7 +314,7 @@ Each row is 3 bytes. The row number is the emote id, which is also a townsfolk a
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 1 | u8 | Clip index in the character emote bank (resource 144); 255 = none. Disc: 77 rows are 255; 71 rows have an index from 0 to 74. | H (values); H (clip arithmetic) |
-| +0x01 | 1 | u8 | Chance in percent: 100 in 59 rows (always play) and 0 in 89 rows (never play). No other value. | H (values); M (use) |
+| +0x01 | 1 | u8 | Chance in percent: 100 in 59 rows (always play) and 0 in 89 rows (never play). No other value. | H |
 | +0x02 | 1 | u8 | Variance byte; zero in all 148 rows, so no random step applies. | H (values) |
 
 - Always-play rows: 59 (chance 100), all with a clip index.
@@ -326,20 +335,20 @@ The clip index is a position in the clip directory of the hero emote bank, which
 
 Random step: when the variance byte is nonzero, the clip index is moved by a random step: a uniform whole number from {0, 1, 2}, minus 1, so -1, 0 and +1 are equally likely (High). When the byte is zero, there is no step. The step is applied per play, not stored in the table. The hero shift for Roberta is half the entry count of the hero emote directory (chunk 18), rounded down: 367 / 2 = 183 (High).
 
-### Table 9: system message boxes (27 x 16) (purpose: memory-card and controller prompts, H content, M use)
+### Table 9: system message boxes (27 x 16) (purpose: memory-card and controller prompts, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
 | +0x00 | 4 | pointer | Message text. All 27 resolve. 16 records hold substitution codes (19 in all; see Strings). | H |
 | +0x04 | 4 | pointer | First button label, or zero (19 records have one). | H |
 | +0x08 | 4 | pointer | Second button label, or zero (18 records have one). | H |
-| +0x0C | 4 | u32 | Packed colour for the box's text line. Bytes 0, 1 and 2 are red, green and blue (the same order as table 10). Byte 3 is 0x80 in all records and is not read. Three distinct colours: (100, 0, 0) in 13 records (including record 25), (74, 100, 255) in 11 and (0, 222, 0) in 3; the last two equal the Tor and Roberta name colours of table 10. | M-H |
+| +0x0C | 4 | u32 | Packed colour for the box's text line. Bytes 0, 1 and 2 are red, green and blue (the same order as table 10). Byte 3 is 0x80 in all records and is not read. Three distinct colours: (100, 0, 0) in 13 records (including record 25), (74, 100, 255) in 11 and (0, 222, 0) in 3; the last two equal the Tor and Roberta name colours of table 10. | H |
 
 Content: memory-card messages (save space, card missing, save or load success, cancel and format prompts) and one message about an analog controller, at record 25. The record's colour fills the same colour slot as a dialogue line's colour (SPEC-0022); a null colour gives (128, 128, 128). The speaker name is empty for these boxes. Record 25 is shown while pad 0 is not ready: every front-end state then runs a second box with its text and colour, an instant reveal, alpha 128 and no prompt row (SPEC-0022, Memory-card and controller messages).
 
 Label pairs: fields +4 (Circle label) and +8 (Triangle label) give each record's choice labels; the full per-record list is in SPEC-0022 G11. Colour classes: red (100, 0, 0) for errors, blue (74, 100, 255) for questions, saving and loading, and green (0, 222, 0) for success messages.
 
-### Table 10: hero name colours (2 x 4) (purpose: colours for the two hero name variants, M)
+### Table 10: hero name colours (2 x 4) (purpose: colours for the two hero name variants, H)
 
 Two packed colour words. The first word is for name variant 0 (Tor) and the second for variant 1 (Roberta). Name variant is chosen by the hero flag (0 or 1). Bytes 0, 1 and 2 are red, green and blue; byte 3 is not used by the dialogue box. Values: Tor (74, 100, 255), Roberta (0, 222, 0) (SPEC-0022, Speaker name and colour). Word 0 is read for hero flag 0 and the next word (4 bytes on) for hero flag 1, by the dialogue name colour and by the level message and shop prompts.
 
@@ -361,27 +370,28 @@ Two packed colour words. The first word is for name variant 0 (Tor) and the seco
 Behavior (applying stage k, from new game or the start-point chooser, SPEC-0049):
 1. Every table 11 row with key k and f of 0 or more sets progress flag f with the plain set. The plain set does not read table 2: no stinger, no journal cue and no flag notification.
 2. Every table 12 row with key k, a of 0 or more and b above 0 calls the normal add-item action with item a and count b. All known callers do this step.
-3. Add item follows SPEC-0021: the carry limit Q (table 0 +0x08) applies, and a Mote is added with a charge count of 100. Item 135 adds b Neopoints to the wallet. Items 136 to 139 add 5, 10, 25 and 100 Neopoints whatever b is.
+3. Add item follows SPEC-0021: the carry limit Q (table 0 +0x08) applies, and a Mote is added with b as its charge (200 in stage 0, 800 or 500 in stages 2 and 3, 100 in stages 4 to 7); the fixed charge of 100 belongs to world pickups and purchases only. Item 135 adds b Neopoints to the wallet. Items 136 to 139 add 5, 10, 25 and 100 Neopoints whatever b is.
 
 Table 12 content (disc, summary): stage 0 grants 1,000 Neopoints (item 135), equipment items 100, 107 and 121, 200 of each Mote 160 to 171, and consumables. Stages 2 and 3 each grant 10,000 Neopoints, 800 of each Mote 160 to 171 and 500 each of Motes 172 and 173. Stages 4 and 5 each grant 500 Neopoints, and stages 6 and 7 each grant 2,000 Neopoints (item 135 appears once in each of stages 0 and 2 to 7, and never in stage 1). Stage 1 grants items 112, 128 and 176. Start index 0 applies no stages, so a plain new game grants nothing from this table.
 
-### Table 13: action labels (36 x 4) (purpose: player-visible action labels, M)
+### Table 13: action labels (36 x 4) (purpose: player-visible action labels, H)
 
 This table is not a sorted id list. It holds 36 u32 offsets, one per label. Each offset is payload-relative (pointer rule above) and points to a NUL-terminated label string in the table's string pool. The offsets are strictly increasing, and the first is 0xA0.
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
-| +0x00 + 4 x i | 4 | pointer | Label i, for i from 0 to 35. | H for content |
+| +0x00 + 4 x i | 4 | pointer | Label i, for i from 0 to 35. | H |
 
 Labels are player-visible text. Examples: 0 "No Message", 1 "Turn On", 2 "Turn Off", 3 "Examine", 4 "Use", 35 "Hero". The other labels are read from the string pool and are not copied here.
 
-Index use (Medium-High):
+Index use (High):
 - The hero keeps a list-label word (-1 = none) and an accepted word (0 or 1). The hero update clears the list-label word to -1 once per tick. Hero init and reset set the list-label word to -1 and the accepted word to 0, and the scene setup sets the accepted word to 0 on both heroes.
 - Touching a type-40 interaction entry (SPEC-0028, section 11), with the active hero and no world event busy: the entry is marked touched. If the entry's kind is non-zero and it has no running action, let i be the entry's field at +0x0C (on disc 0, 1, 2, 10 or 12). If i is 1 to 35, i is stored in the hero's list-label word, and the action fires only on a touch in a tick where Square has a press edge and the hero's accepted word is 1. If i is 0 or out of range, the action fires at once on contact, with no button. Firing starts the entry's action thread once; it does not restart while it runs.
-- The hero prompt chooser shows label (list-label word) of this table as the Square prompt when no earlier check took the prompt (SPEC-0022, Interaction prompts). On a Square press edge it sets the accepted word to 1.
+- The hero prompt chooser shows label (list-label word) of this table as the Square prompt when no earlier check took the prompt (SPEC-0022, Interaction prompts). On a Square press edge it sets the accepted word to 1. Because the contact step runs after the chooser in the same tick, that one press both sets the word and fires the entry.
+- The accepted word goes back to 0 only when the hero uses a door and when a world is made current (both heroes). Firing an entry, leaving it or letting go of Square does not clear it.
 - Door labels: the exit and door path sets the label to 13 ("Enter") or 26 ("Exit") directly, and clears the accepted word when it acts.
 - Host-call labels: scripts show a label through the DisplaySquareButtonContext host call (SPEC-0030): label i of this table is used as a format string with the call's extra arguments, and i = 0 clears the prompt. The level modules on disc hold 153 call sites in 62 packs, every one with a constant label: label 1 at 1 site, 2 at 3, 3 at 29, 4 at 45, 5 at 3, 6 at 14, 13 at 52, 26 at 3, 31 at 1 and 32 at 2 (High). The one label-31 site is in a routine of pack 1098's module that nothing references, so it never runs. So the labels scripts can show are 1 to 6, 13, 26 and 32; label 2 ("Turn Off") is shown by scripts.
-- Fixed uses by the game: 8 (Talk), 9, 10, 11, 12, 14, 16 and 17 (dialogue next and finish), 18 to 25 (25: save point), 27, 28, 31 (book), 33 and 34 (yes and no). Labels 29 and 30 are the sealed-chest prompts (29 on an element mismatch, 30 on a match or no element), and the built-in lock-chest opening step also shows label 6. These three go through the same routine as the script host call, so they also raise the script-prompt flag (SPEC-0022). Labels 7, 15 and 35 have no reader and are never shown (Medium; see Open questions). Label 0's text is never shown.
+- Fixed uses by the game: 8 (Talk), 9, 10, 11, 12, 14, 16 and 17 (dialogue next and finish), 18 to 25 (25: save point), 27, 28, 31 (book), 33 and 34 (yes and no). Labels 29 and 30 are the sealed-chest prompts (29 on an element mismatch, 30 on a match or no element), and the built-in lock-chest opening step also shows label 6. These three go through the same routine as the script host call, so they also raise the script-prompt flag (SPEC-0022). Labels 7, 15 and 35 have no reader and are never shown (High, D770: the only routine that fetches a label has nine callers in the game code; none passes 7, 15 or 35 as a fixed number, and the numbers that are not fixed come only from the script host call and the type-40 entry field, neither of which names 7, 15 or 35 on the disc). Label 0's text is never shown.
 
 Label 31 ("Read Book") is used by no type-40 entry on disc. The book prompt shows it directly, without a type-40 entry, while the selected hero or the live petpet stands in a book station (SPEC-0035, section 6.1).
 
@@ -394,15 +404,15 @@ Label 31 ("Read Book") is used by no type-40 entry on disc. The book prompt show
 | +0x00 | 1 | u8 | Weight in percent: 10, 15, 20, 30, 50 or 100. | H |
 | +0x01 | 1 | u8 | Class index, 0 to 65. Records 0 to 18 are the one-entry classes 0 to 18, each with weight 100. | H |
 
-Behavior: the records of a class are contiguous. A stinger effect index k (0 to 18) selects class k, which has one record of weight 100. That record is always chosen, so stinger k plays clip number 256 plus k (the clip numbering in SPEC-0009). The mapping is the identity. A count and a start record for each class are built at load time; the start is correct for classes 0 to 18 only (see Edge cases).
+Behavior: the records of a class are contiguous. A stinger effect index k (0 to 18) selects class k, which has one record of weight 100. That record is always chosen, so stinger k plays clip number 256 plus k (the clip numbering in SPEC-0009). The mapping is the identity. A count and a start record for each class are built at load time; the start that is stored is the class's last record, which is right only for a class with one record (all of classes 0 to 18 are; see Edge cases).
 
 Roll: the chooser draws a uniform whole number from 0 to 100 inclusive (101 values). For a one-record class of weight 100 it always returns that record.
 
 Dropped indices 19 and above (cut stingers): stinger requests of 19 or more are made and are dropped. The game requests indices 19, 20, 21, 25, 26, 27, 28, 30, 32, 33 and 37 on Tor events and the same events plus 24 (43, 44, 45, 49, 50, 51, 52, 54, 56, 57 and 61) on Roberta events, plus 42 (Tor) and 66 (Roberta) when an item showcase starts. The events are take-hit, attack actions, item add and item showcase. The stinger routine rejects every index of 19 or more (SPEC-0009, "Effect and stinger index"), so nothing plays. Classes 19 to 65 hold records 19 to 90, whose clip numbers would be 256 + 19 to 256 + 90 = 275 to 346. Archive resources 275 to 346 are exactly the 72 empty (size 0) archive entries (SPEC-0001). These are cut hero-voice and item-event stingers. Class 66 has no records. A clean build must play nothing for them.
 
-Do not implement a weighted pick for classes 19 to 65 from this table. The chooser does not implement it (see Edge cases). The chooser returns no record when the roll exceeds the weight sum it accumulates, which can only happen for a class whose first record's weight times its record count is below 100.
+Do not implement a weighted pick for classes 19 to 65 from this table. The chooser does not implement it (see Edge cases). The chooser returns no record when the roll exceeds the weight sum it accumulates, which can only happen for a class whose last record's weight times its record count is below 100.
 
-### Table 15: credits roll (623 x 8) (purpose: credits text, H content, M mechanism)
+### Table 15: credits roll (623 x 8) (purpose: credits text, H)
 
 | Offset | Size | Type | Meaning | Confidence |
 | --- | --- | --- | --- | --- |
@@ -436,7 +446,7 @@ Behavior (High). Units are pixels and passes; one pass per tick, 60 per second.
 
 ### Species and villager tables (resources 530 and 531)
 
-Confidence: High for the header layout and the on-disc counts; Medium for the load check; Low for the row fields (read by other specs), except the villager voice set at +0x14 (High).
+Confidence: High for the header layout, the on-disc counts, the load check and the four companion-row fields the game reads (+0x10, +0x14, +0x16, +0x18); the monster-row fields are owned and rated by SPEC-0029.
 
 These two tables are separate resources, not part of resource 533. They are loaded at boot under the type codes 0x212 and 0x213. Those codes are the resource numbers 530 and 531 in hexadecimal (0x212 = 530, 0x213 = 531). The table of resource 530 is named a species table in a size error message of an unused load routine (Load check), and a monster table in the enemy specs. Row use belongs to the enemy specs (SPEC-0029 and SPEC-0038), not to this spec.
 
@@ -448,9 +458,9 @@ Layout (both tables, High; read from the disc):
 | +0x04 | N x u32 | first row index for each type t; on disc these begin 0, 1, 2, 3, 4, 6 |
 | align16(4 + 4N), which is 0x1D0 when N is 112 | rows | row i starts at the row base plus i times the stride; the stride is 0x504 in resource 530 and 0x60 in resource 531 |
 
-On disc, resource 530 is 333,824 bytes: the 0x1D0-byte header, then 259 whole rows (ending at byte 333,020) and 804 trailing bytes. Resource 531 is 26,624 bytes: the header, 272 whole rows (ending at byte 26,576) and 48 trailing bytes. Both file sizes are whole multiples of 2,048 (163 and 13 sectors), and each tail is exactly the fill from the end of the last whole row to the next 2,048-byte boundary. The tails hold no table: the 530 tail is irregular bytes with no row or header structure, and the 531 tail is 12 zero bytes followed by nine 1.0 floats, a fragment, not a row. No lookup reaches them, because rows are found only through the index array, whose largest first-row index is 255 in both files, far below the whole-row counts (High).
+On disc, resource 530 is 333,824 bytes: the 0x1D0-byte header, then 259 whole rows (ending at byte 333,020) and 804 trailing bytes. Resource 531 is 26,624 bytes: the header, room for 272 whole rows (ending at byte 26,576) and 48 trailing bytes. Only its first 259 rows, 0 to 258, are rows; rows 259 to 271 hold leftover bytes of another layout, and no type and variant on the disc selects them. Both file sizes are whole multiples of 2,048 (163 and 13 sectors), and each tail is exactly the fill from the end of the last whole row to the next 2,048-byte boundary. The tails hold no table: the 530 tail is irregular bytes with no row or header structure, and the 531 tail is 12 zero bytes followed by nine 1.0 floats, a fragment, not a row. No lookup reaches them, because rows are found only through the index array, whose largest first-row index is 255 in both files, far below the whole-row counts (High).
 
-Load check (Medium-High). At boot each table is read whole into boot memory at a 16-byte aligned address, with the remaining boot memory as the size limit. The boot memory pointer then moves on by the number of bytes read, so the tail is loaded too. There is no row count, stride or byte-length check on this path: any length is accepted. The table block then stores the row count read from word 0 of the file (+0x08), a pointer to the index array (+0x0C) and the row base (+0x10), which is the start of the rows after the aligned header. The row stride is not stored; it is fixed in the row lookup. A second load routine for each table compares the bytes read with an expected byte length and reports that the table has changed size and the build must be remade; nothing calls it, so the message never appears.
+Load check (High after D697: the unused size-check routines have no caller and no stored address). At boot each table is read whole into boot memory at a 16-byte aligned address, with the remaining boot memory as the size limit. The boot memory pointer then moves on by the number of bytes read, so the tail is loaded too. There is no row count, stride or byte-length check on this path: any length is accepted. The table block then stores the row count read from word 0 of the file (+0x08), a pointer to the index array (+0x0C) and the row base (+0x10), which is the start of the rows after the aligned header. The row stride is not stored; it is fixed in the row lookup. A second load routine for each table compares the bytes read with an expected byte length and reports that the table has changed size and the build must be remade; nothing calls it, so the message never appears.
 
 Row lookup: the row for type t and sub-entry sub is the row whose index is the first row index of type t plus sub. The lookup first checks that t is below N. A check that fails returns no row.
 
@@ -463,7 +473,7 @@ Confidence: High.
 | +0x14 | 2 | s16 | Emote voice set c: -1 = none, 0 to 15 = a 74-position block of the character emote bank (resource 144); the character emote clip is the table 7 clip index + 74 x c (SPEC-0009, Emote clip lookup) |
 
 - The row is chosen at spawn: type t is the placement's species word (placement data +0xB4) and the sub-entry is its variant word (placement data +0xB2), so the row is (first row index of t + variant), at the 0x60 stride.
-- Rows by c, over the 272 whole rows of resource 531: -1 in 156; 0 in 22; 8 in 14; 4 and 14 in 11 each; 15 in 10; 13 in 8; 1 and 2 in 7 each; 3 and 5 in 6 each; 6 and 12 in 5 each; 7, 9, 10 and 11 in 1 each.
+- Rows by c, over the 259 usable rows (0 to 258): -1 in 155; 0 in 10; 8 in 14; 4 and 14 in 11 each; 15 in 10; 13 in 8; 1 and 2 in 7 each; 3 and 5 in 6 each; 6 and 12 in 5 each; 7, 9, 10 and 11 in 1 each.
 - Placement count: over the 3,036 character placements on disc, c is -1 in 2,396 (enemies and creatures, which have no voice set) and 0 to 15 in the other 640. All 592 townsfolk records (main animation family -7) are voiced. Species 16 to 50 map onto the 16 voice sets; for example the guards share set 2, Master Torak is set 4, Hubert set 9, Patricia set 10 and Lucy set 11.
 - Set 7 has no clips in the bank (positions 518 to 591 are all empty). Its only user is one unnamed record in pack 1259, which no route loads.
 
@@ -476,7 +486,7 @@ The row fields that the enemy specs read are listed in SPEC-0029 (Layout). Two f
 
 Damage Reduction is read on the enemy damage path. It is f32 at row offset 0x114, zero on 255 rows and nonzero on 4 rows. The enemy class getter reads it, and it is subtracted from the product of the damage factors before the status scale is applied. Its use and layout are in SPEC-0029 (Layout) and SPEC-0036 (Damage).
 
-Field coverage (High). Of the 349 fields of a resource-530 row, every one is read by some routine except nine, which no code reads: Draw Distance (0x32), Low Res Distance (0x34), Socialize Talk Distance (0x48), Spawn Number (0x7C), Ambush Invisible (0x7E), Footstep Sound Effect (0xBC), Footstep Visual Effect (0xBE), Tough Hide (0x110) and Agro Strafe Erratic (0x4FC). Damage-special flag bit 0x100 of the attack slots (six used slots) is also read by nothing. A clean build stores these and ignores them. Max Fly Height (0xB4) is used by the flyer goal height (SPEC-0040), Blocking Angle (0x10C) by the hero's hit detection, and the weapon 1 radius word (0x00) by the Black Knight swing ribbon as well as the weapon volume tests (SPEC-0012, SPEC-0029). The companion table (resource 531) is read only at +0x10, +0x14, +0x16 and +0x18.
+Field coverage (High). Of the 349 fields of a resource-530 row, every one is read by some routine except nine, which no code reads: Draw Distance (0x32), Low Res Distance (0x34), Socialize Talk Distance (0x48), Spawn Number (0x7C), Ambush Invisible (0x7E), Footstep Sound Effect (0xBC), Footstep Visual Effect (0xBE), Tough Hide (0x110) and Agro Strafe Erratic (0x4FC). Damage-special flag bit 0x100 of the attack slots (six used slots) is also read by nothing. A clean build stores these and ignores them. Max Fly Height (0xB4) is used by the flyer goal height (SPEC-0040), Blocking Angle (0x10C) by the hero's hit detection, and the weapon 1 radius word (0x00) by the Black Knight swing ribbon as well as the weapon volume tests (SPEC-0012, SPEC-0029). The companion table (resource 531) is read only at +0x10, +0x14, +0x16 and +0x18 (High). Beyond the voice set (+0x14, above) the three others are: +0x10, s16, the default behaviour class of a townsfolk character (SPEC-0056); +0x16, s16, the townsfolk social flag (0 = never starts a social meeting, otherwise it may); +0x18, f32, the townsfolk social pair distance (two townsfolk are close enough to pair when their flat distance is at most the sum of their two values; a solo social start does not read it). The social flag and pair distance are read through the companion row only for townsfolk; other characters use the monster row (SPEC-0056, SPEC-0029). Values on the disc, over the 259 usable rows (0 to 258; the 13 row places after them hold leftover bytes, as above): +0x10 is 6 on every row except row 4 (-1); +0x16 is 1 on every row; +0x18 is 0.0 on rows 0 to 254 and 20.0 on rows 255 to 258 (the 4 rows of the last type, sub-entries 0 to 3). So a pair test succeeds beyond a flat distance of 0 only when one of the two is among those four rows: up to 20 units with one such partner and an ordinary townsfolk, up to 40 with two of them; two ordinary townsfolk never pair, and only the solo social start (no partner) applies to them (High for the values; the use is in SPEC-0056).
 
 Row selection by spawn record: a spawn record (layout in SPEC-0006) has a monster type t (u16 at its offset 0xB4) and a variant v (u16 at its offset 0xB2). The row used is the row whose index is first[t] + v, where first[t] is the first row index of type t in the header above. The pair is valid when t is below 112 and v is below the number of rows of type t (the first index of type t+1 minus first[t]). All 3,036 spawn records on disc are valid.
 
@@ -515,14 +525,14 @@ Rules:
 - The "seen marks" are the progress-flag bits themselves; there is no separate set. They are saved and loaded with the slot's 93-byte bitmap (SPEC-0025, SPEC-0049), cleared by new game, and cleared one at a time by a flag clear (SetGameState with false), which also posts a notification. A flag that is cleared and set again plays its cue again.
 - Setting a flag that is already set plays nothing and changes nothing; the notification is still posted, with old value 1.
 - The plain set used by the stage table (table 11) does not read table 2: no stinger, no journal cue and no notification.
-- Journal flag consumer: while the flag is set, the in-play HUD draws the pulsing journal icon (SPEC-0023, section 8). Building the quest journal list clears the flag. Nothing else clears it: not new game, not a load. A front-end handler also reports it when its save check passes (Medium for that handler).
-- Stinger gates: a stinger request does anything only while the music is active and no earlier stinger cue is still playing; otherwise it is dropped (High for the gate; Medium-High for the exact cue-finished test). Requests of 19 or more are dropped before the table 14 roll. The cooldown below is tested and updated only after those gates pass, so a stinger 4 request that is dropped for being busy does not restart the cooldown.
+- Journal flag consumer: while the flag is set, the in-play HUD draws the pulsing journal icon (SPEC-0023, section 8). Building the quest journal list clears the flag. Nothing else clears it: not new game, not a load. The only other reader is the node predicate of the HUD journal icon (node 14 of SPEC-0023, predicate slot 65): it returns the flag when the screen is clear for input and 0 otherwise, so the icon is drawn only while the flag is set and no dialogue, menu or other screen has the input. It does no save check (High, D770; this replaces the earlier note about a front-end handler with a save check). Nothing in the game code writes the flag except the flag cue above (set) and the journal list build (clear).
+- Stinger gates (High): a stinger request does anything only when the music channel passes the start gate of SPEC-0009 (Stinger and emote-clip playback) and the shared stinger and emote-clip handle is free; otherwise it is dropped. The handle is free when no cue was ever started on it or its cue no longer plays. Requests of 19 or more are dropped before the table 14 roll. The cooldown below is tested and updated only after those gates pass, so a stinger 4 request that is dropped for being busy does not restart the cooldown.
 - Stinger 4 cooldown: stinger 4 plays only when the game clock (seconds since boot, +1/60 per pass; SPEC-0007) is more than 40.0 s past the time stinger 4 last started. That last-start time is set to 0.0 when the music object is set up (and at its resets), so stinger 4 cannot play while the clock is at 40 s or less. A blocked stinger 4 is dropped, not queued.
 - The stinger index is the value minus 1, so value 19 gives stinger 18.
 
 ### Mote status requests (table 16)
 
-Confidence: High for the request words; Medium-High for which objects send them.
+Confidence: High.
 
 - A request is four whole numbers: status index s, duration d in seconds (-1 = default), amount a and period p in seconds. It is sent to the target's apply-status method. Tor's power step sends it before the swing's damage; the Lava, Leaf, Shadow, Sun and shot senders deal damage first; the Water bubble sends it with no damage.
 - Senders and their words (D, A and T are table 16 fields, the map is the Mote-to-status map of table 16):
@@ -585,12 +595,12 @@ A book index i selects directory entry i of chunk 19, which gives the record's s
 
 - Valid book indices are 0 to 87. Index 87 is directory entry 87, so it is a valid index and selects record 87. On disc, record 87 is byte-identical to record 86.
 - The book reader does no upper-bound check on the index. The range is set by the code that supplies the index, not by the directory. An index of 88 or more has no directory entry.
-- One book at a time (one-slot cache, High). The reader asks for one book index. A request for the index that is already loaded does nothing: the book is not read again and its page timer is not reset. A request for another index discards the current book and starts a new load, and only a new load sets the page timer to its start value (SPEC-0035, section 6.1). While a load is still in progress every request, for any index, is ignored.
+- One book at a time (one-slot cache, High). The reader asks for one book index. A request for the index that is already loaded does nothing: the book is not read again and its page timer is not reset. A request for another index discards the current book and starts a new load, and only a new load sets the page timer to its start value (SPEC-0035, section 6.1). Closing the reader with Cross forgets the book, so opening the same book again reads it from the disc again and restarts the page timer. While a load is still in progress every request, for any index, is ignored.
 - Disc availability and modeled reach are separate. The disc has 134 qualifying book stations in 27 world packs (kind-3 cylinder volumes with flag word 0x0040; SPEC-0028, section 13). The 27 pack ids all occur in SPEC-0006’s 174-pack static new-game reach closure, so the graph admits a station for each of the 86 distinct book indices found on disc. This is an upper bound, not proof that every station is traversable in ordinary play: the area graph does not evaluate story gates or actual ground-level walkability. Station values are 1 to 77 and 79 to 87, inclusive; the reader uses value minus 1. Thus index 77 has no station, and index 87 has no station even though record 87 exists and duplicates record 86. [High for station data and static-closure intersection; Medium-High for actual play reach] Per pack there are 1 to 17 stations (pack 777: 17; pack 1414: 14; pack 1327: 13). Synthetic check: pack 786 has a station value of 87, which selects record index 86; value 78 would select index 77, but no such station value occurs.
 
 ## Edge cases and error handling
 
-- Species or villager table with a length other than the expected one: the boot load accepts any length and reports nothing. The routine that compares the bytes read with an expected length and reports a changed table size is never called (Medium-High; see Load check).
+- Species or villager table with a length other than the expected one: the boot load accepts any length and reports nothing. The routine that compares the bytes read with an expected length and reports a changed table size is never called (High, D697: neither size-checking routine has a call site, and its address does not occur as a data word in the boot program; see Load check).
 
 - Pointer 0 means no text. Zero-length strings are not expected in the pool.
 - Table 15: blank spacer rows have a zero pointer and must still take up their line space.
@@ -602,9 +612,9 @@ A book index i selects directory entry i of chunk 19, which gives the record's s
 - Table 2 row 0 holds value -1. A rising edge of flag 0 would request stinger -2, which passes the stinger routine's bound test and reads before the chooser arrays (quirk). Flag 0 has no setter, so this is unreachable. A clean build should ignore negative stinger indices.
 - Table 2 has rows for flags 0 to 731 only. The bitmap allows ids up to 742, and the cue step does not bound the table read, so ids 732 to 742 would read the bytes after table 2 (the next chunk's header; for example id 733 gives kind 1424 and v 1, which would play stinger 0 and light the journal icon). No script or game setter uses an id above 731. A clean build should treat ids 732 to 742 as kind 0, v 0, and may log them.
 - Table 4 record 193 (the last of 194) is never read, because the getters accept ids 0 to 192 only. It holds an ordinary-looking track row (stream 27, bank 20, block -1). A clean build must also return the defaults for id 193.
-- Table 13: the accepted word is not cleared when a list entry fires. A later Square edge in another list entry can fire that entry before the chooser runs in that tick (Medium-Low).
+- Table 13: the accepted word stays 1 after a list entry has fired (Table 13, Index use). So, until the next door or world change, a Square press in the very first tick of contact with another list entry fires it, although its prompt has not been drawn yet (High).
 - Table 16 Rock quirk: Mote 165 has no status fields, so its poison is the receiver's default (Table 16).
-- Table 14 classes 19 to 65 contain two defects. They are not reachable, because the stinger routine rejects indices of 19 or more. (a) The chooser reads only the first record's weight of a class and never moves to the later records; for class 63 (two records of weight 50) it returns the first record for every roll from 0 to 100. (b) The start record of each class is the running count from class 1, not from class 0. That is correct for classes 0 to 18 only.
+- Table 14 classes 19 to 65 contain two defects. They are not reachable, because the stinger routine rejects indices of 19 or more. (a) The chooser reads the weight of one record only, the class's start record, adds it once per record of the class and never moves on; it returns that record as soon as the sum reaches the roll, or no record when it never does. (b) The stored start of class k is the number of records in classes 1 to k, not in classes 0 to k - 1. As class 0 has one record, that is the last record of class k instead of the first. The two agree for every class with one record (classes 0 to 18 and most later ones), but not for the 15 classes with two or more (19, 20, 26, 27, 31, 33, 35, 43, 44, 50, 51, 55, 57, 59 and 63 have two to four). For class 63 (records 87 and 88, weight 50 each) it returns record 88 for every roll from 0 to 100.
 - Zero-length directory entries play nothing. Chunk 17 has 189 of them; chunk 18 has 9, at positions 9 to 11, 41 to 43 and 103 to 105.
 - Table 2 journal flag: set by a cue with a non-zero kind, cleared only by building the quest journal list (Progress-flag cues).
 
@@ -643,24 +653,24 @@ From the disc:
 
 Numbers of removed questions are not reused.
 
-2. **Table 0 +0x1E/+0x1F.** Resolved: +0x1F is the important-item flag (SPEC-0021). The flag-gated item-text getter returns +0x1E as a signed byte (disc values 0 to 4), but the item-showcase caller does not use that output; its showcase and world-item callback decisions use the returned text, item id, quiet flag and hero state. Resolved: the getter is the only reader of +0x1E and its one caller discards the byte, so the byte has no effect; its meaning was never encoded. Answered: +0x08, +0x1C, +0x24, +0x28, +0x2C and +0x30 are under Table 0 and Item text by flag. **[High for caller non-use; Low for field meaning]**
+2. **Table 0 +0x1E/+0x1F.** Resolved: +0x1F is the important-item flag (SPEC-0021). The item-text getter is the only reader of +0x1E and its one caller discards the byte, so the byte has no effect; what its values 0 to 4 once stood for is not on the disc. The other fields are under Table 0 and Item text by flag. **[High]**
 3. Resolved: table 1 +0x04 and +0x08 are the quest start and done flags, progress-flag ids (SPEC-0049).
 4. Resolved: every design-table control byte belongs to a well-formed SPEC-0022 control code, except the two 0xAE glyph bytes of table 9 record 25 (Strings). **[High]**
 6. Resolved: table 16 holds four fields per hero and Mote: power factor P and the status duration D, amount A and period T (Table 16; Mote status requests).
 9. Resolved: table 11 sets progress flags with the plain set (no stinger, no journal cue, no notification); table 12 grants items through the add-item action, with item 135 adding Neopoints (Tables 11 and 12).
 11. Resolved: table 0 +0x0C is the catalogue price read by the enemy item-steal path; the shop does not read it. A shop item's price is its placement's fixed count (+0x2A), copied to the live world-item price field (+0x8A) and changed in play only by the price multiplier call of five interiors (SPEC-0050, section 5). The purchase compares this single-item price against the wallet and subtracts it only after item addition succeeds; there is no separate quantity total. See SPEC-0021, Shop purchase rule. **[High]**
-12. **Resource 533 language scope.** Resolved: its 17 design-table chunks expose fixed record fields and table-local string pointers, with no language-index field or alternate-language chunk among the 20 top-level chunks. The front end has no language menu (SPEC-0035), so the game is single-language and no second language is selectable. **[High for resource scope; Medium-High for game-wide absence]**
+12. **Resource 533 language scope.** Resolved: its 17 design-table chunks expose fixed record fields and table-local string pointers, with no language-index field or alternate-language chunk among the 20 top-level chunks. The front end has no language menu (SPEC-0035), and the program never asks the console for its language setting (it reads only the time zone and summer time, for the save date). So the game is single-language. **[High]**
 13. Resolved: the flag is set only by the three treasure-group callbacks, rewritten from the save set on load, and cleared for all 248 rows at once by the new-game world reset (Table 6). **[High]**
 14. Resolved for the type-43 path-record payloads: resources 144 and 145 are the character and hero emote banks, and both use the shared emote clip playback path, which refuses a directory position whose length is zero (SPEC-0009, Emote clip playback). Resource 576 is book-record data, not an audio bank. This does not generalize to unrelated directory consumers elsewhere in the program.
 16. Resolved: both tails are fill up to the next 2,048-byte boundary (804 bytes in 530, 48 in 531). They hold no second table and no lookup reaches them (Species and villager tables). **[High]**
-17. Resolved: the boot load of resources 530 and 531 has no count, stride or length check. The only size-checked load routine is never called (Load check). **[Medium-High]**
-18. **Species name.** Resolved: both names denote the same table (resource 530); its rows are the monster rows of SPEC-0029, and no behavior depends on the name. Use "monster table", as the enemy specs do. **[Low]**
+17. Resolved: the boot load of resources 530 and 531 has no count, stride or length check. The only size-checked load routine is never called (Load check). **[High]**
+18. **Species name.** Resolved: both names denote the same table (resource 530); its rows are the monster rows of SPEC-0029, and no behavior depends on the name. Use "monster table", as the enemy specs do. **[High]**
 19. Resolved: the stinger 4 cooldown is 40 s of game clock time (Progress-flag cues).
 23. Resolved for the type-43 path-record consumers: one unit is 2,048 bytes (one sector). Emote playback uses the entry length as a sector count and passes it to the stream path; the book reader converts the sector length to bytes by multiplying by 2,048. Both select directory entries by position, but their read paths consume the shared unit in different forms (SPEC-0009, Emote clip playback; Book index; High). This rule is limited to the known type-43 consumers.
 25. Resolved: the layout chunk is a font descriptor followed by its glyph record array (Book records). The text chunk words at +0x08 and +0x0C are 1 and 0 in every book and are not read. The body is one string laid out by SPEC-0035, section 6.1, rules 9 and 10, and the style index selects a template row and a part mask (rule 14). **[High]**
-26. Resolved: the single "{" and "}" have no glyph and draw nothing in the book (Glyph coverage; Medium-High). Answered: the rest of the glyph coverage is in Book records, Glyph coverage.
-27. Resolved: the prompt chooser runs inside the hero update, and the end of every hero update resets the posted label to -1. A type-40 group label is written only by the door-volume contact step, for the selected hero. In ordinary play that step runs in the hero's motion step (both cell contact lists and the moving-object contacts of the ground follow), which comes after the hero update in the same pass, so the chooser shows the label on the next tick. The same contact step can also be reached from the script call that tests an entity against triggers and from the ground refresh after a placement or pose change. One rule covers every caller: a posted label is read by the first hero update that begins after the write, which then clears it; a write made during a hero update after the chooser has run is cleared unread. **[High for the motion-step order and the reset; Medium-High that no other caller changes what is seen]**
-28. Resolved: status timing is path-specific. Tor's power-step sends its status request before the subsequent damage operation. The Tor and Roberta Lava objects, Roberta Leaf, Tor Shadow and Tor Sun call the target's take-hit method before sending their status request. Roberta's full-release shot path also deals damage before sending its stored request. Tor Water (163) uses a type-4 family-object callback that sends stun but makes no damage call, so that callback has no damage/status ordering. Its target walk invokes the callback after collision and hit-list checks. The enemy status receiver returns for a dead or dying target before element immunity (SPEC-0029, Behavior 27.1). See SPEC-0036, Sources of statuses on an enemy from the heroes; Status-hit order. **[High for the listed call orders and absence of damage in the Water callback; Medium-High for mapping that callback to Water 163]**
+26. Resolved: the single "{" and "}" have no glyph and draw nothing in the book (Book records, Glyph coverage; High).
+27. Resolved: the prompt chooser runs inside the hero update, and the end of every hero update resets the posted label to -1. A type-40 group label is written only by the door-volume contact step, for the selected hero. In ordinary play that step runs in the hero's motion step (both cell contact lists and the moving-object contacts of the ground follow), which comes after the hero update in the same pass, so the chooser shows the label on the next tick. The same contact step can also be reached from the script call that tests an entity against triggers and from the ground refresh after a placement or pose change. One rule covers every caller: a posted label is read by the first hero update that begins after the write, which then clears it; a write made during a hero update after the chooser has run is cleared unread. Only this contact step writes the label. **[High]**
+28. Resolved: status timing is path-specific. Tor's power-step sends its status request before the subsequent damage operation. The Tor and Roberta Lava objects, Roberta Leaf, Tor Shadow and Tor Sun call the target's take-hit method before sending their status request. Roberta's full-release shot path also deals damage before sending its stored request. Tor Water (163) uses a type-4 family-object callback that sends stun but makes no damage call, so that callback has no damage/status ordering. Its target walk invokes the callback after collision and hit-list checks. The enemy status receiver returns for a dead or dying target before element immunity (SPEC-0029, Behavior 27.1). See SPEC-0036, Sources of statuses on an enemy from the heroes; Status-hit order. **[High]**
 29. Resolved for the registered argument-record caller: it is the dialogue control command kind 0x19 (“Apply stage”), which passes its first argument as the stage id with the item-grant argument set, so the stage's table 12 rows are given as well (no flag cue or flag notification). It is bound in the dialogue control table; no kind-0x19 record occurs in the shipped dialogue line tables, so the handler is present but no invocation from those records is established (SPEC-0022; High for the binding and disc-record survey). The concrete runtime object class name remains unidentified and is not needed to implement the table behavior.
-30. Labels 29 and 30 are used by the sealed-chest context prompt: label 29 on the element-mismatch branch and 30 on the matching/zero-element branch. The disc contains 39 such chest groups. No disc entry or script uses labels 7, 15 or 35 (type-40 entries hold 0, 1, 2, 10 and 12; all 153 module call sites pass a constant from 1 to 6, 13, 26, 31 or 32) and no fixed code path selects them. Default if unresolved (rewrite choice): never show them. **[High for the two chest-label branches and the module call sites; Medium for the absence of a fixed code use]**
+30. Labels 29 and 30 are used by the sealed-chest context prompt: label 29 on the element-mismatch branch and 30 on the matching/zero-element branch. The disc contains 39 such chest groups. No disc entry or script uses labels 7, 15 or 35 (type-40 entries hold 0, 1, 2, 10 and 12; all 153 module call sites pass a constant from 1 to 6, 13, 26, 31 or 32) and no fixed code path selects them. Resolved (D770): the label-fetch routine has nine callers and none passes 7, 15 or 35, so these labels are never shown; the rewrite never shows them. **[High for the two chest-label branches, the module call sites and the absence of a fixed code use]**
 31. Resolved: non-townsfolk partners are allowed and occur in shipped play. The partner setter accepts an entity without a townsfolk/class predicate, and an eligible lock-on leader can supply the talk candidate when no strictly nearer townsfolk candidate wins (SPEC-0022). Voice lookup still uses the spawned character's villager row, selected by placement species and variant; a row voice index of -1 gives no character-bank clip. Queen Fyora in pack 1300 (entities 61 and 76; her monster row gives behaviour class 38, so she is not townsfolk-flagged) is a shipped example: the pack registers a talk callback for both entities with no condition, and that callback calls SetConversationTarget on the talked entity with t = 1, so a talk with her makes her the partner (High). She also passes the lock-on list's targetable test, so she can become the talk candidate in ordinary play (SPEC-0022, Interaction range and target choice): a character's lock-on eligibility word starts at 1 and her class never clears it (the townsfolk routine does, for townsfolk); her monster row's Display in Default word is 1 and her placements' spawn cue word and emerge selector are 0, so the hidden test of SPEC-0029 would exclude her only while she played animation 9, and the pack's script loops animation 26 on her; she is not dead and is not a petpet. The usual list conditions still apply (range, facing cosine 0.5, clear line; a strictly nearer townsfolk candidate wins). **[High for the assignment, voice lookup and the tests on her disc values; Medium-High for the outcome in play, since it was not run]**

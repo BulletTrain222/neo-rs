@@ -76,3 +76,14 @@ Status moves `Approved` -> `Implemented` (clean side: code + tests done, run aga
 | SPEC-0058 | main story | Approved |
 | SPEC-0059 | minigames | Approved |
 | SPEC-0060 | foliage | Approved |
+| SPEC-0061 | not needed for play | Approved |
+| SPEC-0062 | boss encounter atlas | Approved |
+| SPEC-0063 | arena fighters | Approved |
+| SPEC-0064 | common enemies build guides | Approved |
+| SPEC-0065 | common enemies build guides 2 | Approved |
+| SPEC-0066 | unused and developer worlds | Approved |
+| SPEC-0067 | act2 build guide | Approved |
+| SPEC-0068 | roadmap | Approved |
+| SPEC-0069 | act4 build guide | Approved |
+| SPEC-0070 | act1 build guide | Approved |
+| SPEC-0071 | act3 build guide | Approved |
