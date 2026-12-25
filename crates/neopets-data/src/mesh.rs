@@ -63,6 +63,9 @@ pub struct Leaf {
     /// (SPEC-0004 Drawing a node tree, 3a): a character draws the leaf only while its draw mask
     /// shares a bit with them, and the Undead Draik's mask changes as it fights.
     pub layers: u32,
+    /// Whether the leaf hangs under the tree's first type-4 node: a standing bush draws only that part, its cut stump and
+    /// its loose piece hang under later ones (SPEC-0060 section 3).
+    pub first_lod: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,9 +104,11 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
     let mut seen = HashSet::new();
     // Each entry carries the zone column of its nearest enclosing type-3 node and the layer
     // flags of its nearest enclosing type-4 node with any.
-    let mut stack: Vec<(usize, Option<u8>, u32)> = vec![(0, None, 0)];
+    // The last of each entry: its outermost type-4 node.
+    let mut stack: Vec<(usize, Option<u8>, u32, Option<usize>)> = vec![(0, None, 0, None)];
+    let mut first = None;
     let mut pass = 0;
-    while let Some((at, zone, layers)) = stack.pop() {
+    while let Some((at, zone, layers, group)) = stack.pop() {
         if !seen.insert(at) {
             continue;
         }
@@ -125,6 +130,8 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
         if kind == NODE_LOD && lod.is_none() {
             lod = Some([0x50, 0x54, 0x58, 0x64].map(|o| f32_at(payload, at + o).unwrap_or(0.0)));
         }
+        let inner_group = group.or((kind == NODE_LOD).then_some(at));
+        first = first.or(inner_group);
         let flags = if kind == NODE_LOD { u32_at(payload, at + 0x5C).unwrap() } else { 0 };
         let hidden = kind == NODE_LOD && layer_mask.is_some_and(|m| flags != 0 && flags & m == 0);
         let inner_layers = if flags != 0 { flags } else { layers };
@@ -133,20 +140,20 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
         }
         // The sibling keeps the enclosing column; a type-3 node's own subtree takes its column.
         let inner = if kind == NODE_VISIBILITY { Some(u8_at(payload, at + 0x50).unwrap()) } else { zone };
-        let mut links = vec![(u32_at(payload, at + 0x44).unwrap(), zone, layers)];
+        let mut links = vec![(u32_at(payload, at + 0x44).unwrap(), zone, layers, group)];
         if !hidden {
-            links.push((u32_at(payload, at + 0x40).unwrap(), inner, inner_layers));
+            links.push((u32_at(payload, at + 0x40).unwrap(), inner, inner_layers, inner_group));
             if kind == NODE_LOD {
-                links.extend([0x70, 0x74, 0x78].map(|o| (u32_at(payload, at + o).unwrap(), inner, inner_layers)));
+                links.extend([0x70, 0x74, 0x78].map(|o| (u32_at(payload, at + o).unwrap(), inner, inner_layers, inner_group)));
             }
         }
-        for (link, z, l) in links {
+        for (link, z, l, g) in links {
             let link = link as usize;
             if link != 0 {
                 if link % 4 != 0 || link >= payload.len() {
                     return Err(format!("Node at {at:#x} links outside the payload ({link:#x})"));
                 }
-                stack.push((link, z, l));
+                stack.push((link, z, l, g));
             }
         }
         if kind == NODE_LEAF {
@@ -165,6 +172,7 @@ pub fn walk_tree_layers(payload: &[u8], layer_mask: Option<u32>) -> Result<NodeT
                 zone,
                 pass,
                 layers,
+                first_lod: group.is_some() && group == first,
             });
         }
     }

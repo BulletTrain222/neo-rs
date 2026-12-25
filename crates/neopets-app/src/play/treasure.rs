@@ -74,6 +74,8 @@ pub struct Treasure {
     fx: HashMap<(u32, u32), usize>,
     /// The clover beds that have given their find this load, by (world, patch).
     found: std::collections::HashSet<(u32, usize)>,
+    /// The plants rustling: each one's effect object, and its world, patch and place in it.
+    rustles: Vec<(usize, (u32, usize, usize))>,
     /// The player pushes the stick this tick (the clover beds' test, SPEC-0021 Clover patches step 1).
     pub pushing: bool,
     /// NEOPETS_TRACE_EVENTS: the markers on, and the digs whose spheres were told, by (world, id).
@@ -385,11 +387,19 @@ impl Play {
     /// plant of a Four-Leaf (model 239) or Twelve-Leaf (268) Clover bed whose footprint holds the hero (a sphere of
     /// radius 0.7, 1.0 above the plant, touching his body, within 5.0 across), while the bed hasn't given its find this
     /// load and the clover wasn't gained in this area, a roll of 0 to 100: under 2, the clover (item 19 or 20) at the
-    /// hero (11.2 s, random direction) and the bed's find is given. The rustle effect each plant plays while he is in
-    /// it isn't played: its effect isn't in the specs.
+    /// hero (11.2 s, random direction) and the bed's find is given. The other beds rustle as he walks through them
+    /// (rule 5): each plant's effect starts at the hero, not again while it still plays, five at most.
     pub(super) fn clover_step(&mut self) {
         let resident: Vec<u32> = self.foliage.keys().copied().collect();
         self.treasure.found.retain(|(p, _)| resident.contains(p));
+        let playing = std::mem::take(&mut self.treasure.rustles);
+        for (h, at) in playing {
+            if self.effects.objects.get(h).and_then(|o| o.as_ref()).is_some_and(|o| o.live()) || self.effects.started_any(h) {
+                self.treasure.rustles.push((h, at));
+            } else {
+                self.effects.release(h);
+            }
+        }
         let state = self.player.loco.state;
         if !(self.treasure.pushing || matches!(state, 7..=11 | 0x2B..=0x2E)) {
             return;
@@ -397,20 +407,29 @@ impl Play {
         let hero = self.player.loco.position();
         let area = self.edit_pack();
         let mut finds = Vec::new();
+        let mut rustles = Vec::new();
         for (&pack, patches) in &self.foliage {
             for (k, p) in patches.iter().enumerate() {
-                let item: u16 = match p.model {
-                    239 => 19,
-                    268 => 20,
+                let (item, effect): (u16, i32) = match p.model {
+                    239 => (19, 0),
+                    268 => (20, 0),
+                    197 => (0, 166),
+                    221 => (0, 182),
+                    233 => (0, 183),
+                    234 | 235 => (0, 4016),
                     _ => continue,
                 };
-                if !p.on || self.treasure.found.contains(&(pack, k)) || self.once.contains(&(item, area)) {
+                if !p.on || (effect == 0 && (self.treasure.found.contains(&(pack, k)) || self.once.contains(&(item, area)))) {
                     continue;
                 }
-                for q in &p.plants {
+                for (n, q) in p.plants.iter().enumerate() {
                     let centre = [q.position[0], q.position[1] + 1.0, q.position[2]];
                     let near = (centre[0] - hero[0]).hypot(centre[2] - hero[2]) <= 5.0;
                     if !near || !(neopets_sim::trigger::Volume { kind: 1, flags: 8, mask: 0xFFFF, index: 0, surface: 0, shape: neopets_sim::trigger::Shape::Sphere { centre, radius: 0.7 } }.touches(hero)) {
+                        continue;
+                    }
+                    if effect != 0 {
+                        rustles.push((effect, (pack, k, n)));
                         continue;
                     }
                     if self.rng.range(0, 100) < 2 {
@@ -418,6 +437,14 @@ impl Play {
                         break;
                     }
                 }
+            }
+        }
+        let table = self.effect_table.clone();
+        for (id, at) in rustles {
+            if self.treasure.rustles.len() < 5 && !self.treasure.rustles.iter().any(|r| r.1 == at) {
+                let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, hero, neopets_sim::effect::IDENTITY));
+                self.effects.update(&table, h, None, &mut self.rng);
+                self.treasure.rustles.push((h, at));
             }
         }
         let here = self.world.pack;

@@ -186,6 +186,82 @@ pub fn cut_model(main: u16) -> Option<u16> {
     })
 }
 
+/// A bush's flying piece (third) model by main model (SPEC-0060 section 1, Bush models).
+pub fn piece_model(main: u16) -> Option<u16> {
+    Some(match main {
+        196 => 191,
+        195 => 245,
+        198 => 225,
+        222 => 252,
+        223 => 247,
+        226 => 243,
+        227 => 236,
+        229 => 237,
+        231 => 238,
+        248 => 250,
+        253 => 255,
+        256 => 258,
+        259 => 261,
+        262 => 264,
+        265 => 267,
+        271 => 273,
+        274 => 276,
+        277 => 279,
+        280 => 282,
+        _ => return None,
+    })
+}
+
+/// A piece a cut throws (SPEC-0060 section 6, Debris pieces).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    /// The world and patch of its bush, whose third model it is drawn with.
+    pub pack: u32,
+    pub patch: usize,
+    pub at: [f32; 3],
+    /// Its right, up and forward rows.
+    pub rows: [[f32; 3]; 3],
+    velocity: [f32; 3],
+    /// Turned a step: up toward right, and right toward forward.
+    turn: [f32; 2],
+    pub life: u32,
+}
+
+/// How many pieces a patch keeps in the air: a ninth takes the oldest one's place.
+pub const PIECES: usize = 8;
+
+impl Piece {
+    pub fn new(pack: u32, patch: usize, base: [f32; 3], rows: [[f32; 3]; 3], r: &mut crate::rng::Rng) -> Self {
+        let i = r.range(-2, 2) as f32;
+        let j = r.range(5, 10) as f32;
+        let k = r.range(-2, 2) as f32;
+        let m = r.range(1, 10) as f32;
+        let n = r.range(1, 10) as f32;
+        Self { pack, patch, at: [base[0], base[1] + 1.0, base[2]], rows, velocity: [0.01 * i, 0.8 / j, 0.01 * k], turn: [0.15 / n, 0.25 / m], life: 120 }
+    }
+
+    /// One step; false once its life is over.
+    pub fn step(&mut self) -> bool {
+        self.life = self.life.saturating_sub(1);
+        let [r, u, f] = self.rows;
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| normalize(std::array::from_fn(|i| t * a[i] + (1.0 - t) * b[i]));
+        let up = mix(r, u, self.turn[0]);
+        let q = mix(f, r, self.turn[1]);
+        let across = cross(q, up);
+        self.rows = [cross(up, across), up, normalize(across)];
+        self.at = std::array::from_fn(|i| self.at[i] + self.velocity[i]);
+        self.velocity[1] -= 0.005;
+        self.life > 0
+    }
+}
+
+/// A flower plant is eight copies of its model (SPEC-0060 section 10, S flowers): copy n's yaw about the plant's up, in
+/// radians, and its height above the plant along the world's up.
+pub fn flower_copy(n: usize) -> (f32, f32) {
+    let (ring, place) = (n / 4, n % 4);
+    ((90.0 * place as f32 + 45.0 * ring as f32).to_radians(), 0.5 * ring as f32)
+}
+
 /// A bush (Behavior 6): state 2 grown, 0 cut, 1 regrowing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bush {
@@ -198,6 +274,8 @@ pub struct Bush {
     pub k: f32,
     /// The up axis the bush is drawn along (tilted by the hero bend, Behavior 6).
     pub up: [f32; 3],
+    /// The hero holds it down (the reeds' bend latch).
+    pub latch: bool,
 }
 
 /// The hero as a bush bend sees it: horizontal distance to the bush, whether the body test
@@ -208,6 +286,9 @@ pub struct BendHero {
     pub contact: bool,
     pub speed: f32,
     pub facing: [f32; 3],
+    /// The bush's base and the hero's feet.
+    pub base: [f32; 3],
+    pub feet: [f32; 3],
 }
 
 fn normalize(v: [f32; 3]) -> [f32; 3] {
@@ -222,6 +303,32 @@ pub fn sparkle_wait(r: &mut crate::rng::Rng) -> u32 {
     ps2_float::fpu::mul(r.frange(-0.2, 0.2) + 0.5, 60.0) as u32
 }
 
+/// A reed's or bush's new up axis under the hero's body (SPEC-0060 Reed angles): a sphere of radius 0.75, `k` above the
+/// base, against his upright body. The latch holds while he stands within 0.25 of the base's side; no contact clears it.
+fn pressed(up: [f32; 3], latch: &mut bool, base: [f32; 3], hero: [f32; 3], k: f32) -> Option<[f32; 3]> {
+    let (dx, dz) = (base[0] - hero[0], base[2] - hero[2]);
+    let d = dx.hypot(dz);
+    // The contact sphere's distance to the hero's vertical segment.
+    let y = base[1] + k;
+    let gap = d.hypot(y - y.clamp(hero[1], hero[1] + BODY_HEIGHT));
+    if d >= 5.0 || gap >= BODY_RADIUS + 0.75 {
+        *latch = false;
+        return None;
+    }
+    if *latch || d < 1e-6 {
+        // Latched (or the hero right over the base: the frame is kept, a rewrite choice).
+        return None;
+    }
+    let a = [dx / d, 0.0, dz / d];
+    let s = d - BODY_RADIUS;
+    let w = if s <= 0.25 { 1.0 } else { (1.0 - 2.0 * (s - 0.25)).clamp(0.0, 1.0) };
+    let t = normalize(std::array::from_fn(|i| w * a[i] + (1.0 - w) * UP[i]));
+    if s <= 0.25 {
+        *latch = true;
+    }
+    Some(if up[1] < t[1] { normalize(std::array::from_fn(|i| 0.075 * t[i] + 0.925 * up[i])) } else { t })
+}
+
 /// What one bush step did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BushStep {
@@ -233,7 +340,7 @@ pub struct BushStep {
 
 impl Bush {
     pub fn new(k: f32, r: &mut crate::rng::Rng) -> Self {
-        Self { state: 2, counter: 0, countdown: 0, cut: false, wait: sparkle_wait(r), k, up: UP }
+        Self { state: 2, counter: 0, countdown: 0, cut: false, wait: sparkle_wait(r), k, up: UP, latch: false }
     }
 
     /// Whether the helpers (and so the hit tests) run this step: not while regrowing with the
@@ -259,9 +366,9 @@ impl Bush {
     }
 
     /// The up axis step of the helpers (Behavior 6 step 1). Key 5 (`contact_only`): nothing
-    /// beyond 5 units (the tilt is kept), the bend within. Other keys: the bend while the hero
-    /// holds the bush (body contact, speed above 0.1), else spring-back (Medium: the bend latch
-    /// reading of "not held by the hero bend"). A cut bush only springs back.
+    /// beyond 5 units (the tilt is kept), the bend within. Other keys: the reeds' rule, with the
+    /// body sphere the bush's scale above its base and the spring-back below 0.99: a hero standing
+    /// there holds the bush down. A cut bush only springs back.
     pub fn bend_step(&mut self, contact_only: bool, hero: &BendHero) {
         if self.state == 1 && self.counter <= 450 {
             return;
@@ -277,11 +384,11 @@ impl Bush {
             }
             return;
         }
-        // The bend latch: a bush the hero is bending is held, and springs back only once free.
-        if near && hero.contact && hero.speed > 0.1 {
-            self.bend(hero);
-        } else {
+        if !self.latch && self.up[1] < 0.99 {
             self.spring_back();
+        }
+        if let Some(up) = pressed(self.up, &mut self.latch, hero.base, hero.feet, self.k) {
+            self.up = up;
         }
     }
 
@@ -549,34 +656,10 @@ impl Reed {
             let u = self.up;
             self.rebuild(normalize(std::array::from_fn(|i| 0.925 * u[i] + 0.075 * UP[i])));
         }
-        let (dx, dz) = (base[0] - hero[0], base[2] - hero[2]);
-        let d = dx.hypot(dz);
-        if d >= 5.0 {
-            self.latch = false;
-            return false;
+        if let Some(up) = pressed(self.up, &mut self.latch, base, hero, 1.4) {
+            self.rebuild(up);
         }
-        // The contact sphere's distance to the hero's vertical segment.
-        let c = [base[0], base[1] + 1.4, base[2]];
-        let y = c[1].clamp(hero[1], hero[1] + BODY_HEIGHT);
-        let gap = (c[0] - hero[0]).hypot(c[2] - hero[2]).hypot(c[1] - y);
-        if gap >= BODY_RADIUS + 0.75 {
-            self.latch = false;
-            return true;
-        }
-        if self.latch || d < 1e-6 {
-            // Latched (or the hero right over the base: the frame is kept, a rewrite choice).
-            return !self.latch;
-        }
-        let a = [dx / d, 0.0, dz / d];
-        let s = d - BODY_RADIUS;
-        let w = if s <= 0.25 { 1.0 } else { (1.0 - 2.0 * (s - 0.25)).clamp(0.0, 1.0) };
-        let t = normalize(std::array::from_fn(|i| w * a[i] + (1.0 - w) * UP[i]));
-        if s <= 0.25 {
-            self.latch = true;
-        }
-        let u = if self.up[1] < t[1] { normalize(std::array::from_fn(|i| 0.075 * t[i] + 0.925 * self.up[i])) } else { t };
-        self.rebuild(u);
-        !self.latch
+        !self.latch && (base[0] - hero[0]).hypot(base[2] - hero[2]) < 5.0
     }
 
     /// The cut (Cut set-up): state 1 and the fall's sub-state 0, the launch velocity the
@@ -779,19 +862,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_hero_standing_in_a_bush_holds_it_down() {
+        let mut r = crate::rng::Rng::seeded(1);
+        let mut b = Bush::new(1.0, &mut r);
+        let stand = |d: f32| BendHero { distance: d, contact: d < 1.925, speed: 0.0, facing: [1.0, 0.0, 0.0], base: [d, 0.0, 0.0], feet: [0.0; 3] };
+        b.bend_step(false, &stand(2.0));
+        assert!(b.up == UP && !b.latch, "out of reach");
+        // 1.8 away: s 0.625, w 0.25, so it leans away from him by about 18 degrees.
+        b.bend_step(false, &stand(1.8));
+        assert!((b.up[0] - 0.3162).abs() < 1e-3 && !b.latch, "{:?}", b.up);
+        // Close by it lies flat, and stays so while he stands.
+        for _ in 0..50 {
+            b.bend_step(false, &stand(1.2));
+        }
+        assert!(b.up[1].abs() < 1e-3 && b.latch, "{:?}", b.up);
+        for _ in 0..200 {
+            b.bend_step(false, &stand(6.0));
+        }
+        assert!(b.up[1] >= 0.99 && !b.latch);
+    }
+
+    /// SPEC-0060 Debris pieces, quick check: with vy 0.1 a piece is 2.05 up after 20 steps, 1.0 after 41 and 22.7 below its
+    /// base after 120.
+    #[test]
+    fn a_cut_bushs_piece_flies_and_falls() {
+        let mut r = crate::rng::Rng::seeded(3);
+        let mut p = Piece { velocity: [0.0, 0.1, 0.0], ..Piece::new(1, 0, [0.0; 3], [[1.0, 0.0, 0.0], UP, [0.0, 0.0, 1.0]], &mut r) };
+        let mut y = Vec::new();
+        while p.step() {
+            y.push(p.at[1]);
+        }
+        assert_eq!(y.len(), 119);
+        assert!((y[19] - 2.05).abs() < 1e-3 && (y[40] - 1.0).abs() < 1e-3 && (p.at[1] + 22.7).abs() < 1e-2, "{} {} {}", y[19], y[40], p.at[1]);
+        // (The right row isn't made a unit again, so it may come out a little short.)
+        assert!(p.rows.iter().all(|v| (v.iter().map(|x| x * x).sum::<f32>() - 1.0).abs() < 0.05), "{:?}", p.rows);
+    }
+
+    #[test]
     fn hero_bend_and_spring_back() {
         let mut r = crate::rng::Rng::seeded(1);
         let mut b = Bush::new(1.0, &mut r);
         // SPEC-0060 vector: speed 0.05 does not lean; speed 2.0 facing +X gives about
         // (0.2940, 0.9558, 0) from upright.
-        let slow = BendHero { distance: 3.0, contact: true, speed: 0.05, facing: [1.0, 0.0, 0.0] };
+        let slow = BendHero { distance: 3.0, contact: true, speed: 0.05, facing: [1.0, 0.0, 0.0], base: [3.0, 0.0, 0.0], feet: [0.0; 3] };
         b.bend_step(true, &slow);
         assert_eq!(b.up, [0.0, 1.0, 0.0]);
         let walk = BendHero { speed: 2.0, ..slow };
         b.bend_step(true, &walk);
         assert!((b.up[0] - 0.2940).abs() < 1e-3 && (b.up[1] - 0.9558).abs() < 1e-3, "{:?}", b.up);
         // Key 5 beyond 5 units keeps its tilt.
-        let far = BendHero { distance: 6.0, ..walk };
+        let far = BendHero { distance: 6.0, base: [6.0, 0.0, 0.0], ..walk };
         let tilted = b.up;
         b.bend_step(true, &far);
         assert_eq!(b.up, tilted);
@@ -799,7 +919,7 @@ mod tests {
         for _ in 0..200 {
             b.bend_step(false, &far);
         }
-        assert!(b.up[1] > 0.9999, "{:?}", b.up);
+        assert!(b.up[1] >= 0.99, "{:?}", b.up);
     }
 
     #[test]

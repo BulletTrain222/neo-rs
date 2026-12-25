@@ -306,6 +306,8 @@ struct Builder {
     out: ModelData,
     /// The cull given to the parts of the tree being added.
     cull: Option<([f32; 3], f32, f32)>,
+    /// Only what hangs under each tree's first type-4 node (`build_standing`).
+    first_lod: bool,
 }
 
 impl Builder {
@@ -315,6 +317,7 @@ impl Builder {
             shared,
             cache: HashMap::new(),
             cull: None,
+            first_lod: false,
             out: ModelData {
                 min: [f32::INFINITY; 3],
                 max: [f32::NEG_INFINITY; 3],
@@ -340,7 +343,7 @@ impl Builder {
         if self.out.lod.is_none() {
             self.out.lod = tree.lod;
         }
-        for leaf in &tree.leaves {
+        for leaf in tree.leaves.iter().filter(|l| !self.first_lod || tree.lod.is_none() || l.first_lod) {
             let batches = match mesh::decode_packet(payload, leaf) {
                 Ok(b) => b,
                 Err(e) => {
@@ -551,6 +554,22 @@ pub fn build_masked(
     roles: Option<&[u16]>,
     layer_mask: Option<u32>,
 ) -> Result<ModelData, String> {
+    build_trees(bytes, top, shared, roles, layer_mask, false)
+}
+
+/// A standing plant's model (SPEC-0060 section 3): only what hangs under its first type-4 node.
+pub fn build_standing(bytes: &[u8], top: &[Chunk], roles: &[u16]) -> Result<ModelData, String> {
+    build_trees(bytes, top, None, Some(roles), None, true)
+}
+
+fn build_trees(
+    bytes: &[u8],
+    top: &[Chunk],
+    shared: Option<(&[u8], &[Chunk])>,
+    roles: Option<&[u16]>,
+    layer_mask: Option<u32>,
+    first_lod: bool,
+) -> Result<ModelData, String> {
     let (trees, chains) = find_trees(bytes, top);
     let materials = chains
         .iter()
@@ -561,6 +580,7 @@ pub fn build_masked(
         None => None,
     };
     let mut b = Builder::new(materials, shared);
+    b.first_lod = first_lod;
     for t in trees.iter().filter(|t| roles.is_none_or(|r| r.contains(&t.role_id))) {
         b.add_tree(bytes, t.payload.clone(), t.chain, None, layer_mask, None)?;
     }

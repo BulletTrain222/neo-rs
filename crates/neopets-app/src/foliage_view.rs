@@ -46,6 +46,65 @@ fn plant_rotation(q: &neopets_sim::foliage::Placed) -> Quat {
     Quat::from_rotation_arc(Vec3::Y, Vec3::from(q.up)) * Quat::from_rotation_y(q.yaw)
 }
 
+/// Where a plant's model is drawn: once at the plant, a flower's eight times round it (section 10, S flowers; their
+/// swivel as the hero passes isn't built).
+fn copies(q: &neopets_sim::foliage::Placed, family: neopets_sim::foliage::Family) -> Vec<Transform> {
+    let whole = Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale));
+    if family != neopets_sim::foliage::Family::Flowers {
+        return vec![whole];
+    }
+    (0..8)
+        .map(|n| {
+            let (yaw, up) = neopets_sim::foliage::flower_copy(n);
+            Transform { translation: whole.translation + Vec3::Y * up, rotation: whole.rotation * Quat::from_rotation_y(yaw), scale: whole.scale }
+        })
+        .collect()
+}
+
+/// A bush patch's piece model: each part's mesh and material.
+#[derive(Component)]
+pub struct PieceParts {
+    pack: u32,
+    patch: usize,
+    parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
+}
+
+/// One part of a flying piece, by its place in the pieces' list.
+#[derive(Component)]
+pub struct PiecePart(usize);
+
+/// The cut bushes' flying pieces (SPEC-0060 section 6, Debris pieces), at the model's own size. A piece's parts follow its
+/// place in the list, and are made again when the list has got longer or shorter.
+pub fn sync_pieces(mut commands: Commands, state: Option<Res<crate::PlayState>>, sources: Query<&PieceParts>, mut drawn: Query<(Entity, &PiecePart, &mut Transform)>, mut was: Local<Vec<(u32, usize)>>) {
+    let Some(state) = state else { return };
+    let pieces = &state.play.bush_pieces;
+    if pieces.is_empty() && was.is_empty() {
+        return;
+    }
+    let place = |p: &neopets_sim::foliage::Piece| {
+        let [r, u, f] = p.rows.map(|v| Vec3::from(v).normalize_or_zero());
+        Transform::from_translation(p.at.into()).with_rotation(Quat::from_mat3(&Mat3::from_cols(r, u, f)))
+    };
+    let now: Vec<(u32, usize)> = pieces.iter().map(|p| (p.pack, p.patch)).collect();
+    if *was != now {
+        for (e, ..) in &drawn {
+            commands.entity(e).despawn();
+        }
+        for (i, p) in pieces.iter().enumerate() {
+            for (mesh, material) in sources.iter().filter(|s| (s.pack, s.patch) == (p.pack, p.patch)).flat_map(|s| &s.parts) {
+                commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), place(p), PiecePart(i)));
+            }
+        }
+        *was = now;
+        return;
+    }
+    for (_, k, mut t) in &mut drawn {
+        if let Some(p) = pieces.get(k.0) {
+            *t = place(p);
+        }
+    }
+}
+
 /// The foliage models read so far, by (source world, registry id): a world's plants painted again (part 36) don't
 /// read the disc again. None for a model the world doesn't register.
 #[derive(Default)]
@@ -56,11 +115,15 @@ pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32, cac
     // Each patch's models come from its own source (the racetrack's wood: the Farm Road, 934; the reed field: 909; the
     // user's plants: the world each piece names), else from the world it stands in.
     let mut ids: Vec<(u32, u16)> = Vec::new();
+    // The bushes' main models: only their first group is the bush (section 3).
+    let mut standing = std::collections::HashSet::new();
     for p in patches {
         let src = p.source.unwrap_or(pack);
         ids.push((src, p.model));
         if !p.bushes.is_empty() {
             ids.extend(neopets_sim::foliage::cut_model(p.model).map(|c| (src, c)));
+            ids.extend(neopets_sim::foliage::piece_model(p.model).map(|c| (src, c)));
+            standing.insert((src, p.model));
         }
         // The far sprite models (SPEC-0060 Behavior 4 far batch).
         ids.extend(p.kind.far.map(|f| (src, f)));
@@ -94,6 +157,8 @@ pub fn models(disc: &mut Disc, index: &ArchiveIndex, play: &Play, pack: u32, cac
             }
             let (b, c) = shared.as_ref().unwrap();
             neopets_data::model::build_roles(b, c, None, Some(&[id - 283]))?
+        } else if standing.contains(&(src, id)) {
+            neopets_data::model::build_standing(bytes, chunks, &[id])?
         } else {
             neopets_data::model::build_roles(bytes, chunks, None, Some(&[id]))?
         };
@@ -193,6 +258,13 @@ pub fn spawn<C: Component + Copy>(
         if let Some(c) = neopets_sim::foliage::cut_model(p.model).filter(|_| !p.bushes.is_empty()) {
             drawn.push((c, true));
         }
+        // The pieces a cut throws (`sync_pieces`): their model's parts, kept with the patch.
+        if let Some(id) = neopets_sim::foliage::piece_model(p.model).filter(|_| !p.bushes.is_empty()) {
+            if let Some(model) = models.get(&(src, id)) {
+                let parts = assets.entry((src, id)).or_insert_with(|| crate::part_assets(model, meshes, materials, images)).clone();
+                commands.spawn((tag, PieceParts { pack, patch: pi, parts: parts.into_iter().map(|(_, m, k)| (m, k)).collect() }));
+            }
+        }
         // A family with no near model draws its far sprite (grass).
         let far_only = p.kind.near.is_none();
         // SPEC-0060 section 3: the patch distances, from its overrides or the near model's
@@ -268,7 +340,7 @@ pub fn spawn<C: Component + Copy>(
             };
             // A patch of plants that never move: one entity per model part for all its plants.
             if merge && !bush && !far_only {
-                let transforms: Vec<Transform> = p.plants.iter().map(|q| Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale))).collect();
+                let transforms: Vec<Transform> = p.plants.iter().flat_map(|q| copies(q, p.kind.family)).collect();
                 let whole = |mesh: &Handle<Mesh>, meshes: &mut Assets<Mesh>| meshes.get(mesh).and_then(|m| merged_copies(m, &transforms)).map(|m| meshes.add(m));
                 for (i, mesh, material) in &parts {
                     let Some(m) = whole(mesh, meshes) else { continue };
@@ -288,9 +360,10 @@ pub fn spawn<C: Component + Copy>(
                 count += p.plants.len();
                 continue;
             }
-            let shape = if far_only { sprite_shape(model, quad_in_x(model)) } else { Vec3::ONE };
-            for (k, q) in p.plants.iter().enumerate() {
-                let transform = Transform::from_translation(Vec3::from(q.position)).with_rotation(plant_rotation(q)).with_scale(Vec3::splat(q.scale) * shape);
+            // (A far-only sprite is as wide as its model's box, SPEC-0060 Behavior 4 Far sprite size: the grass quad 9
+            // units. Reports 248 and 249, the fog too thick, are met by `gamma_blend_factor`.)
+            for (k, q, copy) in p.plants.iter().enumerate().flat_map(|(k, q)| copies(q, p.kind.family).into_iter().map(move |t| (k, q, t))) {
+                let transform = copy;
                 let visibility = if cut { Visibility::Hidden } else { Visibility::Visible };
                 for (i, mesh, material) in &parts {
                     let m = tinted
@@ -307,7 +380,7 @@ pub fn spawn<C: Component + Copy>(
                                 let k = q.colour.map(|b| (b as f32 / 128.0).min(2.0));
                                 let f = gamma_blend_factor(model, *i, q.colour);
                                 if crate::envs::var_os("NEOPETS_TRACE_FOLIAGE_MODELS").is_some() {
-                                    println!("  far sprite colour {:?}: opacity factor {f:.3}, sprite shape {shape:?}", q.colour);
+                                    println!("  far sprite colour {:?}: opacity factor {f:.3}", q.colour);
                                 }
                                 base.base_color = Color::srgba(k[0].min(1.0), k[1].min(1.0), k[2].min(1.0), (k[3].min(1.0) * f).min(1.0));
                                 base.alpha_mode = AlphaMode::Blend;
@@ -542,18 +615,6 @@ impl<'a, T> PatchMemo<'a, T> {
         self.last = Some((pack, v));
         v
     }
-}
-
-/// A grass sprite's shape on its model quad (SPEC-0060 Behavior 4, Far sprite size): the sprite is
-/// 2 x the half-width max(max x, max z) / 2 wide, so a centred quad is drawn at half its own width
-/// (the grass quad 283 is 9 units wide in its box and 4.5 as a sprite; user reports 248 and 249).
-/// Its height is the box's (the grass box starts at y 0, so its top and bottom extents are its
-/// own). Grass only: a tree or reed far sprite takes its size from the near model's box.
-fn sprite_shape(m: &neopets_data::model::ModelData, plane_x: bool) -> Vec3 {
-    let (lo, hi) = if plane_x { (m.min[2], m.max[2]) } else { (m.min[0], m.max[0]) };
-    let width = hi - lo;
-    let f = if width > 1e-4 { (m.max[0].max(m.max[2]) / width).clamp(0.0, 1.0) } else { 1.0 };
-    if plane_x { Vec3::new(1.0, 1.0, f) } else { Vec3::new(f, 1.0, 1.0) }
 }
 
 /// The floor a far sprite's blend is matched over, as a display byte / 255 (this build's choice):

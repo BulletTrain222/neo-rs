@@ -3541,6 +3541,8 @@ pub struct Play {
     summon_owner: Option<u64>,
     /// The breakables' flying pieces (SPEC-0048 Piece flight).
     pub debris: neopets_sim::debris::Pool,
+    /// The cut bushes' flying pieces (SPEC-0060 section 6), drawn by foliage_view.
+    pub bush_pieces: Vec<neopets_sim::foliage::Piece>,
     /// The running breakable blasts (SPEC-0048 Break routes, blast chain): pack, centre,
     /// radius, final radius and ticks left; at most ten.
     /// The running blasts: pack, position, current radius, final radius, ticks left and whether
@@ -19814,18 +19816,43 @@ impl Play {
 
     /// A joiner (bug report 463): the host's cut bushes. One standing here is cut, with the host's countdown (it grows
     /// back here as there); this side's own game cuts none (`foliage_step`).
+    /// A cut bush's two flying pieces (SPEC-0060 section 6, Debris pieces); a patch keeps eight.
+    fn throw_pieces(&mut self, pack: u32, patch: usize, k: usize) {
+        let Some(p) = self.foliage.get(&pack).and_then(|v| v.get(patch)) else { return };
+        let (Some(q), Some(b), Some(_)) = (p.plants.get(k), p.bushes.get(k), neopets_sim::foliage::piece_model(p.model)) else { return };
+        let turn = bevy::math::Quat::from_rotation_arc(bevy::math::Vec3::Y, b.up.into()) * bevy::math::Quat::from_rotation_y(q.yaw);
+        let rows = [bevy::math::Vec3::X, bevy::math::Vec3::Y, bevy::math::Vec3::Z].map(|v| (turn * v).to_array());
+        let base = q.position;
+        for _ in 0..2 {
+            self.bush_pieces.push(neopets_sim::foliage::Piece::new(pack, patch, base, rows, &mut self.rng));
+        }
+        while self.bush_pieces.iter().filter(|x| (x.pack, x.patch) == (pack, patch)).count() > neopets_sim::foliage::PIECES {
+            if let Some(i) = self.bush_pieces.iter().position(|x| (x.pack, x.patch) == (pack, patch)) {
+                self.bush_pieces.remove(i);
+            }
+        }
+    }
+
     pub(crate) fn net_bushes_in(&mut self, host: &[(u32, u16, u16, u16)]) {
         if crate::envs::var("NEOPETS_NET_BUSHES").is_ok_and(|v| v.trim() == "0") {
             return;
         }
+        let mut fresh = Vec::new();
         for &(pack, patch, k, countdown) in host {
             let Some(b) = self.foliage.get_mut(&pack).and_then(|v| v.get_mut(patch as usize)).and_then(|p| p.bushes.get_mut(k as usize)) else { continue };
             if !b.cut {
                 (b.cut, b.countdown, b.state, b.counter) = (true, u32::from(countdown).max(1), 0, 0);
+                // (Cut just now: its pieces fly here too.)
+                if countdown > 3700 {
+                    fresh.push((pack, patch as usize, k as usize));
+                }
                 if crate::envs::var_os("NEOPETS_TRACE_NETBUSH").is_some() {
                     println!("NETBUSH joiner tick {}: world {pack} patch {patch} bush {k} cut as the host's (countdown {countdown})", self.ticks);
                 }
             }
+        }
+        for (pack, patch, k) in fresh {
+            self.throw_pieces(pack, patch, k);
         }
     }
 
@@ -25128,20 +25155,22 @@ impl Play {
         let table = self.effect_table.clone();
         let mut drops: Vec<(u32, [f32; 3], Vec<u16>)> = Vec::new();
         let mut sparkles = Vec::new();
+        // The bushes cut this tick: world, patch, bush and by whom.
+        let mut cut: Vec<(u32, usize, usize, bool)> = Vec::new();
         let current = self.edit_pack();
         // Online, a joiner following the host cuts no bush itself (bug report 463: its own test missed a cut the host's
         // made, so the bush stood here while the host's dropped its item): the host's world sync brings the cuts
         // (`net_bushes_in`), as it does the reeds'. NEOPETS_NET_BUSHES=0: each side's own cuts (the old rule).
         let own_cuts = !self.net_follow || crate::envs::var("NEOPETS_NET_BUSHES").is_ok_and(|v| v.trim() == "0");
         for (&pack, patches) in self.foliage.iter_mut() {
-            for p in patches.iter_mut().filter(|p| !p.bushes.is_empty() && p.on) {
+            for (pi, p) in patches.iter_mut().enumerate().filter(|(_, p)| !p.bushes.is_empty() && p.on) {
                 if !near_any(p.centre) {
                     continue;
                 }
                 let negg = neopets_sim::foliage::negg_of(p.model);
                 let negg_open = negg.is_none_or(|n| !self.once.contains(&(n, current)));
                 let may_sparkle = p.model == 262 || (negg.is_some() && negg_open);
-                for (q, b) in p.plants.iter().zip(p.bushes.iter_mut()) {
+                for (k, (q, b)) in p.plants.iter().zip(p.bushes.iter_mut()).enumerate() {
                     // The body test (a segment with radius 0.75): read here as the hero's feet
                     // within 0.75 plus the hero radius of the bush base, horizontally, at a
                     // similar height.
@@ -25150,10 +25179,12 @@ impl Play {
                     let (hero, facing, moved) = near_player.map_or((hero, facing, moved), |h| (h.0, h.1, h.4));
                     let distance = (q.position[0] - hero[0]).hypot(q.position[2] - hero[2]);
                     let contact = distance < 0.75 + neopets_sim::contact::HERO_RADIUS && (q.position[1] - hero[1]).abs() < 3.0;
-                    b.bend_step(p.kind.near == Some(198), &neopets_sim::foliage::BendHero { distance, contact, speed: moved, facing });
+                    b.bend_step(p.kind.near == Some(198), &neopets_sim::foliage::BendHero { distance, contact, speed: moved, facing, base: q.position, feet: hero });
                     let mut hits = 0;
+                    let mut by = false;
                     if b.hittable() && own_cuts {
-                        for (at, _, weapon, shots, ..) in &players {
+                        for (at, _, weapon, shots, _, _, roberta) in &players {
+                            let before = hits;
                             let near = (q.position[0] - at[0]).powi(2) + (q.position[1] - at[1]).powi(2) + (q.position[2] - at[2]).powi(2) < 25.0;
                             // NEOPETS_TRACE_BUSH: each bush within 5 of a player with a weapon segment, and the test.
                             if near && crate::envs::var_os("NEOPETS_TRACE_BUSH").is_some() {
@@ -25169,10 +25200,14 @@ impl Play {
                             if p.kind.near != Some(198) {
                                 hits += shots.iter().filter(|(s, r)| ((s[0] - q.position[0]).powi(2) + (s[1] - q.position[1]).powi(2) + (s[2] - q.position[2]).powi(2)).sqrt() < r + 1.5).count() as u32;
                             }
+                            if hits > before {
+                                by = *roberta;
+                            }
                         }
                     }
                     let step = b.step(hits, may_sparkle, &mut self.rng);
                     for _ in 0..step.cuts {
+                        cut.push((pack, pi, k, by));
                         let r = self.rng.range(0, 100);
                         drops.push((pack, q.position, neopets_sim::foliage::bush_drop(p.model, r, self.luck, negg_open)));
                     }
@@ -25182,6 +25217,14 @@ impl Play {
                 }
             }
         }
+        // SPEC-0060 section 6, Cut: the hit's sound at the bush (20 for Tor, 28 for Roberta) and two pieces thrown.
+        for (pack, patch, k, roberta) in cut {
+            let at = self.foliage[&pack][patch].plants[k].position;
+            self.sound.play(neopets_sim::sound::MAIN, if roberta { 28 } else { 20 }, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+            self.throw_pieces(pack, patch, k);
+        }
+        let paused = |p: &neopets_sim::foliage::Piece| self.foliage.get(&p.pack).and_then(|v| v.get(p.patch)).map(|q| !near_any(q.centre));
+        self.bush_pieces.retain_mut(|p| paused(p).is_some_and(|held| held || p.step()));
         for at in sparkles {
             self.effects.one_shot(&table, 139, at, neopets_sim::effect::IDENTITY, &mut self.rng);
         }
