@@ -1181,7 +1181,11 @@ pub fn on_teleport(pack: u32, door: usize, state: &mut GameState) -> Vec<Action>
         // SPEC-0045 934 teleport 0: with a game running the quit prompt; else with flag 374 the
         // way to eW 70 (pack 947; the first time camera 4, the hero to locator 2, hero animation
         // 162, sound 9 and objects 10 and 11), else line 207.
-        (934, 0) if state.flag(470) => vec![Action::Prompt { line: 211, routine: 90 }],
+        (934, 0) if state.flag(470) => {
+            // (Word 14: a yes goes on through this door.)
+            state.set_word(934, 14, 1);
+            vec![Action::Prompt { line: 211, routine: 90 }]
+        }
         (934, 0) if state.flag(374) => {
             let mut v = Vec::new();
             if state.word(934, 13) == 0 {
@@ -9036,17 +9040,17 @@ fn find_offer(s: &GameState) -> (u16, f32) {
 
 /// The find game's start (one target): a fade, entity 9 hidden at place k = Random(0, 7)
 /// (locator 3 + k; its navmesh is not set here), animation 42 looped, the clock counting down
-/// from T, flag 470, a fade in.
+/// from T, flag 470 (behind the clock, whose absence ends a game in Update), a fade in not waited for.
 fn find_start(s: &mut GameState) -> Vec<Action> {
     let (_, t) = find_offer(s);
     let k = (s.talk_raw % 8) as usize;
-    s.set(470, true);
     vec![
         Action::FadeOut { seconds: 0.7, wait: true },
         Action::MoveEntity { entity: 9, locator: 3 + k, face: true },
         Action::EntityAnim { entity: 9, anim: 42, looped: true, wait: false, free: false },
         Action::ActivateTimer { start: t, limit: 0.0, up: false },
-        Action::FadeIn { seconds: 0.7, wait: true },
+        Action::SetFlag { flag: 470, on: true },
+        Action::FadeIn { seconds: 0.7, wait: false },
     ]
 }
 
@@ -9078,13 +9082,12 @@ fn farm_road_talk(routine: u8, s: &mut GameState) -> Vec<Action> {
     let f = |s: &GameState, n: u16| s.flag(n);
     if routine == 2 && !f(s, 220) && !f(s, 248) {
         if f(s, 470) {
-            // The catch: the line by the results before it, the time tier, the clock hidden, 470
-            // cleared, the placement, and the result ladder that sees the tier just set.
-            let before = if f(s, 473) { 38 } else if f(s, 472) { 37 } else if f(s, 471) { 36 } else { 35 };
-            let t = s.timer.value;
-            s.set(if t >= 120.0 { 471 } else if t >= 60.0 { 472 } else { 473 }, true);
+            // The catch: the line by the results before it, the clock hidden, 470 cleared, the placement and the gift.
+            // The original first sets one of 471 to 473 by the time left and then picks the gift by the highest: a slow
+            // first catch set 473 and gave nothing ever after, and line 39's Mote could not be had at all. Here each
+            // catch is one step: 39, 40, 41 with their items, then 42 (SPEC-0059 section 6 Rewards).
+            let (before, after, next) = if f(s, 473) { (38, 42, 473) } else if f(s, 472) { (37, 41, 473) } else if f(s, 471) { (36, 40, 472) } else { (35, 39, 471) };
             s.set(470, false);
-            let (after, next) = if f(s, 473) { (42, 473) } else if f(s, 472) { (41, 473) } else if f(s, 471) { (40, 472) } else { (39, 471) };
             s.set(next, true);
             return vec![
                 Action::Talk { line: before },
@@ -9151,7 +9154,13 @@ fn farm_road_talk(routine: u8, s: &mut GameState) -> Vec<Action> {
         } else if f(s, 374) {
             turn(s, 4, 5, &tr(95), true)
         } else {
-            turn(s, 4, 6, &[92, 93, 94], true)
+            // Line 92 gives item 145: once a load, then the other two in turn.
+            if s.word(934, 43) == 0 {
+                s.set_word(934, 43, 1);
+                Some(92)
+            } else {
+                turn(s, 4, 6, &[93, 94], true)
+            }
         }),
         5 => talk(if f(s, 6) {
             match qb {
@@ -13558,7 +13567,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 out.actions.push(Action::Message { line: 201 + call.index });
             }
         }
-        (934, 17) if call.state == 1 && call.object && state.flag(470) => out.actions.push(Action::Prompt { line: 211, routine: 90 }),
+        (934, 17) if call.state == 1 && call.object && state.flag(470) => {
+            state.set_word(pack, 14, 0);
+            out.actions.push(Action::Prompt { line: 211, routine: 90 });
+        }
         // SPEC-0059 section 5, the 758 finish gate (trigger 15, entering): object 2 forward; armed
         // (word 1) and not finished (word 2): finished, T frozen on the clock, objects 6 and 3
         // played; then, after the hero leaves, object 2 backward.
@@ -16597,7 +16609,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         934 => {
             // Thread 21 (flags 5, 4 and 3 clear at load; word 41 once per load): the first time
             // the active hero's hit points are below 0.2 of their maximum, line 214.
-            if !state.flag(5) && !state.flag(4) && !state.flag(3) && state.word(pack, 41) == 0 && state.hero.hp_max > 0 && (state.hero.hp as f32) < 0.2 * state.hero.hp_max as f32 {
+            // (Above 0: the original says it to a dead hero too.)
+            if !state.flag(5) && !state.flag(4) && !state.flag(3) && state.word(pack, 41) == 0 && state.hero.hp_max > 0 && state.hero.hp > 0 && (state.hero.hp as f32) < 0.2 * state.hero.hp_max as f32 {
                 state.set_word(pack, 41, 1);
                 out.push(Action::Message { line: 214 });
             }
@@ -16610,6 +16623,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 }
             }
             // A game runs while flag 470 or 474 is set (SPEC-0045 934 Update).
+            // One still on with no clock was left by a save or on foot: it ends quietly. The original runs the time-out
+            // then, and from Act 2 on (220) the game could never be ended (SPEC-0059 Edge cases).
+            if (state.flag(470) || state.flag(474)) && !state.timer.visible && state.word(pack, 11) == 0 {
+                state.set(470, false);
+                state.set(474, false);
+            }
             let running = state.flag(470) || state.flag(474);
             out.push(if running { Action::InitObjOn { obj: 0, end: false } } else { Action::DeactivateObj { obj: 0 } });
             if running {
@@ -20442,16 +20461,25 @@ pub fn on_answer(pack: u32, routine: u8, yes: bool, s: &mut GameState) -> Vec<Ac
         (934, 2, true) => find_start(s),
         (934, 2, false) => vec![Action::Talk { line: 61 }],
         (934, 90, true) => {
-            s.set(470, false);
-            vec![
+            let mut v = vec![
                 Action::Message { line: 213 },
                 Action::FadeOut { seconds: 0.7, wait: true },
+                Action::SetFlag { flag: 470, on: false },
                 Action::ActivateTimer { start: 0.0, limit: 0.0, up: false },
                 Action::DeactivateTimer,
                 Action::DeactivateObj { obj: 0 },
+                Action::MoveEntity { entity: 9, locator: 11, face: true },
                 Action::ReleaseEntity { entity: 9 },
                 Action::FadeIn { seconds: 0.7, wait: true },
-            ]
+            ];
+            // Asked at the cellar door: the same step goes on through it.
+            if s.word(934, 14) != 0 {
+                s.set_word(934, 14, 0);
+                s.set(470, false);
+                v.extend(on_teleport(934, 0, s));
+                s.set(470, true);
+            }
+            v
         }
         (934, 90, false) => vec![Action::Message { line: 212 }],
         // SPEC-0042 1350 P24's answer: no, line 28 to 33; yes, line 22 to 27 (by the first of
@@ -24529,16 +24557,37 @@ mod tests {
         assert_eq!([lines(&mut s, 5), lines(&mut s, 5), lines(&mut s, 5)], [Some(146), Some(147), Some(146)]);
         assert_eq!([lines(&mut s, 3), lines(&mut s, 3), lines(&mut s, 3)], [Some(80), Some(81), None]);
         assert_eq!([lines(&mut s, 4), lines(&mut s, 4), lines(&mut s, 4)], [Some(112), Some(113), Some(114)]);
-        // The find game: offer 30 with T = 300; a catch at t = 130 sets 471 then the ladder sets
-        // 472 (line 40), so the next offer is 32 with T = 180.
+        // The find game: offer 30 with T = 300; the first catch, however late, gives line 39's gift and sets 471, so
+        // the next offer is 31 with T = 240, then 40 and 472, 41 and 473, and 42 with nothing left to win.
         let mut g = GameState::default();
         assert_eq!(on_talk(934, 2, &mut g), vec![Action::Talk { line: 30 }, Action::Prompt { line: 34, routine: 2 }]);
-        assert!(on_answer(934, 2, true, &mut g).contains(&Action::ActivateTimer { start: 300.0, limit: 0.0, up: false }));
-        g.timer.activate(130.0, 0.0, false);
-        let catch = on_talk(934, 2, &mut g);
-        assert_eq!((catch[0], *catch.last().unwrap()), (Action::Talk { line: 35 }, Action::Talk { line: 40 }));
-        assert!(g.flag(471) && g.flag(472) && !g.flag(470));
-        assert_eq!(on_talk(934, 2, &mut g)[0], Action::Talk { line: 32 });
+        let start = on_answer(934, 2, true, &mut g);
+        let place = |a: &Action| start.iter().position(|b| a == b).unwrap();
+        assert!(place(&Action::ActivateTimer { start: 300.0, limit: 0.0, up: false }) < place(&Action::SetFlag { flag: 470, on: true }));
+        for (before, after, flag, offer) in [(35, 39, 471, 31), (36, 40, 472, 32), (37, 41, 473, 33), (38, 42, 473, 33)] {
+            g.set(470, true);
+            g.timer.activate(30.0, 0.0, false);
+            let catch = on_talk(934, 2, &mut g);
+            assert_eq!((catch[0], *catch.last().unwrap()), (Action::Talk { line: before }, Action::Talk { line: after }));
+            assert!(g.flag(flag) && !g.flag(470));
+            assert_eq!(on_talk(934, 2, &mut g)[0], Action::Talk { line: offer });
+        }
+        // One left running by a save has no clock: it ends quietly, also in Act 2.
+        for act2 in [false, true] {
+            let mut g = GameState::default();
+            g.set(220, act2);
+            g.set(470, true);
+            let out = on_update(934, &mut g, false);
+            assert!(!g.flag(470) && out.contains(&Action::DeactivateObj { obj: 0 }));
+        }
+        // Quitting at the cellar door goes on through it; at an edge it doesn't.
+        let mut g = GameState::default();
+        g.set(374, true);
+        g.set(470, true);
+        on_teleport(934, 0, &mut g);
+        let quit = on_answer(934, 90, true, &mut g);
+        assert!(quit.contains(&Action::MoveEntity { entity: 9, locator: 11, face: true }) && quit.iter().any(|a| matches!(a, Action::ReplaceExterior { .. })));
+        assert!(!on_answer(934, 90, true, &mut g).iter().any(|a| matches!(a, Action::ReplaceExterior { .. })));
         // Exit stops, zeroes and hides the clock.
         g.timer.activate(50.0, 0.0, false);
         on_exit(934, &mut g, &|_| false);

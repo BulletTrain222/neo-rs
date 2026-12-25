@@ -3034,6 +3034,7 @@
 - **Loading between areas (SPEC-0026 Loading screen and transition fades, Area loading; December 2026 specs):** `start_job` starts the fade with the request (6 frames for a replaced exterior, 18 into a room, black at once out of one); the load comes in once the fade is over, holds the game until then, and fades in after it. Traced on 758: full black before the load, the hero stays where he was.
 - **Two dead doors, and the hero as a camera's target (SPEC-0006 Doors; SPEC-0030; December 2026 specs):** no prompt at 986 door 1 and 989 door 0; `CameraTarget::Hero` is his position.
 - **Atmosphere crossfade (SPEC-0046; December 2026 specs):** the stored eye is written on every frame, not only outside a fade. Unit test in atmosphere.rs.
+- **The find game (SPEC-0045 934; December 2026 specs):** flag 470 is set behind the fade and the clock, the catch looks at the clock before anything else, a quit puts the child back at locator 11, line 92 gives its item once a load. Original bugs fixed: a save during the game left it on for good, and rewards could be given out of turn. Unit test `module_934_find_game_and_lines`.
 
 ## Verified
 
