@@ -3041,6 +3041,7 @@
 - **1217 (SPEC-0045; December 2026 specs):** the arrival's fade depends on the act, the fight's scenes open and close as given, and the gate's record goes after the others. Unit tests of level.rs.
 - **1098 and 909 (SPEC-0045; December 2026 specs):** walls 1 and 4 stand while 30 and 31 are off, scene 10 walks the pair together, and the Rope Gun scene has its five lines on their own cameras. 909's pushed blocks use sound 11. Unit tests of level.rs.
 - **Breakables on later visits (837, 906, 1171; this build's repair of the original):** a wall once broken and all three stages of a cleared clog stay out. Unit test `modules_908_906_837`.
+- **Two more spoken lines (SPEC-0045; December 2026 specs):** said through `Converse` by their speaker.
 
 ## Verified
 
