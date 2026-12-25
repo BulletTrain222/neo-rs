@@ -3967,7 +3967,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // from the spec's list) with their six-trigger blocks 16 to 87 on handler S (routine 4);
         // the fall handler on trigger 2 and the prompt handler on triggers 3 to 8. Words: 0 the
         // lever word (-1 at load); 12 to 23 whether that pair's even object is active; 100 + 10k
-        // record k (Walk990). Objects 39 to 50 follow locators 0 to 11 of object 0, the lever lift,
+        // the walkway pieces (`ROCKS_990`), 109 + 10k their switch. Objects 39 to 50 follow locators 0 to 11 of object 0, the lever lift,
         // so the walkway rises and falls with it (R-0270). Sound 5 on the clips of objects 1, 2, 3,
         // 4 and 11. Not built: the log mode.
         990 => {
@@ -3976,8 +3976,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             for w in 12..=23 {
                 state.set_word(990, w, 0);
             }
-            for (k, phase) in [0.5f32, 0.2, 0.3, 0.6, 0.4, 0.2, 0.5, 0.6, 0.4, 0.4, 0.3, 0.1].into_iter().enumerate() {
-                walk990_set(state, k, Walk990 { phase, ..Walk990::default() });
+            for k in 0..12u8 {
+                state.set_word(990, 109 + 10 * k, 0);
             }
             let mut v: Vec<Action> = [15, 13, 17, 19, 21, 23].map(|obj| Action::InitObjOn { obj, end: true }).to_vec();
             v.extend([0, 1, 2, 7, 3, 4, 5, 11, 9].map(|obj| Action::InitObjOn { obj, end: false }));
@@ -3985,7 +3985,7 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend((39..=50).map(|obj| Action::InitObjOn { obj, end: false }));
             v.push(reg(2, 2));
             v.extend((3..=8).map(|i| reg(i, 3)));
-            v.extend((16..=87).map(|i| reg(i, 4)));
+            v.extend(rocks_init(990, state));
             v.extend(obj_sounds(&[1, 2, 3, 4, 11].map(|o| (o, 5, 0.0))));
             v
         }
@@ -6206,6 +6206,20 @@ const ROCKS_735: [Rock; 5] = [
     Rock { obj: 52, first: 49, span: 4, step: 0.04, limit: 1.5, bob: 0.0 },
     Rock { obj: 53, first: 54, span: 4, step: 0.04, limit: 1.5, bob: 0.0 },
 ];
+/// 990's twelve water platforms (SPEC-0042 990, handler S and the record thread): objects 39 to 50, triggers 16 to 87 in
+/// sixes, the idle bob phases from the spec's list.
+const ROCKS_990: [Rock; 12] = {
+    const BOB: [f32; 12] = [0.5, 0.2, 0.3, 0.6, 0.4, 0.2, 0.5, 0.6, 0.4, 0.4, 0.3, 0.1];
+    let mut v = [const { Rock { obj: 39, first: 16, span: 5, step: 0.1, limit: 1.2, bob: 0.0 } }; 12];
+    let mut k = 0;
+    while k < 12 {
+        v[k].obj = 39 + k;
+        v[k].first = 16 + 6 * k as u16;
+        v[k].bob = BOB[k];
+        k += 1;
+    }
+    v
+};
 const ROCKS_1129: [Rock; 2] =
     [Rock { obj: 32, first: 9, span: 5, step: 0.1, limit: 2.0, bob: 0.5 }, Rock { obj: 33, first: 15, span: 5, step: 0.1, limit: 2.0, bob: 0.2 }];
 
@@ -6213,7 +6227,16 @@ const ROCKS_1129: [Rock; 2] =
 const ROCK_ROUTINE: u8 = 40;
 
 fn rocks(pack: u32) -> &'static [Rock] {
-    if pack == 735 { &ROCKS_735 } else { &ROCKS_1129 }
+    match pack {
+        735 => &ROCKS_735,
+        990 => &ROCKS_990,
+        _ => &ROCKS_1129,
+    }
+}
+
+/// Whether a piece is switched on: 990's lever does that for its twelve (bit 0 of word 109 + 10k).
+fn rock_on(pack: u32, k: usize, s: &GameState) -> bool {
+    pack != 990 || s.word(pack, 109 + 10 * k as u8) & 1 != 0
 }
 
 /// A rocking piece's state, in module words 100 + 10k on: the last section, the rest frame, the move
@@ -6255,8 +6278,10 @@ impl RockState {
 }
 
 fn rocks_init(pack: u32, s: &mut GameState) -> Vec<Action> {
+    // Each piece first counts up from below 0 and stands still that long.
+    let still = if pack == 735 { -150 } else { -255 };
     for (k, r) in rocks(pack).iter().enumerate() {
-        RockState { c: r.span - 1, rest: 0, now: (0, -1), queued: (0, -1), issued: false, bob: r.bob, down: false }.put(s, pack, k);
+        RockState { c: r.span - 1, rest: 0, now: (still, 0), queued: (0, -1), issued: false, bob: r.bob, down: false }.put(s, pack, k);
     }
     rocks(pack).iter().flat_map(|r| (r.first..=r.first + r.span as u16).map(|index| Action::RegisterTrigger { index, routine: ROCK_ROUTINE })).collect()
 }
@@ -6265,6 +6290,9 @@ fn rocks_init(pack: u32, s: &mut GameState) -> Vec<Action> {
 /// the bob anew; in 735 it runs on and the disc's entry already sets the rest frame.
 fn rocks_trigger(pack: u32, call: TriggerCall, s: &mut GameState) {
     let Some((k, r)) = rocks(pack).iter().enumerate().find(|(_, r)| (r.first..=r.first + r.span as u16).contains(&call.index)) else { return };
+    if !rock_on(pack, k, s) {
+        return;
+    }
     let mut st = RockState::get(s, pack, k);
     let (n, c, i) = (r.span, st.c, (call.index - r.first) as i32);
     let mid = n - 1;
@@ -6322,6 +6350,9 @@ fn rocks_trigger(pack: u32, call: TriggerCall, s: &mut GameState) {
 fn rocks_tick(pack: u32, s: &mut GameState, skip: usize) -> Vec<Action> {
     let mut v = Vec::new();
     for (k, r) in rocks(pack).iter().enumerate().skip(skip) {
+        if !rock_on(pack, k, s) {
+            continue;
+        }
         let mut st = RockState::get(s, pack, k);
         if st.bob > r.limit || st.bob < 0.0 {
             st.down = !st.down;
@@ -6343,122 +6374,6 @@ fn rocks_tick(pack: u32, s: &mut GameState, skip: usize) -> Vec<Action> {
         };
         st.put(s, pack, k);
         v.push(Action::SetObjTime { obj: r.obj, seconds: frame.max(0.0) / 30.0 });
-    }
-    v
-}
-
-/// One SPEC-0042 990 walkway record: switched on, the last trigger stepped on (0 to 5 from the
-/// record's first; the fifth, 4, is the rest), the current frame, the current move's target
-/// (-255 none), the queued move (start, target; -255 none), the idle offset (the last target)
-/// and the bob phase and its direction. Kept in module words 100 + 10k to 108 + 10k.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Walk990 {
-    on: bool,
-    last: i32,
-    frame: i32,
-    target: i32,
-    queued: (i32, i32),
-    idle: i32,
-    phase: f32,
-    up: bool,
-}
-
-impl Default for Walk990 {
-    fn default() -> Self {
-        Self { on: false, last: 4, frame: 40, target: -255, queued: (-255, -255), idle: 40, phase: 0.0, up: true }
-    }
-}
-
-fn walk990_get(s: &GameState, k: usize) -> Walk990 {
-    let w = |o: u8| s.word(990, 100 + 10 * k as u8 + o);
-    Walk990 { on: w(0) & 1 != 0, last: w(1), frame: w(2), target: w(3), queued: (w(4), w(5)), idle: w(6), phase: w(7) as f32 / 1000.0, up: w(8) == 0 }
-}
-
-fn walk990_set(s: &mut GameState, k: usize, r: Walk990) {
-    let b = 100 + 10 * k as u8;
-    for (o, v) in [r.on as i32, r.last, r.frame, r.target, r.queued.0, r.queued.1, r.idle, (r.phase * 1000.0).round() as i32, (!r.up) as i32].into_iter().enumerate() {
-        s.set_word(990, b + o as u8, v);
-    }
-}
-
-/// SPEC-0042 990 handler S: trigger `index` (16 to 87) is trigger t of record (index - 16) / 6;
-/// from the rest onto t the object sinks from frame 10t to 10t + 8; onto the rest from L it
-/// rises from 10L + 8 to 10L + 1; onto a trigger next to L it runs the block's in-between
-/// frames (from 10t + 2; Medium); the sixth trigger returns the record to rest (this build
-/// does it on the step, not after the hero leaves). A move takes the current slot when it is
-/// free, else the queued one.
-fn walk990_step(s: &mut GameState, index: u16) {
-    let i = index as i32 - 16;
-    if !(0..72).contains(&i) {
-        return;
-    }
-    let (k, t) = ((i / 6) as usize, i % 6);
-    let mut r = walk990_get(s, k);
-    if !r.on || t == r.last {
-        return;
-    }
-    let l = r.last;
-    let mv = if t == 5 {
-        r.last = 4;
-        (10 * l + 8, 41)
-    } else {
-        r.last = t;
-        if l == 4 {
-            (10 * t, 10 * t + 8)
-        } else if t == 4 {
-            (10 * l + 8, 10 * l + 1)
-        } else if (t - l).abs() == 1 {
-            (10 * t + 2, 10 * t + 8)
-        } else {
-            (10 * t, 10 * t + 8)
-        }
-    };
-    if r.target == -255 {
-        r.frame = mv.0;
-        r.target = mv.1;
-    } else {
-        r.queued = mv;
-    }
-    walk990_set(s, k, r);
-}
-
-/// SPEC-0042 990 record thread: each active record steps its frame one toward the target (at
-/// the target the queued move, if any, becomes current), advances its bob 0.1 a tick between 0
-/// and 1.2, and sets its object (39 + k) to (idle offset + bob) / 30 s with no move, else to
-/// frame / 30 s with the bob reset.
-fn walk990_thread(s: &mut GameState) -> Vec<Action> {
-    let mut v = Vec::new();
-    for k in 0..12 {
-        let mut r = walk990_get(s, k);
-        if !r.on {
-            continue;
-        }
-        if r.target != -255 {
-            r.frame += (r.target - r.frame).signum();
-            if r.frame == r.target {
-                r.idle = r.target;
-                if r.queued.0 != -255 {
-                    (r.frame, r.target) = r.queued;
-                    r.queued = (-255, -255);
-                } else {
-                    r.target = -255;
-                }
-            }
-        }
-        r.phase += if r.up { 0.1 } else { -0.1 };
-        if r.phase > 1.2 {
-            r.up = false;
-        } else if r.phase < 0.0 {
-            r.up = true;
-        }
-        let seconds = if r.target == -255 {
-            (r.idle as f32 + r.phase) / 30.0
-        } else {
-            r.phase = 0.0;
-            r.frame as f32 / 30.0
-        };
-        v.push(Action::SetObjTime { obj: 39 + k, seconds });
-        walk990_set(s, k, r);
     }
     v
 }
@@ -10528,7 +10443,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([Action::FadeOut { seconds: 1.0, wait: false }, Action::ReplaceExterior { slot: 105, plane: -1 }]);
         }
         // SPEC-0042 1077 Z0 (trigger 0): the load of eW 90 (pack 1023), 3 s.
-        (735 | 1129, ROCK_ROUTINE) => rocks_trigger(pack, call, state),
+        (735 | 990 | 1129, ROCK_ROUTINE) => rocks_trigger(pack, call, state),
         (1077 | 1129, 0) if state.word(pack, 1) == 0 => {
             state.set_word(pack, 1, 1);
             out.actions.extend([Action::ReplaceExterior { slot: 90, plane: -1 }, wait(3.0)]);
@@ -13816,7 +13731,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // SPEC-0042 990 handler F (trigger 2, entering): camera 7 (waited), the hero's long
         // fall, 1 s and the normal camera (15.0, 3.14159).
-        (990, 2) if call.state == 1 => out.actions.extend([
+        (990, 2) if call.object && call.state == 1 => out.actions.extend([
             Action::PlayCamera { track: 7, wait: true, end: 1, speed: 1.0 },
             Action::LongFall,
             wait(1.0),
@@ -13855,10 +13770,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                     let l = -state.word(pack, 0);
                     state.set_word(pack, 0, l);
                     out.actions.push(Action::PlaySound { cue: if l == 1 { 6 } else { 7 }, locator: None });
-                    out.actions.extend((0..12u8).map(|k| Action::Bits { word: 100 + 10 * k, set: 1, clear: 0 }));
+                    out.actions.extend((0..12u8).map(|k| Action::Bits { word: 109 + 10 * k, set: 1, clear: 0 }));
                     out.actions.push(Action::PlayAnim { obj: 0, speed: l as f32, wait: true });
                     if l == -1 {
-                        out.actions.extend((0..12u8).map(|k| Action::Bits { word: 100 + 10 * k, set: 0, clear: 1 }));
+                        out.actions.extend((0..12u8).map(|k| Action::Bits { word: 109 + 10 * k, set: 0, clear: 1 }));
                     }
                     out.actions.push(Action::ReturnCamera { preset: -1, release: true });
                 } else {
@@ -13882,8 +13797,6 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 }
             }
         }
-        // 990 handler S (triggers 16 to 87, first contact): the walkway record of that block.
-        (990, 4) if call.state == 1 => walk990_step(state, call.index),
         (1130, 6) if state.word(pack, 20) == 0 => {
             state.set_word(pack, 20, 1);
             out.actions.push(Action::Message { line: 3 });
@@ -15514,7 +15427,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
         // SPEC-0041 1428 Update (322 set): the update helper and THREAD-A.
         1428 if state.flag(322) => out.extend(arena_1428(state)),
         // SPEC-0042 990 record thread: every active walkway record once per tick.
-        990 => out.extend(walk990_thread(state)),
+        990 => out.extend(rocks_tick(990, state, 0)),
         // SPEC-0042 1381 Update: the timed objects switch on for 2 s and off for 4 s, each on its
         // own clock (each switch re-binds its trigger, object + 58, to the return routine or to
         // nothing; `lights_step_1381`); the hazard thread: hazard k starts 0.4 s after k - 1, its object
@@ -24197,6 +24110,7 @@ mod tests {
         let frame = |v: &[Action], o: usize| v.iter().find_map(|a| match a { Action::SetObjTime { obj, seconds } if *obj == o => Some(seconds * 30.0), _ => None });
         let mut r = GameState::default();
         rocks_init(735, &mut r);
+        assert!((0..=150).all(|_| frame(&rocks_tick(735, &mut r, 0), 51) == Some(0.0)));
         rocks_trigger(735, enter(45), &mut r);
         for f in 10..=18 {
             assert!((frame(&rocks_tick(735, &mut r, 0), 51).unwrap() - f as f32).abs() < 0.01);
@@ -24206,6 +24120,7 @@ mod tests {
         assert_eq!(frame(&rocks_tick(735, &mut r, 1), 54), None);
         // 1129's: 32 steps onto section 2 (20 to 28), then 3 (72 to 78).
         rocks_init(1129, &mut r);
+        assert!((0..=255).all(|_| frame(&rocks_tick(1129, &mut r, 0), 32) == Some(0.0)));
         rocks_trigger(1129, enter(11), &mut r);
         let run: Vec<f32> = (0..9).map(|_| frame(&rocks_tick(1129, &mut r, 0), 32).unwrap()).collect();
         assert!((run[0] - 20.0).abs() < 0.01 && (run[8] - 28.0).abs() < 0.01);
@@ -26052,23 +25967,30 @@ mod tests {
         assert!(after.prompt.is_none() && after.actions.is_empty());
         assert_eq!(on_trigger(990, 3, at(7, false), &mut s).prompt, Some(4));
         let lever = on_trigger(990, 3, at(7, true), &mut s).actions;
-        assert!(lever.contains(&Action::PlayAnim { obj: 0, speed: 1.0, wait: true }) && lever.contains(&Action::Bits { word: 100, set: 1, clear: 0 }));
-        // Handler S test vector: record at rest, the hero on its third trigger (t = 2): frames 20
-        // to 28 at one a tick, 8 ticks, time 0.667 s to 0.933 s; then the rest trigger from
-        // L = 2: frame 28 to 21.
-        let mut r = walk990_get(&s, 0);
-        r.on = true;
-        walk990_set(&mut s, 0, r);
-        on_trigger(990, 4, TriggerCall { index: 18, state: 1, object: true, square: false, block: -1 }, &mut s);
-        let mut last = Vec::new();
-        for _ in 0..8 {
-            last = on_update(990, &mut s, false);
+        assert!(lever.contains(&Action::PlayAnim { obj: 0, speed: 1.0, wait: true }) && lever.contains(&Action::Bits { word: 109, set: 1, clear: 0 }));
+        // Handler S: nothing moves while the records are off. The count-up from -255 after the lever; then
+        // from the rest onto the third piece (20 to 28), on to the fourth (v = 7: 72 to 78), back (v = 7: 78 to 72),
+        // and onto the middle (28 to 21).
+        let enter = |index| TriggerCall { index, state: 1, object: true, square: false, block: -1 };
+        on_trigger(990, ROCK_ROUTINE, enter(18), &mut s);
+        assert!(on_update(990, &mut s, false).is_empty());
+        s.set_word(990, 109, 1);
+        let frame = |s: &mut GameState| match on_update(990, s, false)[..] {
+            [Action::SetObjTime { obj: 39, seconds }] => seconds * 30.0,
+            ref o => panic!("{o:?}"),
+        };
+        for _ in 0..=255 {
+            assert_eq!(frame(&mut s), 0.0);
         }
-        // On the eighth tick the move ends at 28 (0.933 s); the idle bob then adds 0.1 frame.
-        assert_eq!(last, vec![Action::SetObjTime { obj: 39, seconds: 28.1 / 30.0 }]);
-        on_trigger(990, 4, TriggerCall { index: 20, state: 1, object: true, square: false, block: -1 }, &mut s);
-        let r = walk990_get(&s, 0);
-        assert_eq!((r.frame, r.target, r.last), (28, 21, 4));
+        for (index, from, to) in [(18, 20, 28), (19, 72, 78), (18, 78, 72), (20, 28, 21)] {
+            on_trigger(990, ROCK_ROUTINE, enter(index), &mut s);
+            let n: i32 = to - from;
+            for f in 0..=n.abs() {
+                assert!((frame(&mut s) - (from + f * n.signum()) as f32).abs() < 0.01, "{index}");
+            }
+            let bob = frame(&mut s) - to as f32;
+            assert!((0.0..=1.3).contains(&bob), "{bob}");
+        }
     }
 
     #[test]
