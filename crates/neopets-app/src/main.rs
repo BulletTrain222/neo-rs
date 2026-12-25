@@ -6216,8 +6216,9 @@ fn item_model_anywhere(
 }
 
 /// A world item's parts, each with its own material so the item's life value can fade it.
+/// With its own colour, for the shop item a Buy prompt is on.
 #[derive(Component)]
-struct ItemPart;
+struct ItemPart(LinearRgba);
 
 /// World items are drawn with their registry model (`item_model`), turned by their spin angle,
 /// scaled by their drawn scale and faded by their life value (SPEC-0021 Ring layout and item
@@ -6231,7 +6232,7 @@ fn sync_items(
     mut markers: Query<(Entity, &ItemMarker, &mut Transform, &mut Visibility, Option<&Children>), Without<ShowcaseMarker>>,
     mut showcases: Query<(Entity, &ShowcaseMarker, &mut Transform, &mut Visibility, Option<&ChildOf>), Without<ItemMarker>>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Option<&crate::orbit::Orbit>, Option<&crate::coop::PlayerCam>), (With<Camera3d>, Without<crate::water_reflect::MirrorCam>)>,
-    parts: Query<&MeshMaterial3d<StandardMaterial>, With<ItemPart>>,
+    parts: Query<(&MeshMaterial3d<StandardMaterial>, &ItemPart)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -6263,8 +6264,18 @@ fn sync_items(
                 set_if(&mut vis, Visibility::Visible);
                 seen.insert((m.0, m.1));
                 let alpha = it.life.clamp(0.0, 1.0);
+                // SPEC-0021 World items step 7: the item a Buy prompt is on is drawn with its colour times 2.4, each channel
+                // at most 0.99, which from the neutral half comes to about twice as bright.
+                let chosen = (p.world.pack == m.0 && p.buyable == Some(m.1)) || p.others.iter().any(|o| o.buy_pick == Some((m.0, m.1)));
                 for c in children.into_iter().flatten() {
-                    if let Ok(h) = parts.get(*c) {
+                    if let Ok((h, part)) = parts.get(*c) {
+                        let k = if chosen { 1.98 } else { 1.0 };
+                        if materials.get(&h.0).is_some_and(|mat| (mat.base_color.to_linear().red - part.0.red * k).abs() > 1e-3) {
+                            if let Some(mut mat) = materials.get_mut(&h.0) {
+                                let a = mat.base_color.alpha();
+                                mat.base_color = Color::linear_rgba(part.0.red * k, part.0.green * k, part.0.blue * k, a);
+                            }
+                        }
                         if materials.get(&h.0).is_some_and(|mat| (mat.base_color.alpha() - alpha).abs() > 1e-3) {
                             if let Some(mut mat) = materials.get_mut(&h.0) {
                                 mat.base_color.set_alpha(alpha);
@@ -6440,7 +6451,7 @@ fn sync_items(
                 Some(list) => {
                     commands.spawn(root).with_children(|c| {
                         for (mesh, mat, flip) in list {
-                            let mut e = c.spawn((ItemPart, Mesh3d(mesh.clone()), MeshMaterial3d(materials.add(mat.clone())), Transform::IDENTITY));
+                            let mut e = c.spawn((ItemPart(mat.base_color.to_linear()), Mesh3d(mesh.clone()), MeshMaterial3d(materials.add(mat.clone())), Transform::IDENTITY));
                             if let Some(f) = flip {
                                 e.insert(UvFlip(*f));
                             }

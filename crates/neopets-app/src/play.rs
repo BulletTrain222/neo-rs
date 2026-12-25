@@ -4490,6 +4490,8 @@ impl Play {
                 quick: Default::default(),
                 mote_panel: Default::default(),
                 dpad: Default::default(),
+                hidden_held: [false; 2],
+                buy_pick: None,
                 captions: Default::default(),
                 door_confirm: false,
                 hazard_runs: Default::default(),
@@ -8170,6 +8172,7 @@ impl Play {
         let saved = (self.buy_caption.take(), self.buyable.take(), self.price_lines[1]);
         let claimed = self.buy_step();
         self.player.captions.4 = self.buy_caption.take();
+        self.player.buy_pick = self.buyable.map(|i| (self.world.pack, i));
         (self.buy_caption, self.buyable, self.price_lines[1]) = saved;
         claimed
     }
@@ -8194,23 +8197,37 @@ impl Play {
             neopets_sim::shop::Buy::NeedMore(n) => {
                 // The need-more text of SPEC-0050: the shortfall, character code 36 (the
                 // NeoPoints glyph) and "!", spoken by the active hero, with stinger 9.
-                let text = format!("I need another {n}$!").into_bytes();
+                let text = format!("I need another {}$!", neopets_sim::shop::grouped(n as i64)).into_bytes();
                 self.open_text(self.hero_name(), &text);
                 self.stinger(9);
                 self.last_pickup = format!("buy refused: need {n} more NP for item {} on tick {}", it.id, self.ticks);
                 false
             }
             neopets_sim::shop::Buy::Bought => {
-                self.state.neopoints -= it.price as i32;
-                self.state.neopoints = self.state.neopoints.max(0);
-                if it.id == level::TREASURE_MAP {
+                // The add comes first: in the original one that stores nothing (a map already held, an item an area
+                // gives once) is paid for all the same.
+                let added = if it.id == level::TREASURE_MAP {
                     // A bought map is map +0x2C plus 1 (SPEC-0021 Treasure maps); a level's own, its dig's (part 48).
-                    if !self.user_map_pickup(pack, it.token) {
+                    self.user_map_pickup(pack, it.token) || {
+                        let new = !self.state.maps.contains(&(it.map as u32 + 1));
                         self.map_held(it.map as u32 + 1);
+                        new
                     }
                 } else {
-                    self.party_add(it.id, if neopets_sim::mote::is_mote(it.id) { 100 } else { 1 });
+                    self.party_add(it.id, if neopets_sim::mote::is_mote(it.id) { 100 } else { 1 })
+                };
+                if !added {
+                    self.open_text(self.hero_name(), b"I can't buy that now!");
+                    self.stinger(9);
+                    self.last_pickup = format!("buy of item {} stores nothing on tick {}", it.id, self.ticks);
+                    return false;
                 }
+                self.state.neopoints -= it.price as i32;
+                self.state.neopoints = self.state.neopoints.max(0);
+                // A purchase is an ordinary pickup, not a quiet one (SPEC-0050 section 3 step 5): the quick item, and
+                // the showcase or the small notice.
+                self.auto_quick(it.id);
+                self.start_showcase(it.id, pack);
                 let taken = neopets_sim::shop::takes(it.id, self.item_kind(it.id));
                 if let Some(pool) = self.pools.get_mut(&pack) {
                     if taken {

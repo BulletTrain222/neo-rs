@@ -103,8 +103,26 @@ pub fn scaled(price: i16, factor: f32) -> i16 {
     ((price as f32 * factor) as i32).min(32767) as i16
 }
 
+/// A number with a comma before each group of three digits (SPEC-0050 section 3, the need-more text).
+pub fn grouped(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::from(if n < 0 { "-" } else { "" });
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn grouped_digits() {
+        assert_eq!([0, 999, 1000, 7250, 1234567].map(super::grouped), ["0", "999", "1,000", "7,250", "1,234,567"]);
+    }
+
     use super::*;
 
     #[test]
