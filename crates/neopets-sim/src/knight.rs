@@ -248,6 +248,12 @@ pub enum State {
 }
 
 impl State {
+    /// The two swings that bring the hero's guard up by itself (SPEC-0040 Behavior 18: a boss's "is attacking" query is
+    /// true only for these).
+    pub fn swings(self) -> bool {
+        matches!(self, State::SlowSwing { .. } | State::AngrySwing { .. })
+    }
+
     pub fn ready(self) -> bool {
         matches!(self, State::Idle | State::TurnToward | State::TurnAway | State::Approach | State::Orbit)
     }

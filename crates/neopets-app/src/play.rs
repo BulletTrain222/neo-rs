@@ -11649,7 +11649,7 @@ impl Play {
         let shot = self.shots.slots.iter().flatten().filter(|s| s.s.kind != 9).any(|s| ahead(s.position).is_some());
         let attacker = || {
             self.characters.iter().any(|c| {
-                c.pack == self.world.pack && c.hp > 0 && !c.inactive && c.row.is_some() && c.enemy.as_ref().map_or(c.anim.frame_bits() & 0x1F != 0, |e| e.attacking()) && ahead(c.position).is_some_and(|d| d < 10.0)
+                c.pack == self.world.pack && c.hp > 0 && !c.inactive && c.row.is_some() && c.enemy.as_ref().map_or(c.knight.as_ref().is_some_and(|k| k.state.swings()), |e| e.attacking()) && ahead(c.position).is_some_and(|d| d < 10.0)
             })
         };
         if shot || attacker() {
