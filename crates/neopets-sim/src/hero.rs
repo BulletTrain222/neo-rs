@@ -741,9 +741,10 @@ impl Locomotion {
         }
     }
 
-    /// SPEC-0036 Taking a hit, step 5, blocked flag 1: the block reaction (request 64).
+    /// SPEC-0036 Taking a hit, step 5, blocked flag 1: the block reaction (request 64), in the guard and in the ground
+    /// states (a blow that counts as blocked whatever he does).
     pub fn block(&mut self) {
-        if self.state == GUARD {
+        if self.state == GUARD || (1..=6).contains(&self.state) {
             self.request = ANIM_BLOCK;
         }
     }

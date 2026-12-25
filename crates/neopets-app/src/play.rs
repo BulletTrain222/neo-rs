@@ -3003,6 +3003,8 @@ pub struct Player {
     pub last_state: u8,
     /// The tick of its last landing cue.
     pub landed_at: u64,
+    /// A power attack could not be readied while the button was held (the fail word): cue 162 at the release.
+    pub power_failed: bool,
     /// This player's carry of the optional co-op difficulty's damage bonus (whole points only
     /// reach the health; the fractions add up here).
     pub damage_carry: neopets_sim::difficulty::Carry,
@@ -3959,6 +3961,8 @@ pub struct Play {
     /// The Mote colour rows (SPEC-0023 section 25; 0x2DCA60, one RGB row per Mote 160 to 173).
     mote_glow_rgb: [[u8; 3]; 14],
     landing_rumble: (usize, f32, f32),
+    /// The effect of each recoil material (SPEC-0036 Recoil effect; the boot's table 0x315038).
+    recoil_fx: Vec<i32>,
     pub motor: Option<neopets_sim::rumble::Send>,
     /// The save game (SPEC-0025): the world key table (keys, saved ids), the growth words, the
     /// item text and location tables, the save-point state, whether the "Save Game" prompt
@@ -4562,6 +4566,7 @@ impl Play {
                 foot_frame: None,
                 last_state: 1,
                 landed_at: 0,
+                power_failed: false,
                 damage_carry: Default::default(),
                 cloak_off: None,
                 talkers: Default::default(),
@@ -5062,6 +5067,7 @@ impl Play {
             return_transition: None,
             mote_glow_rgb: [[0; 3]; 14],
             landing_rumble: (5, 0.0, 0.0),
+            recoil_fx: Vec::new(),
             motor: None,
             world_keys,
             growth,
@@ -8544,6 +8550,7 @@ impl Play {
             let f = self.player.loco.facing;
             self.landing_dir = [-f[0], -f[1], -f[2]];
         }
+        let began = a.cleared;
         if a.cleared {
             a.cleared = false;
             self.player.hit_list.clear();
@@ -8562,6 +8569,7 @@ impl Play {
         if let Some(cue) = cue {
             self.sound.play(neopets_sim::sound::WEAPON, cue, cue_at);
         }
+        self.roberta_sounds(&a, before, began, mote.is_some());
         // Sub-state 14 (ids 162, 169 and 171) pays at release.
         if before != 14 && a.sub == 14 {
             let (cost, q) = self.magic.roberta_full(mote);
@@ -8603,6 +8611,7 @@ impl Play {
                 let held = self.state.items.get(&id).copied().unwrap_or(0) > 0;
                 if !(self.mote_objects.is_empty() && self.weapon.is_some() && held && self.player.hero_mp >= self.magic.roberta_full(mote).0) {
                     a.f = 0;
+                    self.player.power_failed = true;
                 }
             }
         }
@@ -8613,6 +8622,43 @@ impl Play {
             self.roberta_launch(&a, mote);
         }
         self.player.r_attack = Some(a);
+    }
+
+    /// SPEC-0036 Attack router and Charge completion, Roberta's sounds: the hold's loop (weapon cue 5, or her Mote's cue 0
+    /// from full charge on), and each shot's wand and voice cue as its sub-state begins. A quick shot let go after a power
+    /// attack that couldn't be readied has cue 162 alone.
+    fn roberta_sounds(&mut self, a: &neopets_sim::roberta::RobertaAttack, before: u8, began: bool, mote: bool) {
+        use neopets_sim::sound::{Play as Cue, POWER, VOICE, WEAPON};
+        let at = self.remote_running().then(|| self.player.loco.position());
+        let first = self.sound.started();
+        if a.sub == 1 && (a.f >= 8 || self.player.power_failed) {
+            let (slot, cue) = if a.f > neopets_sim::roberta::THRESHOLD && mote { (POWER, 0) } else { (WEAPON, 5) };
+            match at {
+                Some(at) => self.sound.keep_alive_owned(slot, cue, at, HERO_SOUND_OWNER + 1 + self.coop_seat as u64),
+                None => self.sound.keep_alive(slot, cue, None),
+            }
+        }
+        if began {
+            let failed = std::mem::take(&mut self.player.power_failed) && before == 1;
+            if failed {
+                self.cue(162);
+            }
+            let plays: &[(usize, i32)] = match a.sub {
+                2 if failed => &[],
+                2 => &[(WEAPON, 2), (VOICE, 4)],
+                3 => &[(WEAPON, 3), (VOICE, 5)],
+                4 => &[(WEAPON, 4), (VOICE, 6)],
+                // The rapid shot, each repeat too.
+                10 => &[(WEAPON, 16)],
+                9 | 14 if mote => &[(WEAPON, 0), (POWER, 1)],
+                9 => &[(WEAPON, 0), (VOICE, 8)],
+                _ => &[],
+            };
+            for &(slot, cue) in plays {
+                self.sound.play(slot, cue, Cue { emitter: at, ..Cue::default() });
+            }
+        }
+        self.own_sounds_made(first, crate::net::OWN_SWING);
     }
 
     /// The launch of one burst for the attack's sub-state (SPEC-0036 Roberta shot projectile).
@@ -8853,6 +8899,8 @@ impl Play {
         let birds = self.gallery_ids();
         let mut shots = std::mem::take(&mut self.player.hero_shots);
         let mut keep = Vec::new();
+        // Each shot that flew this tick: how many were kept before it, its place and whether it is a full release's.
+        let mut flown: Vec<(usize, [f32; 3], bool)> = Vec::new();
         for mut s in shots.drain(..) {
             let aim = if s.hostile {
                 Some(hero_aim)
@@ -8863,6 +8911,7 @@ impl Play {
             if !s.step(aim) {
                 continue;
             }
+            flown.push((keep.len(), s.position, s.class >= 3));
             // The ground end: the shot's centre strictly below the probed height; the entry's
             // surface code picks the cue, played once from the shooter's weapon bank.
             let hit = self.world.probe(s.position[0], s.position[2], s.position[1] + 3.0);
@@ -9086,6 +9135,18 @@ impl Play {
             }
             if let Some(r) = s.status {
                 self.character_status(i, r);
+            }
+        }
+        // SPEC-0036: a shot that ended on something (not by its life) plays cue 3 of the Mote bank for a full release, 9 of
+        // the wand's for a quick one, and a full release's Water shot leaves the bubble that stuns there.
+        for (n, &(kept, at, full)) in flown.iter().enumerate() {
+            if flown.get(n + 1).map_or(keep.len(), |f| f.0) > kept {
+                continue;
+            }
+            let (slot, cue) = if full { (neopets_sim::sound::POWER, 3) } else { (neopets_sim::sound::WEAPON, 9) };
+            self.sound.play(slot, cue, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+            if full && self.equipment.motes[1][2] == Some(163) {
+                self.mote_objects.extend(neopets_sim::charm::bubble(&self.charm_words, at));
             }
         }
         self.player.hero_shots = keep;
@@ -9944,16 +10005,11 @@ impl Play {
         }
         self.player.loco.block_request(step.request);
         if step.pushed {
-            self.cue(11);
-            // SPEC-0031 Block push: with the level's registered area-slot cue.
+            // SPEC-0031 Block push: the hero's strain (voice cue 11), with the level's registered area-slot cue.
+            let at = self.remote_running().then(|| self.player.loco.position());
+            self.sound.play(neopets_sim::sound::VOICE, 11, neopets_sim::sound::Play { emitter: at, ..Default::default() });
             if let Some(cue) = level::block_sound(self.script_pack(self.world.pack)) {
                 self.sound.play(neopets_sim::sound::AREA, cue, neopets_sim::sound::Play::default());
-            }
-            // The strain voice is not played at the start of 144, the positive side move
-            // (SPEC-0033 block code pass (d)).
-            if step.request != neopets_sim::block::ANIM_SIDE_POS {
-                let voice = if self.hero_index == 0 { 33 } else { 57 };
-                self.sound.play(neopets_sim::sound::VOICE, voice, neopets_sim::sound::Play::default());
             }
             if crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() {
                 let b = &self.world.blocks[hold.block];
@@ -11872,7 +11928,7 @@ impl Play {
             return Vec::new();
         }
         let rgb = |m: Option<u16>| m.and_then(|m| self.mote_glow_rgb.get((m as usize).wrapping_sub(160)).copied());
-        let (weapon, shield) = (rgb(self.equipment.motes[0][2]), rgb(self.equipment.motes[0][1]));
+        let (weapon, shield) = (rgb(self.equipment.motes[0][2]), rgb(self.equipment.motes[0][1])); // Tor's alone
         self.hero_items()
             .into_iter()
             .filter_map(|(res, _, _)| match res {
@@ -13280,6 +13336,7 @@ impl Play {
         let hero = self.player.loco.position();
         let pack = self.world.pack;
         let mut objects = std::mem::take(&mut self.mote_objects);
+        let sounding: Vec<_> = objects.iter().map(|o| (o.hero, o.id, o.centre)).collect();
         // Wind's centre: the ground probed from 8 above the hero.
         let ground = self.world.ground_at(hero[0], hero[2], hero[1] + 8.0);
         let facing = self.player.loco.facing;
@@ -13400,6 +13457,9 @@ impl Play {
             let sends = matches!((o.hero, o.id), (_, 163) | (0, 161 | 169 | 171) | (1, 161 | 164));
             let request = sends.then(|| neopets_sim::mote::status_request(o.hero, o.id, |k| self.design.attack_power(k))).flatten();
             for (i, damage) in hits {
+                // Every hit's cue at its target: 2 of Tor's Mote bank, 3 of Roberta's.
+                let at = self.characters[i].position;
+                self.sound.play(neopets_sim::sound::POWER, if o.hero == 0 { 2 } else { 3 }, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
                 if !matches!((o.hero, o.id), (1, 164) | (_, 163)) {
                     self.character_take_hit(i, damage, hero, &format!("Mote {} object ", o.id));
                 }
@@ -13420,6 +13480,7 @@ impl Play {
             }
         }
         self.mote_objects = objects;
+        self.mote_sounds(sounding);
         self.fog_pulse_step();
         self.bolts_step();
     }
@@ -13467,6 +13528,50 @@ impl Play {
     /// SPEC-0036 Aimed timed object, tick step 3: during the cloud's 6 s, with the countdown run out, every actor
     /// within 10 units is sent a damaging bolt, and with any the countdown is drawn again; with none the scan
     /// runs again next tick.
+    /// SPEC-0036 Object sounds, loop and end: while a Mote's power lives, cue 5 of its bank loops at it; the tick it is
+    /// gone cue 4 plays once where it was (`was`: the objects as the tick began). Roberta's Supernova orbit has no loop; her
+    /// Leaf's end isn't placed in the world; a beam a hit has cut short ends silently, but for the Bubble (`end_beams`).
+    fn mote_sounds(&mut self, was: Vec<(usize, u16, [f32; 3])>) {
+        use neopets_sim::sound::{Play as Cue, POWER};
+        let mut done: Vec<(usize, u16)> = Vec::new();
+        for (hero, id, at) in was {
+            if done.contains(&(hero, id)) {
+                continue;
+            }
+            done.push((hero, id));
+            let live = self.mote_objects.iter().find(|o| (o.hero, o.id) == (hero, id)).map(|o| o.centre);
+            match live {
+                Some(at) if (hero, id) != (1, 173) => {
+                    let owner = HERO_SOUND_OWNER + 0x100 * (1 + self.coop_seat as u64) + (hero as u64) * 0x20 + u64::from(id - 160);
+                    self.sound.keep_alive_owned(POWER, 5, at, owner);
+                }
+                Some(_) => {}
+                None => {
+                    self.sound.play(POWER, 4, Cue { emitter: ((hero, id) != (1, 164)).then_some(at), ..Cue::default() });
+                }
+            }
+        }
+    }
+
+    /// SPEC-0036 Taking a hit, step 8: a hit that reaches Roberta, blocked or not, ends her live beam (162, 169 or 171) at
+    /// once, with its end cue for the Bubble alone.
+    fn end_beams(&mut self) {
+        let table = self.effect_table.clone();
+        let mut bubble = None;
+        for o in self.mote_objects.extract_if(.., |o| o.hero == 1 && matches!(o.shape, neopets_sim::charm::Shape::Beam { .. })) {
+            for h in o.fx {
+                self.effects.stop(&table, h);
+                self.effects.release(h);
+            }
+            if o.id == 162 {
+                bubble = Some(o.centre);
+            }
+        }
+        if let Some(at) = bubble {
+            self.sound.play(neopets_sim::sound::POWER, 4, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
+        }
+    }
+
     fn fog_pulse_step(&mut self) {
         let Some((pack, at, n, stored)) = self.fog_after else { return };
         if pack != self.world.pack {
@@ -13485,6 +13590,7 @@ impl Play {
         if targets.is_empty() {
             return;
         }
+        self.sound.play(neopets_sim::sound::POWER, 1, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
         for id in targets {
             self.post_bolt(at, id, 166, stored, &[982, 982, 982], 982);
         }
@@ -13526,6 +13632,7 @@ impl Play {
         let table = self.effect_table.clone();
         let mut bolts = std::mem::take(&mut self.bolts);
         bolts.retain_mut(|b| {
+            let last = b.at;
             b.at = add(b.at, b.vel);
             for &h in &b.fx {
                 self.effects.set_position(h, b.at);
@@ -13545,6 +13652,8 @@ impl Play {
             let moved = sub_v(b.at, b.from);
             let far = moved[0] * moved[0] + moved[1] * moved[1] + moved[2] * moved[2] > 4.0;
             let grounded = far && self.world.ground_at(b.at[0], b.at[2], b.at[1] + 8.0).is_some_and(|g| b.at[1] < g - 1.0);
+            // The walls stop it too, as they do an enemy's shot.
+            let grounded = grounded || (far && self.world.ground.as_ref().is_some_and(|g| !g.segment_clear(last, b.at, false)));
             b.left -= 1;
             let live = found.is_some() && !hit && !grounded && b.left >= 0;
             if !live {
@@ -13606,6 +13715,7 @@ impl Play {
             if let Some(a) = self.player.attack.as_mut() {
                 a.f = 0;
             }
+            self.player.power_failed = true;
             self.last_mote = format!("power attack not ready (Mote {id}, mp {}) on tick {}", self.player.hero_mp, self.ticks);
         }
     }
@@ -13647,13 +13757,15 @@ impl Play {
 
     /// SPEC-0036 Enemy attack damage to a hero (shared enemy class): the shield block (with the
     /// shield Mote's charge and cost), the armour Mote and the body item, for an attack of
-    /// damage d0, element `element` and the attacker's status scale G, with the petpet factor.
+    /// damage d0, element `element` and the attacker's status scale G, with the petpet factor. Each hero by their own
+    /// entries and Motes (Roberta's shields are the books 176 to 180: always one charge).
     fn enemy_damage(&mut self, d0: f32, blocked: bool, element: i32, g: f32) -> f32 {
         use neopets_sim::mote;
         let stat = |p: &Self, id: u16, k: usize| p.items.get(id).map_or(0.0, |i| i.stats[k] as f32);
+        let h = self.hero_index.min(1);
         let mut b = 0.0;
-        if let (true, Some(shield)) = (blocked, self.equipment.entries[1][0]) {
-            let m1 = self.equipment.motes[0][1];
+        if let (true, Some(shield)) = (blocked, self.equipment.entries[1][h]) {
+            let m1 = self.equipment.motes[h][1];
             b = mote::shield_block(stat(self, shield, 0), m1.is_some());
             if let Some(m1) = m1.filter(|&m| mote::element_passes(element, mote::element(Some(m)))) {
                 // s is the shield's stat B for type 5 (Tor's shields), stat D for type 3.
@@ -13668,9 +13780,9 @@ impl Play {
             }
         }
         let mut d = mote::less_block(d0, b);
-        if let Some(body) = self.equipment.entries[2][0] {
-            if let Some(m0) = self.equipment.motes[0][0] {
-                let (cost, q0) = self.magic.armour(0, Some(m0));
+        if let Some(body) = self.equipment.entries[2][h] {
+            if let Some(m0) = self.equipment.motes[h][0] {
+                let (cost, q0) = self.magic.armour(h, Some(m0));
                 let charge = self.state.items.get(&m0).copied().unwrap_or(0) as i32;
                 if q0 <= charge && self.player.hero_mp >= cost && mote::element_passes(element, mote::element(Some(m0))) {
                     d = mote::armour_mote(d, stat(self, m0, 7));
@@ -16311,7 +16423,7 @@ impl Play {
                 if rec.state == 2 && body.is_some_and(|b| matches!(b.state, 1 | 3)) {
                     let fresh = self.seal_prompt.get(&gi).is_none_or(|t| t.2 + 1 != self.ticks);
                     if fresh {
-                        let e_a = neopets_sim::mote::element(self.equipment.motes[0][2]);
+                        let e_a = neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][2]);
                         self.seal_prompt.insert(gi, (e_a, 0, self.ticks));
                     }
                     let (e_a, phase, _) = self.seal_prompt[&gi];
@@ -17976,12 +18088,12 @@ impl Play {
             self.state.hero.repeats = self.player.attack.as_ref().map_or(0, |a| a.repeats());
             self.state.hero.occupied = self.hero_busy() || self.held;
             self.state.hero.held = self.held;
-            self.state.hero.attack_mote = self.equipment.motes[0][2];
+            self.state.hero.attack_mote = self.equipment.motes[self.hero_index.min(1)][2];
             self.state.hero.hp = self.player.hero_hp;
             self.state.hero.hp_max = self.player.hero_max;
             self.state.hero.pet_kind = self.petpet.as_ref().map(|p| p.kind);
             self.state.miamice_caged = self.catch.count;
-            self.state.hero.shield_mote = self.equipment.motes[0][1];
+            self.state.hero.shield_mote = self.equipment.motes[self.hero_index.min(1)][1];
             self.state.hero.square_held = self.player.square_held;
             self.state.hero.deflected = self.shots.deflected();
             self.state.hero.tick = self.ticks;
@@ -20722,7 +20834,8 @@ impl Play {
                 neopets_sim::projectile::Event::Reflected { element } => {
                     self.block_reaction();
                     // The shield Mote's charge for a reflection (no MP; R-0034).
-                    if let (Some(shield), Some(m1)) = (self.equipment.entries[1][0], self.equipment.motes[0][1]) {
+                    let h = self.hero_index.min(1);
+                    if let (Some(shield), Some(m1)) = (self.equipment.entries[1][h], self.equipment.motes[h][1]) {
                         if neopets_sim::mote::element_passes(element, neopets_sim::mote::element(Some(m1))) {
                             let s = if self.item_kind(shield) == 5 { self.items.get(shield).map_or(0.0, |i| i.stats[1] as f32) } else { 0.0 };
                             self.spend_charge(1, m1, neopets_sim::mote::charge_tor(1, s));
@@ -21105,7 +21218,8 @@ impl Play {
     fn status_step(&mut self) {
         use neopets_sim::status as st;
         let state = self.player.loco.state;
-        let moving = (2..=6).contains(&state) || state == 32;
+        // (The sneak walk, clip 85 in states 22, 39 and 40, counts too.)
+        let moving = (2..=6).contains(&state) || state == 32 || (matches!(state, 22 | 39 | 40) && self.player.hero.clip_state().action == 85);
         // The slow gate's in-attack test, Roberta's swats and Tor's plunge included.
         let attacking = self.hero_in_attack();
         let t = self.player.statuses.tick(self.player.hero_hp, moving, attacking);
@@ -21418,8 +21532,9 @@ impl Play {
             59 => pb = 100,
             _ => {}
         }
-        let ta = self.heal_tables.0.first().copied().unwrap_or(500);
-        let tb = self.heal_tables.1.first().copied().unwrap_or(300);
+        let h = self.hero_index.min(1);
+        let ta = self.heal_tables.0.get(h).copied().unwrap_or([500, 400][h]);
+        let tb = self.heal_tables.1.get(h).copied().unwrap_or([300, 500][h]);
         // Items 58 and 59 use the factor 1.0 directly (T + 1); the others p x 0.01.
         let (a, b) = match id {
             58 => (neopets_sim::quick::heal_factor(ta, 1.0, self.player.hero_hp, self.player.hero_max, true), neopets_sim::quick::heal(tb, pb, self.player.hero_mp, self.player.hero_mp_max, true)),
@@ -21982,6 +22097,7 @@ impl Play {
         if !blocked && self.wears_cloak(h) && self.player.cloak_off.is_none() {
             self.player.cloak_off = Some(neopets_sim::cloak::Removal::default());
         }
+        self.end_beams();
         self.player.hero_hp -= damage;
         // SPEC-0046 Per-frame draw order (correction answered 2026-11-28): a zero-damage hit
         // starts no red flash; a new hit restarts the 14 frames.
@@ -23850,7 +23966,7 @@ impl Play {
         self.draik_window = open;
         let guarding = self.hero_guarding();
         let box_open = self.ai_paused();
-        let mote = self.equipment.motes[0][1];
+        let mote = self.equipment.motes[self.hero_index.min(1)][1];
         let reflects = [
             mote.is_some_and(|m| matches!(m, 160..=161 | 172..=173)),
             mote.is_some_and(|m| matches!(m, 162..=163 | 172..=173)),
@@ -25525,6 +25641,7 @@ impl Play {
         if crate::envs::var_os("NEOPETS_TRACE_RUMBLE").is_some() {
             println!("      rumble presets {:?}, landing {:?}", self.rumble_presets, self.landing_rumble);
         }
+        self.recoil_fx = neopets_data::archive::boot_u32_table(boot, 0x0031_5038, 28).map(|w| w.iter().map(|&v| v as i32).collect()).unwrap_or_default();
         if let Ok(w) = neopets_data::archive::boot_u32_table(boot, 0x002D_CA60, 14) {
             self.mote_glow_rgb = std::array::from_fn(|k| {
                 let b = w[k].to_le_bytes();
@@ -26446,7 +26563,7 @@ impl Play {
     fn breakable_contact_inner(&mut self, test: impl Fn(&neopets_data::world::Volume) -> bool) {
         // A family handler's kind: on a mismatch it does nothing (no recoil), and 7 passes all.
         let family = self.break_family;
-        let kind = family.unwrap_or_else(|| neopets_sim::mote::element(self.equipment.motes[0][2]));
+        let kind = family.unwrap_or_else(|| neopets_sim::mote::element(self.equipment.motes[self.hero_index.min(1)][2]));
         let pack = self.world.pack;
         let first_group: Vec<i32> = self.world.groups.first().map_or(Vec::new(), |g| g.breakables.iter().map(|&b| b as i32).collect());
         let mut hooks = Vec::new();
@@ -27411,6 +27528,9 @@ impl Play {
             // its own computer plays them itself (`own_sounds_made`).
             let first = self.sound.started();
             let at = self.remote_running().then(|| self.player.loco.position());
+            if std::mem::take(&mut self.player.power_failed) && matches!(sub, 2 | 10) {
+                self.cue(162);
+            }
             for &(slot, cue) in plays {
                 self.sound.play(slot, cue, Cue { emitter: at, ..Cue::default() });
             }
@@ -27419,10 +27539,17 @@ impl Play {
                 self.predict.swing_heard = self.ticks + PREDICT_SWING_HEARD;
             }
             // SPEC-0036 Tor's sub-state 13 (the recoil): while the current action is not 26, the
-            // recoil voice cue by the recoil material (SPEC-0028 Blade recoil; 13 for the
+            // recoil cue of the weapon by the recoil material (SPEC-0028 Blade recoil; 13 for the
             // element mismatch's material 4, SPEC-0048 Element recoil) and the rumble request.
             if sub == 13 && self.player.hero.clip_state().action != 26 {
-                self.sound.play(VOICE, neopets_sim::trigger::recoil_cue(self.player.recoil_material).into(), Cue::default());
+                let material = self.player.recoil_material;
+                self.sound.play(WEAPON, neopets_sim::trigger::recoil_cue(material).into(), Cue::default());
+                // The spark at the weapon's tip, by the material (Recoil effect).
+                if let (Some(&id), Some(w)) = (self.recoil_fx.get(material as usize).filter(|&&id| id >= 0), self.weapon_now()) {
+                    let tip = add(w.center, scale(w.axis, self.weapon_reach() - 0.5 * w.length));
+                    let table = self.effect_table.clone();
+                    self.effects.one_shot(&table, id, tip, neopets_sim::effect::IDENTITY, &mut self.rng);
+                }
                 let (p, t, m) = self.landing_rumble;
                 self.player.rumble.request(&self.rumble_presets, p, t, m);
             }
@@ -28436,7 +28563,7 @@ impl Play {
         self.player.items_drawn = self.hero_items();
         {
             use neopets_sim::sound as snd;
-            (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]) = (slots[0], slots[1], slots[2]);
+            (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD], self.sound.slots[snd::POWER]) = (slots[0], slots[1], slots[2], slots[3]);
         }
         (self.hero_index, self.weapon, self.shield) = saved;
         self.coop_running = false;
@@ -28972,9 +29099,9 @@ impl Play {
                 self.player.motor = send;
             }
             (self.hero_index, self.weapon, self.shield) = saved;
-            if let Some([v, w, sh]) = hero_slots {
+            if let Some([v, w, sh, power]) = hero_slots {
                 use neopets_sim::sound as snd;
-                (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]) = (v, w, sh);
+                (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD], self.sound.slots[snd::POWER]) = (v, w, sh, power);
             }
             self.swap_pickup_displays();
             self.coop_running = false;
@@ -29899,7 +30026,7 @@ impl Play {
         s.slots[snd::VOICE] = Some(if roberta { 349 } else { 348 });
         s.slots[snd::WEAPON] = Some(snd::weapon_block(roberta, self.weapon));
         s.slots[snd::SHIELD] = Some(snd::shield_block(roberta, self.shield));
-        s.slots[snd::POWER] = Some(snd::power_block(None));
+        s.slots[snd::POWER] = Some(snd::power_block(self.equipment.motes[self.hero_index.min(1)][2]));
         if let Some(sel) = self.music_selection {
             match sel.block {
                 Some(b) => s.slots[snd::AREA] = Some(b),
@@ -30025,18 +30152,18 @@ impl Play {
 
     /// Local co-op: the voice, weapon and shield blocks of the running player (its hero and gear;
     /// `hero_index`, `weapon` and `shield` are its own in its step).
-    fn hero_sound_blocks(&self) -> [u32; 3] {
+    fn hero_sound_blocks(&self) -> [u32; 4] {
         use neopets_sim::sound as snd;
         let roberta = self.hero_index == 1;
-        [if roberta { 349 } else { 348 }, snd::weapon_block(roberta, self.weapon), snd::shield_block(roberta, self.shield)]
+        [if roberta { 349 } else { 348 }, snd::weapon_block(roberta, self.weapon), snd::shield_block(roberta, self.shield), snd::power_block(self.equipment.motes[self.hero_index.min(1)][2])]
     }
 
-    /// Local co-op: the hero slots (voice, weapon, shield) set to the running player's own blocks
+    /// Local co-op: the hero slots (voice, weapon, shield, Mote power) set to the running player's own blocks
     /// where they are loaded (else player 1's are kept), returning what was there to put back.
-    fn coop_hero_sound_slots(&mut self) -> [Option<u32>; 3] {
+    fn coop_hero_sound_slots(&mut self) -> [Option<u32>; 4] {
         use neopets_sim::sound as snd;
-        let saved = [self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]];
-        for (k, b) in [snd::VOICE, snd::WEAPON, snd::SHIELD].into_iter().zip(self.hero_sound_blocks()) {
+        let saved = [snd::VOICE, snd::WEAPON, snd::SHIELD, snd::POWER].map(|k| self.sound.slots[k]);
+        for (k, b) in [snd::VOICE, snd::WEAPON, snd::SHIELD, snd::POWER].into_iter().zip(self.hero_sound_blocks()) {
             if self.sound.loaded.contains(&b) {
                 self.sound.slots[k] = Some(b);
             }
@@ -30109,7 +30236,7 @@ impl Play {
         self.sound.listener = listener;
         {
             use neopets_sim::sound as snd;
-            (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD]) = (slots[0], slots[1], slots[2]);
+            (self.sound.slots[snd::VOICE], self.sound.slots[snd::WEAPON], self.sound.slots[snd::SHIELD], self.sound.slots[snd::POWER]) = (slots[0], slots[1], slots[2], slots[3]);
         }
         (self.hero_index, self.weapon, self.shield) = saved;
         self.swap_player(0);

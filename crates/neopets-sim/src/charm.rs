@@ -251,6 +251,21 @@ pub fn spawn_tor(id: u16, w: &Words, at: Vec3, hero: Vec3, angle: f32, scale: f3
     v
 }
 
+/// The bubble Roberta's full Water shot leaves where it ends (SPEC-0036 Water shot bubble): Tor's, hers, at that point.
+pub fn bubble(w: &Words, at: Vec3) -> Vec<Object> {
+    let mut v = spawn_tor(163, w, at, at, 0.0, 0.0);
+    for o in &mut v {
+        (o.hero, o.centre) = (1, at);
+    }
+    v
+}
+
+/// The objects a hero switch leaves running to their own end (SPEC-0053 3.4 step 2): the Water bubble, Tor's Rock,
+/// Nova and Sun, and Roberta's Lava. It ends the others.
+pub fn outlives_switch(hero: usize, id: u16) -> bool {
+    matches!((hero, id), (_, 163) | (0, 165 | 171 | 172) | (1, 161))
+}
+
 /// Roberta's full-release objects (SPEC-0036 Object pairing): Lava 161 (family A), the Leaf ring 164, the
 /// Shadow and Sun beams 169 and 171 (family C) and the Supernova orbit 173. The Rock shots and the Fog cloud
 /// have their own spawns above. The Bubble beam 162 has no visual here: its definitions are not named.
@@ -268,7 +283,7 @@ pub fn spawn_roberta(id: u16, w: &Words, at: Vec3, hero: Vec3, angle: f32, scale
         173 => (Shape::Orbit { radius: w.r_orbit_radius, sphere: ORBIT_SPHERE }, hero, ticks(w.r_orbit_seconds)),
         _ => return Vec::new(),
     };
-    let mut o = Object { id, shape, centre, angle, life, scale, list: [None; 10], delay: 0, age: 0, hero: 1, fx: Vec::new(), fx_started: false, timer: 0 };
+    let mut o = Object { id, shape, centre, angle, life, scale, list: [None; 10], delay: 0, age: 0, hero: 1, fx: Vec::new(), fx_started: false, timer: BOLT_GAP };
     o.place(hero, None);
     vec![o]
 }
@@ -278,7 +293,7 @@ pub fn spawn_roberta(id: u16, w: &Words, at: Vec3, hero: Vec3, angle: f32, scale
 pub fn definitions(hero: usize, id: u16) -> &'static [i32] {
     match (hero, id) {
         (0, 161) => &[420],
-        (0, 163) => &[416, 564],
+        (_, 163) => &[416, 564],
         (0, 165) => &[553, 562],
         (0, 167) => &[555],
         (0, 169) => &[557],

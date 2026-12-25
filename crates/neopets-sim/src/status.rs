@@ -137,12 +137,13 @@ impl Statuses {
             out.scale *= 1.85;
         }
         // A timer of -1 (cleared) is no beat; one that ran down to 0 beats on every tick.
-        let beat = self.timers[HEALTH_REGEN] % 60 == 0;
-        if self.active(HEALTH_REGEN) && beat {
+        // (The original's magic regeneration goes by the health one's timer, so by itself it gave nothing: fixed here,
+        // the user's choice.)
+        let beat = |s: &Self, k: usize| s.active(k) && s.timers[k] % 60 == 0;
+        if beat(self, HEALTH_REGEN) {
             out.hp = 2;
         }
-        // Quirk: the magic regeneration reads the status-12 timer.
-        if self.active(MAGIC_REGEN) && beat {
+        if beat(self, MAGIC_REGEN) {
             out.mp = 2;
         }
         out
@@ -406,15 +407,15 @@ mod tests {
     }
 
     #[test]
-    fn regeneration_quirk_and_scales() {
+    fn regeneration_and_scales() {
         let mut s = Statuses::default();
-        s.apply(MAGIC_REGEN as i32, -1);
-        assert!((0..120).all(|_| s.tick(10, false, false).mp == 0), "magic reads the status-12 timer, which is off");
+        // Each by its own timer: 2 at each full second left, magic without the health one too.
+        s.apply(MAGIC_REGEN as i32, 3);
+        let gains = (0..240).map(|_| s.tick(10, false, false)).fold((0, 0), |g, t| (g.0 + t.hp, g.1 + t.mp));
+        assert_eq!(gains, (0, 4));
         s.apply(HEALTH_REGEN as i32, 2);
-        let gains: i32 = (0..120).map(|_| s.tick(10, false, false)).map(|t| t.hp + t.mp).sum();
-        // Timer 60 gives +2 HP and +2 MP; at 0 status 12 has ended but magic still beats (the
-        // SPEC-0036 Edge cases quirk: +2 MP on every tick while timer 12 is 0).
-        assert_eq!(gains, 6);
+        let gains = (0..240).map(|_| s.tick(10, false, false)).fold((0, 0), |g, t| (g.0 + t.hp, g.1 + t.mp));
+        assert_eq!(gains, (2, 0));
         let mut s = Statuses::default();
         s.apply(SLOW as i32, -1);
         s.apply(SPEED as i32, -1);

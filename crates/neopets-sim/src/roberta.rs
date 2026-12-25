@@ -15,7 +15,7 @@
 use crate::hero::Vec3;
 use crate::rng::Rng;
 
-const THRESHOLD: u32 = 80;
+pub const THRESHOLD: u32 = 80;
 
 /// Requests (main animation ids).
 pub const HOLD_START: u32 = 17;
