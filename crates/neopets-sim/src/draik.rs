@@ -26,6 +26,9 @@ pub const PART_BONES: [usize; 9] = [25, 26, 4, 1, 9, 17, 38, 5, 7];
 pub const FIRST_BREAK: [usize; 3] = [0, 1, 2];
 pub const SECOND_BREAK: [usize; 5] = [3, 4, 5, 6, 7];
 pub const HEAD: usize = 8;
+/// The parts' own entries in the arena's list of breakable things, by part: a part that breaks is put there at its bone's
+/// frame and shattered.
+pub const PART_ENTRIES: [usize; 9] = [17, 20, 22, 15, 16, 19, 18, 21, 23];
 /// The effect that a breaking part spawns (0xFC0).
 pub const BREAK_EFFECT: i32 = 0xFC0;
 
@@ -49,6 +52,8 @@ pub struct Words {
     pub abort: [f32; 5],
     pub spit_band: Table,
     pub claw_band: Table,
+    /// The claw's strike distance: he walks in above the second and backs off below the first.
+    pub claw_strike: Table,
     pub wind_band: Table,
     pub wind_approach: [f32; 5],
     pub stomp_band: Table,
@@ -60,9 +65,6 @@ pub struct Words {
     pub fire_damage: i32,
     pub ice: (f32, f32),
     pub ice_damage: i32,
-    pub beam_rate: f32,
-    pub wind_hold: (f32, f32),
-    pub wind_idle: (f32, f32),
     pub wind_delay: (f32, f32),
     pub hazard_life: (f32, f32),
     pub hazard_throw: f32,
@@ -102,6 +104,7 @@ impl Words {
             abort: five(0x002D_A6C8),
             spit_band: table(0x002D_A704, 0x002D_A718),
             claw_band: table(0x002D_A754, 0x002D_A768),
+            claw_strike: table(0x002D_A77C, 0x002D_A790),
             wind_band: table(0x002D_A7CC, 0x002D_A7E0),
             wind_approach: five(0x002D_A808),
             stomp_band: table(0x002D_A8BC, 0x002D_A8D0),
@@ -112,9 +115,6 @@ impl Words {
             fire_damage: i(0x002D_A9D4),
             ice: pair(0x002D_A9D8),
             ice_damage: i(0x002D_A9E4),
-            beam_rate: f(0x002D_A9E8),
-            wind_hold: pair(0x002D_AA20),
-            wind_idle: pair(0x002D_AA2C),
             wind_delay: pair(0x002D_AA34),
             hazard_life: pair(0x002D_AA3C),
             hazard_throw: f(0x002D_AA44),
@@ -131,13 +131,11 @@ impl Words {
 /// The breath's steps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Breath {
-    /// Keeping the standoff: approaching, or backing off toward this point.
-    Standoff(Option<Vec3>),
+    /// Keeping the standoff (stage 1): approaching, or backing off.
+    Standoff,
     Windup,
-    /// The beam: ticks left, length, end point, ticks to the next hit.
-    Beam { left: i32, length: f32, end: Vec3, gap: i32 },
-    /// A reflected ball on its way back to the chest.
-    Reflected(Vec3),
+    /// The beam: ticks left, end point, ticks to the next hit, and the ball a blocking hero sends back (its place).
+    Beam { left: i32, end: Vec3, gap: i32, ball: Option<Vec3> },
     Recovery,
 }
 
@@ -148,8 +146,9 @@ pub enum State {
     Facing,
     Breath { ice: bool, step: Breath },
     Spit { ice: bool, fired: bool },
-    Claw { hit: bool },
-    /// Wind: 0 approach, 1 the delay, 2 the hold, 3 the idle; the timer; the hazard spawned.
+    /// The claw: walking to its distance until `strike`, then the clip.
+    Claw { strike: bool, hit: bool },
+    /// Wind: 0 approach, 1 the delay, 2 the clip; the timer; the hazard spawned.
     Wind { step: u8, timer: i32, spawned: bool },
     Stomp { close: bool },
     Bite { close: bool, hit: bool },
@@ -157,7 +156,8 @@ pub enum State {
     Stun(i32),
     /// The hit reaction, keeping the stun's ticks (none in stage 5).
     Reaction(Option<i32>),
-    Transition,
+    /// The change of stage; true once its first tick has broken the parts and set the new stage.
+    Transition(bool),
     Dead,
 }
 
@@ -169,9 +169,7 @@ pub struct Hazard {
     pub id: u32,
     pub position: Vec3,
     pub target: Vec3,
-    pub renew: i32,
     pub life: i32,
-    pub thrown: bool,
 }
 
 pub const HAZARDS: usize = 4;
@@ -183,12 +181,9 @@ pub const SPIT_FX: [(i32, i32); 2] = [(528, 991), (527, 992)];
 /// start where the hazard spawns, follow it every tick and stop when its life runs out.
 pub const WIND_FX: [i32; 2] = [115, 116];
 
-/// The breath flame's companion effects, this build's stand-in until R-0356 names the flame's own (the user's report
-/// 387 and their pictures of the original: a fire breath of red-orange billows round a yellow core, an ice breath
-/// with snowflakes round its glow): 524, red-orange flames, for the fire and 525, falling snowflakes, for the ice.
-/// They're laid between the spit flight effects along the beam. Chosen by their look among the shared group's
-/// effects, not from the original's code.
-pub const BREATH_COMPANION_FX: [i32; 2] = [524, 525];
+/// The breath's three effects (SPEC-0029 6.5, R-0356), for fire and ice: the body along the whole beam (one model stretched
+/// to its length and sprites born along it), the muzzle at its start and the end's at its end point.
+pub const BREATH_FX: [[i32; 3]; 2] = [[436, 438, 445], [437, 441, 446]];
 
 /// The breath windup's charge effect (SPEC-0029 6.0 G13, the Equip notes; High for the ids): 4033 on the fire
 /// breath's windup ticks, 4034 on the ice breath's.
@@ -246,6 +241,10 @@ pub struct View<'a> {
     pub level: &'a dyn Fn(u16) -> bool,
     /// The hero's action state (48, the long fall, is not hit by a wind hazard).
     pub hero_state: u8,
+    /// The ground's height under a point, probed from 8 above it.
+    pub ground: &'a dyn Fn(Vec3) -> Option<f32>,
+    /// A dialogue box or a book page is open: he stands in his wait state (6.0 G2, step 2).
+    pub box_open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,13 +269,17 @@ pub struct Act {
     pub breaks: Vec<usize>,
     /// A counted hero shot is used up.
     pub consume_shot: bool,
-    /// The beam from the mouth to this end, for drawing.
-    pub beam: Option<(Vec3, f32, bool)>,
+    /// The beam from the mouth to this end (true: ice), for drawing.
+    pub beam: Option<(Vec3, bool)>,
+    /// The flame sent back, from the hero's chest to this ball.
+    pub reflected: Option<Vec3>,
+    /// The bite landed: the hero's block reaction follows whether or not he guards.
+    pub bite_block: bool,
 }
 
 impl Default for Act {
     fn default() -> Self {
-        Self { anim: None, travel: Move::Still, hero_damage: Vec::new(), launch: None, hp_loss: 0, set_level: Vec::new(), breaks: Vec::new(), consume_shot: false, beam: None }
+        Self { anim: None, travel: Move::Still, hero_damage: Vec::new(), launch: None, hp_loss: 0, set_level: Vec::new(), breaks: Vec::new(), consume_shot: false, beam: None, reflected: None, bite_block: false }
     }
 }
 
@@ -335,11 +338,6 @@ fn toward(p: Vec3, t: Vec3, step: f32) -> Vec3 {
     } else {
         std::array::from_fn(|k| p[k] + d[k] * step / l)
     }
-}
-
-/// The beam length step: grow by the rate up to the target, or drop to it at once.
-pub fn beam_length(l: f32, target: f32, rate: f32) -> f32 {
-    if l < target { (l + rate).min(target) } else { target }
 }
 
 fn open(band: (f32, f32), d: f32) -> bool {
@@ -432,9 +430,9 @@ impl Draik {
 
     fn dev_state(k: u8) -> State {
         match k {
-            0 | 1 => State::Breath { ice: k == 1, step: Breath::Standoff(None) },
+            0 | 1 => State::Breath { ice: k == 1, step: Breath::Standoff },
             2 | 3 => State::Spit { ice: k == 3, fired: false },
-            4 => State::Claw { hit: false },
+            4 => State::Claw { strike: false, hit: false },
             5 => State::Wind { step: 0, timer: 0, spawned: false },
             6 => State::Stomp { close: false },
             _ => State::Bite { close: false, hit: false },
@@ -451,19 +449,19 @@ impl Draik {
         match self.stage {
             1 => {
                 if breath() {
-                    return Some(State::Breath { ice: coin(rng), step: Breath::Standoff(None) });
+                    return Some(State::Breath { ice: coin(rng), step: Breath::Standoff });
                 }
                 if spit() {
                     return Some(State::Spit { ice: coin(rng), fired: false });
                 }
                 if ready(CLAW) && open(w.claw_band[s], d) {
-                    return Some(State::Claw { hit: false });
+                    return Some(State::Claw { strike: false, hit: false });
                 }
                 None
             }
             3 => {
                 if breath() {
-                    return Some(State::Breath { ice: coin(rng), step: Breath::Standoff(None) });
+                    return Some(State::Breath { ice: coin(rng), step: Breath::Standoff });
                 }
                 if spit() {
                     return Some(State::Spit { ice: coin(rng), fired: false });
@@ -513,6 +511,13 @@ impl Draik {
             *t = (*t - 1).max(0);
         }
         self.hazards_tick(v, w, rng, &mut a);
+        // The wait flag: whatever he was doing is cut off, and he stands idle until the box is gone.
+        // (A change of stage asked for on this very tick still breaks its parts first.)
+        if v.box_open && !matches!(self.state, State::Dead | State::Transition(false)) {
+            self.state = State::Idle;
+            a.anim = Some(self.by_stage([1, 26, 49]));
+            return a;
+        }
         // Level flag 0x11 forces stage 5 with every part broken.
         if (v.level)(0x11) && self.stage < 5 {
             self.stage = 5;
@@ -522,13 +527,13 @@ impl Draik {
         }
         let per_hit = (0.025 * v.hit_hp as f32) as i32;
         // The hit registration: the stuns of stages 1 and 3 (not during the reaction), any time
-        // in stage 5 (not in the transition or death; during the reaction with no damage).
+        // in stage 5 (not in death; the transition into it counts; during the reaction with no damage).
         // A touch in stage 5 during the hit reaction is accepted (it uses up the swing or the shot)
         // with no damage (SPEC-0029 6.0 G6 and 6.4, correction answered 2026-11-28).
         let blank = self.stage == 5 && matches!(self.state, State::Reaction(_));
         let counts = match (self.stage, self.state) {
             (1 | 3, State::Stun(_)) => true,
-            (5, st) => !matches!(st, State::Transition | State::Dead),
+            (5, st) => st != State::Dead,
             _ => false,
         };
         if counts {
@@ -556,11 +561,10 @@ impl Draik {
                 self.state = next;
             } else if d >= w.approach[s / 2] {
                 self.state = State::Approach;
-            } else if self.state == State::Facing && c > 0.95 {
-                self.state = State::Idle;
             } else if c <= 0.5 {
                 self.state = State::Facing;
-            } else if self.state == State::Approach {
+            } else if self.stage != 1 || self.state != State::Facing || c > 0.95 {
+                // Only stage 1 goes on turning until the cosine passes 0.95 (6.0 G5).
                 self.state = State::Idle;
             }
         }
@@ -577,13 +581,11 @@ impl Draik {
             }
             State::Breath { ice, step } => {
                 let next = match step {
-                    Breath::Standoff(back) => {
+                    // Stages 3 and 5 enter the windup on the choosing tick, without walking.
+                    Breath::Standoff if self.stage != 1 => Breath::Windup,
+                    Breath::Standoff => {
                         let (lo, hi) = w.standoff[s];
-                        if let Some(p) = back {
-                            a.anim = Some(self.by_stage([2, 27, 50]));
-                            a.travel = Move::Toward(p, 1.0);
-                            if hdist(v.position, p) < 1.0 { Breath::Standoff(None) } else { step }
-                        } else if d > hi {
+                        if d > hi {
                             a.anim = Some(self.by_stage([2, 27, 50]));
                             a.travel = Move::Toward(v.hero, 0.25);
                             step
@@ -602,53 +604,56 @@ impl Draik {
                     Breath::Windup => {
                         let n = self.by_stage([3, 28, 28]);
                         a.anim = Some(n);
-                        a.travel = Move::Turn(0.1);
+                        if v.clip.0 == n {
+                            a.travel = Move::Turn(0.25);
+                        }
                         if ended(n) {
                             // The ice beam's end starts at the hero's feet; the fire beam grows out
                             // of the mouth (SPEC-0029 Draik breath).
-                            Breath::Beam { left: draw(rng, if ice { w.ice } else { w.fire }), length: 0.0, end: if ice { v.hero } else { v.mouth }, gap: 0 }
+                            Breath::Beam { left: draw(rng, if ice { w.ice } else { w.fire }), end: if ice { v.hero } else { v.mouth }, gap: 0, ball: None }
                         } else {
                             step
                         }
                     }
-                    Breath::Beam { left, length, end, gap } => {
+                    Breath::Beam { left, end, gap, ball } => {
                         a.anim = Some(self.by_stage([4, 29, 29]));
+                        // The order of a beam tick: the end point's step, the end test, the contact test. The flame and
+                        // the contact both use the whole distance from the mouth to the end point.
                         let end = toward(end, hero_up, 0.25);
-                        let length = beam_length(length, len(sub(end, v.mouth)), w.beam_rate);
-                        let dir = sub(end, v.mouth);
-                        let l = len(dir).max(1e-6);
-                        let tip = std::array::from_fn(|k| v.mouth[k] + dir[k] / l * length);
-                        a.beam = Some((tip, length, ice));
-                        let mut gap = (gap - 1).max(0);
-                        let mut next = Breath::Beam { left: left - 1, length, end, gap };
-                        if gap == 0 && (v.beam_touches)(v.mouth, tip) {
-                            // The hero faces the beam: its forward axis against the beam's direction.
-                            let faces = v.hero_facing[0] * -dir[0] + v.hero_facing[2] * -dir[2] > 0.0;
-                            if v.reflects[ice as usize] && faces {
-                                next = Breath::Reflected(tip);
-                            } else {
-                                a.hero_damage.push((if ice { w.ice_damage } else { w.fire_damage }, None));
-                                gap = 60;
-                                next = Breath::Beam { left: left - 1, length, end, gap };
-                            }
-                        }
-                        if matches!(next, Breath::Beam { .. }) && (d >= w.abort[s] || left - 1 <= 0) {
+                        a.beam = Some((end, ice));
+                        if d >= w.abort[s] || left < 1 {
                             Breath::Recovery
                         } else {
-                            next
+                            // A hit stores 60; the tick that finds the count at 0 may hit again, 61 ticks later.
+                            let ready = gap == 0;
+                            let mut gap = (gap - 1).max(0);
+                            let mut ball = ball;
+                            if (v.beam_touches)(v.mouth, end) {
+                                let m = sub(v.mouth, v.hero);
+                                let faces = v.hero_facing[0] * m[0] + v.hero_facing[2] * m[2] > 0.0;
+                                if v.reflects[ice as usize] && faces {
+                                    // The ball starts at the hero's chest and goes home 0.25 on each further tick he
+                                    // holds the beam; a tick without contact leaves it where it is.
+                                    let at = ball.map_or(hero_up, |b| toward(b, v.chest, 0.25));
+                                    if at == v.chest {
+                                        a.beam = None;
+                                        self.cooldown[BREATH] = draw(rng, w.cooldown[BREATH][s]);
+                                        self.state = State::Stun(360);
+                                        a.anim = Some(self.by_stage([12, 36, 36]));
+                                        return a;
+                                    }
+                                    ball = Some(at);
+                                } else {
+                                    ball = None;
+                                    if ready {
+                                        a.hero_damage.push((if ice { w.ice_damage } else { w.fire_damage }, None));
+                                        gap = 60;
+                                    }
+                                }
+                            }
+                            a.reflected = ball;
+                            Breath::Beam { left: left - 1, end, gap, ball }
                         }
-                    }
-                    Breath::Reflected(ball) => {
-                        let ball = toward(ball, v.chest, 0.25);
-                        a.beam = None;
-                        if ball == v.chest {
-                            let t = draw(rng, w.cooldown[BREATH][s]);
-                            self.cooldown[BREATH] = if self.stage == 3 { 2 * t } else { t };
-                            self.state = State::Stun(360);
-                            a.anim = Some(self.by_stage([12, 36, 36]));
-                            return a;
-                        }
-                        Breath::Reflected(ball)
                     }
                     Breath::Recovery => {
                         let n = self.by_stage([5, 30, 30]);
@@ -666,8 +671,7 @@ impl Draik {
             State::Spit { ice, fired } => {
                 let n = self.by_stage([6, 31, 52]);
                 a.anim = Some(n);
-                a.travel = Move::Turn(0.25);
-                // Released on the first tick event bit 0x20 is active, once, at the mouth (bone
+                // No turning during the spit. Released on the first tick event bit 0x20 is active, once, at the mouth (bone
                 // 52), toward the hero raised 2 (R-0066).
                 if v.clip.0 == n && v.frame_bits & 0x20 != 0 && !fired {
                     let aim = [v.hero[0], v.hero[1] + 2.0, v.hero[2]];
@@ -682,49 +686,65 @@ impl Draik {
                     self.state = State::Idle;
                 }
             }
-            State::Claw { hit } => {
-                a.anim = Some(7);
-                if v.clip.0 == 7 && v.weapon_contact && !hit {
-                    a.hero_damage.push((20, None));
-                    self.state = State::Claw { hit: true };
-                }
-                if ended(7) {
-                    self.set(CLAW, w, rng);
-                    self.state = State::Idle;
+            State::Claw { strike, hit } => {
+                // He walks to within the strike distance (or backs off to it, toward the point 5 units from himself
+                // away from the hero); the clip is asked for on the tick after.
+                let (lo, hi) = w.claw_strike[s];
+                if !strike && d > hi {
+                    a.anim = Some(self.by_stage([2, 27, 50]));
+                    a.travel = Move::Toward(v.hero, 0.25);
+                } else if !strike && d < lo {
+                    let u = if d > 1e-6 { [-to[0] / d, 0.0, -to[2] / d] } else { [0.0; 3] };
+                    a.anim = Some(self.by_stage([2, 27, 50]));
+                    a.travel = Move::Toward([v.position[0] + 5.0 * u[0], v.position[1], v.position[2] + 5.0 * u[2]], 0.25);
+                } else if !strike {
+                    self.state = State::Claw { strike: true, hit };
+                } else {
+                    a.anim = Some(7);
+                    if v.clip.0 == 7 && v.weapon_contact && !hit {
+                        a.hero_damage.push((20, None));
+                        self.state = State::Claw { strike, hit: true };
+                    }
+                    if ended(7) {
+                        self.set(CLAW, w, rng);
+                        self.state = State::Idle;
+                    }
                 }
             }
             State::Wind { step, timer, spawned } => {
-                let idle = self.by_stage([1, 26, 49]);
                 self.state = match step {
-                    0 => {
+                    0 if d > w.wind_approach[s] => {
                         a.anim = Some(self.by_stage([2, 27, 50]));
                         a.travel = Move::Toward(v.hero, 0.25);
-                        if d <= w.wind_approach[s] { State::Wind { step: 1, timer: draw(rng, w.wind_delay), spawned } } else { self.state }
+                        self.state
+                    }
+                    0 => {
+                        a.anim = Some(self.by_stage([1, 26, 49]));
+                        a.travel = Move::Turn(0.25);
+                        // 60 to 119 ticks. (The original also draws a hold of 5 to 10 s here, which never matters.)
+                        State::Wind { step: 1, timer: (rng.frange(w.wind_delay.0, w.wind_delay.1) * 60.0) as i32, spawned }
                     }
                     1 => {
-                        a.anim = Some(idle);
+                        a.anim = Some(self.by_stage([1, 26, 49]));
                         a.travel = Move::Turn(0.25);
-                        if timer <= 0 { State::Wind { step: 2, timer: draw(rng, w.wind_hold), spawned } } else { State::Wind { step, timer: timer - 1, spawned } }
+                        State::Wind { step: if timer <= 1 { 2 } else { 1 }, timer: timer - 1, spawned }
                     }
-                    2 => {
+                    _ => {
                         a.anim = Some(31);
                         a.travel = Move::Turn(0.25);
                         let mut spawned = spawned;
-                        if v.clip.0 == 31 && v.frame_bits != 0 && !spawned && self.hazards.len() < HAZARDS {
+                        if v.clip.0 == 31 && v.frame_bits & 0x20 != 0 && !spawned && self.hazards.len() < HAZARDS {
                             spawned = true;
                             self.hazard_ids = self.hazard_ids.wrapping_add(1);
-                            self.hazards.push(Hazard { id: self.hazard_ids, position: v.position, target: v.hero, renew: 0, life: draw(rng, w.hazard_life), thrown: false });
+                            let target = [v.hero[0] + rng.frange(-5.0, 5.0), v.hero[1], v.hero[2] + rng.frange(-5.0, 5.0)];
+                            let position = [v.position[0], (v.ground)(v.position).unwrap_or(v.position[1]), v.position[2]];
+                            self.hazards.push(Hazard { id: self.hazard_ids, position, target, life: (rng.frange(w.hazard_life.0, w.hazard_life.1) * 60.0) as i32 });
                         }
-                        // The idle time is used as ticks, not multiplied by 60 (Edge cases).
-                        if timer <= 0 { State::Wind { step: 3, timer: rng.range(w.wind_idle.0 as i32, w.wind_idle.1 as i32), spawned } } else { State::Wind { step, timer: timer - 1, spawned } }
-                    }
-                    _ => {
-                        a.anim = Some(idle);
-                        if timer <= 0 {
+                        if ended(31) {
                             self.set(WIND, w, rng);
                             State::Idle
                         } else {
-                            State::Wind { step, timer: timer - 1, spawned }
+                            State::Wind { step, timer, spawned }
                         }
                     }
                 };
@@ -733,10 +753,11 @@ impl Draik {
                 if !close && d > w.stomp_approach[s] {
                     a.anim = Some(self.by_stage([2, 27, 50]));
                     a.travel = Move::Toward(v.hero, 0.25);
+                } else if !close {
+                    self.state = State::Stomp { close: true };
                 } else {
                     let n = self.by_stage([32, 32, 53]);
                     a.anim = Some(n);
-                    self.state = State::Stomp { close: true };
                     if ended(n) {
                         self.set(STOMP, w, rng);
                         self.state = State::Idle;
@@ -747,14 +768,15 @@ impl Draik {
                 if !close && d > 6.0 {
                     a.anim = Some(self.by_stage([2, 27, 50]));
                     a.travel = Move::Toward(v.hero, 0.25);
+                } else if !close {
+                    self.state = State::Bite { close: true, hit };
                 } else {
                     a.anim = Some(51);
-                    let mut hit = hit;
                     if v.clip.0 == 51 && v.weapon_contact && !hit {
-                        hit = true;
+                        self.state = State::Bite { close, hit: true };
                         a.hero_damage.push((w.bite_damage, None));
+                        a.bite_block = true;
                     }
-                    self.state = State::Bite { close: true, hit };
                     if ended(51) {
                         self.set(BITE, w, rng);
                         self.state = State::Idle;
@@ -763,7 +785,7 @@ impl Draik {
             }
             State::Stun(t) => {
                 a.anim = Some(self.by_stage([12, 36, 36]));
-                self.state = if t <= 1 { State::Idle } else { State::Stun(t - 1) };
+                self.state = if t <= 1 { self.stun_over(w, rng) } else { State::Stun(t - 1) };
             }
             State::Reaction(stun) => {
                 let n = self.by_stage([23, 46, 54]);
@@ -775,28 +797,32 @@ impl Draik {
                     self.state = match self.stage {
                         1 if f <= 0.66 => {
                             a.set_level.push(0);
-                            a.breaks.extend(FIRST_BREAK);
-                            FIRST_BREAK.iter().for_each(|&k| self.broken[k] = true);
-                            State::Transition
+                            State::Transition(false)
                         }
                         3 if f <= 0.33 => {
                             a.set_level.push(0);
-                            a.breaks.extend(SECOND_BREAK);
-                            SECOND_BREAK.iter().for_each(|&k| self.broken[k] = true);
-                            State::Transition
+                            State::Transition(false)
                         }
                         _ => match stun {
                             Some(t) if t > 0 => State::Stun(t),
-                            _ => State::Idle,
+                            Some(_) => self.stun_over(w, rng),
+                            None => State::Idle,
                         },
                     };
                 }
             }
-            State::Transition => {
-                let n = if self.stage == 1 { 15 } else { 39 };
-                a.anim = Some(n);
-                if ended(n) {
+            State::Transition(begun) => {
+                // The parts break and the new stage holds from the first tick, on which the clip is asked for.
+                if !begun {
+                    let parts: &[usize] = if self.stage == 1 { &FIRST_BREAK } else { &SECOND_BREAK };
+                    a.breaks.extend(parts);
+                    parts.iter().for_each(|&k| self.broken[k] = true);
                     self.stage = if self.stage == 1 { 3 } else { 5 };
+                    self.state = State::Transition(true);
+                }
+                let n = if self.stage == 3 { 15 } else { 39 };
+                a.anim = Some(n);
+                if begun && ended(n) {
                     self.state = State::Idle;
                 }
             }
@@ -816,19 +842,36 @@ impl Draik {
         a
     }
 
-    /// The wind hazards (SPEC-0029 Draik): life, the target renewed within 5 of the hero when
-    /// the remaining life is a multiple of 60, the slide, and on every tick within 4.0 of a hero
-    /// not in the long fall (state 48) the damage and the throw (a hit does not remove it).
+    /// The end of a reflected breath's stun: the breath cooldown is drawn again, twice one draw in stage 3.
+    fn stun_over(&mut self, w: &Words, rng: &mut Rng) -> State {
+        let t = draw(rng, w.cooldown[BREATH][self.s()]);
+        self.cooldown[BREATH] = if self.stage == 1 { t } else { 2 * t };
+        State::Idle
+    }
+
+    /// The wind hazards (SPEC-0029 Draik): life (at 0 the slot is free before anything else), the slide with no stop
+    /// at the target, a new target within 5 of the hero when the remaining life is a multiple of 60, the ground's
+    /// height, and on every tick within 4.0 of a hero not in the long fall (state 48) the damage and the throw (a hit
+    /// does not remove it).
     fn hazards_tick(&mut self, v: &View, w: &Words, rng: &mut Rng, a: &mut Act) {
         for h in &mut self.hazards {
             h.life -= 1;
+            if h.life <= 0 {
+                continue;
+            }
+            let (dx, dz) = (h.target[0] - h.position[0], h.target[2] - h.position[2]);
+            let l = dx.hypot(dz);
+            if l > 1e-6 {
+                h.position[0] += dx / l * w.hazard_slide;
+                h.position[2] += dz / l * w.hazard_slide;
+            }
             if h.life % 60 == 0 {
                 h.target = [v.hero[0] + rng.frange(-5.0, 5.0), v.hero[1], v.hero[2] + rng.frange(-5.0, 5.0)];
             }
-            let t = [h.target[0], h.position[1], h.target[2]];
-            h.position = toward(h.position, t, w.hazard_slide);
+            if let Some(g) = (v.ground)(h.position) {
+                h.position[1] = g;
+            }
             if v.hero_state != 48 && hdist(h.position, v.hero) < 4.0 {
-                h.thrown = true;
                 let d = hdist(h.position, v.hero).max(1e-6);
                 let u = [(v.hero[0] - h.position[0]) / d, 0.0, (v.hero[2] - h.position[2]) / d];
                 a.hero_damage.push((w.hazard_damage, Some((u, w.hazard_throw))));
@@ -846,7 +889,7 @@ mod tests {
     fn block() -> Vec<u32> {
         let mut b = vec![0u32; WORDS];
         let mut put = |at: u32, v: u32| b[((at - BASE) / 4) as usize] = v;
-        let tables: [(u32, u32, f32, f32); 15] = [
+        let tables: [(u32, u32, f32, f32); 16] = [
             (0x002D_A650, 0x002D_A664, 4.0, 8.0),
             (0x002D_A6DC, 0x002D_A6F0, 1.0, 2.0),
             (0x002D_A72C, 0x002D_A740, 1.0, 3.0),
@@ -858,6 +901,7 @@ mod tests {
             (0x002D_A6A0, 0x002D_A6B4, 10.0, 15.0),
             (0x002D_A704, 0x002D_A718, 5.0, 15.0),
             (0x002D_A754, 0x002D_A768, 0.0, 10.0),
+            (0x002D_A77C, 0x002D_A790, 4.0, 7.0),
             (0x002D_A7CC, 0x002D_A7E0, 5.0, 10.0),
             (0x002D_A8BC, 0x002D_A8D0, 0.0, 5.0),
             (0x002D_A934, 0x002D_A948, 0.0, 10.0),
@@ -874,7 +918,7 @@ mod tests {
                 put(at + 4 * k, v.to_bits());
             }
         }
-        for (at, v) in [(0x002D_A988, 5.0f32), (0x002D_A9A4, 10.0), (0x002D_A9C4, 10.0), (0x002D_A9C8, 2.0), (0x002D_A9CC, 5.0), (0x002D_A9D8, 2.0), (0x002D_A9DC, 5.0), (0x002D_A9E8, 1.0), (0x002D_AA70, 0.1), (0x002D_AA44, 10.0)] {
+        for (at, v) in [(0x002D_A988, 5.0f32), (0x002D_A9A4, 10.0), (0x002D_A9C4, 10.0), (0x002D_A9C8, 2.0), (0x002D_A9CC, 5.0), (0x002D_A9D8, 2.0), (0x002D_A9DC, 5.0), (0x002D_A9E8, 1.0), (0x002D_AA34, 1.0), (0x002D_AA38, 2.0), (0x002D_AA70, 0.1), (0x002D_AA44, 10.0)] {
             put(at, v.to_bits());
         }
         for at in [0x002D_A9D4, 0x002D_A9E4, 0x002D_AA48, 0x002D_AA68] {
@@ -905,6 +949,8 @@ mod tests {
             frame_bits: 0,
             level,
             hero_state: 1,
+            ground: &|_| Some(0.0),
+            box_open: false,
         }
     }
 
@@ -966,15 +1012,33 @@ mod tests {
         assert_eq!(k.state, State::Idle);
     }
 
+    /// SPEC-0029 6.0, state 10: he walks in to 7 units, backs off below 4, and strikes in between; the stages 3 and 5
+    /// breath starts without walking; and an open box cuts whatever he was doing off.
     #[test]
-    fn beam_length_vectors() {
-        let mut l = 0.0;
-        let seen: Vec<f32> = (0..4).map(|_| {
-            l = beam_length(l, 3.4, 1.0);
-            l
-        }).collect();
-        assert_eq!(seen, vec![1.0, 2.0, 3.0, 3.4]);
-        assert_eq!(beam_length(3.4, 1.2, 1.0), 1.2);
+    fn claw_distances_the_breath_of_stage_3_and_an_open_box() {
+        let w = Words::read(&block()).unwrap();
+        let mut rng = Rng::seeded(5);
+        let no = |_: u16| false;
+        let never = |_: Vec3, _: Vec3| false;
+        let mut k = Draik::new(&w, &mut rng);
+        k.cooldown = [100; 7];
+        k.state = State::Claw { strike: false, hit: false };
+        let a = k.tick(&view(&no, &never, 8.0), &w, 1, &mut rng);
+        assert_eq!((k.state, a.anim), (State::Claw { strike: false, hit: false }, Some(2)));
+        let a = k.tick(&view(&no, &never, 3.0), &w, 1, &mut rng);
+        assert!(matches!(a.travel, Move::Toward(p, _) if (p[2] + 5.0).abs() < 1e-4), "away from the hero: {:?}", a.travel);
+        k.tick(&view(&no, &never, 6.5), &w, 1, &mut rng);
+        assert_eq!(k.state, State::Claw { strike: true, hit: false });
+        // Once begun it strikes whatever the distance.
+        assert_eq!(k.tick(&view(&no, &never, 12.0), &w, 1, &mut rng).anim, Some(7));
+        let mut v = view(&no, &never, 12.0);
+        v.box_open = true;
+        let a = k.tick(&v, &w, 1, &mut rng);
+        assert_eq!((k.state, a.anim), (State::Idle, Some(1)));
+        k.stage = 3;
+        k.state = State::Breath { ice: false, step: Breath::Standoff };
+        k.tick(&view(&no, &never, 18.0), &w, 1, &mut rng);
+        assert_eq!(k.state, State::Breath { ice: false, step: Breath::Windup });
     }
 
     /// SPEC-0029 6.4 Parts of the model by stage: the record mask by stage, and the groups each
@@ -1032,23 +1096,32 @@ mod tests {
         let mut rng = Rng::seeded(2);
         let no = |_: u16| false;
         let always = |_: Vec3, _: Vec3| true;
-        // A beam on an unguarded hero: 10, then 60 ticks before the next.
+        // A beam on an unguarded hero: 10, and the next 61 ticks later.
         let mut k = Draik::new(&w, &mut rng);
-        k.state = State::Breath { ice: false, step: Breath::Beam { left: 200, length: 0.0, end: [0.0, 4.0, 1.0], gap: 0 } };
+        k.state = State::Breath { ice: false, step: Breath::Beam { left: 200, end: [0.0, 4.0, 1.0], gap: 0, ball: None } };
         let v = view(&no, &always, 12.0);
-        let hits: usize = (0..61).map(|_| k.tick(&v, &w, 1, &mut rng).hero_damage.len()).sum();
-        assert_eq!(hits, 2);
+        let hits: Vec<usize> = (0..123).filter(|_| !k.tick(&v, &w, 1, &mut rng).hero_damage.is_empty()).collect();
+        assert_eq!(hits, vec![0, 61, 122]);
         // A reflecting hero: the ball returns at 0.25 per tick, then the 360-tick stun.
         let mut k = Draik::new(&w, &mut rng);
-        k.state = State::Breath { ice: true, step: Breath::Beam { left: 200, length: 0.0, end: [0.0, 3.0, 1.0], gap: 0 } };
+        k.state = State::Breath { ice: true, step: Breath::Beam { left: 200, end: [0.0, 3.0, 1.0], gap: 0, ball: None } };
         let mut v = view(&no, &always, 12.0);
         v.reflects = [false, true];
-        k.tick(&v, &w, 1, &mut rng);
-        assert!(matches!(k.state, State::Breath { step: Breath::Reflected(_), .. }));
-        for _ in 0..20 {
+        let a = k.tick(&v, &w, 1, &mut rng);
+        assert_eq!((a.reflected, a.hero_damage.len()), (Some([0.0, 1.5, 12.0]), 0), "from his chest");
+        // The beam goes on; a tick without contact leaves the ball, one without the block takes it away.
+        let a = k.tick(&v, &w, 1, &mut rng);
+        let near = a.reflected.unwrap();
+        assert!(a.beam.is_some() && near[2] < 12.0);
+        let never = |_: Vec3, _: Vec3| false;
+        assert_eq!(k.tick(&View { beam_touches: &never, ..view(&no, &never, 12.0) }, &w, 1, &mut rng).reflected, Some(near));
+        assert_eq!(k.tick(&view(&no, &always, 12.0), &w, 1, &mut rng).reflected, None);
+        let ticks = (1..100).find(|_| {
             k.tick(&v, &w, 1, &mut rng);
-        }
-        assert!(matches!(k.state, State::Stun(_)));
+            matches!(k.state, State::Stun(_))
+        });
+        let trip = (1.5f32 * 1.5 + 12.0 * 12.0).sqrt() / 0.25;
+        assert!(ticks.is_some_and(|t| (t as f32 - trip).abs() < 3.0), "{ticks:?} against {trip}");
         assert!((240..=480).contains(&k.cooldown[BREATH]));
     }
 
@@ -1085,7 +1158,10 @@ mod tests {
         v.hp = 660;
         v.clip = (23, true);
         let a = k.tick(&v, &w, 1, &mut rng);
-        assert_eq!((a.set_level.clone(), a.breaks.clone(), k.state), (vec![0], vec![0, 1, 2], State::Transition));
+        assert_eq!((a.set_level.clone(), a.breaks.clone(), k.state), (vec![0], vec![], State::Transition(false)));
+        v.clip = (23, true);
+        let a = k.tick(&v, &w, 1, &mut rng);
+        assert_eq!((a.anim, a.breaks, k.stage, k.state), (Some(15), vec![0, 1, 2], 3, State::Transition(true)));
         v.clip = (15, true);
         k.tick(&v, &w, 1, &mut rng);
         assert_eq!((k.stage, k.state), (3, State::Idle));
@@ -1124,7 +1200,7 @@ mod tests {
         let no = |_: u16| false;
         let never = |_: Vec3, _: Vec3| false;
         let mut k = Draik::new(&w, &mut rng);
-        k.hazards.push(Hazard { id: 1, position: [0.0, 0.0, 10.0], target: [0.0, 0.0, 20.0], renew: 60, life: 600, thrown: false });
+        k.hazards.push(Hazard { id: 1, position: [0.0, 0.0, 10.0], target: [0.0, 0.0, 20.0], life: 601 });
         // The hazard slides 0.1 per tick; within 4.0 of the hero it throws for 10 at 10.0.
         let v = view(&no, &never, 30.0);
         let mut k2 = k.clone();
@@ -1152,7 +1228,7 @@ mod tests {
         let mut k = Draik::new(&w, &mut rng);
         k.dev_attack = Some(4);
         k.tick(&view(&no, &touch, 30.0), &w, 1, &mut rng);
-        assert_eq!((k.state, k.dev_attack), (State::Claw { hit: false }, None));
+        assert_eq!((k.state, k.dev_attack), (State::Claw { strike: false, hit: false }, None));
         let mut k = Draik::new(&w, &mut rng);
         k.dev_attack = Some(7);
         k.tick(&view(&no, &touch, 30.0), &w, 1, &mut rng);
@@ -1160,7 +1236,7 @@ mod tests {
         // A claw asked during a claw waits a tick after it ends, so clip 7 restarts rather than
         // reading as ended at once.
         let mut k = Draik::new(&w, &mut rng);
-        k.state = State::Claw { hit: true };
+        k.state = State::Claw { strike: true, hit: true };
         k.dev_attack = Some(4);
         let mut v = view(&no, &touch, 30.0);
         v.clip = (7, true);
@@ -1170,7 +1246,7 @@ mod tests {
         assert_eq!((k.state, k.dev_attack), (State::Idle, Some(4)), "held while clip 7 reads as ended");
         v.clip = (1, false);
         k.tick(&v, &w, 1, &mut rng);
-        assert_eq!((k.state, k.dev_attack), (State::Claw { hit: false }, None));
+        assert_eq!((k.state, k.dev_attack), (State::Claw { strike: false, hit: false }, None));
         assert!([1u8, 3, 5].iter().all(|&s| (0..8).filter(|&a| Draik { stage: s, ..Draik::new(&w, &mut rng) }.dev_allowed(a)).count() >= 4));
     }
 }

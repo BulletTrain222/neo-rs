@@ -3050,6 +3050,7 @@
 - **Dropped items (SPEC-0021 Important-item give; this build's repairs, December 2026):** an important drop gives once, by its pickup or by its expiry; a coin with no place goes to the purse; a dug-up clover without a place stays in the ground. Unit tests in items.rs.
 - **Menus and books (SPEC-0022 G11 and the picker's cues, SPEC-0053; December 2026 specs):** message pages show whole, the picker sounds only when it moves, Start waits for a scene to end. This build's own: the pause page opens when player 1's pad is lost, Triangle closes a book, and a body with more lines than its page holds is set closer. Unit tests in menus.rs and book.rs.
 - **Enemies wait during a talk (SPEC-0029 Behavior 2; December 2026 specs):** with a dialogue box or a book page open every common enemy stands in the wait state and then goes on; Gnarfas and the Undead Draik wait as well. Checked by unit tests and the headless scenarios.
+- **The Undead Draik (SPEC-0029 6.0 to 6.8, R-0356; December 2026 specs):** his breath uses effects 436 to 438 and 441, 445 and 446 with the charge glow in the chest, broken parts fall as pieces (pack 1096), the blade is tested on every tick of an attack, his bite can be blocked, and a reflected breath needs a longer guard. Looked at in pictures of both breaths; a breaking part has not been pictured yet.
 
 ## Verified
 

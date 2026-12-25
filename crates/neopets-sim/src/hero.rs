@@ -80,7 +80,7 @@ const ANIM_CARRY_WALK: u32 = 180;
 const ANIM_PUT_DOWN: u32 = 181;
 /// Guard clips: 63 shield up, 64 the block reaction, 119 the guard turn.
 const ANIM_GUARD: u32 = 63;
-const ANIM_BLOCK: u32 = 64;
+pub const ANIM_BLOCK: u32 = 64;
 const ANIM_GUARD_TURN: u32 = 119;
 pub const RESPAWN: u8 = 60;
 /// Jump states (Behavior 50): 7 standing, 8 slow, 9 walking, 10 running.

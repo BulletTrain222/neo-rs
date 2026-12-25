@@ -3500,9 +3500,12 @@ pub struct Play {
     /// The item use effects playing (SPEC-0021 1a; report 389): each one's effect object and the tick it started,
     /// carried with the hero every tick until all it started has ended (`use_effects_step`).
     use_fx: Vec<(usize, u64)>,
-    /// The Undead Draik's breath flame (this build's stand-in, `draik_flame`): the effect objects strung along the
-    /// beam, whether they are the ice beam's, and the charge glow in his chest (its object and whether it is ice).
-    breath_fx: (Vec<usize>, bool, Option<(usize, bool)>),
+    /// The Undead Draik's breath (`draik_flame`): the flame's effect objects and the ones of the flame a blocking hero
+    /// sends back (each the body's model and sprites, the muzzle and the end, and whether it is ice), and the charge
+    /// glow in his chest (its object and whether it is ice).
+    breath_fx: ([Option<([usize; 4], bool)>; 2], Option<(usize, bool)>),
+    /// The hero's damage window was open on the Draik's last tick (a new one is a new swing).
+    draik_window: bool,
     /// NEOPETS_TRACE_NPCWALK's counters by character id: last position, ticks moving, distance,
     /// steps crossing a wall, ticks off every kind-1 mesh, the longest still stretch while a walk
     /// was asked for, and the current stretch.
@@ -4786,7 +4789,8 @@ impl Play {
             spit_fx: [None; 2],
             wind_fx: Vec::new(),
             use_fx: Vec::new(),
-            breath_fx: (Vec::new(), false, None),
+            breath_fx: ([None; 2], None),
+            draik_window: false,
             npc_audit: Default::default(),
             faerie_glow: None,
             orb_fx: [[None; 4]; 2],
@@ -23458,7 +23462,7 @@ impl Play {
         let hf = self.player.loco.facing;
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.draik.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
         if ids.is_empty() {
-            self.draik_flame(None, None);
+            self.draik_flame([None; 2], None);
             self.draik_wind(&[]);
             return;
         }
@@ -23477,7 +23481,14 @@ impl Play {
             })
             .collect();
         let swing = self.weapon_segment();
+        // 6.4: any tick of an attack counts, not only its damage window, and each swing once (a new window is a new
+        // swing).
+        let blade = self.hero_blade();
+        let open = swing.is_some();
+        let attacking = self.hero_in_attack() && !(open && !self.draik_window);
+        self.draik_window = open;
         let guarding = self.hero_guarding();
+        let box_open = self.ai_paused();
         let mote = self.equipment.motes[0][1];
         let reflects = [
             mote.is_some_and(|m| matches!(m, 160..=161 | 172..=173)),
@@ -23485,7 +23496,8 @@ impl Play {
         ];
 
         // The breath beam of this tick (mouth, end, ice) and the wind hazards (id, place), drawn after the loop.
-        let (mut flame, mut charge) = (None, None);
+        let (mut flames, mut charge) = ([None; 2], None);
+        let mut broken: Vec<(usize, neopets_data::anim::Affine)> = Vec::new();
         let mut winds: Vec<(u32, [f32; 3])> = Vec::new();
        for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
@@ -23506,12 +23518,12 @@ impl Play {
                 3 => &[37, 47, 48, 49, 50, 51, 9, 10, 11, 17, 18, 19, 1, 2, 3, 4, 7, 54, 57],
                 _ => &[54, 57],
             };
-            let melee_group = swing.as_ref().is_some_and(|s| {
+            let melee_group = blade.as_ref().filter(|_| attacking).is_some_and(|s| {
                 groups.iter().any(|&b| {
                     bone(b).is_some_and(|m| {
                         let axis = unit(m.cols[1]);
                         let cyl = Cylinder { center: add(m.t, scale(axis, 1.5)), axis, radius: if b == 7 { 2.0 } else { 1.0 }, length: 3.0 };
-                        neopets_sim::combat::overlap(s, &cyl)
+                        s.sweeps(&cyl)
                     })
                 })
             });
@@ -23532,7 +23544,7 @@ impl Play {
             // The mouth is bone 52; the beam test is the segment from it to the moving end point
             // against a vertical cylinder around the hero raised 1.5 (height 1.75, radius 5.0).
             let mouth = point(52);
-            let chest = point(1);
+            let chest = Self::attach_point(c, 6).unwrap_or(point(3));
             let beam_cyl = Cylinder { center: add(hero, [0.0, 1.5, 0.0]), axis: UP, radius: 5.0, length: 1.75 };
             let touches = |a: [f32; 3], b: [f32; 3]| neopets_sim::combat::segment_meets(a, b, &beam_cyl);
             let clip = c.anim.clip_state();
@@ -23545,7 +23557,7 @@ impl Play {
                 hit_hp: c.disc_hp(),
                 mouth,
                 chest,
-                melee: swing.is_some(),
+                melee: attacking,
                 shots: !self.player.hero_shots.is_empty(),
                 melee_group,
                 shot_group,
@@ -23557,6 +23569,8 @@ impl Play {
                 frame_bits: bits,
                 level: &level,
                 hero_state: hero_state,
+                ground: &|p| self.world.ground_at(p[0], p[2], p[1] + 8.0),
+                box_open,
             };
             let Some(k) = c.draik.as_mut() else { continue };
             // NEOPETS_TRACE_DRAIK_STAGE="3": the Draik put straight into that stage when he is in an earlier one
@@ -23584,7 +23598,15 @@ impl Play {
             };
             match act.travel {
                 neopets_sim::draik::Move::Toward(p, w) => {
-                    c.facing = neopets_sim::hero::steer(c.facing, [p[0] - c.position[0], 0.0, p[2] - c.position[2]], w);
+                    // 6.0 G5: the shared walking step, whose route goes round the trench.
+                    match c.walker.as_mut() {
+                        Some(wk) if wk.mesh.is_some() => {
+                            wk.facing = c.facing;
+                            wk.nav_step(&world.navmeshes, p, hero);
+                            c.facing = wk.facing;
+                        }
+                        _ => c.facing = neopets_sim::hero::steer(c.facing, [p[0] - c.position[0], 0.0, p[2] - c.position[2]], w),
+                    }
                     walk(c);
                 }
                 neopets_sim::draik::Move::Turn(w) => {
@@ -23613,7 +23635,7 @@ impl Play {
             if std::mem::discriminant(&before) != std::mem::discriminant(&after) || act.hp_loss != 0 {
                 self.last_boss = format!("Undead Draik stage {} {:?} -> {:?} (hp {}) on tick {}", stage_now, before, after, c.hp, self.ticks);
             }
-            let parts: Vec<[f32; 3]> = act.breaks.iter().map(|&p| point(neopets_sim::draik::PART_BONES[p])).collect();
+            broken.extend(act.breaks.iter().filter_map(|&p| Some((p, bone(neopets_sim::draik::PART_BONES[p])?))));
             let from = c.position;
             if act.consume_shot {
                 self.player.hero_shots.retain(|s| !near_shot(s.position, s.radius));
@@ -23622,9 +23644,6 @@ impl Play {
                 self.state.set_level(f, true);
             }
             let table = self.effect_table.clone();
-            for p in parts {
-                self.effects.one_shot(&table, neopets_sim::draik::BREAK_EFFECT, p, neopets_sim::effect::IDENTITY, &mut self.rng);
-            }
             if let Some(setup) = act.launch {
                 self.shots.submit(setup);
             }
@@ -23661,15 +23680,17 @@ impl Play {
                 }
                 self.effects.one_shot(&table, neopets_sim::draik::SPIT_FX[e.record].1, e.position, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
-            flame = act.beam.map(|(tip, _, ice)| (mouth, tip, ice));
+            if let Some((tip, ice)) = act.beam {
+                flames = [Some((mouth, tip, ice)), act.reflected.map(|ball| (add(hero, [0.0, 1.5, 0.0]), ball, ice))];
+            }
             if let Some(k) = c.draik.as_ref() {
                 winds.extend(k.hazards.iter().map(|h| (h.id, h.position)));
             }
-            // SPEC-0029 Vector B: the charge effect runs from the windup's second tick.
+            // 6.5 Charge effect: from the windup's second tick until the beam stops, in the frame of attachment point 6.
             {
                 use neopets_sim::draik::{Breath, State as S};
-                if let (S::Breath { step: Breath::Windup, .. }, S::Breath { ice, step: Breath::Windup }) = (before, after) {
-                    charge = Some((chest, ice));
+                if let (S::Breath { step: Breath::Windup | Breath::Beam { .. }, .. }, S::Breath { ice, step: Breath::Windup | Breath::Beam { .. } }) = (before, after) {
+                    charge = Self::attach_frame(c, 6).map(|m| (m, ice));
                 }
             }
             let spit_hits: Vec<i32> = spit_ends.iter().filter_map(|e| e.damage).collect();
@@ -23689,8 +23710,28 @@ impl Play {
                     self.knock_hero(scale(unit([9.0 * u[0], 12.0, 9.0 * u[2]]), speed));
                 }
             }
+            // 6.6 Bite: the hero's block reaction follows on every bite, guarding or not.
+            if act.bite_block && self.player.hero_hp > 0 && self.player.loco.state != hero_states::DEAD {
+                self.sound.play(neopets_sim::sound::SHIELD, 0, neopets_sim::sound::Play::default());
+                self.player.loco.block_request(neopets_sim::hero::ANIM_BLOCK);
+            }
         }
-        self.draik_flame(flame, charge);
+        // 6.4 Breaking a part: its own piece is put at the bone's frame and shattered, with effect 0xFC0 there.
+        for (part, m) in broken {
+            let table = self.effect_table.clone();
+            self.effects.one_shot(&table, neopets_sim::draik::BREAK_EFFECT, m.t, m.cols.map(unit), &mut self.rng);
+            let entry = neopets_sim::draik::PART_ENTRIES[part];
+            if self.script_pack(pack) != 1096 {
+                continue;
+            }
+            if let Some(b) = self.world.breakables.get_mut(entry) {
+                let [x, y, z] = m.cols;
+                b.matrix = [x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0, m.t[0], m.t[1], m.t[2], 1.0];
+                b.state = 1;
+                self.break_one(entry);
+            }
+        }
+        self.draik_flame(flames, charge);
         self.draik_wind(&winds);
     }
 
@@ -23733,91 +23774,84 @@ impl Play {
         self.wind_fx = kept;
     }
 
-    /// The Undead Draik's breath flame. SPEC-0029 6.5 lays the flame effect from the mouth to the beam's end at the
-    /// whole distance on every beam tick but doesn't name the effect (asked in R-0356), so until it does this build
-    /// draws a stand-in (the user's reports 378, "Hes missing his fire breath", and 387, "His breath still looks
-    /// different"): the same element's spit flight effect (`SPIT_FX`: fire 528, ice 527) at points `BREATH_FX_STEP`
-    /// apart from the mouth to the end, with a companion (`BREATH_COMPANION_FX`: fire 524's red-orange flames, ice
-    /// 525's snowflakes) halfway between each two, moved with the beam each tick and stopped (their particles
-    /// finishing their lives) when it ends. The windup's charge effect (SPEC-0029 Vector B, from the windup's second
-    /// tick) is the spec's own (`CHARGE_FX`, 6.0 G13: fire 4033's red-orange glow, ice 4034's blue-white) at his chest
-    /// anchor, `charge`, a glow inside his ribs while he draws breath (the user, 2026-12-09: "when it chagres the
-    /// attafck will have some flame inside of his body"); where the original attaches it is still asked in R-0356.
-    fn draik_flame(&mut self, beam: Option<([f32; 3], [f32; 3], bool)>, charge: Option<([f32; 3], bool)>) {
-        const BREATH_FX_STEP: f32 = 1.5;
+    /// The Undead Draik's breath drawn (SPEC-0029 6.5 Beam effects, R-0356): the flame from his mouth to the beam's end
+    /// and the one a blocking hero sends back from his chest, each of three effects laid along it (`draik::BREATH_FX`):
+    /// the body, a model stretched over the whole length at its middle and sprites born along it, the muzzle at its
+    /// start and the end's at its end. All go on the tick the beam stops. The charge effect (`CHARGE_FX`) sits in the
+    /// frame of the chest anchor until then.
+    fn draik_flame(&mut self, beams: [Option<([f32; 3], [f32; 3], bool)>; 2], charge: Option<(neopets_data::anim::Affine, bool)>) {
         let table = self.effect_table.clone();
-        let lit = !self.breath_fx.0.is_empty();
-        let (points, ice) = match beam {
-            Some((mouth, tip, ice)) => {
-                let d = [tip[0] - mouth[0], tip[1] - mouth[1], tip[2] - mouth[2]];
-                let n = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / BREATH_FX_STEP).ceil().max(1.0) as usize;
-                // Even places the flight effects' (the middles of n equal steps), odd ones the companions' (the
-                // step ends between them).
-                let at = |i: usize| {
-                    let t = (i / 2) as f32 / n as f32 + if i % 2 == 0 { 0.5 } else { 1.0 } / n as f32;
-                    [mouth[0] + d[0] * t, mouth[1] + d[1] * t, mouth[2] + d[2] * t]
-                };
-                ((0..2 * n - 1).map(at).collect::<Vec<_>>(), ice)
+        let trace = crate::envs::var_os("NEOPETS_TRACE_BOSS").is_some();
+        for (n, beam) in beams.into_iter().enumerate() {
+            let name = if n == 0 { "breath flame" } else { "flame sent back" };
+            if let Some((hs, was)) = self.breath_fx.0[n] {
+                if beam.is_none_or(|(.., ice)| ice != was) {
+                    for h in hs {
+                        self.effects.stop(&table, h);
+                        self.effects.release(h);
+                    }
+                    self.breath_fx.0[n] = None;
+                    if trace {
+                        println!("      Undead Draik {} {name} out on tick {}", if was { "ice" } else { "fire" }, self.ticks);
+                    }
+                }
             }
-            None => (Vec::new(), self.breath_fx.1),
-        };
-        if ice != self.breath_fx.1 {
-            for h in std::mem::take(&mut self.breath_fx.0) {
-                self.effects.stop(&table, h);
-                self.effects.release(h);
-            }
-            self.breath_fx.1 = ice;
-        }
-        while self.breath_fx.0.len() > points.len() {
-            if let Some(h) = self.breath_fx.0.pop() {
-                self.effects.stop(&table, h);
-                self.effects.release(h);
-            }
-        }
-        // NEOPETS_TRACE_BOSS: when the flame lights and goes out (diagnostic).
-        if crate::envs::var_os("NEOPETS_TRACE_BOSS").is_some() && lit == points.is_empty() {
-            let what = if ice { "ice" } else { "fire" };
-            match points.len() {
-                0 => println!("      Undead Draik {what} breath flame out on tick {}", self.ticks),
-                n => println!("      Undead Draik {what} breath flame lit, {n} effects, on tick {}", self.ticks),
-            }
-        }
-        let ids = [neopets_sim::draik::SPIT_FX[usize::from(ice)].0, neopets_sim::draik::BREATH_COMPANION_FX[usize::from(ice)]];
-        for (i, &at) in points.iter().enumerate() {
-            let h = match self.breath_fx.0.get(i) {
-                Some(&h) => h,
+            let Some((from, to, ice)) = beam else { continue };
+            let d = sub_v(to, from);
+            let length = dot(d, d).sqrt();
+            // The beam's frame: its second axis along the beam, the world's up as the reference.
+            let y = if length > 1e-4 { scale(d, 1.0 / length) } else { UP };
+            let z = cross(UP, y);
+            let z = if dot(z, z) > 1e-8 { unit(z) } else { [0.0, 0.0, 1.0] };
+            let frame = [cross(y, z), y, z];
+            let mid = add(from, scale(d, 0.5));
+            let hs = match self.breath_fx.0[n] {
+                Some((hs, _)) => hs,
                 None => {
-                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, ids[i % 2], at, neopets_sim::effect::IDENTITY));
-                    self.breath_fx.0.push(h);
-                    h
+                    let [body, muzzle, end] = neopets_sim::draik::BREATH_FX[usize::from(ice)];
+                    let hs = [(body, Some(0), mid), (body, Some(1), from), (muzzle, None, from), (end, None, to)].map(|(id, only, at)| {
+                        let mut o = neopets_sim::effect::EffectObject::new(&table, id, at, frame);
+                        o.only = only;
+                        self.effects.add_object(o)
+                    });
+                    self.breath_fx.0[n] = Some((hs, ice));
+                    if trace {
+                        println!("      Undead Draik {} {name} lit, {length:.1} long, on tick {}", if ice { "ice" } else { "fire" }, self.ticks);
+                    }
+                    hs
                 }
             };
-            self.effects.set_position(h, at);
-            self.effects.update(&table, h, None, &mut self.rng);
+            for (h, at) in hs.into_iter().zip([mid, from, from, to]) {
+                self.effects.set_placement(h, frame, at);
+                self.effects.update(&table, h, None, &mut self.rng);
+            }
+            self.effects.stretch(hs[0], frame, length, mid);
+            self.effects.set_target(hs[1], to);
         }
-        if let Some((h, was)) = self.breath_fx.2 {
+        if let Some((h, was)) = self.breath_fx.1 {
             if charge.is_none_or(|(_, ice)| ice != was) {
                 self.effects.stop(&table, h);
                 self.effects.release(h);
-                self.breath_fx.2 = None;
-                if crate::envs::var_os("NEOPETS_TRACE_BOSS").is_some() {
+                self.breath_fx.1 = None;
+                if trace {
                     println!("      Undead Draik charge glow out on tick {}", self.ticks);
                 }
             }
         }
-        if let Some((at, ice)) = charge {
-            let h = match self.breath_fx.2 {
+        if let Some((m, ice)) = charge {
+            let frame = m.cols.map(unit);
+            let h = match self.breath_fx.1 {
                 Some((h, _)) => h,
                 None => {
-                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, neopets_sim::draik::CHARGE_FX[usize::from(ice)], at, neopets_sim::effect::IDENTITY));
-                    self.breath_fx.2 = Some((h, ice));
-                    if crate::envs::var_os("NEOPETS_TRACE_BOSS").is_some() {
+                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, neopets_sim::draik::CHARGE_FX[usize::from(ice)], m.t, frame));
+                    self.breath_fx.1 = Some((h, ice));
+                    if trace {
                         println!("      Undead Draik {} charge glow lit on tick {}", if ice { "ice" } else { "fire" }, self.ticks);
                     }
                     h
                 }
             };
-            self.effects.set_position(h, at);
+            self.effects.set_placement(h, frame, m.t);
             self.effects.update(&table, h, None, &mut self.rng);
         }
     }
@@ -33043,6 +33077,16 @@ struct Blade {
 }
 
 impl Blade {
+    /// The fixed-cylinder weapon test (SPEC-0036 Hit detection, SPEC-0029 6.4): a moving weapon by its sweep since the last
+    /// tick alone, a still one by its line.
+    fn sweeps(&self, target: &neopets_sim::combat::Cylinder) -> bool {
+        let tip = |axis| add(self.p0, scale(axis, self.length));
+        match self.last.map(|last| (tip(self.axis), tip(last))).filter(|(now, was)| now != was) {
+            Some((now, was)) => neopets_sim::combat::swept(self.p0, was, now, target),
+            None => neopets_sim::combat::segment_meets(self.p0, tip(self.axis), target),
+        }
+    }
+
     /// The weapon's cylinder (radius 1.0) or its sweep since the last tick meets `target`.
     fn touches(&self, target: &neopets_sim::combat::Cylinder) -> bool {
         let tip = |axis| add(self.p0, scale(axis, self.length));
