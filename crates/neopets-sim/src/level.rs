@@ -19986,23 +19986,25 @@ fn burrows_activate(state: &mut GameState) -> Vec<Action> {
 
 /// The stage spawns of 1217: spawn 1 entity 0 at locator 13 (bit 10); spawn 2 entities 0 and 1
 /// at 14 and 15 (level flag 4); spawn 3 entities 0 to 2 at 16 to 18 (level flag 9). Each place
-/// is ActivateEntity, MoveEntity with facing, SetAI_Agro.
+/// is ActivateEntity, MoveEntity with facing, SetAI_Agro. Word 5 (this build's) gets bit n once spawn n has been
+/// carried out: before that its Tentacles are out of play, which reads as dead (SPEC-0070 C4: they must be killed).
 fn burrows_spawn(n: u8) -> Vec<Action> {
+    let sent = Action::Bits { word: 5, set: 1 << n, clear: 0 };
     let place = |e, k| [Action::ActivateEntity { entity: e }, Action::MoveEntity { entity: e, locator: k, face: true }, Action::Agro { entity: e }];
     match n {
         1 => {
             let mut v = place(0, 13).to_vec();
-            v.push(Action::Bits { word: 0, set: 1 << 10, clear: 0 });
+            v.extend([Action::Bits { word: 0, set: 1 << 10, clear: 0 }, sent]);
             v
         }
         2 => {
             let mut v: Vec<Action> = [place(0, 14), place(1, 15)].concat();
-            v.push(Action::LevelState { flag: 4, on: true });
+            v.extend([Action::LevelState { flag: 4, on: true }, sent]);
             v
         }
         _ => {
             let mut v: Vec<Action> = [place(0, 16), place(1, 17), place(2, 18)].concat();
-            v.push(Action::LevelState { flag: 9, on: true });
+            v.extend([Action::LevelState { flag: 9, on: true }, sent]);
             v
         }
     }
@@ -20162,6 +20164,10 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
     }
     // 3. The fight monitor.
     let mut v = Vec::new();
+    let unsent = |state: &mut GameState, n: u8| {
+        let w = state.word(1217, 5);
+        state.set_word(1217, 5, w & !(1 << n));
+    };
     let set = |state: &mut GameState, b: i32| {
         let w = state.word(1217, 0);
         state.set_word(1217, 0, w | (1 << b));
@@ -20175,6 +20181,7 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
             for &c in clears {
                 state.set_level(c, false);
             }
+            unsent(state, spawn);
             v.extend(burrows_spawn(spawn));
             if let Some(b) = state.burrows.as_mut() {
                 for &r in records {
@@ -20194,7 +20201,8 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         _ => &[],
     };
     let hits = state.hero.hits.clone();
-    let dead: Vec<bool> = (0..3).map(|e| state.entity_dead(e)).collect();
+    let sent = state.word(1217, 5) & (1 << stage) != 0;
+    let dead: Vec<bool> = (0..3).map(|e| sent && state.entity_dead(e)).collect();
     let levels: Vec<bool> = (0..=13).map(|f| state.level(f)).collect();
     if let Some(b) = state.burrows.as_mut() {
         for (flag, rs) in [(4usize, &[0usize][..]), (9, &[1, 2])] {
@@ -20230,21 +20238,23 @@ fn burrows_fight(state: &mut GameState, dialog: bool) -> Vec<Action> {
         None => rs.iter().all(|&(_, e)| state.entity_dead(e)),
     };
     if stage == 1 {
-        if bit(10) && state.entity_dead(0) {
+        if bit(10) && dead[0] {
             set(state, if bit(4) { 11 } else { 4 });
         }
     } else if stage == 2 {
         if state.level(3) && !state.level(4) {
             state.set_level(4, true);
+            unsent(state, 2);
             v.extend(burrows_spawn(2));
-        } else if state.level(4) && complete(state, records) {
+        } else if state.level(4) && sent && complete(state, records) {
             set(state, if bit(6) { 12 } else { 6 });
         }
     } else if stage == 3 {
         if state.level(8) && !state.level(9) {
             state.set_level(9, true);
+            unsent(state, 3);
             v.extend(burrows_spawn(3));
-        } else if state.level(9) && complete(state, records) {
+        } else if state.level(9) && sent && complete(state, records) {
             set(state, if bit(8) { 13 } else { 8 });
         }
     }

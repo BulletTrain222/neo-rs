@@ -3014,6 +3014,7 @@
 - **893, 956 and 732 (SPEC-0070 F9, SPEC-0044 893 and 956, SPEC-0041 732; December 2026 specs):** the exchange sets load by the trades made. Original bug fixed: a first trade of 25 or more teeth skipped the lower steps. Effects are bound before a script switches one of them. Unit test `module_893_exchange`.
 - **Resident worlds by slot (SPEC-0006 Zones; December 2026 specs):** a request that names a slot reads that slot's own pack.
 - **1056 and 1098 (SPEC-0044 1056, SPEC-0070 D5; December 2026 specs):** the lessons' talks and remarks (attack state 6 with a repeat count above 1; a spoken remark clears the three swing times), the launcher, the glints 9 and 10. Original bug fixed: the camera was set before the hero was moved. Unit tests `courtyard_lessons`, `shield_lesson_1056`.
+- **1217 (SPEC-0045 1217; December 2026 specs):** each stage of the farm's fight waits for its own spawn (this build's word 5, an empty slot looked like a beaten one).
 
 ## Verified
 
