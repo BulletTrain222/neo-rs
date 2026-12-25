@@ -3322,6 +3322,12 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             // effects of instances 2, 3, 4 and 1 stopped, then for each shrine whose flag is set
             // its light step, with the camera shot the first time (688 to 691 then set): so a
             // reload plays the shrine objects again from their start poses at 1.2.
+            // The people first: the original reads them in a thread of their own, beside the statues' shots.
+            if state.flag(98) {
+                v.push(Action::LoadRegion { slot: 0, region: Some(1412) });
+            } else if state.flag(96) {
+                v.push(Action::LoadRegion { slot: 0, region: Some(1413) });
+            }
             v.extend([2, 3, 4, 1].map(|group| Action::GroupEffectsStop { group }));
             for (a, b, group) in [(100, 688, 3), (102, 689, 4), (106, 690, 1), (104, 691, 2)] {
                 if state.flag(a) {
@@ -3329,11 +3335,6 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
                     state.set(b, true);
                     v.push(Action::GroupLight { group, camera });
                 }
-            }
-            if state.flag(98) {
-                v.push(Action::LoadRegion { slot: 0, region: Some(1412) });
-            } else if state.flag(96) {
-                v.push(Action::LoadRegion { slot: 0, region: Some(1413) });
             }
             v
         }
@@ -12564,7 +12565,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // Trigger 17 (335 set, 336 clear): 336 and 97, camera 13, line 66, movie 69.
-        (1411, 17) if state.flag(335) && !state.flag(336) => {
+        // The hero's body only: in the original an arrow starts it too, from places he cannot walk from (SPEC-0069 C9).
+        (1411, 17) if call.object && state.flag(335) && !state.flag(336) => {
             state.set(336, true);
             state.set(97, true);
             let tick = Action::Sleep { ticks: 1 };
@@ -12580,7 +12582,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 tick,
                 Action::Equip { on: true },
                 tick,
-                Action::WalkEntity { entity: 10, locator: 2, wait: true, orient: false, stop: 1.1, free: false },
+                Action::WalkEntity { entity: 10, locator: 2, wait: false, orient: true, stop: 1.1, free: false },
                 tick,
                 Action::HeroAnim { anim: 164, wait: true },
                 wait(1.0),
@@ -12593,9 +12595,18 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.queue_movie(71);
             out.actions.push(Action::StartEffect { slot: 0, camera: false });
         }
-        // Trigger 1 (entering, 338 set): the movie return world eW 191 (pack 1432) and movie 72;
-        // the load of eW 191 is made at once (no reload hand-off is built).
-        (1411, 1) if call.state == 1 && state.flag(338) => out.actions.extend([Action::PlayFmv { movie: 72 }, Action::ReplaceExterior { slot: 191, plane: -1 }]),
+        // Trigger 1 (338 set), the ring: the hero's body in it, and still in it 10 ticks later (SPEC-0069 B2; a
+        // shot or a graze does nothing): the movie return world eW 191 (pack 1432) and movie 72; the load of
+        // eW 191 is made at once (no reload hand-off is built). Word 60: the tick of the first contact + 1, -1 done.
+        (1411, 1) if call.object && call.state != 0 && state.flag(338) && state.word(pack, 60) != -1 => {
+            let now = state.hero.tick as i32;
+            if call.state == 1 || state.word(pack, 60) == 0 {
+                state.set_word(pack, 60, now + 1);
+            } else if now + 1 >= state.word(pack, 60) + 10 {
+                state.set_word(pack, 60, -1);
+                out.actions.extend([Action::PlayFmv { movie: 72 }, Action::ReplaceExterior { slot: 191, plane: -1 }]);
+            }
+        }
         // Trigger 18 (entering, 703 clear): cameras 6, 7 and 8 with lines 64 and 65, 703.
         (1411, 18) if call.object && call.state == 1 && !state.flag(703) => {
             let cam = |track, speed| Action::PlayCamera { track, wait: false, end: 1, speed };
@@ -16080,7 +16091,9 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 state.set_word(pack, 2, 1);
                 out.push(Action::Message { line: 67 });
             }
-            for (f, group) in [(104, 4), (106, 1), (102, 2), (100, 3)] {
+            // The original lights 102's and 104's statues crosswise; each flag has its own here, as in the shots of Init
+            // (SPEC-0069 C5).
+            for (f, group) in [(102, 4), (106, 1), (104, 2), (100, 3)] {
                 if state.flag(f) {
                     out.push(Action::GroupEffects { group });
                 }
@@ -17966,11 +17979,11 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
             out
         }
         // SPEC-0041 1414 activate-world: the value for eW 180; 50 places the hero at locator 13
-        // with the normal camera, 10 at locator 12; the value is reset on every path.
+        // and 10 at locator 12, both with the normal camera at distance 5; the value is reset on every path.
         1414 => match state.take_message(2, 180) {
             // SetToNormalCamera (SPEC-0041 1414 activate-world).
             50 => vec![Action::MoveHero { locator: 13 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }],
-            10 => vec![Action::MoveHero { locator: 12 }],
+            10 => vec![Action::MoveHero { locator: 12 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }],
             _ => Vec::new(),
         },
         // SPEC-0037 1299 activate-world: the value for eW 150 is read and reset; any value but -1
@@ -22145,11 +22158,11 @@ mod tests {
         assert_eq!(got, [12, 13, 14, 12].map(|line| vec![Action::Talk { line }]).to_vec());
         s.set(338, true);
         assert_eq!(on_talk(1411, 2, &mut s), vec![Action::Talk { line: 9 }]);
-        // Update's vector: 100 and 104 set: instances 4 and 3, in that order.
+        // Update's vector: 100 and 104 set: instances 2 (104's own; the original lights 102's) and 3, in that order.
         let mut s = GameState::default();
         s.set(100, true);
         s.set(104, true);
-        assert_eq!(on_update(1411, &mut s, false), vec![Action::GroupEffects { group: 4 }, Action::GroupEffects { group: 3 }]);
+        assert_eq!(on_update(1411, &mut s, false), vec![Action::GroupEffects { group: 2 }, Action::GroupEffects { group: 3 }]);
         // The villager records of one set, by 98.
         for (on, n) in [(false, 5), (true, 6)] {
             let mut s = GameState::default();
@@ -24715,7 +24728,7 @@ mod tests {
         assert_eq!(on_teleport(1414, 0, &mut s), vec![Action::ReplaceExterior { slot: 159, plane: -1 }]);
         assert_eq!(s.blackboard.get(&(2, 159)), Some(&50));
         s.blackboard.insert((2, 180), 10);
-        assert_eq!(on_activate(1414, &mut s), vec![Action::MoveHero { locator: 12 }]);
+        assert_eq!(on_activate(1414, &mut s), vec![Action::MoveHero { locator: 12 }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }]);
         assert!(on_activate(1414, &mut s).is_empty());
         assert!(on_talk(1414, 9, &mut s).is_empty());
         s.set(102, true);
