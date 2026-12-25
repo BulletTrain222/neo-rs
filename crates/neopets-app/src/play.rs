@@ -14562,14 +14562,14 @@ impl Play {
         };
         let streaming = crate::envs::var_os("NEOPETS_NO_STREAM").is_none();
         for s in blocks {
-            // SPEC-0064 Seed spawn step 5: a Spore region's slot is loaded with the keep flag, so its cap is 6, and every bound
-            // character counts, corpses too; that slot streams in the original, so only records within 280 of the hero do here.
-            // Other slots keep the cap of 15 of a load with keep clear (this build does not carry the keep argument).
-            let spore = key == 619;
+            // SPEC-0029 Behavior 31 Matching records: every bound character counts, corpses too. The cap is 6 for a slot loaded
+            // with the keep flag (most are), 15 for one loaded without. A slot with the flag streams in the original, so only
+            // characters within 280 of the hero count here, where the whole set is bound at once.
+            let keep = s != EMBEDDED_SLOT && self.slot_regions.get(&(pack, s)).is_none_or(|&r| level::slot_keeps(r));
             let hero = self.player.loco.position();
-            let cap = if s == EMBEDDED_SLOT { self.max_active.get(&pack).copied().unwrap_or(6) } else if spore { 6 } else { BLOCK_OBJECTS }.min(BLOCK_OBJECTS);
+            let cap = if s == EMBEDDED_SLOT { self.max_active.get(&pack).copied().unwrap_or(6) } else if keep { 6 } else { BLOCK_OBJECTS }.min(BLOCK_OBJECTS);
             let near = |c: &Character| (c.position[0] - hero[0]).powi(2) + (c.position[1] - hero[1]).powi(2) + (c.position[2] - hero[2]).powi(2) < STREAM_RANGE;
-            let active = self.characters.iter().filter(|c| c.pack == pack && c.slot == s).filter(|c| if spore { near(c) } else { c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) }).count();
+            let active = self.characters.iter().filter(|c| c.pack == pack && c.slot == s).filter(|c| !keep || near(c)).count();
             if streaming && active >= cap {
                 continue;
             }

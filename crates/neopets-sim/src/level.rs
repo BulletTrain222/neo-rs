@@ -16906,6 +16906,16 @@ pub fn slot_streams(pack: u32) -> bool {
     pack == 842
 }
 
+/// Whether the scripts load a region into its slot with the keep flag, for the limit on summons (6 with it, 15 without;
+/// SPEC-0030 row 205 and its list of the loads that pass false, SPEC-0029 Behavior 31). A region that some calls load with
+/// the flag and others without (953, 1024, 1308, 1311) counts as loaded without.
+pub fn slot_keeps(region: u32) -> bool {
+    !matches!(
+        region,
+        740 | 741 | 755 | 759 | 907 | 940 | 946 | 953 | 1024 | 1029 | 1059 | 1084 | 1097 | 1175 | 1218 | 1219 | 1243 | 1258 | 1305 | 1307 | 1308 | 1311 | 1312 | 1314 | 1318 | 1322 | 1390 | 1404
+    )
+}
+
 /// A pack's AI-player activate callback (the streaming filter of its embedded block, asked with a
 /// record ordinal): Some(false) refuses the record. None: the pack registers no filter.
 /// SPEC-0041 985: flag 281 clear admits ordinals 5 (Illusen), 7 (Gnarfas) and 8 (the Werelupe

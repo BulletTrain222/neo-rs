@@ -2996,6 +2996,7 @@
 - **Sight and shot lines (SPEC-0038 Behavior 3, SPEC-0064; December 2026 specs):** the wall type that only stops walkers (6) blocks both. By reading; no picture looked at.
 - **Lobbed summons (SPEC-0064 Seed spawn; December 2026 specs):** the summoned character faces along the shot's launch direction.
 - **The attack manager (SPEC-0038 Behavior 45; December 2026 specs):** its distances are the ones of the spec's member list, and a stand-off point still off the mesh after ten halvings becomes the home point. An ambusher woken by an alarm comes out of hiding.
+- **Limit on summoned enemies (SPEC-0030 row 205, SPEC-0029 Behavior 31; December 2026 specs):** 6 for a set loaded with the keep flag (corpses count, characters near the hero only), 15 for one loaded without, by the spec's list of regions (`slot_keeps`).
 
 ## Verified
 
