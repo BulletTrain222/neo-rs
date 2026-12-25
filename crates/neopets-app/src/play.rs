@@ -19939,7 +19939,7 @@ impl Play {
                 // The peer test excludes states 1, 2, 3, 19 and 21: a hidden peer in state 8 is
                 // pulled out of hiding into the chat, and hides again after it (R-0184).
                 if !matches!(e.state, 1 | 2 | 3 | 19 | 21) {
-                    e.join_chat(with, rng);
+                    e.join_chat(with);
                 }
             }
         }

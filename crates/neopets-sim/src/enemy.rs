@@ -992,14 +992,9 @@ impl Enemy {
         if matches!(s, 5 | 7 | 8) {
             self.last_walk = 0;
         }
-        // Behavior 10: entering an idle state from another redraws the quiet countdown (from 0,
-        // the creation pass, it stays 0, so the first scan runs on the first tick).
-        if matches!(s, 5..=7) && self.state != 0 {
-            let so = self.own_social();
-            self.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
-        }
+        // Behavior 10: the setter writes neither the quiet nor the talk countdown; both are drawn when a chat ends or
+        // its pair breaks, and both go down in the partner search.
         if s != 3 {
-            self.talk = -1;
             self.chat_with = None;
         }
         self.alerting = false;
@@ -1887,7 +1882,7 @@ impl Enemy {
                 if self.notice(v, rng) {
                     self.set(2, v, rng, &mut a);
                 } else if matches!(self.state, 5..=7) {
-                    self.socialize(v, rng, &mut a);
+                    self.socialize(v, &mut a);
                 }
             }
             10 => {
@@ -2209,12 +2204,13 @@ impl Enemy {
     /// countdown below 1, within the sum of both pair distances and on the same navmesh. A hidden
     /// peer in state 8 is pulled out with no emerge (route 6; R-0184); the host lists no script-held
     /// peer (R-0201).
-    fn socialize(&mut self, v: &View, rng: &mut Rng, a: &mut Act) {
+    fn socialize(&mut self, v: &View, a: &mut Act) {
         let so = self.own_social();
         if self.airborne() {
             return;
         }
         self.quiet -= 1;
+        self.talk = (self.talk - 1).max(-1);
         if self.quiet >= 1 {
             return;
         }
@@ -2223,7 +2219,7 @@ impl Enemy {
         });
         if let Some(p) = peer {
             a.chat = Some(p.id);
-            self.join_chat(p.id, rng);
+            self.join_chat(p.id);
         }
     }
 
@@ -2232,11 +2228,8 @@ impl Enemy {
         self.p.social.unwrap_or(self.p.chat_words)
     }
 
-    /// Into state 3 with a partner: the talk and quiet countdowns are drawn.
-    pub fn join_chat(&mut self, with: u64, rng: &mut Rng) {
-        let so = self.own_social();
-        self.talk = rng.frange(so.talk.0, so.talk.1) as i32;
-        self.quiet = rng.frange(so.quiet.0, so.quiet.1) as i32;
+    /// Into state 3 with a partner (the countdowns are drawn when the chat ends).
+    pub fn join_chat(&mut self, with: u64) {
         self.chat_with = Some(with);
         self.chat_clip = None;
         self.previous = self.state;
@@ -3862,7 +3855,7 @@ mod tests {
         let list = [Peer { id: 2, position: [15.0, 0.0, 0.0], state: 5, quiet: 0, pair: 20.0, mesh: None }];
         v.peers = &list;
         let mut a = Act::default();
-        e.socialize(&v, &mut r, &mut a);
+        e.socialize(&v, &mut a);
         assert_eq!((a.chat, e.state), (Some(2), 3));
     }
 
@@ -3883,16 +3876,15 @@ mod tests {
         let none = [at(2, 10.0, 3, None), at(4, 41.0, 5, None), at(5, 10.0, 5, Some(1))];
         v.peers = &none;
         let mut a = Act::default();
-        e.socialize(&v, &mut r, &mut a);
+        e.socialize(&v, &mut a);
         assert_eq!((a.chat, e.state), (None, 7));
         assert!(e.quiet < 1);
         // A peer within the sum of the pair distances (40): both are in state 3.
         let list = [at(2, 30.0, 5, None)];
         v.peers = &list;
         let mut a = Act::default();
-        e.socialize(&v, &mut r, &mut a);
-        assert_eq!((a.chat, e.state, e.talk), (Some(2), 3, 120));
-        assert_eq!(e.quiet, 420);
+        e.socialize(&v, &mut a);
+        assert_eq!((a.chat, e.state), (Some(2), 3));
         // Far: it walks. The notice ranges are halved meanwhile.
         let list = [at(2, 30.0, 3, None)];
         v.peers = &list;
@@ -3914,8 +3906,12 @@ mod tests {
         let mut a = Act::default();
         e.chat_step(&v, &mut r, &mut a);
         assert_eq!((e.state, e.chat_with, e.talk), (0, None, 120));
-        // The quiet countdown drawn on entering the chat still runs.
+        // Both countdowns are drawn when the chat ends, and the partner search runs both down.
         assert_eq!(e.quiet, 420);
+        let mut a = Act::default();
+        v.peers = &none;
+        e.socialize(&v, &mut a);
+        assert_eq!((e.quiet, e.talk), (419, 119));
     }
 
     /// R-0199: row 212's bolt fires on the spawn bit; the flag word's 0x80 plays no part.
