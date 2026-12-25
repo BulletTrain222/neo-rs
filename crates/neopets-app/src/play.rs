@@ -3608,7 +3608,8 @@ pub struct Play {
     /// SPEC-0038 Behavior 45: the shared attack-manager list.
     attack_mgr: neopets_sim::attackmgr::Manager,
     /// SPEC-0038 Behavior 3: the broadcast count of each alarm group (by pack and group).
-    alarms: HashMap<(u32, u8), u32>,
+    /// and the tick of the last one.
+    alarms: HashMap<(u32, u8), (u32, u64)>,
     /// SPEC-0011 Thorn hits: the five-record hazard pool, its contact radius, and the thorn
     /// shots' positions by pool slot as of the last tick.
     thorns: neopets_sim::thorn::Pool,
@@ -7323,6 +7324,8 @@ impl Play {
                     let world = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
                     let &(r, o) = world.entities.get(entity)?;
                     if r != 0xFF {
+                        // A loaded set's record that is not in play is forced in.
+                        self.stream_call(pack, entity);
                         return None;
                     }
                     // A forced bind clears the record's kill bit (SPEC-0006 Kill memory).
@@ -14587,7 +14590,8 @@ impl Play {
         // SPEC-0006 streaming: the embedded block keeps its records and binds the nearest
         // eligible ones up to its cap, every tick (`stream_step`); NEOPETS_NO_STREAM binds them
         // all at load as before (diagnostic).
-        if (slot == EMBEDDED_SLOT || level::slot_streams(self.script_pack(pack))) && !rebind && crate::envs::var_os("NEOPETS_NO_STREAM").is_none() {
+        let enemies = loaded.iter().any(|(.., row, tuning)| tuning.is_some() && row.is_some_and(|r| r.class == Some(17)));
+        if (slot == EMBEDDED_SLOT || level::slot_streams(self.script_pack(pack), region, enemies)) && !rebind && crate::envs::var_os("NEOPETS_NO_STREAM").is_none() {
             let mut recs = Vec::new();
             for (pl, model, anim, row, tuning) in loaded {
                 if pl.summon {
@@ -14662,8 +14666,9 @@ impl Play {
         let Some(world) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack) else { return };
         let Some(recs) = self.blocks.get(&(pack, slot)) else { return };
         let Some(region) = (if slot == EMBEDDED_SLOT { Some(pack) } else { self.slot_regions.get(&(pack, slot)).copied() }) else { return };
-        let hero = self.player.loco.position();
-        let d2 = |p: [f32; 3]| (p[0] - hero[0]).powi(2) + (p[1] - hero[1]).powi(2) + (p[2] - hero[2]).powi(2);
+        // Co-op: near any player (this build's own; the original has one hero).
+        let heroes: Vec<[f32; 3]> = std::iter::once(self.player.loco.position()).chain(self.others.iter().filter(|o| o.down.is_none()).map(|o| o.loco.position())).collect();
+        let d2 = |p: [f32; 3]| heroes.iter().map(|h| (p[0] - h[0]).powi(2) + (p[1] - h[1]).powi(2) + (p[2] - h[2]).powi(2)).fold(f32::MAX, f32::min);
         let (grid, zones) = (self.world.zones.as_ref(), self.zones);
         let cell = |p: [f32; 3]| {
             let hit = world.probe(p[0], p[2], p[1] + 2.5);
@@ -18254,11 +18259,24 @@ impl Play {
             let bit = if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { self.embedded_mark(pack, c.ordinal) } else { c.entity.and_then(|e| u16::try_from(e).ok()).filter(|&b| b < 256) };
             summoned.contains(&c.id) || c.entity.is_some_and(|e| self.killed.contains(&(pack, e))) || bit.is_some_and(|b| self.kill_live.contains(&(pack, b)))
         };
+        let live_type = self.petpet.as_ref().map(|p| p.type_id);
+        // A set that streams (its farther members not in play yet) counts by its records' marks.
+        let standing = |slot: u8, recs: &[StreamRec]| {
+            let Some(&region) = self.slot_regions.get(&(pack, slot)) else { return 0 };
+            recs.iter()
+                .filter(|r| {
+                    let o = r.pl.ordinal;
+                    let marked = self.entity_of(pack, region, o).is_some_and(|e| self.killed.contains(&(pack, e))) || self.kill_bit(pack, slot, region, o).is_some_and(|b| self.kill_live.contains(&(pack, b)));
+                    let down = r.bound.and_then(|id| self.characters.iter().find(|c| c.id == id)).is_some_and(|c| c.dying.is_some() || c.hp <= 0 || c.enemy.as_ref().is_some_and(|x| x.is_dead()));
+                    !marked && !down && live_type != Some(r.pl.key as i32) && !self.world.character_off(region, o)
+                })
+                .count()
+        };
         self.state.slot_alive = self
             .slot_arrived
             .iter()
             .filter(|(p, _)| *p == pack)
-            .map(|&(_, slot)| (slot, self.characters.iter().filter(|c| c.pack == pack && c.slot == slot && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|x| x.is_dead()) && c.hp > 0 && !fallen(c)).count()))
+            .map(|&(_, slot)| (slot, self.blocks.get(&(pack, slot)).map(|b| standing(slot, b)).unwrap_or_else(|| self.characters.iter().filter(|c| c.pack == pack && c.slot == slot && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|x| x.is_dead()) && c.hp > 0 && !fallen(c)).count())))
             .collect();
         self.state.partner_down = self.parked.as_ref().is_some_and(|p| p.hp <= 0 || p.down);
         self.state.animating = self.world.object_anims.iter().enumerate().filter(|(_, a)| a.animating()).map(|(i, _)| i).collect();
@@ -20063,7 +20081,8 @@ impl Play {
             if let Some(e) = c.enemy.as_mut().filter(|e| e.alarmed) {
                 e.alarmed = false;
                 if let Some(g) = e.spawn.alarm {
-                    *self.alarms.entry((c.pack, g)).or_default() += 1;
+                    let post = self.alarms.entry((c.pack, g)).or_default();
+                    *post = (post.0 + 1, self.ticks);
                 }
             }
         }
@@ -20269,7 +20288,7 @@ impl Play {
             v.l1_held = self.player.l1_held;
             v.waits = mgr.waits(*id);
             let own = e.spawn.alarm;
-            v.alarm_serial = own.and_then(|g| self.alarms.get(&(world.pack, g)).copied()).unwrap_or(0);
+            v.alarm_serial = own.and_then(|g| self.alarms.get(&(world.pack, g))).filter(|a| self.ticks < a.1 + 100).map_or(0, |a| a.0);
             v.alarm_block = own.is_some() && roused.iter().any(|&(pk, g)| pk == world.pack && g.is_some_and(|g| Some(g) != own));
             // Horizontal distances (SPEC-0064 Skeleton rise).
             let near = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]) < 5.0;

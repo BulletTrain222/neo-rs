@@ -17107,13 +17107,12 @@ pub fn entity_step(pack: u32, state: &mut GameState, talking: &dyn Fn(usize) -> 
     state.entity_tables.get_mut(&pack).map(|t| t.step(talking, walking, random)).unwrap_or_default()
 }
 
-/// SPEC-0030 row 205 (SlotLoad): whether the slot loads of a pack's module pass keep true, so that the
-/// slot streams as the embedded block does (SPEC-0006 Character activation: the six eligible records
-/// nearest the hero within 280 units). 352 of the disc's 384 loads do. This build has taken the flag
-/// from the module's section for pack 842 only (SPEC-0045 842 slot thread; user report 227); every
-/// other slot still binds all its records at load.
-pub fn slot_streams(pack: u32) -> bool {
-    pack == 842
+/// Whether a loaded set streams as the embedded block does (SPEC-0030 row 205, SPEC-0069 H1; SPEC-0006 Character
+/// activation: the six eligible records nearest the hero within 280 units): every set loaded with the keep flag that
+/// has enemies in it, and all of pack 842's (user report 227). A set of townsfolk alone still binds whole here, so a
+/// crowd of more than six stands complete (this build's choice; the original shows the nearest six).
+pub fn slot_streams(pack: u32, region: u32, enemies: bool) -> bool {
+    pack == 842 || (enemies && slot_keeps(region))
 }
 
 /// Whether the scripts load a region into its slot with the keep flag, for the limit on summons (6 with it, 15 without;
