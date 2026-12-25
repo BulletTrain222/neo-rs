@@ -4919,7 +4919,7 @@ SCENARIOS = [
     scene('735: the first short scene (item 5)', 'SPEC-0044 735 triggers 4 and 5', 600, 735, '3168,-190,113', (), {'args': ['--give', '5']}, 'b', 'c11', 'm6'),
     scene('735: the second short scene (item 4)', 'SPEC-0044 735 triggers 4 and 5', 700, 735, '3480,-934,117', (), {'args': ['--give', '4']}, 'b', 'c12', 'c13'),
     scene('1098: King Skarl receives the hero (lines 43 to 45, cameras 25 to 29)', 'SPEC-0045 1098 trigger 5', 800, 1098, '0,105,-126', (), {'DEV_FIRE': '20:5:1'}, 'b', 'm82', 'c25', 'l43', 'c28', 'c26', 'l44', 'c27', 'c29', 'l45'),
-    scene('1248: a lamp trigger shows its eye and its two doors', 'SPEC-0039 1248 triggers 16 to 18', 400, 1248, ' -97,0,-1', (), {'DEV_FIRE': '20:16:1'}, 'c8', 'c7', 'c5'),
+    scene('1248: a lamp trigger shows its eye and its two doors', 'SPEC-0039 1248 triggers 16 to 18', 400, 1248, ' -97,0,-1', (), {'DEV_FIRE': '20:16:0'}, 'c8', 'c7', 'c5'),
     scene('1392: the fall in, then a gate lever with its camera', 'SPEC-0041 1392 triggers 0 and 25', 1300, 1392, ' -18.6,-218.5', (), {'TRACE_PLACE': '700:-18.6,-218.5', 'TRACE_SQUARE': '730,760'}, 'c10', 'm0', 'm16', 'c4'),
     scene('985: the hero is warned that Gnarfas is fire aligned', 'SPEC-0041 985 CB1', 1100, 985, '', (), {}, 'm9', 'm10', 'l14'),
     scene('893: Korvin speaks when the hero comes near', 'SPEC-0044 893 trigger 4', 200, 893, '1072,1043,67', (494,), {}, 'l3'),

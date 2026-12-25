@@ -3042,6 +3042,7 @@
 - **1098 and 909 (SPEC-0045; December 2026 specs):** walls 1 and 4 stand while 30 and 31 are off, scene 10 walks the pair together, and the Rope Gun scene has its five lines on their own cameras. 909's pushed blocks use sound 11. Unit tests of level.rs.
 - **Breakables on later visits (837, 906, 1171; this build's repair of the original):** a wall once broken and all three stages of a cleared clog stay out. Unit test `modules_908_906_837`.
 - **Two more spoken lines (SPEC-0045; December 2026 specs):** said through `Converse` by their speaker.
+- **Chests (SPEC-0048 Press rule; December 2026 specs):** the press needs the feet on the ground and a free hero; a second reward value of 0 or more summons its character in front of the chest. The chest's and digging spot's effects turn with them (`effect_frame`). Checked by scenario.
 
 ## Verified
 

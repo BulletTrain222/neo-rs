@@ -7150,7 +7150,7 @@ impl Play {
                     let f = unit([dir[0], 0.0, dir[2]]);
                     let f = if f == [0.0; 3] { [0.0, 0.0, 1.0] } else { f };
                     let table = self.effect_table.clone();
-                    self.effects.one_shot(&table, id, at, [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f], &mut self.rng);
+                    self.effects.one_shot(&table, id, at, effect_frame(f), &mut self.rng);
                 }
                 Action::DisableInvisibility { entity } => {
                     if self.entity_mut(pack, entity).is_none() {
@@ -16216,12 +16216,13 @@ impl Play {
         if rec.state == 0 || !rec.object || !ready {
             return;
         }
-        // The Square caption's shown count must be zero.
-        if self.door_prompt.is_some() || self.talk_prompt {
+        // The Square caption's shown count must be zero, and the hero not occupied.
+        if self.door_prompt.is_some() || self.talk_prompt || self.hero_busy() {
             return;
         }
         self.door_prompt = Some(6);
-        if !square {
+        // The press counts only with the feet below 0.1 above the ground (SPEC-0048 Press rule step 3).
+        if !square || self.player.loco.body.gap >= 0.1 {
             return;
         }
         match level::chest_press(&self.world.locks, g as i32, &mut self.state) {
@@ -16241,7 +16242,7 @@ impl Play {
                 let b = [x[0] + 2.9 * d[0], x[1] + 2.9 * d[1], x[2] + 2.9 * d[2]];
                 let f = unit([d[0], 0.0, d[2]]);
                 let table = self.effect_table.clone();
-                self.effects.one_shot(&table, 790, b, [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f], &mut self.rng);
+                self.effects.one_shot(&table, 790, b, effect_frame(f), &mut self.rng);
                 self.cue(142);
                 v.extend([Action::HeroAnim { anim: 162, wait: true }, Action::ChestReward { group: g as u16 }, Action::Sleep { ticks: 60 }]);
                 v.extend(camera(1));
@@ -16312,7 +16313,7 @@ impl Play {
             8 => {
                 let f = unit([d[0], 0.0, d[2]]);
                 let table = self.effect_table.clone();
-                self.effects.one_shot(&table, 790, [p[0] + 2.9 * d[0], p[1] + 2.9 * d[1], p[2] + 2.9 * d[2]], [[f[2], 0.0, -f[0]], [0.0, 1.0, 0.0], f], &mut self.rng);
+                self.effects.one_shot(&table, 790, [p[0] + 2.9 * d[0], p[1] + 2.9 * d[1], p[2] + 2.9 * d[2]], effect_frame(f), &mut self.rng);
             }
             11 => {
                 // The drop action on reward [0] at P + 2.2 D with direction -D (each coin 0.4 s
@@ -16591,6 +16592,11 @@ impl Play {
         self.dig_drop = Some([-d[0], -d[1], -d[2]]);
         self.pay_out(pack, a, point);
         self.dig_drop = None;
+        // SPEC-0048 Press rule step 6: a second reward value of 0 or more is a kind key, out of the chest at the drop's
+        // place, facing the hero (1248's first chest and its Restless Spirit).
+        if let Some(&key) = group.drops.get(1).filter(|&&k| k >= 0) {
+            self.summon(pack, None, key as i16, a, [-d[0], -d[1], -d[2]], None, true);
+        }
         self.state.collected.insert(group.key);
         self.last_door = format!("chest group {g} opened (key {}), reward {:?}", group.key, point.map(|p| p.key));
     }
