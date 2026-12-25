@@ -386,6 +386,17 @@ pub struct ShotRequest {
     pub counter: u32,
 }
 
+/// What a hit on an enemy was, beside its damage (Behavior 37 step 7).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Blow {
+    /// Roberta's shots of homing mode 1 (the rapid shot and Water's full release): no reaction, the clip starts again.
+    pub quiet: bool,
+    /// The defence took a positive damage to nothing.
+    pub absorbed: bool,
+    /// Tor's power step, and some Mote effects.
+    pub power: bool,
+}
+
 /// What the grab machine asks of the hero (SPEC-0029 Behavior 23).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Grab {
@@ -1402,9 +1413,13 @@ impl Enemy {
         self.through = None;
     }
 
+    pub fn take_hit(&mut self, damage: i32, attacker: Vec3, rng: &mut Rng) -> (i32, Vec3) {
+        self.struck(damage, attacker, Blow::default(), rng)
+    }
+
     /// The take-hit hook (Behavior 37; a ghost's absorb is the host's, no hit lock, no stun): returns the
     /// damage to subtract and the point to face (the attacker), and sets the force-start.
-    pub fn take_hit(&mut self, damage: i32, attacker: Vec3, rng: &mut Rng) -> (i32, Vec3) {
+    pub fn struck(&mut self, damage: i32, attacker: Vec3, blow: Blow, rng: &mut Rng) -> (i32, Vec3) {
         if self.dead {
             return (0, attacker);
         }
@@ -1423,21 +1438,22 @@ impl Enemy {
             self.joined = true;
             self.alarmed = self.spawn.alarm.is_some();
         }
-        // Behavior 37 step 7: no hit reaction while stunned (status 0).
-        if !self.status(0) && !(self.outer == 10 && self.react == 2 && self.stun_type == 1) {
+        // Behavior 37 step 7: no hit reaction while stunned (status 0), nor to a quick shot.
+        if !self.status(0) && !blow.quiet && !(self.outer == 10 && self.react == 2 && self.stun_type == 1) {
             let kind = if self.p.can_fly != 0 && self.retarget < 1 {
                 match self.p.flying_hit {
                     1 => Some(7),
+                    2 if blow.power => Some(7),
                     0 | 2 => Some(6),
                     _ => None,
                 }
             } else {
-                Some(0)
+                Some(if blow.absorbed { 5 } else { 0 })
             };
             // Behavior 44 kinds 0 and 7: an airborne Can Fly 1 enemy draws the grounded countdown
             // (the navmesh pick follows through the host on the next tick). A further hit while
             // grounded is kind 0 and does not redraw it (SPEC-0065 Crokabek).
-            if matches!(kind, Some(0) | Some(7)) && self.p.can_fly == 1 && self.airborne() {
+            if matches!(kind, Some(0 | 5 | 7)) && self.p.can_fly == 1 && self.airborne() {
                 self.ground(rng);
             }
             if let Some(kind) = kind {

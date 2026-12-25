@@ -9011,7 +9011,7 @@ impl Play {
                 }
             }
             if damage > 0 || absorbed {
-                self.character_take_hit(i, damage, hero, "Roberta's shot ");
+                self.character_struck(i, damage, hero, "Roberta's shot ", enemy::Blow { quiet: s.homing == 1, absorbed, power: false });
             }
             if let Some(r) = s.status {
                 self.character_status(i, r);
@@ -12715,6 +12715,7 @@ impl Play {
         // Factor E: the live petpet of kind 0 or 7 (SPEC-0047 Passive bonuses).
         let e_factor = self.pet_bonus.damage_factor(self.petpet.as_ref().map(|p| p.kind), self.petpet.as_ref().map_or(0, |p| p.t));
         let mut hits = Vec::new();
+        let mut stopped = Vec::new();
         for (i, c) in self.characters.iter_mut().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && (!c.unhittable() || c.class20.is_some())) {
             if self.player.hit_list.contains(&c.id) {
                 continue;
@@ -12878,6 +12879,7 @@ impl Play {
                     // A blocked swing on any guarding target plays the impact cue and asks Tor's
                     // recoil (SPEC-0036 Hero swing, step 4).
                     knight_block = true;
+                    stopped.push(Self::contact_spot(c, weapon.center[1]));
                 }
                 continue;
             }
@@ -12922,7 +12924,12 @@ impl Play {
                 c.pending_hit = Some(damage);
                 continue;
             }
-            hits.push((i, damage, own));
+            hits.push((i, damage, own, Self::contact_spot(c, weapon.center[1]), absorbed));
+        }
+        // A blocked swing's spark, 223, where the blade touches (SPEC-0034 open question 156).
+        for at in stopped {
+            let table = self.effect_table.clone();
+            self.effects.one_shot(&table, 223, at, neopets_sim::effect::IDENTITY, &mut self.rng);
         }
         // The knight's block (SPEC-0012 G15): the impact cue and, for Tor, the sword bounce
         // (attack sub-state 13) when the swing is a combo step (sub-states 2, 3, 4, 6, 11 and
@@ -12943,21 +12950,20 @@ impl Play {
         // SPEC-0036 Damage, take-hit: in the power step a status request of the word-2 Mote
         // also goes to the target (SPEC-0029 Behavior 27.1).
         let request = mote_id.filter(|_| sub == 10 && !roberta).and_then(|id| neopets_sim::mote::status_request(0, id, |k| self.design.attack_power(k)));
-        for &(i, _, _) in &hits {
+        for &(i, ..) in &hits {
             if let Some(e) = self.characters.get(i).and_then(|c| c.entity) {
                 self.state.hero.hits.push(e);
             }
         }
-        for (i, damage, own) in hits {
+        for (i, damage, own, at, absorbed) in hits {
             // SPEC-0029 Behavior 35 and SPEC-0036 Damage step 5: a landed swing plays the shared
-            // hit flash (effect 222) on the target. Its point is not given; this build uses the
-            // target's main attach point (7), else 1.5 above its feet.
+            // hit flash (effect 222) where the blade touches the target.
             // (The Plague Serpent's own step plays it, before the hero, and a Faerie Sister's, 1.5 above her.)
-            if let Some(at) = self.characters.get(i).filter(|c| c.serpent.is_none() && c.sister.is_none()).map(|c| Self::attach_point(c, 7).unwrap_or(add(c.position, [0.0, 1.5, 0.0]))) {
+            if self.characters.get(i).is_some_and(|c| c.serpent.is_none() && c.sister.is_none()) {
                 let table = self.effect_table.clone();
                 self.effects.one_shot(&table, 222, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
-            self.character_take_hit(i, damage, hero_at, "");
+            self.character_struck(i, damage, hero_at, "", enemy::Blow { quiet: false, absorbed, power: sub == 10 && !roberta });
             if let Some(r) = request.filter(|_| !own) {
                 self.character_status(i, r);
             }
@@ -13009,6 +13015,10 @@ impl Play {
     }
 
     fn character_take_hit(&mut self, i: usize, damage: i32, from: [f32; 3], by: &str) {
+        self.character_struck(i, damage, from, by, enemy::Blow::default());
+    }
+
+    fn character_struck(&mut self, i: usize, damage: i32, from: [f32; 3], by: &str, blow: enemy::Blow) {
         // A level editor's boss piece's boss only stands for its fight (play/quests.rs).
         if self.standing_boss(i) {
             return;
@@ -13016,6 +13026,16 @@ impl Play {
         // The developer menu's one-hit kill: a hit that does damage takes every hit point.
         let damage = if self.cheats.one_hit && damage > 0 { 1_000_000 } else { damage };
         let hero_at = from;
+        // SPEC-0038 Behavior 37 steps 3 and 4: a common enemy's take-hit arms the monster bar (SPEC-0023 10.1) and frees
+        // the hero it holds, before a ghost's absorb and before the damage.
+        if let Some(c) = self.characters.get(i).filter(|c| c.enemy.as_ref().is_some_and(|e| !e.is_dead())) {
+            let width = self.name_font.as_ref().map_or(10, |(f, sp)| f.measure(c.name.as_bytes(), *sp));
+            let max = c.row.map_or(1, |r| r.hit_points as i32);
+            self.monster_bar.arm(c.id, &c.name, width, c.hp, max, &self.monster_words);
+            if c.enemy.as_ref().is_some_and(|e| e.holds()) && self.player.loco.state == hero_states::HELD {
+                self.player.loco.state = hero_states::STANCE;
+            }
+        }
         // SPEC-0029 Behavior 33 Hit rule: a ghost-phase hit is absorbed and reveals the character.
         let rng = &mut self.rng;
         if self.characters.get_mut(i).and_then(|c| c.ghost.as_mut()).is_some_and(|g| g.absorb(rng)) {
@@ -13119,13 +13139,7 @@ impl Play {
         let Some(c) = self.characters.get_mut(i) else { return };
         {
             if let Some(e) = c.enemy.as_mut() {
-                // SPEC-0023 10.1: the take-hit arms the monster bar before the damage.
-                if !e.is_dead() {
-                    let width = self.name_font.as_ref().map_or(10, |(f, sp)| f.measure(c.name.as_bytes(), *sp));
-                    let max = c.row.map_or(1, |r| r.hit_points as i32);
-                    self.monster_bar.arm(c.id, &c.name, width, c.hp, max, &self.monster_words);
-                }
-                let (applied, toward) = e.take_hit(damage, hero_at, &mut self.rng);
+                let (applied, toward) = e.struck(damage, hero_at, blow, &mut self.rng);
                 if let Some(w) = c.walker.as_mut() {
                     w.steer_to(toward, 1.0);
                 }
@@ -19836,6 +19850,7 @@ impl Play {
                         self.hero_hit(neopets_sim::projectile::taken(d, blocked), 0.0, blocked, facing, "a shot".into());
                     }
                     Event::Reflected { element } => {
+                        self.block_reaction();
                         // The shield Mote's charge for a reflection, from this player's hero.
                         if let (Some(sh), Some(m1)) = (self.equipment.entries[1][who], self.equipment.motes[who][1]) {
                             if neopets_sim::mote::element_passes(element, neopets_sim::mote::element(Some(m1))) {
@@ -20122,6 +20137,7 @@ impl Play {
             let bits = anim.frame_bits();
             let place = placement(p, wk.facing);
             let frames = anim.bone_frames();
+            let blow_y = Cell::new(p[1] + 1.5);
             let contact = (0..5).any(|n| {
                 if bits & (1 << n) == 0 {
                     return false;
@@ -20131,6 +20147,7 @@ impl Play {
                 let w = place.mul(bw).mul(&attach_rotation(offset, angles));
                 let (radius, length) = weapons[n];
                 let weapon = Cylinder { center: w.t, axis: w.cols[2], radius, length };
+                blow_y.set(w.t[1]);
                 caps.iter().any(|cap| neopets_sim::combat::finite_overlap(&weapon, cap))
             });
             let clip = anim.clip_state();
@@ -20432,7 +20449,7 @@ impl Play {
             }
             if let Some(s) = act.strike {
                 let m = e.p.slots[s.slot].missile;
-                strikes.push((*id, s, wk.facing, (m.status, m.status_chance, m.status_range), e.strike_scale(), e.status(11), target));
+                strikes.push((*id, s, wk.facing, (m.status, m.status_chance, m.status_range), e.strike_scale(), e.status(11), target, blow_y.get()));
             }
             // SPEC-0038 Behavior 35: the rise sets health to its maximum.
             if act.heal {
@@ -20567,6 +20584,7 @@ impl Play {
                     self.hero_hit(neopets_sim::projectile::taken(d, blocked), 0.0, blocked, hero_facing, "a shot".into());
                 }
                 neopets_sim::projectile::Event::Reflected { element } => {
+                    self.block_reaction();
                     // The shield Mote's charge for a reflection (no MP; R-0034).
                     if let (Some(shield), Some(m1)) = (self.equipment.entries[1][0], self.equipment.motes[0][1]) {
                         if neopets_sim::mote::element_passes(element, neopets_sim::mote::element(Some(m1))) {
@@ -20664,13 +20682,8 @@ impl Play {
                                     if let Some(e) = e {
                                         e.p = params(&row, &tuning);
                                     }
-                                    // This build's optional co-op difficulty: the new row keeps
-                                    // the scaled full health.
-                                    if let Some((_, f)) = c.hp_scale {
-                                        let base = row.hit_points as i32;
-                                        row.hit_points = scaled_full(base, f) as u16;
-                                        c.hp_scale = Some((base, f));
-                                    }
+                                    // Its health and full health stay (SPEC-0064 Minion Wizard row 213).
+                                    row.hit_points = c.row.map_or(row.hit_points, |r| r.hit_points);
                                     c.row = Some(row);
                                 }
                             }
@@ -20711,7 +20724,7 @@ impl Play {
         }
         self.shot_effects_step();
         let grabs_after_strikes = grabs;
-        for (at, s, f, status, g, poison_attack, target) in strikes {
+        for (at, s, f, status, g, poison_attack, target, blow_y) in strikes {
             // Local co-op: a strike on another player is taken by that player, swapped in with its
             // hero, weapon and shield.
             let other = target.checked_sub(1).filter(|&k| k < self.others.len());
@@ -20732,9 +20745,9 @@ impl Play {
                 if heard {
                     self.blocked_cue();
                 }
-                let h = self.player.loco.position();
+                let at = self.hero_contact_spot(blow_y);
                 let table = self.effect_table.clone();
-                self.effects.one_shot(&table, 221, [h[0], h[1] + 1.5, h[2]], neopets_sim::effect::IDENTITY, &mut self.rng);
+                self.effects.one_shot(&table, 221, at, neopets_sim::effect::IDENTITY, &mut self.rng);
                 if let Some(k) = other {
                     (self.hero_index, self.weapon, self.shield) = saved;
                     self.coop_running = false;
@@ -20767,12 +20780,9 @@ impl Play {
             let died = self.hero_hit(damage, s.knockback, react, f, format!("slot {}{}", s.slot, if s.blocked { ", blocked" } else if react { ", block reaction" } else { "" }));
             // SPEC-0038 Behavior 13 and SPEC-0029 Behavior 35 (correction answered 2026-11-28): a
             // landed strike (damage above 0) shows the hit spark 220 and every blocked result the
-            // block spark 221 at the contact point, so a damaging blocked strike shows both. The
-            // contact point here is the hero's chest, 1.5 up (an approximation: the spec's point
-            // is the middle of the hero's padded joint box at the weapon cylinder's height).
+            // block spark 221 at the contact point, so a damaging blocked strike shows both.
             {
-                let h = self.player.loco.position();
-                let spark_at = [h[0], h[1] + 1.5, h[2]];
+                let spark_at = self.hero_contact_spot(blow_y);
                 let table = self.effect_table.clone();
                 if damage > 0.0 {
                     self.effects.one_shot(&table, 220, spark_at, neopets_sim::effect::IDENTITY, &mut self.rng);
@@ -20861,6 +20871,8 @@ impl Play {
                     self.player.held_at = Some(self.player.loco.position());
                     self.player.loco.state = hero_states::HELD;
                     self.player.loco.body.velocity = [0.0; 3];
+                    // His cry (SPEC-0031 Hero voice slot uses, cue 3).
+                    self.sound.play(neopets_sim::sound::VOICE, 3, neopets_sim::sound::Play::default());
                     // SPEC-0033 Behavior 1C source 3: preset 0, 1.0 s, magnitude 0.7, once: the
                     // repeat counter is never loaded, so the hold does not rumble again
                     // (ANSWERS grab rumble repeat, High; SPEC-0064 and SPEC-0065 grab texts).
@@ -21789,7 +21801,7 @@ impl Play {
         // second after one was taken); its flash and the hit's cue.
         if !blocked && damage >= 1.0 && what != "poison" && self.mode_life_lost(false) {
             if self.world.lives_grace == LIVES_GRACE {
-                self.cue(170);
+                self.cue(if self.hero_index == 0 && self.equipment.entries[2][0].is_some() { 186 } else { 170 });
                 self.last_hurt = format!("a life lost to {what} on tick {}", self.ticks);
             }
             return false;
@@ -21815,17 +21827,10 @@ impl Play {
         }
         // A hit on a living hero ends an active stun.
         self.player.statuses.clear(neopets_sim::status::STUN);
-        // The hurt reaction is skipped in attack sub-state 1 or 10 (Tor) or 1 or 9 (Roberta)
-        // (SPEC-0036 Take-hit step 5: the code also tests equipment word 2 not 0, and an empty
-        // word holds -1, so in practice these sub-states always skip it; SPEC-0054's "with a
-        // Mote" reads the same test). Roberta's states were not tested before.
         let h = self.hero_index.min(1);
-        let busy = if h == 0 { self.player.attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 10)) } else { self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 9)) };
-        if !busy && blocked {
-            // The shield slot's "block small".
-            self.sound.play(neopets_sim::sound::SHIELD, 0, neopets_sim::sound::Play::default());
-            self.player.loco.block();
-        } else if !busy {
+        if blocked {
+            self.block_reaction();
+        } else if !self.hit_busy() {
             self.player.attack = None;
             // The 32/192 flinch reads Tor's weapon entry for both heroes (SPEC-0036 state 17).
             self.player.loco.hurt(self.equipment.entries[0][0].is_some());
@@ -21845,11 +21850,19 @@ impl Play {
             self.player.hero_flash = HIT_FLASH;
         }
         self.last_hurt = format!("took {damage} ({what}) on tick {}, hp {}", self.ticks, self.player.hero_hp.max(0));
-        // SPEC-0031 Hero impact: melee or projectile with no armour plays 170; the voice slot
-        // plays hit big (1) on a fair draw of 0, else hit small (0).
-        self.cue(170);
-        let big = self.rng.next_u32() % 2 == 0;
-        self.sound.play(neopets_sim::sound::VOICE, if big { 1 } else { 0 }, neopets_sim::sound::Play::default());
+        // SPEC-0036 Taking a hit step 3: the hurt voice (hit big, 1, on a fair draw of 0, else hit small, 0) and the hit
+        // bank's cue: magic 171; a blow 170, on Tor in a body item 186. A blow the shield stopped whole makes no
+        // take-hit (SPEC-0038 Behavior 13 step 6), so neither.
+        if !blocked || figure > 0.0 {
+            let magic = ["poison", "shot", "orb", "thorn", "hurting surface", "Cloud Beast", "spit", "wind", "breath", "bite"].iter().any(|k| what.contains(k));
+            self.cue(match (magic, h) {
+                (true, _) => 171,
+                (false, 0) if self.equipment.entries[2][0].is_some() => 186,
+                _ => 170,
+            });
+            let big = self.rng.next_u32() % 2 == 0;
+            self.sound.play(neopets_sim::sound::VOICE, if big { 1 } else { 0 }, neopets_sim::sound::Play::default());
+        }
         // Local co-op: another player at 0 HP goes down (its death clip; revived in `coop_step`),
         // with no game over.
         let partner_up = self.coop_revive && !self.coop_running && (self.others.iter().any(|o| o.down.is_none()) || self.net_apart);
