@@ -335,7 +335,7 @@ impl Faerie {
             }
             3 | 5 => {
                 a.anim = Some(7);
-                if current(7) && v.frame_bits != 0 && !self.b_flag {
+                if current(7) && v.frame_bits & 0x20 != 0 && !self.b_flag {
                     self.b_flag = true;
                     fyora::open(slots, if self.b_state == 3 { 0 } else { 2 }, v.mouth);
                 }
@@ -416,7 +416,8 @@ impl Faerie {
             }
         }
         let ended = |n: u32| v.clip.0 == n && v.clip.1;
-        let event = |n: u32| v.clip.0 == n && v.frame_bits != 0;
+        // The release key's event bit is 0x20 (SPEC-0054 Attacks); other keys carry other bits.
+        let event = |n: u32| v.clip.0 == n && v.frame_bits & 0x20 != 0;
         let first = std::mem::replace(&mut self.first, false);
         let ground = v.ground.unwrap_or(v.position[1]);
         match self.code {
@@ -528,8 +529,8 @@ impl Faerie {
                     self.flinching = false;
                 }
                 a.anim = Some(if self.flinching { 13 } else { 14 });
-                if self.timer <= 0 {
-                    self.flinching = false;
+                // The time out ends the stun only once a running flinch is over (SPEC-0054 Edge cases).
+                if self.timer <= 0 && !self.flinching {
                     self.enter(0);
                 }
             }

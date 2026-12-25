@@ -209,7 +209,7 @@ impl Fyora {
             }
             3 => {
                 a.anim = Some(22);
-                if current(22) && v.frame_bits != 0 && !self.flag {
+                if current(22) && v.frame_bits & 0x20 != 0 && !self.flag {
                     self.flag = true;
                     open(slots, 1, v.sample);
                 }
@@ -282,7 +282,9 @@ mod tests {
         assert_eq!(f.state, 3);
         // The cast's event opens one type-1 orb; while it flies she does not cast again.
         f.tick(&v((22, false), 1), &mut slots, &w, &mut rng);
-        f.tick(&v((22, false), 1), &mut slots, &w, &mut rng);
+        assert!(slots.iter().all(Option::is_none), "another mark of the clip casts nothing");
+        f.tick(&v((22, false), 0x20), &mut slots, &w, &mut rng);
+        f.tick(&v((22, false), 0x20), &mut slots, &w, &mut rng);
         assert_eq!(slots.iter().flatten().filter(|s| s.ty == 1).count(), 1);
         f.tick(&v((22, true), 0), &mut slots, &w, &mut rng);
         assert!(f.state == 0 && (30..=45).contains(&f.cooldown));

@@ -5605,8 +5605,8 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
     if f(2) && !f(3) {
         state.set_word(P, 2, 1);
         state.timer.deactivate();
-        state.queue_movie(80);
-        let mut v = vec![Action::FadeOut { seconds: FADE, wait: true }];
+        // The fade, then the movie on the closed picture (SPEC-0054 Fight flow, the timeout).
+        let mut v = vec![Action::FadeOut { seconds: FADE, wait: true }, Action::PlayFmv { movie: 80 }];
         v.extend([0, 5, 6, 7].map(|entity| Action::DeactivateEntity { entity }));
         v.extend((0..=2).map(|obj| Action::DeactivateObj { obj }));
         v.extend([Action::SwapMode { mode: 2 }, Action::GameOver, done(3), done(6), release]);
@@ -5614,9 +5614,11 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
     }
     if f(0) && !f(1) {
         state.set_word(P, 2, 1);
-        state.queue_movie(78);
+        // The fade of 0.2 s, the movie on the closed picture, then the picture clear at once with control and the
+        // clock (SPEC-0054 Fight flow, the entry sequence).
         let mut v = vec![
             Action::FadeOut { seconds: 0.2, wait: true },
+            Action::PlayFmv { movie: 78 },
             Action::MoveHero { locator: 3 },
             // SetToNormalCamera (SPEC-0039 1432 entry sequence: (10.0, 3.14, flag 0)).
             Action::NormalCamera { distance: 10.0, angle: std::f32::consts::PI, release: false },
@@ -5625,10 +5627,10 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
             Action::ReleaseEntity { entity: 0 },
         ];
         v.extend((0..=2).map(|obj| Action::InitObjOn { obj, end: false }));
-        v.push(Action::SwitchHero { hero: 0, effects: true, flash: true });
+        v.push(Action::SwitchHero { hero: 0, effects: false, flash: false });
         v.extend((18..=25).map(|slot| Action::StartEffect { slot, camera: false }));
         v.extend([
-            Action::FadeIn { seconds: 1.0, wait: true },
+            Action::FadeIn { seconds: 0.0, wait: false },
             Action::ReturnCamera { preset: -1, release: true },
             Action::Equip { on: true },
             Action::ActivateTimer { start: 180.0, limit: 0.0, up: false },
@@ -5661,7 +5663,9 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
         if !f(7) && state.timer.value == 0.0 {
             set(state, 2);
         }
-        let swapping = state.hero.swapping;
+        // While the active hero is dying the director asks for no change (the game over comes by itself); the
+        // original changes him for the other hero, and he stays dead (SPEC-0054, a hero who dies just before it).
+        let swapping = state.hero.swapping || state.hero.dead[state.hero.selected.min(1)];
         if f(7) && !swapping {
             if state.level(12) {
                 v.extend([7, 6, 5].map(|entity| Action::ActivateEntity { entity }));
@@ -5735,7 +5739,12 @@ fn grunts_1432(state: &mut GameState) -> Vec<Action> {
             return v;
         }
         if !state.level(12) && state.hero.selected == 1 {
-            v.extend([Action::ActivateEntity { entity: ENTRIES[k] }, Action::MoveEntityAir { entity: ENTRIES[k], locator: 4 }]);
+            // The move does nothing for a Grunt that was killed: it comes back where its body was removed.
+            let alive = !state.entity_dead(ENTRIES[k]);
+            v.push(Action::ActivateEntity { entity: ENTRIES[k] });
+            if alive {
+                v.push(Action::MoveEntityAir { entity: ENTRIES[k], locator: 4 });
+            }
             state.set_word(P, 6 + k as u8, 1);
         }
         k += 1;
@@ -23901,7 +23910,8 @@ mod tests {
         let mut back = Vec::new();
         for t in 0..=480 {
             for a in grunts_1432(&mut s) {
-                if let Action::MoveEntityAir { entity, .. } = a {
+                assert!(!matches!(a, Action::MoveEntityAir { .. }));
+                if let Action::ActivateEntity { entity } = a {
                     back.push((t, entity));
                 }
             }
@@ -23949,7 +23959,7 @@ mod tests {
         assert_eq!(s.word(1432, 1) & 1 << 4, 0);
         on_trigger(1432, 0, fire(true), &mut s);
         let v = run(on_update(1432, &mut s, false), &mut s);
-        assert!(v.contains(&Action::MoveEntity { entity: 0, locator: 2, face: false }) && s.movies.contains(&78));
+        assert!(v.contains(&Action::MoveEntity { entity: 0, locator: 2, face: false }) && v[1] == Action::PlayFmv { movie: 78 });
         assert!(s.level(11) && !s.level(10) && s.timer.value == 180.0);
         // The landed window: armed on level 16 (900 ticks), then level 13 at its end.
         s.set_level(16, true);
@@ -23981,7 +23991,7 @@ mod tests {
         s.timer.value = 0.0;
         on_update(1432, &mut s, false);
         let v = run(on_update(1432, &mut s, false), &mut s);
-        assert!(s.movies.contains(&80) && v.contains(&Action::DeactivateEntity { entity: 0 }));
+        assert!(v[1] == Action::PlayFmv { movie: 80 } && v.contains(&Action::DeactivateEntity { entity: 0 }));
     }
 
     #[test]

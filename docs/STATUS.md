@@ -3054,6 +3054,7 @@
 - **The Werelupe King (SPEC-0019 G3, G9, G14; December 2026 specs):** the statuses of Motes run on him (stun doubles hits), only the fallen hero sets off his laugh, his ring is effect 300. This build's own repair: on a later visit to 1246 with him beaten the arena is empty. Unit tests in werelupe.rs and enemy.rs.
 - **The Plague Serpent (SPEC-0016; December 2026 specs):** a blocked lunge no longer throws the hero down, the release events are the key's own, the start in 735 follows the spec. This build's own repair: a phase change with no free place ends (the original stood still for good). Unit tests in serpent.rs, headless trace of 735.
 - **The Juppie (SPEC-0015; December 2026 specs):** no body while under the ground, swings only in the counted stun, the aim point at its mouth (the serpent's at its head).
+- **The final fight (SPEC-0054, SPEC-0029 Behaviors 18, 19, 30; December 2026 specs):** the Faerie and Fyora launch on the release event 0x20, the reflected bolt starts before the hero, and 1432's movies play on the closed picture. This build's own repair: a beaten partner who takes over starts with full bars. Headless trace of 1432; unit tests in darkest.rs, fyora.rs and level.rs.
 
 ## Verified
 

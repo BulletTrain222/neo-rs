@@ -6626,7 +6626,16 @@ impl Play {
                         self.last_swap = format!("script: NeedHeroAlive({hero}) revived the partner on tick {}", self.ticks);
                     }
                 }
-                Action::SwitchHero { hero, effects, flash } => self.switch_hero(hero, effects, flash),
+                Action::SwitchHero { hero, effects, flash } => {
+                    // The Darkest Faerie's hall takes Tor in even when he lay beaten: he stands up for it (this build's).
+                    if self.script_pack(pack) == 1432 && usize::try_from(hero).is_ok_and(|h| h != self.hero_index) {
+                        if let Some(p) = self.parked.as_mut().filter(|p| p.down || p.hp <= 0) {
+                            p.hp = p.hp_max;
+                            p.down = false;
+                        }
+                    }
+                    self.switch_hero(hero, effects, flash);
+                }
                 Action::ActivateHero { hero, locator, block, fade, cue } => {
                     if let Some(&e) = self.world.entries.get(locator) {
                         self.arrive(e);
@@ -24027,10 +24036,11 @@ impl Play {
                 self.burst_start(usize::from(duel), from);
             }
             for &(burst, at) in &act.summons {
-                // The burst by the slot-1 key facing her forward; the bolt by the slot-0 key
-                // facing away from her; both drop item 172.
+                // The burst by the slot-1 key facing her forward; the bolt by the slot-0 key, 4 units from the
+                // hero on her side, at his height, facing him; both drop item 172.
                 let key = keys[burst as usize] as i16;
-                let face = if burst { facing } else { unit([at[0] - from[0], 0.0, at[2] - from[2]]) };
+                let away = unit([from[0] - hero[0], 0.0, from[2] - hero[2]]);
+                let (at, face) = if burst { (at, facing) } else { (add(hero, scale(away, 4.0)), scale(away, -1.0)) };
                 self.summon(pack, Some(slot), key, at, face, Some(172), false);
             }
             let d = {
