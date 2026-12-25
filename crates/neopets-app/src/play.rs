@@ -3522,6 +3522,8 @@ pub struct Play {
     blasts: Vec<(u32, [f32; 3], f32, f32, i32, bool)>,
     /// The attacker's point while an attack contact breaks things.
     break_from: Option<[f32; 3]>,
+    /// The centre of the hit that `breakable_contact` tests next, when it isn't the hero's own.
+    break_centre: Option<[f32; 3]>,
     /// State 38: the type-10 record of the drop in progress.
     drop_panel: Option<usize>,
     /// The item showcase's effect object.
@@ -4787,6 +4789,7 @@ impl Play {
             debris: Default::default(),
             blasts: Vec::new(),
             break_from: None,
+            break_centre: None,
             summon_owner: None,
             starlight: None,
             sisters_blocked: Default::default(),
@@ -8844,7 +8847,8 @@ impl Play {
                     let g = self.world.ground.as_ref()?;
                     g.frames_at(s.position[0], s.position[2]).into_iter().filter(|f| f.kind != 6 && f.crossed_by(before, s.position)).last().map(|f| (neopets_sim::roberta::surface_cue(f.surface as u32), s.position))
                 };
-                if let Some((cue, at)) = collider.or_else(record) {
+                // (The ground's or a wall's own surface wins over the volume's.)
+                if let Some((cue, at)) = record().or(collider) {
                     self.sound.play(neopets_sim::sound::WEAPON, cue, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
                     continue;
                 }
@@ -10859,6 +10863,20 @@ impl Play {
         let f = self.fuses.get(slot).filter(|f| f.stage_shown(stage))?;
         let o = *self.fuse_template.as_ref()?.0.get(stage)?;
         let mut m = self.world.objects.get(o)?.as_ref()?.rest;
+        // Each stage loops its own clip at speed 1.0 (SPEC-0048 Stage drawing and animation), here on the game's own
+        // clock: 15 keys a second.
+        if let Some(clip) = self.world.motions.get(o).filter(|c| c.keys > 1) {
+            let (q, root, scale) = clip.sample((self.ticks as f32 / 60.0) % ((clip.keys - 1) as f32 / 15.0));
+            for (k, axis) in neopets_sim::object::rotation(q).into_iter().enumerate() {
+                for i in 0..3 {
+                    m[4 * k + i] = axis[i] * scale[k];
+                }
+            }
+            return Some({
+                (m[12], m[13], m[14]) = (f.position[0] + root[0], f.position[1] + root[1], f.position[2] + root[2]);
+                m
+            });
+        }
         m[12] = f.position[0];
         m[13] = f.position[1];
         m[14] = f.position[2];
@@ -13099,6 +13117,8 @@ impl Play {
             // Then the breakable walk (Attack sweeps), by the family's kind.
             if let (Some((a, b, r)), Some(kind)) = (o.segment(), o.breakable_kind()) {
                 self.break_family = Some(kind);
+                // The pieces fly from the middle of the power's own volume.
+                self.break_centre = Some(scale(add(a, b), 0.5));
                 self.breakable_contact(|v| volume_meets_segment(v, a, b, r));
                 self.break_family = None;
             }
@@ -17552,6 +17572,8 @@ impl Play {
                     let was = self.state.trigger_firer;
                     if let Some(&e) = n.get(3) {
                         self.state.trigger_firer = Some(e as usize);
+                    } else if !call.object {
+                        self.state.shot_hits.insert(index);
                     }
                     let out = level::on_trigger(self.script_pack(self.world.pack), routine, call, &mut self.state);
                     self.state.trigger_firer = was;
@@ -25857,7 +25879,7 @@ impl Play {
 
     fn breakable_contact(&mut self, test: impl Fn(&neopets_data::world::Volume) -> bool) {
         // SPEC-0048 Break routes step 3: an attack contact gives the pieces their push.
-        self.break_from = Some(self.player.loco.position());
+        self.break_from = Some(self.break_centre.take().unwrap_or(self.player.loco.position()));
         self.breakable_contact_inner(test);
         self.break_from = None;
     }
@@ -26151,7 +26173,7 @@ impl Play {
             .enumerate()
             .map(|(piece, d)| neopets_sim::debris::Record { kind: d.kind, piece, model: d.material < 0, count: d.count, half: d.half })
             .collect();
-        let push = self.break_from.map(|from| unit(sub(at, from)));
+        let push = self.break_from.map(|from| unit([at[0] - from[0], 0.0, at[2] - from[2]]));
         self.debris.start(pack, i, at, rows, push, &records, &mut self.rng);
         // The drop id is a placement id: entry p of the placement-id table (tag 0x13) names the
         // block and the ordinal among its item records (SPEC-0006, SPEC-0048 Placed drops on

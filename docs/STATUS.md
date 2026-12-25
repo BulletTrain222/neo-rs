@@ -3043,6 +3043,7 @@
 - **Breakables on later visits (837, 906, 1171; this build's repair of the original):** a wall once broken and all three stages of a cleared clog stay out. Unit test `modules_908_906_837`.
 - **Two more spoken lines (SPEC-0045; December 2026 specs):** said through `Converse` by their speaker.
 - **Chests (SPEC-0048 Press rule; December 2026 specs):** the press needs the feet on the ground and a free hero; a second reward value of 0 or more summons its character in front of the chest. The chest's and digging spot's effects turn with them (`effect_frame`). Checked by scenario.
+- **Breakables and shots (SPEC-0048 Stage drawing, Break effect; SPEC-0031; December 2026 specs):** a fuse's stage loops its clip, pieces fly away from the middle of a Mote's power, a shot's sound is the surface's own before the volume's, and a switch hit by a shot is noted for body-only tests. Not checked by ear.
 
 ## Verified
 
