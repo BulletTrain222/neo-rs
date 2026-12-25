@@ -3021,6 +3021,7 @@
 - **The Darkest Faerie's pause (SPEC-0019), the Whinny pens (SPEC-0066) and the Mortogs (SPEC-0063; December 2026 specs):** as given there; the two last ones fix original bugs that could stop a puzzle. Unit tests in darkest.rs, mortog.rs and whinny.rs.
 - **1078, 1079, 1122, 1130 (SPEC-0071 E, SPEC-0043; December 2026 specs):** as given there. Unit tests `module_1122_waves_and_arena`, `modules_816_1080_1074_1079`.
 - **1096 (SPEC-0041 1096, SPEC-0029, SPEC-0071 G3; December 2026 specs):** as given there; only the boss's start brings him in.
+- **Kill marks (SPEC-0025, SPEC-0048 Persistence; this build's own rule, December 2026):** a level's own character whose number a set also uses gets the mark 255 less its number; bit 0 of a row's last byte says that the row was written so (cleared on a card for an emulator). Older rows: both stay beaten, 1074's Wizard comes back while his quest is open, and the Crypt Keys are given where 685's spirit is beaten and they are missing.
 
 ## Verified
 

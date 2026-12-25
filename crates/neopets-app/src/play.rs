@@ -7178,7 +7178,9 @@ impl Play {
                     }
                     // A forced bind clears the record's kill bit (SPEC-0006 Kill memory).
                     self.killed.remove(&(pack, entity));
-                    self.kill_live.remove(&(pack, o as u16));
+                    if let Some(b) = self.embedded_mark(pack, o as usize) {
+                        self.kill_live.remove(&(pack, b));
+                    }
                     self.characters.retain(|c| !(c.pack == pack && c.entity == Some(entity)));
                     self.rebind.push((pack, o as usize));
                     self.slot_regions.insert((pack, REBIND_SLOT), pack);
@@ -11738,9 +11740,20 @@ impl Play {
     /// of a slot record's first entry in the pack's entity table (none: never remembered).
     fn kill_bit(&self, pack: u32, slot: u8, region: u32, ordinal: usize) -> Option<u16> {
         if slot == EMBEDDED_SLOT || slot == REBIND_SLOT {
-            return u16::try_from(ordinal).ok().filter(|&b| b < 256);
+            return self.embedded_mark(pack, ordinal);
         }
         self.entity_of(pack, region, ordinal).and_then(|e| u16::try_from(e).ok()).filter(|&b| b < 256)
+    }
+
+    /// The kill bit of a pack's own character: its ordinal, as on the disc. A character of one of the pack's sets is marked
+    /// by its place in the entity table, so two of them can share a bit, and one death took both (SPEC-0069 K6.5: a skeleton of
+    /// 1074 and the Wizard who carries the Magic Skull). Where that is so the pack's own one has a bit from the top here,
+    /// 255 - ordinal; byte 32 of the row says that it was written this way (`kills_load`).
+    fn embedded_mark(&self, pack: u32, ordinal: usize) -> Option<u16> {
+        let own = u16::try_from(ordinal).ok().filter(|&b| b < 256)?;
+        let entities = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack).map_or(&[][..], |w| &w.entities[..]);
+        let shared = entities.get(ordinal).is_some_and(|x| x.0 != 0xFF && entities.iter().position(|y| y == x) == Some(ordinal));
+        Some(if shared && 255 - ordinal >= entities.len().max(128) { 255 - own } else { own })
     }
 
     /// What a world needs before its Init runs: the start-mode revival of broken breakables and,
@@ -11796,7 +11809,7 @@ impl Play {
     fn script_lists(&mut self) {
         // IsAI_Dead (SPEC-0030 row 45): a bound character's dead test, else the kill memory of
         // this load for its entity id.
-        let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { u16::try_from(c.ordinal).ok() } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
+        let dead: Vec<(u32, Option<usize>, Option<u16>)> = self.characters.iter().filter(|c| c.dying.is_some() || c.enemy.as_ref().is_some_and(|e| e.is_dead())).map(|c| (c.pack, c.entity, if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { self.embedded_mark(c.pack, c.ordinal) } else { c.entity.and_then(|e| u16::try_from(e).ok()) }.filter(|&b| b < 256))).collect();
         for (p, e, b) in dead {
             if let Some(e) = e {
                 self.killed.insert((p, e));
@@ -11828,14 +11841,27 @@ impl Play {
             }
         }
         let Some(world) = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack) else { return };
+        // An older save, or one of the original's: its own characters still have the shared bits, so both stay dead.
+        if row[32] & 1 == 0 {
+            let own: Vec<(u16, u16)> = world.entities.iter().filter(|x| x.0 == 0xFF).filter_map(|x| Some((x.1 as u16, self.embedded_mark(pack, x.1 as usize)?))).collect();
+            for (o, b) in own {
+                if self.kill_live.contains(&(pack, o)) {
+                    self.kill_live.insert((pack, b));
+                }
+            }
+        }
+        // The Wizard with the Magic Skull comes for as long as the quest is open, whatever an older save says of him.
+        if pack == 1074 && self.state.flag(481) && !self.state.flag(482) && !self.state.has_item(69) {
+            self.kill_live.remove(&(pack, 1));
+        }
         let marked: Vec<usize> = world
             .entities
             .iter()
             .enumerate()
             .filter(|&(e, &(r, o))| {
                 let first = world.entities.iter().position(|&x| x == (r, o)).unwrap_or(e);
-                let b = if r == 0xFF { o as usize } else { first };
-                b < 256 && neopets_sim::save::bit_get(&row, b)
+                let b = if r == 0xFF { self.embedded_mark(pack, o as usize) } else { u16::try_from(first).ok() };
+                b.is_some_and(|b| self.kill_live.contains(&(pack, b)))
             })
             .map(|(e, _)| e)
             .collect();
@@ -11844,11 +11870,12 @@ impl Play {
         }
     }
 
-    /// The live kill block of a resident world as a table row (byte 32 stays 0).
+    /// The live kill block of a resident world as a table row (byte 32: 1, written with `embedded_mark`).
     fn kills_row(&self, pack: u32) -> [u8; 33] {
         let mut row = [0u8; 33];
         for &(_, b) in self.kill_live.iter().filter(|k| k.0 == pack) {
             neopets_sim::save::bit_set(&mut row, b as usize, true);
+            row[32] = 1;
         }
         row
     }
@@ -30155,6 +30182,11 @@ impl Play {
         let resident: Vec<u32> = [&self.world].into_iter().chain(self.other.as_ref()).map(|w| w.pack).collect();
         for pack in resident {
             self.kills_load(pack);
+        }
+        // The Crypt Keys lie where spirit 5 of 685 fell until they are picked up; a save made meanwhile holds neither the
+        // spirit nor the keys, and without them the gates of the Oubliette never open (SPEC-0071 E6.6, SPEC-0069 K7 rule 4).
+        if self.kill_table.get(&685).is_some_and(|row| neopets_sim::save::bit_get(row, 5)) && !self.state.flag(312) && !self.state.has_item(18) {
+            self.state.give(18, 1);
         }
         self.item_counts = (0..sv::COUNTS).filter(|&i| s.0[at::COUNTS + i] != 0).map(|i| (i as u16, s.0[at::COUNTS + i])).collect();
         // Loading step 12g: each hero's three Mote words through the equip setter with no cue;

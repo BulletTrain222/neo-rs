@@ -38,6 +38,12 @@ pub fn for_card(slot: &Slot, ids: &[u32]) -> Result<Slot, &'static str> {
         return Err("empty");
     }
     let mut s = slot.clone();
+    // This build's mark on a row of the kill table (`Play::embedded_mark`): the original leaves that byte 0.
+    for w in 0..save::WORLDS {
+        let mut row: [u8; 33] = s.kill_row(w).try_into().unwrap_or([0; 33]);
+        row[32] = 0;
+        s.set_kill_row(w, &row);
+    }
     s.set_key(2, -1);
     if !s.present() || s.key(1) < 0 || save::reverse(ids, s.key(1) as u32) >= ids.len() {
         return Err("saved in a place the PS2 game does not have");
