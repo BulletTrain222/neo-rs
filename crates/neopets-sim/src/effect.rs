@@ -393,6 +393,7 @@ pub struct Spawner {
     delta: V3,
     velocity: V3,
     scale: f32,
+    ring: Option<f32>,
     last_born: Option<usize>,
     /// The effect object that keeps this spawner in a slot (3.4 Handle), if any.
     pub owner: Option<usize>,
@@ -444,7 +445,8 @@ impl Particle {
             rows = rows.map(|v| {
                 let d = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
                 let x = cross(k, v);
-                std::array::from_fn(|i| v[i] * c + x[i] * s + k[i] * d * (1.0 - c))
+                // (About world up a quarter turn takes +x to +z.)
+                std::array::from_fn(|i| v[i] * c - x[i] * s + k[i] * d * (1.0 - c))
             });
         }
         std::array::from_fn(|i| v_scale(rows[i], self.size[i] * self.scale))
@@ -479,11 +481,16 @@ pub struct EffectObject {
     /// spawners' particles after every effect tick, so a looping particle's restart (which puts
     /// its birth size back) is drawn at the written length (SPEC-0013 L9).
     pub stretch: Option<(Frame, f32, V3)>,
+    /// A growing area's radius (SPEC-0034 section 39): every birth takes it as its ring radius in place of the
+    /// definition's own.
+    pub ring: Option<f32>,
+    /// The view cone test off, whatever the definition says (SPEC-0034 section 36, the save point's glow).
+    pub no_cone: bool,
 }
 
 impl EffectObject {
     pub fn new(table: &EffectTable, id: i32, position: V3, frame: Frame) -> Self {
-        Self { def: table.find(id), position, frame, state: 0, slots: [None; 5], cull: None, scale: None, only: None, stretch: None }
+        Self { def: table.find(id), position, frame, state: 0, slots: [None; 5], cull: None, scale: None, only: None, stretch: None, ring: None, no_cone: false }
     }
 
     pub fn live(&self) -> bool {
@@ -532,6 +539,7 @@ pub enum Op {
     HoldAge { handle: usize, age: f32 },
     Stretch { handle: usize, frame: Frame, length: f32, at: V3 },
     Carry { handle: usize, at: V3 },
+    Ring { handle: usize, radius: f32 },
 }
 
 /// The handle a muted add returns: no object has it, so later operations on it do nothing.
@@ -657,6 +665,7 @@ impl Effects {
             let Some(o) = o.as_ref().filter(|o| o.live() && !self.share.local_handles.contains(&h)) else { continue };
             ops.push(Op::Add { handle: h, def: o.def, position: o.position, frame: o.frame, state: o.state, cull: o.cull, scale: o.scale, only: o.only });
             ops.push(Op::Update { handle: h, listener: None });
+            ops.extend(o.ring.map(|radius| Op::Ring { handle: h, radius }));
         }
         ops
     }
@@ -676,7 +685,7 @@ impl Effects {
                 if let Some(old) = map.remove(&handle) {
                     self.release_raw(old);
                 }
-                let o = EffectObject { def, position, frame, state, slots: [None; 5], cull, scale, only, stretch: None };
+                let o = EffectObject { def, position, frame, state, slots: [None; 5], cull, scale, only, stretch: None, ring: None, no_cone: false };
                 let h = self.add_object_raw(o);
                 self.share.local_handles.remove(&h);
                 map.insert(handle, h);
@@ -729,6 +738,11 @@ impl Effects {
                     self.carry_raw(h, at);
                 }
             }
+            Op::Ring { handle, radius } => {
+                if let Some(&h) = map.get(&handle) {
+                    self.set_ring_raw(h, radius);
+                }
+            }
         }
     }
 
@@ -765,6 +779,25 @@ impl Effects {
             if moved.get(q.spawner).copied().unwrap_or(false) {
                 q.position = v_add(q.position, d);
             }
+        }
+    }
+
+    /// Set the radius an object's births spread over (a growing blast, gas or leaf ring).
+    pub fn set_ring(&mut self, handle: usize, radius: f32) {
+        if !self.own(handle) {
+            if self.share.mute {
+                return;
+            }
+            self.log(Op::Ring { handle, radius });
+        }
+        self.set_ring_raw(handle, radius)
+    }
+
+    fn set_ring_raw(&mut self, handle: usize, radius: f32) {
+        let Some(Some(o)) = self.objects.get_mut(handle) else { return };
+        o.ring = Some(radius);
+        for s in self.spawners.iter_mut().flatten().filter(|s| s.source == Some(handle)) {
+            s.ring = Some(radius);
         }
     }
 
@@ -881,7 +914,7 @@ impl Effects {
                     let u = unit(v);
                     let dot = forward[0] * u[0] + forward[1] * u[1] + forward[2] * u[2];
                     let cull = o.cull.unwrap_or(d.cull);
-                    culled = (cull > 0.0 && d2 > cull) || (d.cone && dot < 0.5 && d2 > CONE_LIMIT);
+                    culled = (cull > 0.0 && d2 > cull) || (d.cone && !o.no_cone && dot < 0.5 && d2 > CONE_LIMIT);
                     state = u8::from(d2 > d.threshold);
                 }
                 if culled {
@@ -962,8 +995,9 @@ impl Effects {
     }
 
     /// 3.4: try the emitter slots below n whose A gate equals the state; stop after the first
-    /// start when the multi-emitter flag is 0. A spawner is kept in a slot only for a base period
-    /// of zero or more. An object with `only` set tries that slot alone.
+    /// start when the multi-emitter flag is 0. Every spawner is kept in its slot, a single burst too, until
+    /// it dies with its last particle (3.4 Handle), so an object updated every tick fires a burst again only
+    /// once the last one is gone. An object with `only` set tries that slot alone.
     fn start_emitters(&mut self, table: &EffectTable, o: &mut EffectObject, handle: Option<usize>, r: &mut impl Uniform) {
         let Some(d) = o.def.map(|d| &table.definitions[d]) else { return };
         for (k, &n) in d.nodes.iter().enumerate() {
@@ -976,7 +1010,6 @@ impl Effects {
             let position = v_add(o.position, apply(&o.frame, [node.transform[3][0], node.transform[3][1], node.transform[3][2]]));
             let frame: Frame = std::array::from_fn(|row| apply(&o.frame, [node.transform[row][0], node.transform[row][1], node.transform[row][2]]));
             let period = if a.period >= 0.0 { add(a.period, r.uniform(-a.period_jitter, a.period_jitter)) } else { -1.0 };
-            let keep = a.period >= 0.0;
             self.spawners[slot] = Some(Spawner {
                 node: n,
                 state: SpawnerState::Running,
@@ -993,13 +1026,12 @@ impl Effects {
                 delta: [0.0; 3],
                 velocity: [0.0; 3],
                 scale: o.scale.unwrap_or(d.scale),
+                ring: o.ring,
                 last_born: None,
-                owner: if keep { handle } else { None },
+                owner: handle,
                 source: handle,
             });
-            if keep {
-                o.slots[k] = Some(slot);
-            }
+            o.slots[k] = Some(slot);
             if d.multi == 0 {
                 break;
             }
@@ -1012,12 +1044,11 @@ impl Effects {
         let Some(s) = self.spawners[i].as_mut() else { return };
         let looped = table.a[table.nodes[s.node].a].looped;
         if s.live == 0 {
-            self.spawners[i] = None;
+            self.end_spawner(i);
             return;
         }
+        // (It keeps its owner's slot until its last particle dies.)
         s.state = SpawnerState::Draining;
-        s.delta = [0.0; 3];
-        s.owner = None;
         let last = s.last_born.filter(|_| looped);
         if let Some(p) = last.and_then(|p| self.particles[p].as_mut()) {
             p.elapsed = p.life;
@@ -1042,6 +1073,10 @@ impl Effects {
             SpawnerState::Draining => {
                 if s.live == 0 {
                     self.end_spawner(i);
+                } else {
+                    // It still reports how far it moved, so following particles go on with a moving owner.
+                    s.delta = [s.position[0] - s.previous[0], s.position[1] - s.previous[1], s.position[2] - s.previous[2]];
+                    s.previous = s.position;
                 }
                 return;
             }
@@ -1113,9 +1148,10 @@ impl Effects {
         let (a, b) = (&table.a[node.a], &table.b[node.b]);
         let c = &table.c[node.c];
         let mut p = s.position;
-        if node.ring > 0.0 {
+        let ring = s.ring.unwrap_or(node.ring);
+        if ring > 0.0 {
             let alpha = r.uniform(0.0, std::f32::consts::TAU);
-            let radius = if node.ring_fill != 0 { node.ring } else { r.uniform(0.0, node.ring) };
+            let radius = if node.ring_fill != 0 { ring } else { r.uniform(0.0, ring) };
             p[0] = add(p[0], mul(radius, series_cos(alpha)));
             p[2] = add(p[2], mul(radius, series_sin(alpha)));
         }
@@ -1228,6 +1264,11 @@ impl Effects {
         p.position = v_add(p.position, v_scale(p.velocity, mul(DT, p.scale)));
         if a.follow {
             p.position = v_add(p.position, delta);
+            // 4.2: a following model that spins or changes its size takes its emitter's frame each tick.
+            let sized = a.size_rates.iter().flatten().any(|&x| x != 0.0);
+            if let Some(s) = spawner.filter(|_| node.material.is_none() && c.orient == 0 && (p.spin_rate != 0.0 || sized)) {
+                p.frame = s.frame;
+            }
         }
         // 4. Age and end.
         p.elapsed = add(p.elapsed, DT);
@@ -1371,11 +1412,11 @@ mod tests {
         let mut p = Particle { spawner: 0, node: 0, position: [0.0; 3], velocity: [0.0; 3], accel: [0.0; 3], drag: 0.0, life: 1.0, elapsed: 0.0, colour: [1.0; 4], size: [2.0, 3.0, 4.0, 1.0], rgb_key: 0, alpha_key: 0, kick_interval: -1.0, spin_rate: 0.0, spin: 0.0, half: [0.0; 3], scale: 0.5, frame: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], axis: [0.0, 1.0, 0.0] };
         // No spin: the stored frame scaled by size x S.
         assert_eq!(p.draw_frame(0, 2), [[1.0, 0.0, 0.0], [0.0, 1.5, 0.0], [0.0, 0.0, 2.0]]);
-        // A quarter turn about world up: row 0 goes to -Z, row 2 to +X; row 1 stays.
+        // A quarter turn about world up: row 0 goes to +Z, row 2 to -X; row 1 stays.
         p.spin = std::f32::consts::FRAC_PI_2;
         let f = p.draw_frame(0, 2);
-        assert!((f[0][2] + 1.0).abs() < 1e-5 && f[0][0].abs() < 1e-5);
-        assert!((f[2][0] - 2.0).abs() < 1e-5);
+        assert!((f[0][2] - 1.0).abs() < 1e-5 && f[0][0].abs() < 1e-5);
+        assert!((f[2][0] + 2.0).abs() < 1e-5);
         assert!((f[1][1] - 1.5).abs() < 1e-5);
         // Orientation mode nonzero: the spin angle does not apply.
         assert_eq!(p.draw_frame(1, 2)[0], [1.0, 0.0, 0.0]);
@@ -1501,8 +1542,33 @@ mod tests {
         assert_eq!(fx.live_particles(), 0);
     }
 
-    /// The user's report 389: a carried object brings everything it started, the slot-kept emitter and the
-    /// one-burst one (which `set_position` leaves behind) and all their particles; stopped, it is no longer live but
+    /// SPEC-0034 3.4 Handle: an object updated every tick fires a single burst again only once the last one's particles
+    /// are gone, and an emitter that ends at its cycle limit gives its slot back.
+    #[test]
+    fn a_burst_waits_for_the_last_one() {
+        let mut t = table(record_a(-1.0, 1, 0.5, false), [1.0; 4]);
+        let mut fx = Effects::new();
+        let h = fx.add_object(EffectObject::new(&t, 500, [0.0; 3], IDENTITY));
+        let mut most = 0;
+        let mut births = 0;
+        for _ in 0..70 {
+            fx.update(&t, h, None, &mut Midpoint);
+            let before = fx.live_particles();
+            fx.tick(&t, &mut Midpoint);
+            births += usize::from(fx.live_particles() > before);
+            most = most.max(fx.live_particles());
+        }
+        assert_eq!((most, births), (1, 3));
+        t.a[0] = RecordA { period: 0.01, cycles: 20, end_gate: 1000, ..t.a[0].clone() };
+        let h = fx.add_object(EffectObject::new(&t, 500, [0.0; 3], IDENTITY));
+        fx.update(&t, h, None, &mut Midpoint);
+        for _ in 0..60 {
+            fx.tick(&t, &mut Midpoint);
+        }
+        assert!(!fx.objects[h].as_ref().unwrap().live() && !fx.started_any(h));
+    }
+
+    /// The user's report 389: a carried object brings everything it started, both its emitters and all their particles; stopped, it is no longer live but
     /// what it started runs on until its particles are gone.
     #[test]
     fn carry_brings_every_emitter_and_particle() {
@@ -1518,7 +1584,7 @@ mod tests {
         for _ in 0..3 {
             fx.tick(&t, &mut Midpoint);
         }
-        assert_eq!(fx.objects[h].as_ref().unwrap().slots.iter().flatten().count(), 1, "only the periodic emitter is kept");
+        assert_eq!(fx.objects[h].as_ref().unwrap().slots.iter().flatten().count(), 2, "both are kept while their particles live");
         assert_eq!(fx.live_spawners(), 2);
         assert!(fx.live_particles() >= 4);
         fx.carry(h, [10.0, 0.0, -2.0]);

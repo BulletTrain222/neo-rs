@@ -60,9 +60,6 @@ pub const RESTORATIVE_STACK: u32 = 10;
 /// The developer menu's Whinny: the farm's first herd (909's slot 0 before flag 110), whose
 /// first record of behaviour class 7 is taken (`FIRST_WHINNY`).
 const WHINNY_REGION: u32 = 910;
-/// How long an item use effect's emitters play before it is stopped (this build's choice, two seconds; R-0357):
-/// its ribbons never end by themselves (`use_effects_step`).
-const USE_FX_TICKS: u64 = 120;
 /// A spawn request's ordinal standing for the region's first Whinny (behaviour class 7).
 const FIRST_WHINNY: usize = usize::MAX;
 /// 956's lying faerie (`glade_faerie_step`): a slot of its own.
@@ -3517,9 +3514,9 @@ pub struct Play {
     /// The Undead Draik's wind hazards' effects (SPEC-0029 Hazard appearance; report 386): each hazard's id and its
     /// two effect objects (`draik::WIND_FX`).
     wind_fx: Vec<(u32, [usize; 2])>,
-    /// The item use effects playing (SPEC-0021 1a; report 389): each one's effect object and the tick it started,
-    /// carried with the hero every tick until all it started has ended (`use_effects_step`).
-    use_fx: Vec<(usize, u64)>,
+    /// The item use effects playing (SPEC-0021 1a; report 389): each one's effect object and whether it goes with the
+    /// hero, until all it started has ended (`use_effects_step`).
+    use_fx: Vec<(usize, bool)>,
     /// The Undead Draik's breath (`draik_flame`): the flame's effect objects and the ones of the flame a blocking hero
     /// sends back (each the body's model and sprites, the muzzle and the end, and whether it is ice), and the charge
     /// glow in his chest (its object and whether it is ice).
@@ -3547,8 +3544,11 @@ pub struct Play {
     /// The running breakable blasts (SPEC-0048 Break routes, blast chain): pack, centre,
     /// radius, final radius and ticks left; at most ten.
     /// The running blasts: pack, position, current radius, final radius, ticks left and whether
-    /// this blast has hit the hero.
-    blasts: Vec<(u32, [f32; 3], f32, f32, i32, bool)>,
+    /// this blast has hit the hero, and its effect.
+    blasts: Vec<(u32, [f32; 3], f32, f32, i32, bool, usize)>,
+    /// The fuses' gas clouds: pack, centre, radius, ticks left, who has breathed it (a bit for each player) and the
+    /// effect.
+    gas: Vec<(u32, [f32; 3], f32, i32, u32, usize)>,
     /// The attacker's point while an attack contact breaks things.
     break_from: Option<[f32; 3]>,
     /// The centre of the hit that `breakable_contact` tests next, when it isn't the hero's own.
@@ -4833,6 +4833,8 @@ impl Play {
             drop_panel: None,
             debris: Default::default(),
             blasts: Vec::new(),
+            bush_pieces: Vec::new(),
+            gas: Vec::new(),
             break_from: None,
             break_centre: None,
             summon_owner: None,
@@ -11092,7 +11094,7 @@ impl Play {
     /// The fire of fuse i (also TriggerBaggus i, SPEC-0030 row 64): stage 31 shown, disarmed;
     /// with the shared breakable, cue 178 on the main slot, the breakable moved to the fuse and
     /// broken (its drop and broken bit follow), and one item 145 spawned there with the ordinary
-    /// drop motion. The burst effect 2.0 above the fuse is not named and not started.
+    /// drop motion. Its gas (793) comes out 2.0 above it (`gas_step`).
     fn fuse_fire(&mut self, i: usize) {
         let Some(f) = self.fuses.get_mut(i).filter(|f| f.armed) else { return };
         f.fire();
@@ -11116,6 +11118,13 @@ impl Play {
         self.break_one(b);
         let spawn = neopets_sim::items::Spawn { id: 145, point: at, placed: false, charm: false, s0: 1.0, s1: 1.0, delay: 0.0, larg: -1.0, direction: None, flag: 0, map: 0, price: 0 };
         let spawned = self.spawn_item(pack, spawn);
+        let table = self.effect_table.clone();
+        let centre = [at[0], at[1] + 2.0, at[2]];
+        let mut o = neopets_sim::effect::EffectObject::new(&table, 793, centre, neopets_sim::effect::IDENTITY);
+        o.ring = Some(2.0);
+        let h = self.effects.add_object(o);
+        self.effects.update(&table, h, None, &mut self.rng);
+        self.gas.push((pack, centre, 2.0, 600, 0, h));
         self.last_fx = format!("fuse {i} fired at {:.1},{:.1},{:.1} (item 145 spawned: {spawned}) on tick {}", at[0], at[1], at[2], self.ticks);
     }
 
@@ -13446,9 +13455,19 @@ impl Play {
                     if crate::envs::var_os("NEOPETS_TRACE_FX").is_some() {
                         eprintln!("[fx] Mote {} object: definition {id} found {}", o.id, table.find(id).is_some());
                     }
-                    let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, o.centre, frame));
-                    self.effects.update(&table, h, None, &mut self.rng);
-                    o.fx.push(h);
+                    // Roberta's Shadow and Sun (SPEC-0034 3.16, straight beams): the beam's model along the whole
+                    // length and the second emitter at each end, each an object of its own.
+                    let parts: &[Option<usize>] = if o.hero == 1 && matches!(o.id, 169 | 171) { &[Some(0), Some(1), Some(1)] } else { &[None] };
+                    for &only in parts {
+                        let mut new = neopets_sim::effect::EffectObject::new(&table, id, o.centre, frame);
+                        new.only = only;
+                        if matches!(o.shape, neopets_sim::charm::Shape::Ring { .. }) {
+                            new.ring = Some(o.radius());
+                        }
+                        let h = self.effects.add_object(new);
+                        self.effects.update(&table, h, None, &mut self.rng);
+                        o.fx.push(h);
+                    }
                 }
             }
             // Tor's Sun clears its ring when the second effect's particle expires.
@@ -13458,11 +13477,29 @@ impl Play {
                     self.effects.release(h);
                 }
             }
-            for &h in &o.fx {
+            for (k, &h) in o.fx.iter().enumerate() {
                 if live {
-                    self.effects.set_position(h, o.centre);
-                    if let neopets_sim::charm::Shape::Beam { end, .. } = o.shape {
-                        self.effects.set_target(h, end);
+                    match o.shape {
+                        neopets_sim::charm::Shape::Beam { end, .. } if o.hero == 1 && matches!(o.id, 169 | 171) => {
+                            let v = sub(end, o.centre);
+                            let length = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+                            if k == 0 && length > 0.0 {
+                                let d = unit(v);
+                                let side = unit(cross([0.0, 1.0, 0.0], d));
+                                self.effects.stretch(h, [unit(cross(d, side)), d, side], length, add(o.centre, scale(d, 0.5 * length)));
+                            } else {
+                                self.effects.set_position(h, if k == 1 { o.centre } else { end });
+                            }
+                        }
+                        neopets_sim::charm::Shape::Beam { end, .. } => {
+                            self.effects.set_position(h, o.centre);
+                            self.effects.set_target(h, end);
+                        }
+                        neopets_sim::charm::Shape::Ring { .. } => {
+                            self.effects.set_position(h, o.centre);
+                            self.effects.set_ring(h, o.radius());
+                        }
+                        _ => self.effects.set_position(h, o.centre),
                     }
                 } else {
                     self.effects.stop(&table, h);
@@ -18631,7 +18668,11 @@ impl Play {
         self.wild_step();
         self.drop_refuse = (self.drop_refuse - 1).max(0);
         self.debris.step();
+        // Twice a tick: the original's five packs with blasts step them once for each of the two worlds it draws, so a
+        // blast grows 25.6 a second there (SPEC-0048 Break effect step 5).
         self.blast_step();
+        self.blast_step();
+        self.gas_step();
         self.platform_step();
         self.chains_864();
         self.bubbles_864();
@@ -21490,7 +21531,8 @@ impl Play {
             // NEOPETS_USE_FX=K: every use plays effect K instead (diagnostic, for matching the use effects against the
             // user's pictures of the original, report 401).
             let tried = crate::envs::var("NEOPETS_USE_FX").ok().and_then(|v| v.trim().parse::<i32>().ok());
-            if let Some(fx) = notify.then(|| tried.or(neopets_sim::items::use_effect(id))).flatten() {
+            // (Four at once at most: a fifth use shows nothing, SPEC-0034 3.15.)
+            if let Some(fx) = notify.then(|| tried.or(neopets_sim::items::use_effect(id))).flatten().filter(|_| self.use_fx.len() < neopets_sim::items::USE_EFFECTS) {
                 let table = self.effect_table.clone();
                 let at = self.player.loco.position();
                 let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, fx, at, neopets_sim::effect::IDENTITY));
@@ -21498,7 +21540,7 @@ impl Play {
                 // once and aren't started over when they end.
                 self.effects.update(&table, h, None, &mut self.rng);
                 if self.effects.objects.get(h).is_some_and(|o| o.is_some()) {
-                    self.use_fx.push((h, self.ticks));
+                    self.use_fx.push((h, neopets_sim::items::use_effect_follows(id)));
                 }
                 if crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some() || crate::envs::var_os("NEOPETS_TRACE_USEFX").is_some() {
                     let all = self.effects.spawners.iter().flatten().filter(|s| s.source == Some(h)).count();
@@ -21934,29 +21976,23 @@ impl Play {
     /// each computer runs them from its own pools, as the world's placed effects.
     /// The item use effects (SPEC-0021 1a) go with the hero (the user's report 389, "The effect doesn't follow the
     /// player. the healing and magic effect"): each tick each one is carried to his position, its emitters and their
-    /// particles with it (`Effects::carry`). Its ribbon emitters never end by their cycle count (SPEC-0034 3.2, a
-    /// negative end gate), so it is stopped `USE_FX_TICKS` after it started; its particles then run out their lives
-    /// round him, and once nothing it started is left it is let go. The spec starts the effect at his position and
-    /// says neither that it stays there nor how long it plays (R-0357); the user's pictures of the original show the
-    /// ribbons round him. Before this it was started detached and ran on where the item was used.
+    /// particles with it (`Effects::carry`), but for the six items whose effect stays where it started (SPEC-0034 3.15,
+    /// the follow flag). Its emitters end at their cycle limit and its particles then run out their lives; once
+    /// nothing it started is left it is let go. (The original leaves a sprite's particles where they were born; this
+    /// build brings them along: report 389.)
     fn use_effects_step(&mut self) {
         if self.use_fx.is_empty() {
             return;
         }
         let at = self.player.loco.position();
-        let table = self.effect_table.clone();
         let trace = crate::envs::var_os("NEOPETS_TRACE_USEFX").is_some();
-        for (h, t0) in std::mem::take(&mut self.use_fx) {
+        for (h, follows) in std::mem::take(&mut self.use_fx) {
             let Some(live) = self.effects.objects.get(h).and_then(|o| o.as_ref()).map(|o| o.live()) else { continue };
-            if live && self.ticks.saturating_sub(t0) >= USE_FX_TICKS {
-                self.effects.stop(&table, h);
-                if trace {
-                    println!("      USE EFFECT object {h} stopped on tick {}", self.ticks);
-                }
-            }
             if live || self.effects.started_any(h) {
-                self.effects.carry(h, at);
-                self.use_fx.push((h, t0));
+                if follows {
+                    self.effects.carry(h, at);
+                }
+                self.use_fx.push((h, follows));
                 if trace && self.ticks % 30 == 0 {
                     println!("      USE EFFECT object {h} at the hero ({:.1}, {:.1}, {:.1}) on tick {}", at[0], at[1], at[2], self.ticks);
                 }
@@ -26925,10 +26961,16 @@ impl Play {
         let (at, drop, cue) = (b.position(), b.drop, break_cue(b.material));
         let (key, facing) = (b.spawn_key, unit([b.matrix[8], b.matrix[9], b.matrix[10]]));
         // Step 5: a blast value above 0 starts a blast at the break position, when one of the
-        // world's ten blast slots is free (its visual effect is not known, Open question 11).
+        // world's ten blast slots is free: 702, spread over the growing blast, and 4017 once (SPEC-0034 section 39).
         if b.break_float > 0 && self.blasts.len() < 10 {
             let v = b.break_float as f32;
-            self.blasts.push((pack, at, 1.0, v, (v / 12.8 * 60.0) as i32, false));
+            let table = self.effect_table.clone();
+            let mut o = neopets_sim::effect::EffectObject::new(&table, 702, at, neopets_sim::effect::IDENTITY);
+            o.ring = Some(1.0);
+            let h = self.effects.add_object(o);
+            self.effects.update(&table, h, None, &mut self.rng);
+            self.effects.one_shot(&table, 4017, at, neopets_sim::effect::IDENTITY, &mut self.rng);
+            self.blasts.push((pack, at, 1.0, v, (v / 12.8 * 60.0) as i32, false, h));
         }
         // Step 4: one emitter per piece record, from the entry's position and rows; an attack contact
         // pushes along the direction from the attacker to the entry (R-0187).
@@ -26975,12 +27017,15 @@ impl Play {
     /// route, which breaks a state-1 entry whose blast value is above 0 (push 0, no cue; it may
     /// start its own blast). A blast ends after int(V / 12.8 x 60) ticks.
     fn blast_step(&mut self) {
+        let table = self.effect_table.clone();
         let pack = self.world.pack;
         let mut k = 0;
         while k < self.blasts.len() {
-            let (p, centre, r, v, left, mut hit_hero) = self.blasts[k];
+            let (p, centre, r, v, left, mut hit_hero, fx) = self.blasts[k];
             if p != pack {
                 self.blasts.remove(k);
+                self.effects.stop(&table, fx);
+                self.effects.release(fx);
                 continue;
             }
             let r = (r + 12.8 / 60.0).min(v);
@@ -26999,7 +27044,8 @@ impl Play {
                     self.default_death();
                 }
             }
-            self.blasts[k] = (p, centre, r, v, left - 1, hit_hero);
+            self.blasts[k] = (p, centre, r, v, left - 1, hit_hero, fx);
+            self.effects.set_ring(fx, r);
             let hit: Vec<usize> = self
                 .world
                 .breakables
@@ -27018,9 +27064,46 @@ impl Play {
             }
             if left - 1 <= 0 {
                 self.blasts.remove(k);
+                self.effects.stop(&table, fx);
+                self.effects.release(fx);
             } else {
                 k += 1;
             }
+        }
+    }
+
+    /// SPEC-0048 Proximity fuse, Fire: each fuse's gas cloud spreads 0.03 a tick for 10 s from a radius of 2.0. It
+    /// poisons a hero once (10 s; an immunity keeps it off) and sets off every armed fuse it reaches.
+    fn gas_step(&mut self) {
+        if self.gas.is_empty() {
+            return;
+        }
+        let table = self.effect_table.clone();
+        let mut fired = Vec::new();
+        for (pack, centre, r, left, mut who, fx) in std::mem::take(&mut self.gas) {
+            if pack != self.world.pack || left <= 0 {
+                self.effects.stop(&table, fx);
+                self.effects.release(fx);
+                continue;
+            }
+            // A cylinder 3.0 high under the cloud's centre.
+            let meets = |h: [f32; 3]| (h[0] - centre[0]).hypot(h[2] - centre[2]) <= r + neopets_sim::contact::HERO_RADIUS && h[1] <= centre[1] && h[1] + 3.5 >= centre[1] - 3.0;
+            if who & 1 == 0 && meets(self.player.loco.position()) && self.player.loco.state != hero_states::DEAD {
+                who |= 1;
+                self.hero_status(neopets_sim::status::POISON as i32, 10);
+            }
+            for (k, o) in self.others.iter_mut().enumerate() {
+                if who & 2 << k == 0 && meets(o.loco.position()) && o.loco.state != hero_states::DEAD {
+                    who |= 2 << k;
+                    o.statuses.apply(neopets_sim::status::POISON as i32, 10);
+                }
+            }
+            fired.extend(self.fuses.iter().enumerate().filter(|(_, f)| f.armed && (0..3).map(|k| (f.position[k] - centre[k]).powi(2)).sum::<f32>() < r * r).map(|(i, _)| i));
+            self.effects.set_ring(fx, r);
+            self.gas.push((pack, centre, r + 0.03, left - 1, who, fx));
+        }
+        for i in fired {
+            self.fuse_fire(i);
         }
     }
 
@@ -30110,7 +30193,12 @@ impl Play {
             let objects = match self.save_glow {
                 Some((_, o)) => o,
                 None => {
-                    let o = [400, 404].map(|id| self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, id, sp.position, neopets_sim::effect::IDENTITY)));
+                    // Their view cone test is off (SPEC-0034 section 36): the glow burns behind the camera too.
+                    let o = [400, 404].map(|id| {
+                        let mut o = neopets_sim::effect::EffectObject::new(&table, id, sp.position, neopets_sim::effect::IDENTITY);
+                        o.no_cone = true;
+                        self.effects.add_object(o)
+                    });
                     self.save_glow = Some((pack, o));
                     o
                 }
