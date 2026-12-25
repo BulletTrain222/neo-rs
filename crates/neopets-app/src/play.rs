@@ -12266,6 +12266,13 @@ impl Play {
         self.dialogue_open && self.showcase.as_ref().is_none_or(|s| s.opened.is_none() || s.seat == seat) && self.own_talk().is_none_or(|t| t == seat)
     }
 
+    /// Whether an open box or book page stops the common enemies, Gnarfas and the Undead Draik, who then stand in their
+    /// wait state (the other bosses' specs give them none). A box that holds one player only stops nobody.
+    fn ai_paused(&self) -> bool {
+        let one_players = !self.others.is_empty() && self.showcase.as_ref().is_some_and(|s| s.opened.is_some());
+        self.books.cursor >= 0 || self.dialogue_open && !one_players && self.own_talk().is_none()
+    }
+
     /// The Talk boxes option set to Only the talker, hosting online (user report 448: "only the player [who] activates
     /// [a talk] sees it"): the player whose talk the open box belongs to (None player 1, Some(i) `others[i]`): a game
     /// character's talk routine (`Thread::talk`) or a conversation of the user's (`TalkRun::by`). Its box holds that
@@ -19892,6 +19899,7 @@ impl Play {
         }
         // SPEC-0036 Invisible-kind rule: the Tattered Cloak in the active hero's outfit slot.
         let cloak = self.wears_cloak(self.hero_index);
+        let paused = self.ai_paused();
         for e in self.characters.iter_mut().filter_map(|c| c.enemy.as_mut()) {
             e.hero_cloak = cloak;
         }
@@ -20011,6 +20019,7 @@ impl Play {
                 }
             }
             v.cloak = cloak;
+            v.paused = paused;
             v.summons_alive = summons.get(id).copied().unwrap_or(0);
             v.radii = row.radius + contact::HERO_RADIUS;
             v.spawn_bits = bits;
@@ -28233,6 +28242,10 @@ impl Play {
             // panel is open, as player 1's (found by the multiplayer sweep, 2026-12-15: a held attack button repeated
             // into attacks with player 2's Mote panel open). NEOPETS_COOP_LEVEL=0 (diagnostic): as before.
             let panel_holds = (quick_busy || mote_busy) && crate::envs::var("NEOPETS_COOP_LEVEL").map_or(true, |v| v.trim() != "0");
+            self.hide_held(panel_holds, &mut input);
+            if panel_holds {
+                input.square = false;
+            }
             let mut repeat = input.attack_held && !input.attack && !input.square && self.player.weapon_drawn && !panel_holds;
             if self.player.statuses.active(neopets_sim::status::STUN) {
                 input.jump = false;
@@ -29838,7 +29851,9 @@ impl Play {
             let voice_set = who.map_or(-1, |k| self.characters[k].row.map_or(-1, |r| r.voice_set));
             let row = self.design.emote(!partner, id).map(|r| emote::Row { clip: r.clip, chance: r.chance, variance: r.variance });
             let rng = &mut self.rng;
-            let pos = emote::position(kind, row, voice_set, false, &mut |n| rng.next_u32() % n.max(1));
+            // (Roberta's own body emotes have clips of their own; the talking hero is the talk's player's.)
+            let roberta = self.talk_seat.and_then(|k| self.others.get(k)).map_or(self.hero_index, |o| o.who.min(1)) == 1;
+            let pos = emote::position(kind, row, voice_set, roberta && !partner, &mut |n| rng.next_u32() % n.max(1));
             let (bank, dir) = if partner { (144, 0) } else { (145, 1) };
             let clip = pos.and_then(|p| self.design.paths.get(dir).and_then(|d| emote::playable(p, d))).map(|(start, len)| (bank, start, len));
             let entry = emote::Entry { clip, id };
@@ -32005,6 +32020,12 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+/// The frame of a chest's effect (790 and 791; SPEC-0048 Press rule step 5): its first axis along the level facing `d`,
+/// the second up, the third d x up.
+fn effect_frame(d: [f32; 3]) -> [[f32; 3]; 3] {
+    [d, [0.0, 1.0, 0.0], [-d[2], 0.0, d[0]]]
+}
+
 fn len_v(a: [f32; 3]) -> f32 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
@@ -32270,6 +32291,7 @@ fn enemy_view<'a>(
         hero,
         hero_facing,
         hero_attackable: attackable,
+        paused: false,
         cloak: false,
         summons_alive: 0,
         bands,

@@ -3049,6 +3049,7 @@
 - **Potions (SPEC-0021; December 2026 specs):** as given there. The new hero's bars show no loss flash after a switch, and a Potion of Revival does nothing during one (both this build's repairs).
 - **Dropped items (SPEC-0021 Important-item give; this build's repairs, December 2026):** an important drop gives once, by its pickup or by its expiry; a coin with no place goes to the purse; a dug-up clover without a place stays in the ground. Unit tests in items.rs.
 - **Menus and books (SPEC-0022 G11 and the picker's cues, SPEC-0053; December 2026 specs):** message pages show whole, the picker sounds only when it moves, Start waits for a scene to end. This build's own: the pause page opens when player 1's pad is lost, Triangle closes a book, and a body with more lines than its page holds is set closer. Unit tests in menus.rs and book.rs.
+- **Enemies wait during a talk (SPEC-0029 Behavior 2; December 2026 specs):** with a dialogue box or a book page open every common enemy stands in the wait state and then goes on; Gnarfas and the Undead Draik wait as well. Checked by unit tests and the headless scenarios.
 
 ## Verified
 

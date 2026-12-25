@@ -258,6 +258,8 @@ pub struct View<'a> {
     pub hero_facing: Vec3,
     /// The hero is attackable (not dead, held, blocking or hit-locked; Behavior 7, step 1).
     pub hero_attackable: bool,
+    /// A dialogue box or a book page is open: he stands in the wait state (state 20).
+    pub paused: bool,
     /// The band factors F1 and F2 for the hero's action state (Behavior 18).
     pub bands: (f32, f32),
     /// The sight line to the hero is clear.
@@ -1847,7 +1849,16 @@ impl Enemy {
         } else {
             self.awareness -= 1;
         }
-        if std::mem::take(&mut self.alert) && ![19, 1, 4, 16].contains(&self.state) {
+        // The wait flag, before the alert (Behavior 2): while a talk box or a book page is open he stands in state 20 and
+        // goes back to what he did when it is gone. A stun, a rise and a death go on.
+        if v.paused && ![4, 8, 16, 20].contains(&self.state) {
+            self.previous = self.state;
+            self.state = 20;
+            self.through = None;
+        } else if !v.paused && self.state == 20 {
+            self.set(self.previous, v, rng, &mut a);
+        }
+        if std::mem::take(&mut self.alert) && ![19, 1, 4, 16, 20].contains(&self.state) {
             let s = if self.p.hostile { 19 } else { 1 };
             self.set(s, v, rng, &mut a);
         }
@@ -3419,6 +3430,7 @@ mod tests {
             hero,
             hero_facing: [-1.0, 0.0, 0.0],
             hero_attackable: true,
+            paused: false,
             bands: (1.0, 0.5),
             sight: true,
             cloak: false,
