@@ -2581,7 +2581,8 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // helper call's objects are not given. Routines: 1 pads, 2 areas, 3 targets, 4 return to
         // the hub, 5 nothing, 6 the hazard damage, 7 the block group (goal), 8 the arm.
         1381 => {
-            let mut v = vec![Action::StopEffect { slot: 0 }];
+            // The falling fires and their impacts, 2 to 13, wait for their fall.
+            let mut v: Vec<Action> = [0].into_iter().chain(2..=13).map(|slot| Action::StopEffect { slot }).collect();
             for (a, b, c) in [(36, 72, 74), (37, 76, 78), (32, 56, 58), (33, 60, 62), (34, 64, 66), (35, 68, 70)] {
                 v.extend([Action::InitObjOn { obj: a, end: false }, Action::InitObjOn { obj: b, end: false }, Action::InitObjOn { obj: c, end: false }, Action::LoopAnim { obj: a, speed: 0.4 }]);
             }
@@ -15444,6 +15445,12 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
             for k in 0..6u8 {
                 let (phase, at) = (state.word(pack, 30 + k), state.word(pack, 40 + k));
                 let obj = k as usize;
+                // The cylinder at the place where object k lands: the original has those of 2 and 3 crossed.
+                let hurt = [12, 13, 15, 14, 16, 17][obj];
+                // Its fire follows it down.
+                if phase == 1 {
+                    out.push(Action::EffectToObjLocator { slot: 2 + 2 * obj, host: obj, locator: 0 });
+                }
                 match phase {
                     0 if tick >= 24 * k as i32 => {
                         state.set_word(pack, 30 + k, 1);
@@ -15453,7 +15460,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     1 if tick > at + 2 && !state.animating.contains(&obj) => {
                         state.set_word(pack, 30 + k, 2);
                         state.set_word(pack, 40 + k, tick);
-                        out.extend([reg_at(12 + k as u16, 6), Action::DeactivateObj { obj }, Action::StopEffect { slot: 2 + 2 * obj }, Action::StartEffect { slot: 3 + 2 * obj, camera: false }]);
+                        out.extend([reg_at(hurt, 6), Action::DeactivateObj { obj }, Action::StopEffect { slot: 2 + 2 * obj }, Action::StartEffect { slot: 3 + 2 * obj, camera: false }]);
                     }
                     2 if tick > at => {
                         state.set_word(pack, 30 + k, 3);
@@ -15462,7 +15469,7 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                     3 if tick >= at + 91 => {
                         state.set_word(pack, 30 + k, 0);
                         state.set_word(pack, 40 + k, 0);
-                        out.push(reg_at(12 + k as u16, 5));
+                        out.push(reg_at(hurt, 5));
                     }
                     _ => {}
                 }
