@@ -19513,11 +19513,11 @@ fn yard_update(s: &mut GameState, dialog: bool) -> Vec<Action> {
 fn castle_scene_10() -> Vec<Action> {
     use Action::*;
     let mut v = vec![HoldHero, FadeOut { seconds: 0.5, wait: true }, Equip { on: false }, LetterBox { on: true, seconds: 0.0, wait: false }];
-    v.extend([MoveHero { locator: 77 }, MoveEntity { entity: 35, locator: 75, face: true }, camera(15), FadeIn { seconds: 0.5, wait: false }]);
+    v.extend([MoveHero { locator: 77 }, MoveEntity { entity: 35, locator: 75, face: true }, camera(15), FadeIn { seconds: 0.5, wait: true }]);
     v.extend([WalkHero { locator: 76, wait: true, orient: true }, Converse { entity: 35, line: 19 }, camera(13), Message { line: 20 }]);
     v.extend([camera(16), Sleep { ticks: 60 }, camera(14), Converse { entity: 35, line: 21 }, camera(13), Converse { entity: 35, line: 22 }]);
     v.extend([camera(11), Converse { entity: 35, line: 23 }, Sleep { ticks: 1 }, Bits { word: 1, set: 1, clear: 0 }]);
-    v.extend([WalkEntity { entity: 35, locator: 80, wait: false, orient: true, stop: 1.1, free: false }, FadeOut { seconds: 1.2, wait: true }, LoadRegion { slot: 1, region: None }]);
+    v.extend([WalkEntity { entity: 35, locator: 80, wait: false, orient: false, stop: 1.1, free: false }, FadeOut { seconds: 1.2, wait: true }, LoadRegion { slot: 1, region: None }]);
     v.extend([Bits { word: 1, set: 0, clear: 1 }, LetterBox { on: false, seconds: 0.0, wait: false }, release_camera(), FadeIn { seconds: 1.0, wait: false }, SetFlag { flag: 194, on: true }]);
     v
 }
@@ -19615,6 +19615,12 @@ fn castle_init(state: &mut GameState) -> Vec<Action> {
     // Init shows the current switch objects 19, 17, 15 and 21 and objects 7, 0, 8, 2 and 3 at
     // their start poses (SPEC-0045 1098 switches and linked object changes).
     out.extend([19, 17, 15, 21, 7, 0, 8, 2, 3].map(|obj| Action::InitObjOn { obj, end: false }));
+    // The two walls before the guarded rooms: 1 while 30 and 31 are clear, 4 at stage 30 only.
+    if !f30 && !f31 {
+        out.push(Action::InitObjOn { obj: 1, end: false });
+    } else if castle_stage(state) == 30 {
+        out.push(Action::InitObjOn { obj: 4, end: false });
+    }
     // The wall switches' flip: cue 10 from 0.6 of each clip to its end.
     out.extend(obj_sounds(&[15, 17, 19, 21].map(|o| (o, 10, 0.6))));
     out
@@ -19762,18 +19768,17 @@ fn harlag_scene() -> Vec<Action> {
     v
 }
 
-/// SPEC-0045 909 stage 6 with no Rope Gun: after the fourth slot's set, the hero's second target,
-/// cameras 21 and 23 to 26 with lines 175 to 179 (the spec lists them together: the pairing is in
-/// order here) and item 36.
+/// SPEC-0045 909 stage 6 with no Rope Gun, after the fourth slot's set: the family's thanks, item 36 and the farm's
+/// other sets, in the spec's order.
 fn rope_gun_scene() -> Vec<Action> {
     use Action::*;
-    let mut v = vec![WaitLoads, HoldHero, WalkHero { locator: 27, wait: true, orient: false }];
-    for (line, track) in (175u16..=179).zip([21, 23, 24, 25, 26]) {
-        v.extend([camera(track), Message { line }]);
-    }
-    v.extend([GiveItem { item: 36, count: 1 }, FadeOut { seconds: FADE, wait: true }, release_camera()]);
+    let mut v = vec![WaitLoads, HoldHero, MoveHero { locator: 28 }, camera(21), WalkHero { locator: 27, wait: true, orient: true }, wait(1.2), camera(23)];
+    v.extend((175..=177).map(|line| Message { line }));
+    v.extend([Sleep { ticks: 1 }, camera(24), wait(1.0), GiveItem { item: 36, count: 1 }, EntityAnim { entity: 50, anim: 89, looped: false, wait: true, free: false }]);
+    v.extend([Message { line: 178 }, Sleep { ticks: 1 }, camera(25), Message { line: 179 }, Sleep { ticks: 1 }, PlayCamera { track: 26, wait: true, end: 1, speed: 1.0 }]);
+    v.extend([EntityAnim { entity: 36, anim: 26, looped: false, wait: false, free: false }, FadeOut { seconds: 1.0, wait: true }, release_camera()]);
     let load = |slot, region| LoadRegion { slot, region };
-    v.extend([load(1, None), load(2, None), load(3, None), load(2, Some(920)), load(3, Some(926)), load(1, Some(914)), WaitLoads, FadeIn { seconds: FADE, wait: false }]);
+    v.extend([load(1, None), load(2, None), load(3, None), load(2, Some(920)), load(3, Some(926)), load(1, Some(914)), WaitLoads, FadeIn { seconds: 1.0, wait: false }]);
     v.extend([load(0, None), load(0, Some(912))]);
     v
 }
@@ -20297,7 +20302,7 @@ pub fn block_sound(pack: u32) -> Option<i32> {
     match pack {
         947 => Some(7),
         1324 => Some(8),
-        1394 => Some(11),
+        1394 | 909 => Some(11),
         1397 | 758 => Some(10),
         _ => None,
     }
