@@ -18309,6 +18309,7 @@ fn arena_return_1023(s: &mut GameState) -> Vec<Action> {
     s.blackboard.insert((2, 90), -1);
     s.blackboard.insert((1, 90), 0);
     s.set_word(1023, 26, r);
+    let mut won = None;
     let line = if r == 1 {
         let (flag, line) = if s.flag(384) {
             (385, 58)
@@ -18321,13 +18322,13 @@ fn arena_return_1023(s: &mut GameState) -> Vec<Action> {
         } else {
             (381, if s.has_item(106) || s.has_item(107) { 63 } else { 62 })
         };
-        s.set(flag, true);
+        won = Some(flag);
         line
     } else {
         s.set(380, true);
         [384u16, 383, 382, 381].iter().position(|&f| s.flag(f)).map_or(68, |k| 64 + k as u16)
     };
-    vec![
+    let mut v = vec![
         Action::FadeOut { seconds: 0.0, wait: false },
         // The script tests the fraction against 50.0 and sets it to 50.0 in fractions where 1.0 is
         // full, so the return heals Tor completely (SPEC-0045 1023, correction answered
@@ -18341,8 +18342,11 @@ fn arena_return_1023(s: &mut GameState) -> Vec<Action> {
         Action::Equip { on: false },
         Action::FadeIn { seconds: 0.5, wait: false },
         wait(2.5),
-        Action::Converse { entity: 66, line },
-    ]
+    ];
+    // The rank comes with the line that gives its prize: a save between the two lost the prize (SPEC-0070 B10).
+    v.extend(won.map(|flag| Action::SetFlag { flag, on: true }));
+    v.push(Action::Converse { entity: 66, line });
+    v
 }
 
 /// SPEC-0045 1023 arena master (entity 66, Shanra), by the round-result word S (word 26, set by
@@ -26263,7 +26267,8 @@ mod tests {
         let mv = a.iter().position(|x| *x == Action::MoveHero { locator: 6 });
         let cam = a.iter().position(|x| matches!(x, Action::NormalCamera { .. }));
         assert!(mv.is_some() && cam.is_some() && cam > mv, "the camera after the move");
-        assert!(s.flag(381) && s.word(1023, 26) == 1);
+        assert!(a.contains(&Action::SetFlag { flag: 381, on: true }) && !s.flag(381) && s.word(1023, 26) == 1);
+        s.set(381, true);
         assert_eq!((s.blackboard.get(&(2, 90)), s.blackboard.get(&(1, 90))), (Some(&-1), Some(&0)));
         // Nothing without the return value.
         assert!(super::arena_return_1023(&mut s).is_empty());

@@ -3015,6 +3015,7 @@
 - **Resident worlds by slot (SPEC-0006 Zones; December 2026 specs):** a request that names a slot reads that slot's own pack.
 - **1056 and 1098 (SPEC-0044 1056, SPEC-0070 D5; December 2026 specs):** the lessons' talks and remarks (attack state 6 with a repeat count above 1; a spoken remark clears the three swing times), the launcher, the glints 9 and 10. Original bug fixed: the camera was set before the hero was moved. Unit tests `courtyard_lessons`, `shield_lesson_1056`.
 - **1217 (SPEC-0045 1217; December 2026 specs):** each stage of the farm's fight waits for its own spawn (this build's word 5, an empty slot looked like a beaten one).
+- **1023, the way back from the arena (SPEC-0063, SPEC-0045 1023; R-0388; December 2026 specs):** the result's flag is set behind its line. Unit test `arena_return_1023`.
 
 ## Verified
 
