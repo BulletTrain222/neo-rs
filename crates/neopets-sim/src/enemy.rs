@@ -582,6 +582,69 @@ fn hdist(a: Vec3, b: Vec3) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
 
+/// The status block of a region character (SPEC-0029 Behavior 27): the 14 timers in ticks (0x808 to 0x83C) and the poison
+/// and fire (amount, period) words (0xCB4 to 0xCC0; -1 the defaults).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Statuses {
+    timers: [i32; 14],
+    poison: (i32, i32),
+    fire: (i32, i32),
+}
+
+impl Default for Statuses {
+    fn default() -> Self {
+        Self { timers: [0; 14], poison: (-1, -1), fire: (-1, -1) }
+    }
+}
+
+impl Statuses {
+    /// Behavior 27.1 for a character of target type `element`: the status' timer, -1 for its default length. Returns
+    /// whether a timer was set.
+    pub fn apply(&mut self, element: i32, code: i32, seconds: i32, amount: i32, period: i32) -> bool {
+        let t = element;
+        let default = match code {
+            0 if t != 4 => 5,
+            1 if t != 6 => 60,
+            2 if t != 2 => 120,
+            3 if t != 5 => 60,
+            6 if t != 3 => 30,
+            7 if t != 1 => 5,
+            4 | 5 => 60,
+            11 => 30,
+            _ => return false,
+        };
+        let seconds = if seconds == -1 { default } else { seconds };
+        if seconds < 0 {
+            return false;
+        }
+        match code {
+            2 => self.poison = (amount, period),
+            7 => self.fire = (amount, period),
+            _ => {}
+        }
+        self.timers[code as usize] = seconds * 60;
+        true
+    }
+
+    /// Whether status `code` is active (its timer is 1 or more).
+    pub fn active(&self, code: usize) -> bool {
+        self.timers.get(code).is_some_and(|&t| t >= 1)
+    }
+
+    /// Behavior 27.2 steps 1, 3 and 8: the timers count down; the poison and the fire hit of this tick.
+    pub fn tick(&mut self) -> [Option<i32>; 2] {
+        for t in self.timers.iter_mut() {
+            *t -= i32::from(*t >= 1);
+        }
+        let dot = |timer: i32, (amount, period): (i32, i32), (a0, p0): (i32, i32)| {
+            let p = if period < 0 { p0 } else { period };
+            let a = if amount < 0 { a0 } else { amount };
+            (timer >= 1 && p > 0 && timer % (p * 60) == 0).then_some(a)
+        };
+        [dot(self.timers[2], self.poison, (2, 4)), dot(self.timers[7], self.fire, (2, 2))]
+    }
+}
+
 impl Enemy {
     /// Outer 9's search goal (SPEC-0038 Behavior 44; R-0292): the last-seen point moved by the
     /// row's desired minimum (approach 3) or strafe minimum (approach 4) along the horizontal unit
@@ -747,11 +810,8 @@ pub struct Enemy {
     alerting: bool,
     through: Option<u32>,
     force: bool,
-    /// The 14 status timers in ticks (0x808 to 0x83C) and the poison and fire (amount, period)
-    /// words (0xCB4 to 0xCC0; -1 the defaults).
-    timers: [i32; 14],
-    poison: (i32, i32),
-    fire: (i32, i32),
+    /// The 14 status timers with the poison and fire words.
+    statuses: Statuses,
     /// The defence hold (0xAB8) and the melee-defence swing latch (0xB88).
     defence_hold: i32,
     swing_latch: bool,
@@ -858,9 +918,7 @@ impl Enemy {
             anger_count: 0,
             hit_recovery: 0,
             start: [0.0; 3],
-            timers: [0; 14],
-            poison: (-1, -1),
-            fire: (-1, -1),
+            statuses: Statuses::default(),
             defence_hold: 0,
             swing_latch: false,
             blocking: false,
@@ -1502,7 +1560,7 @@ impl Enemy {
                 self.state = 16;
                 self.outer = 0;
                 self.through = None;
-                self.timers = Default::default();
+                self.statuses.timers = Default::default();
             }
             self.disappear = self.p.disappear;
             return;
@@ -1637,40 +1695,20 @@ impl Enemy {
         if self.dead {
             return false;
         }
-        let t = self.p.element;
-        let default = match code {
-            0 if t != 4 => 5,
-            1 if t != 6 => 60,
-            2 if t != 2 => 120,
-            3 if t != 5 => 60,
-            6 if t != 3 => 30,
-            7 if t != 1 => 5,
-            4 | 5 => 60,
-            11 => 30,
-            _ => return false,
-        };
-        let seconds = if seconds == -1 { default } else { seconds };
-        if seconds < 0 {
+        if !self.statuses.apply(self.p.element, code, seconds, amount, period) {
             return false;
         }
-        match code {
-            0 => {
-                self.previous = self.state;
-                self.state = 4;
-            }
-            2 => self.poison = (amount, period),
-            7 => self.fire = (amount, period),
-            _ => {}
+        if code == 0 {
+            self.previous = self.state;
+            self.state = 4;
         }
-        self.timers[code as usize] = seconds * 60;
         true
     }
 
     /// Whether status `code` is active (its timer is 1 or more).
     pub fn status(&self, code: usize) -> bool {
-        self.timers.get(code).is_some_and(|&t| t >= 1)
+        self.statuses.active(code)
     }
-
     /// The outgoing damage scale of the enemy's projectiles (Behavior 13): x 0.5 under curse, x
     /// 1.5 under strength.
     pub fn shot_scale(&self) -> f32 {
@@ -1702,11 +1740,7 @@ impl Enemy {
     /// and fire hits of this tick. The scales of steps 4 and 6 are applied to the act after the
     /// think tick (status_scale).
     fn status_tick(&mut self) -> [Option<i32>; 2] {
-        for t in self.timers.iter_mut() {
-            if *t >= 1 {
-                *t -= 1;
-            }
-        }
+        let hits = self.statuses.tick();
         if self.status(0) {
             self.state = 4;
         }
@@ -1714,12 +1748,7 @@ impl Enemy {
         if self.status(6) && self.state == 19 && !matches!(self.outer, 2 | 11) {
             self.enter(11, 0);
         }
-        let dot = |timer: i32, (amount, period): (i32, i32), (a0, p0): (i32, i32)| {
-            let p = if period < 0 { p0 } else { period };
-            let a = if amount < 0 { a0 } else { amount };
-            (timer >= 1 && p > 0 && timer % (p * 60) == 0).then_some(a)
-        };
-        [dot(self.timers[2], self.poison, (2, 4)), dot(self.timers[7], self.fire, (2, 2))]
+        hits
     }
 
     /// Steps 4 and 6: slow halves the scale when moving or attacking; speed doubles it when
@@ -3691,7 +3720,7 @@ mod tests {
         assert!(!e.apply_status(0, -1, -1, -1));
         let mut e = Enemy::new(skeleton(), Spawn::default(), &mut rng);
         assert!(e.apply_status(0, -1, -1, -1));
-        assert_eq!((e.state, e.timers[0]), (4, 300));
+        assert_eq!((e.state, e.statuses.timers[0]), (4, 300));
         let a = e.tick(&view([50.0, 0.0, 0.0], &has), &mut rng);
         assert_eq!((e.state, a.rate), (4, Some(0.0)));
         for _ in 0..300 {
@@ -3772,7 +3801,7 @@ mod tests {
         // whose stored word is 1.0, the word replaces the factor.
         let mut rng = Rng::seeded(2);
         let mut e = Enemy::new(skeleton(), Spawn::default(), &mut rng);
-        e.timers[3] = 600;
+        e.statuses.timers[3] = 600;
         let mut walk = Act { go: Some(Go::Toward([5.0, 0.0, 0.0])), ..Act::default() };
         e.apply_status_rate(&mut walk);
         assert_eq!(walk.rate, Some(0.5));

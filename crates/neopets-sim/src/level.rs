@@ -3131,6 +3131,12 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         }
         // SPEC-0039 1246 Init: objects 5 and 3 at their start; handler 1 on trigger 1, handler 2
         // on trigger 0.
+        // On a later visit with the King beaten (273) the arena is as his death scene left it, he and his Bashers
+        // away (`admits`); the original brings them back and plays the death scene again.
+        1246 if state.flag(273) => {
+            state.set_level(8, true);
+            vec![Action::InitObjOn { obj: 5, end: false }, Action::InitObjOn { obj: 2, end: false }, reg(1, 1), reg(0, 2)]
+        }
         1246 => vec![Action::InitObjOn { obj: 5, end: false }, Action::InitObjOn { obj: 3, end: false }, reg(1, 1), reg(0, 2)],
         // SPEC-0044 1327 Init: the slot thread (94: none; 93: set 4; 92: swap mode 1 and set 2;
         // else swap mode 1, set 1, and set 5 into the second store with 222 set and 234 clear, or
@@ -17115,6 +17121,8 @@ pub fn slot_keeps(region: u32) -> bool {
 pub fn admits(pack: u32, ordinal: usize, s: &GameState) -> Option<bool> {
     match pack {
         985 => Some(if s.flag(281) { ordinal <= 4 || ordinal == 6 } else { matches!(ordinal, 5 | 7 | 8) }),
+        // The Werelupe King and his Bashers stay away once he is beaten (see on_init).
+        1246 if s.flag(273) && s.level(8) => Some(!matches!(ordinal, 16..=24)),
         // SPEC-0054 Activation: the effective filter refuses the three Minion Grunts.
         1432 => Some(!matches!(ordinal, 5..=7)),
         // SPEC-0041 1428 Init: with flag 322 set the filter admits every ordinal but 1, the

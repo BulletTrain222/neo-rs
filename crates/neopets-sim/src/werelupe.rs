@@ -81,19 +81,15 @@ pub const PHASES: u32 = 0x002D_B1B0;
 pub const BOOMERANG_SPEED: u32 = 0x002D_B1B8;
 pub const SHARED: u32 = 0x002D_B1C0;
 
-/// The flame ring's life in ticks (0.8 s; the effect's ±0.02 s jitter is not drawn here).
-pub const RING_LIFE: i32 = 48;
+/// The flame ring's life in ticks (1.0 s; the effect's ±0.02 s jitter is not drawn here).
+pub const RING_LIFE: i32 = 60;
 
-/// A flame ring's radius and height after `ticks` effect ticks (effect 415's size rule).
+/// The ring's effect (SPEC-0019 Flame-wave volley).
+pub const RING_FX: i32 = 300;
+
+/// A flame ring's radius and height after `ticks` effect ticks (effect 300: 24.5 a second from 0.5, height 3.0).
 pub fn ring_size(ticks: i32) -> (f32, f32) {
-    let l = RING_LIFE as f32;
-    let r = 0.5 + 24.5 * ticks as f32 / l;
-    let mut h = 6.2963;
-    for k in 1..=ticks {
-        let f = k as f32 / l;
-        h += if f <= 0.052_08 { -64.0 } else { -2.520_15 } / l;
-    }
-    (r, h)
+    (0.5 + 24.5 * ticks as f32 / RING_LIFE as f32, 3.0)
 }
 
 /// The boss states (SPEC-0019 States, numbered 0 to 20).
@@ -193,7 +189,7 @@ pub struct Act {
     pub raw_damage: Vec<i32>,
     pub set_level: Vec<u16>,
     pub set_flag: Vec<u16>,
-    /// The rings started this tick (their centres), for the ring effect 415.
+    /// The rings started this tick (their centres), for the ring effect (`RING_FX`).
     pub rings: Vec<Vec3>,
     /// The no-gravity flag of the jump.
     pub no_gravity: bool,
@@ -232,6 +228,9 @@ pub struct King {
     pub blocked: bool,
     /// The first damaging hero hit has been doubled.
     doubled: bool,
+    /// The statuses a Mote gave him (SPEC-0019 G14): poison and fire hurt him in ticks, a stun doubles every hit and
+    /// takes the flinch away, and confusion makes him stand where he would walk or circle.
+    pub statuses: crate::enemy::Statuses,
 }
 
 /// The attacks the developer menu can ask for (this build's own tool, not in the original), by
@@ -266,7 +265,7 @@ fn roll(rng: &mut Rng) -> i32 {
 impl King {
     /// The controller start: idle, ready, phase 1, home at the start position, the rings empty.
     pub fn new(home: Vec3) -> Self {
-        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase: 0, ready: true, home, boomerang: None, rings: [Ring::default(); 5], counters: [0; 5], once: false, swing_toggle: false, hop_timer: 0, trigger_was: false, started: true, blocked: false, doubled: false }
+        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase: 0, ready: true, home, boomerang: None, rings: [Ring::default(); 5], counters: [0; 5], once: false, swing_toggle: false, hop_timer: 0, trigger_was: false, started: true, blocked: false, doubled: false, statuses: Default::default() }
     }
 
     /// Hurt side (SPEC-0019 G11, G14): the King cannot be hit during the flinch, the catch, the
@@ -280,9 +279,10 @@ impl King {
         matches!(self.state, State::Block { .. })
     }
 
-    /// The damage a hero hit takes: the first damaging hit of the fight is doubled.
+    /// The damage a hero hit takes: the first damaging hit of the fight is doubled, and so is every one while he is
+    /// stunned.
     pub fn hit_damage(&mut self, damage: i32) -> i32 {
-        if damage > 0 && !self.doubled {
+        if damage > 0 && (!self.doubled || self.statuses.active(crate::status::STUN)) {
             self.doubled = true;
             return 2 * damage;
         }
@@ -676,6 +676,13 @@ impl King {
                 a.set_flag.push(273);
             }
         }
+        // Confused, he has no walk and no circle: he stands in his idle. (In the original for the rest of the fight; here
+        // until the confusion's 30 s are over.)
+        if self.statuses.active(6) && matches!(self.state, State::Walk | State::Orbit { .. }) {
+            a.anim = Some(0);
+            a.face = Some(0.05);
+            a.travel = Move::Still;
+        }
         // The boomerang's flight and the flame rings (every tick, in every state).
         self.flight(v, w, &mut a);
         for r in &mut self.rings {
@@ -683,8 +690,8 @@ impl King {
                 continue;
             }
             // The ring step's look-ahead drops the ring once its particle's age plus one tick
-            // reaches its life, before testing, so it is tested at ages 0 to 46 (47 passes) and
-            // its last tested radius is about 24.0, not 25.0 (SPEC-0019 Flame ring, correction
+            // reaches its life, before testing, so it is tested at ages 0 to 58 (59 passes) and
+            // its last tested radius is about 24.2, not 25.0 (SPEC-0019 Flame ring, correction
             // pass).
             if r.age + 1 >= RING_LIFE {
                 r.active = false;
@@ -948,25 +955,21 @@ mod tests {
 
     #[test]
     fn rings_and_jump_and_side() {
-        // The ring growth vector (life 0.8 s).
-        let (r, h) = ring_size(1);
-        assert!((r - 1.0104).abs() < 1e-3 && (h - 4.9630).abs() < 1e-3);
-        let (r, h) = ring_size(3);
-        assert!((r - 2.0313).abs() < 1e-3 && (h - 3.5771).abs() < 1e-3);
-        let (r, h) = ring_size(48);
-        assert!((r - 25.0).abs() < 1e-3 && (h - 1.2145).abs() < 2e-3);
-        // A still hero 12 units out is touched on tick 22 once.
+        // The ring growth vector (life 1.0 s, height 3.0 throughout).
+        assert!((ring_size(1).0 - 0.9083).abs() < 1e-3 && ring_size(1).1 == 3.0);
+        assert!((ring_size(60).0 - 25.0).abs() < 1e-3 && ring_size(60).1 == 3.0);
+        // A still hero 12 units out is touched on tick 28 once.
         let w = words();
         let mut rng = Rng::seeded(2);
         let mut k = King::new([0.0; 3]);
         k.state = State::Walk;
-        k.rings[0] = Ring { active: true, centre: [0.0; 3], age: 22, hit: false };
+        k.rings[0] = Ring { active: true, centre: [0.0; 3], age: 28, hit: false };
         let mut v = view([12.0, 0.0, 0.0], 100);
         v.position = [100.0, 0.0, 0.0];
         assert_eq!(k.tick(&v, &w, &mut rng).raw_damage, vec![15]);
         assert!(k.tick(&v, &w, &mut rng).raw_damage.is_empty());
-        // Tested up to age 46 (radius about 24.0); dropped untested at 47 (radius 24.5).
-        for (age, d, hit) in [(46, 24.0, true), (47, 24.5, false)] {
+        // Tested up to age 58 (radius about 24.2); dropped untested at 59 (radius 24.6).
+        for (age, d, hit) in [(58, 24.2, true), (59, 24.6, false)] {
             k.rings[0] = Ring { active: true, centre: [0.0; 3], age, hit: false };
             let mut v = view([d, 0.0, 0.0], 100);
             v.position = [100.0, 0.0, 0.0];

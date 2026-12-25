@@ -12964,9 +12964,12 @@ impl Play {
                 let max = c.row.map_or(c.hp.max(1), |r| r.hit_points as i32);
                 self.monster_bar.arm(c.id, &c.name, width, c.hp.max(0), max, &self.monster_words);
             }
-            let damage = k.hit_damage(damage);
+            let (damage, stunned) = (k.hit_damage(damage), k.statuses.active(neopets_sim::status::STUN));
             c.hp -= damage;
-            c.pending_hit = Some(damage);
+            // (Stunned he does not flinch.)
+            if !stunned {
+                c.pending_hit = Some(damage);
+            }
             return;
         }
         // SPEC-0014 Incoming hits: the Ixi Chief's controller applies the hit (the hold, lava and
@@ -13067,14 +13070,17 @@ impl Play {
         }
     }
 
-    /// A status request to character i: the enemy's apply (SPEC-0029 Behavior 27.1); other
-    /// characters ignore it.
+    /// A status request to character i: the enemy's apply (SPEC-0029 Behavior 27.1), and the Werelupe King's (his target
+    /// type is 0, so no element is without effect); other characters ignore it.
     fn character_status(&mut self, i: usize, [code, d, a, t]: [i32; 4]) {
         let Some(c) = self.characters.get_mut(i) else { return };
-        if let Some(e) = c.enemy.as_mut() {
-            if e.apply_status(code, d, a, t) {
-                self.last_status = format!("status {code} on {} ({d} s, {a}, {t}) on tick {}", c.name, self.ticks);
-            }
+        let taken = match (c.enemy.as_mut(), c.king.as_mut()) {
+            (Some(e), _) => e.apply_status(code, d, a, t),
+            (_, Some(k)) => k.statuses.apply(0, code, d, a, t),
+            _ => false,
+        };
+        if taken {
+            self.last_status = format!("status {code} on {} ({d} s, {a}, {t}) on tick {}", c.name, self.ticks);
         }
     }
 
@@ -22173,6 +22179,18 @@ impl Play {
         for c in self.characters.iter_mut().filter(|c| c.pack == pack && c.king.is_some() && c.held) {
             c.anim.set_rate(1.0);
         }
+        // G14: the statuses of Motes run on him, a scene's hold or not; each poison and fire tick is a hit.
+        let mut hits = Vec::new();
+        for c in self.characters.iter_mut().filter(|c| c.pack == pack && !c.inactive && c.hp > 0) {
+            if let Some(k) = c.king.as_mut() {
+                hits.extend(k.statuses.tick().into_iter().flatten().map(|n| (c.id, n)));
+            }
+        }
+        for (id, amount) in hits {
+            if let Some(i) = self.characters.iter().position(|c| c.id == id) {
+                self.character_take_hit(i, amount, hero, "status ");
+            }
+        }
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.king.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
         let guarding = self.hero_guarding();
         for id in ids {
@@ -22209,7 +22227,8 @@ impl Play {
                 hero,
                 hero_facing: hf,
                 hero_guarding: guarding,
-                hero_down: st == hero_states::DEAD || matches!(st, 7..=11 | 0x2B..=0x2E),
+                // G3: the fallen hero alone sets off his triumph (a jump did, too, and he laughed his fight away).
+                hero_down: st == hero_states::DEAD,
                 hero_attacking: attacking,
                 hero_attack_state: st == 13,
                 was_hit: c.pending_hit.take().is_some(),
@@ -22299,9 +22318,9 @@ impl Play {
                 [dx / l, 0.0, dz / l]
             };
             for centre in &act.rings {
-                // The ring effect 415 at the boss's position.
+                // The ring effect 300 at the boss's position.
                 let table = self.effect_table.clone();
-                self.effects.one_shot(&table, 415, *centre, neopets_sim::effect::IDENTITY, &mut self.rng);
+                self.effects.one_shot(&table, neopets_sim::werelupe::RING_FX, *centre, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
             if let Some((damage, blocked)) = act.hero_damage {
                 self.boss_hit(damage as f32, 0.0, blocked, d, "the Werelupe King".into());
