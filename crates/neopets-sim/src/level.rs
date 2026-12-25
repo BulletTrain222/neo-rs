@@ -9721,6 +9721,9 @@ fn water_puzzle(routine: u8, s: &mut GameState) -> Vec<Action> {
                     v.extend(sel(3));
                     v.extend([on(18), off(33), on(34), play(34), wait(0.6), sound]);
                     s.set_word(p, 7, 0);
+                } else {
+                    // The gear stays where it is; the original forgets to draw it there.
+                    v.push(Action::InitObjOn { obj: if j3 == 2 { 21 } else { 18 }, end: true });
                 }
             } else {
                 s.set_word(p, 7, 0);
@@ -11563,14 +11566,16 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.push(Action::ReturnCamera { preset: 2, release: true });
         }
         // SPEC-0042 1079 handler T (triggers 0 and 1): no press: context 6; a press with item 18:
-        // the trigger's object sequence (index 0: objects 2, 1, 0; index 1: 7, 5, 4; word 1 busy);
+        // the trigger's object sequence (index 0: objects 2, 1, 0; index 1: 7, 5, 4; word 1 + index busy, each
+        // gate for itself: SPEC-0071 E7.1);
         // a press without it: line 0 and 311. The path's script group's effects start at the end.
         (1079, 1) if call.object => {
             if !(call.square && !state.talking) {
                 out.prompt = Some(6);
             } else if state.has_item(18) {
-                if state.word(pack, 1) == 0 {
-                    state.set_word(pack, 1, 1);
+                let busy = 1 + call.index as u8;
+                if state.word(pack, busy) == 0 {
+                    state.set_word(pack, busy, 1);
                     let (a, b, c) = if call.index == 1 { (7, 5, 4) } else { (2, 1, 0) };
                     out.actions.extend([
                         Action::WaitObj { obj: a },
@@ -11589,7 +11594,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                         Action::PlayAnim { obj: a, speed: 1.0, wait: false },
                         wait(0.5),
                         Action::CameraShakeMode { kind: 0, duration: 0.5, strength: 1.0 },
-                        Action::Bits { word: 1, set: 0, clear: 1 },
+                        Action::Bits { word: busy, set: 0, clear: 1 },
                         // The group of the path that ran (0 for index 0, 1 for index 1) starts.
                         Action::GroupEffects { group: call.index as usize },
                     ]);
@@ -12023,7 +12028,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // SPEC-0041 1078 plate script (triggers 3 to 8, entering, not attacking, the record's flag
         // clear): the plate down, the group's effects, the doors open, the record's camera the
         // first time; once the firer leaves Update closes them again unless the flag was set.
-        (1078, 3) if call.object && call.state == 1 && state.hero.sub == 0 => {
+        // (A crate does it as well as the hero: SPEC-0071 E6. Only pushed on, till he stood there himself, did the door open.)
+        (1078, 3) if call.state == 1 && (call.block >= 0 || call.object && state.hero.sub == 0) => {
             if let Some(r) = DOORS_1078.iter().position(|d| d.plate_trigger == call.index) {
                 let d = &DOORS_1078[r];
                 if !state.flag(d.flag) && state.word(pack, 40 + r as u8) == 0 {
@@ -15723,18 +15729,20 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 state.set_word(pack, 2, 0);
                 let next = |set: u32, ais: &[usize], stage: i32| {
                     let mut v = vec![wait(3.0), Action::LoadRegion { slot: 1, region: None }, Action::LoadRegion { slot: 1, region: Some(1123 + set) }];
-                    // SetAI_Agro and DisableInvisibility for each AI of the wave.
+                    // SetAI_Agro and DisableInvisibility for each AI of the wave (16, a Brute of the second one, is
+                    // forgotten in the original).
                     v.extend(ais.iter().flat_map(|&entity| [Action::Agro { entity }, Action::DisableInvisibility { entity }]));
                     v.push(Action::Bits { word: 2, set: stage, clear: !stage });
                     v
                 };
                 match w {
-                    1 => out.extend(next(4, &[14, 15, 13], 2)),
+                    1 => out.extend(next(4, &[14, 15, 13, 16], 2)),
                     2 => out.extend(next(5, &[17, 18], 3)),
                     _ => {
-                        state.set(320, true);
                         out.extend([
                             wait(3.0),
+                            // With 31 on, 320 takes the fallen away.
+                            Action::SetFlag { flag: 320, on: true },
                             Action::HoldHero,
                             Action::MoveHero { locator: 24 },
                             Action::DeactivateObj { obj: 5 },
@@ -15760,23 +15768,22 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 if b & 1 != 0 && b & 2 == 0 {
                     state.set_word(pack, 3, b | 2);
                     state.set_word(pack, 4, 1);
-                    state.queue_movie(52);
-                    state.set_level(4, false);
+                    // Movie 52 in the dark; the Sisters (level state 4 off) begin once he stands in the arena.
                     // SetToNormalCamera (SPEC-0043 1122 entry: (8.0, 3.14)).
-                    out.extend([Action::HoldHero, Action::FadeOut { seconds: 0.1, wait: true }, Action::BossFight { instance: 11 }, Action::MoveHero { locator: 26 }, Action::NormalCamera { distance: 8.0, angle: std::f32::consts::PI, release: true }]);
+                    out.extend([Action::HoldHero, Action::FadeOut { seconds: 0.1, wait: true }, Action::PlayFmv { movie: 52 }, Action::BossFight { instance: 11 }, Action::MoveHero { locator: 26 }, Action::NormalCamera { distance: 8.0, angle: std::f32::consts::PI, release: true }]);
                     out.extend((4..=18).map(|entity| Action::DeactivateEntity { entity }));
-                    out.extend([Action::InitObjOn { obj: 3, end: false }, Action::Equip { on: true }, Action::FadeIn { seconds: 0.5, wait: true }, wait(0.5), Action::Bits { word: 4, set: 0, clear: 1 }]);
+                    out.extend([Action::InitObjOn { obj: 3, end: false }, Action::Equip { on: true }, Action::FadeIn { seconds: 0.5, wait: true }, wait(0.5), Action::LevelState { flag: 4, on: false }, Action::Bits { word: 4, set: 0, clear: 1 }]);
                 } else if b & 4 != 0 && b & 8 == 0 {
                     state.set_word(pack, 3, b | 8);
                     state.queue_movie(53);
                 } else if b & 16 != 0 && state.word(pack, 5) == 0 {
                     state.set_word(pack, 5, 1);
-                    for f in [321, 93, 322] {
-                        state.set(f, true);
-                    }
-                    state.queue_movie(54);
                     state.blackboard.insert((2, 151), 50);
-                    out.extend([Action::FadeOut { seconds: 0.3, wait: true }, Action::ReplaceExterior { slot: 151, plane: -1 }]);
+                    // All in the dark, up to the next world: the movie queued before the fade cleared it, and the room was
+                    // shown again while 1300 loaded.
+                    out.push(Action::FadeOut { seconds: 0.3, wait: true });
+                    out.extend([321, 93, 322].map(|flag| Action::SetFlag { flag, on: true }));
+                    out.extend([Action::PlayFmv { movie: 54 }, Action::ReplaceExterior { slot: 151, plane: -1 }]);
                 } else {
                     if state.level(1) && b & 4 == 0 {
                         state.set_word(pack, 3, state.word(pack, 3) | 4);
@@ -23534,7 +23541,10 @@ mod tests {
         s.set_word(1122, 2, 2);
         assert!(on_update(1122, &mut s, false).contains(&Action::LoadRegion { slot: 1, region: Some(1128) }));
         s.set_word(1122, 2, 3);
-        assert!(on_update(1122, &mut s, false).contains(&Action::MoveHero { locator: 24 }) && s.flag(320));
+        // 320 comes three seconds into the ending: with 31 on it takes the fallen away.
+        let end = on_update(1122, &mut s, false);
+        assert!(end.contains(&Action::MoveHero { locator: 24 }) && end.contains(&Action::SetFlag { flag: 320, on: true }) && !s.flag(320));
+        s.set(320, true);
         // Entity 8 with 24 set: lines 25, 26, 27.
         s.set(24, true);
         assert_eq!(on_talk(1122, 8, &mut s), vec![Action::Talk { line: 25 }]);
@@ -23548,8 +23558,13 @@ mod tests {
         s.set_word(1122, 4, 0);
         s.set_level(2, true);
         on_update(1122, &mut s, false);
-        assert!(on_update(1122, &mut s, false).contains(&Action::ReplaceExterior { slot: 151, plane: -1 }));
-        assert!(s.flag(321) && s.flag(322));
+        // In the dark, up to the next world: the flags, the movie, then 1300.
+        let end = on_update(1122, &mut s, false);
+        let at = |a: Action| end.iter().position(|x| *x == a).unwrap();
+        assert!(at(Action::SetFlag { flag: 321, on: true }) < at(Action::PlayFmv { movie: 54 }) && end.contains(&Action::SetFlag { flag: 322, on: true }));
+        assert_eq!(end.last(), Some(&Action::ReplaceExterior { slot: 151, plane: -1 }));
+        let dark = end.iter().position(|x| matches!(x, Action::FadeOut { wait: true, .. })).unwrap();
+        assert!(dark < at(Action::SetFlag { flag: 321, on: true }));
     }
 
     #[test]
@@ -25357,7 +25372,9 @@ mod tests {
         s.give(18, 1);
         let out = on_trigger(1079, 1, press(1), &mut s).actions;
         assert_eq!(&out[..3], &[Action::WaitObj { obj: 7 }, Action::DeactivateObj { obj: 7 }, Action::InitObjOn { obj: 5, end: false }]);
-        assert!(on_trigger(1079, 1, press(0), &mut s).actions.is_empty());
+        assert!(on_trigger(1079, 1, press(1), &mut s).actions.is_empty());
+        // The other gate has its own busy word.
+        assert_eq!(on_trigger(1079, 1, press(0), &mut s).actions[0], Action::WaitObj { obj: 2 });
     }
 
     #[test]
