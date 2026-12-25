@@ -4022,7 +4022,12 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         }
         // SPEC-0039 1133 thread 1: set 1 with flag 10, else set 0; then SetToNormalCamera(5.0,
         // 0.0, true) in every case.
-        1133 => vec![Action::LoadRegion { slot: 0, region: Some(1133 + 1 + state.flag(10) as u32) }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }],
+        // Thread 2: Rognus's greeting, once per entry.
+        1133 => {
+            let mut v = vec![Action::LoadRegion { slot: 0, region: Some(1133 + 1 + state.flag(10) as u32) }, Action::NormalCamera { distance: 5.0, angle: 0.0, release: true }];
+            v.extend(arrival_line(pack, state));
+            v
+        }
         _ => Vec::new(),
     }
 }
@@ -5895,29 +5900,27 @@ fn enter_interior(pack: u32, s: &mut GameState) -> Vec<Action> {
             if f(s, 301) && s.has_item(124) {
                 return say(35);
             }
-            let a = if f(s, 301) { 0 } else if f(s, 216) { 2 } else if f(s, 202) { 4 } else if f(s, 150) { 6 } else { 8 };
-            turn(s, a, 2)
-        }
-        1172 => {
-            let line = if f(s, 301) { 0 } else if f(s, 216) { 2 } else if f(s, 202) { 4 } else if f(s, 150) { 6 } else if f(s, 7) { 7 } else { 8 };
-            vec![Action::Message { line }]
+            // The routine runs twice on entering, so the second line of the pair is the one read (SPEC-0070 B9.1).
+            say(if f(s, 301) { 1 } else if f(s, 216) { 3 } else if f(s, 202) { 5 } else if f(s, 150) { 7 } else { 9 })
         }
         _ => Vec::new(),
     }
 }
 
-/// SPEC-0039 thread 2 of 1136, 1140, 1143 and 1172: one line on arrival, the first line of the first
+/// SPEC-0039 thread 2 of 1133, 1136, 1140, 1143 and 1172: one line on arrival, the first line of the first
 /// matching branch (the counters start at 0 on every entry). 1172's has no talk partner.
 fn arrival_line(pack: u32, s: &GameState) -> Vec<Action> {
     let f = |n| s.flag(n);
     let line = match pack {
         1136 => [(f(301), 0), (f(216), 2), (f(491) && !f(492), 4), (f(490) && !f(491), 5), (f(202), 7), (f(150), 9), (f(7), 11)].iter().find(|c| c.0).map(|c| c.1),
+        // SPEC-0070 B9.2.
+        1133 => Some([(301, 0), (216, 2), (202, 4), (150, 6), (141, 8), (139, 10)].iter().find(|c| f(c.0)).map_or(12, |c| c.1)),
         1140 => [(f(301), 36), (f(216), 1), (f(481) && !f(483), 3), (f(202), 5), (f(150), 7), (f(7), 9)].iter().find(|c| c.0).map(|c| c.1),
         1143 => [(f(301), 0), (f(216), 2), (f(386) && !f(387), 4), (f(202), 6), (f(150), 8), (f(7), 10)].iter().find(|c| c.0).map(|c| c.1),
         _ => [(f(301), 0), (f(216), 2), (f(202), 4), (f(150), 6), (f(7), 8)].iter().find(|c| c.0).map(|c| c.1),
     };
     let Some(line) = line else { return Vec::new() };
-    let entity = if matches!(pack, 1136 | 1143) && f(10) { 1 } else { 0 };
+    let entity = if matches!(pack, 1133 | 1136 | 1143) && f(10) { 1 } else { 0 };
     if pack == 1172 {
         vec![Action::WaitLoads, Action::Message { line }]
     } else {
@@ -20712,6 +20715,9 @@ pub fn proximity_routine(pack: u32, entity: usize) -> Option<u8> {
         // 1014: routine 0 on 0 and 2, routine 1 on 1 and 3. 1136 and 1143 use entity 1 with
         // flag 10, which this table cannot read, so both are routed.
         (748 | 776 | 859 | 1131 | 1140 | 1172, 0) => Some(0),
+        // With flag 10 Morag is entity 1 of her other set; the original keeps the talk on entity 0, so she can't be spoken
+        // to and the Magic Skull's quest waits (SPEC-0039 calls it an error).
+        (1140, 1) => Some(0),
         (1005 | 1008 | 1011 | 1020 | 1136 | 1143, 0 | 1) => Some(0),
         (1014, 0 | 2) => Some(0),
         (1014, 1 | 3) => Some(1),
@@ -21407,9 +21413,11 @@ fn cascade(state: &GameState, rot: &mut Rotation, list: &[(u16, Lines)]) -> Opti
 
 /// SPEC-0045 909 routine A (entities 37 to 42; Tor's lines of the x/y pairs).
 fn farm_routine_a(s: &mut GameState, rot: &mut Rotation) -> Option<u16> {
+    // Under 302 and 278 each hero has their own line, Roberta's the next one after Tor's (here and in routine B).
+    let r = (s.hero.selected != 0) as u16;
     let story = [
-        (302, cycle(&[0, 2, 4])),
-        (278, cycle(&[6, 8, 10])),
+        (302, cycle(&[r, 2 + r, 4 + r])),
+        (278, cycle(&[6 + r, 8 + r, 10 + r])),
         (216, cycle(&[12, 13, 14])),
         (202, cycle(&[15, 16, 17])),
         (193, cycle(&[18, 19, 20])),
@@ -21444,24 +21452,25 @@ fn farm_routine_a(s: &mut GameState, rot: &mut Rotation) -> Option<u16> {
 
 /// SPEC-0045 909 routine B (entities 43 to 50).
 fn farm_routine_b(s: &mut GameState, rot: &mut Rotation) -> Option<u16> {
+    let r = (s.hero.selected != 0) as u16;
     if s.flag(587) && !s.flag(588) {
         s.items.remove(&85);
         *s.items.entry(86).or_insert(0) += 1;
         s.set(588, true);
-        return rot.pick(0, &Lines::One(53));
+        return rot.pick(0, &Lines::One(53 + r));
     }
     if s.flag(516) && !s.flag(518) {
         if s.has_item(76) {
             s.items.remove(&74);
             s.items.remove(&76);
             s.set(518, true);
-            return rot.pick(1, &Lines::One(55));
+            return rot.pick(1, &Lines::One(55 + r));
         }
-        return rot.pick(2, &Lines::One(57));
+        return rot.pick(2, &Lines::One(57 + r));
     }
     let story = [
-        (302, cycle(&[59, 61, 63])),
-        (278, cycle(&[65, 67, 69])),
+        (302, cycle(&[59 + r, 61 + r, 63 + r])),
+        (278, cycle(&[65 + r, 67 + r, 69 + r])),
         (216, cycle(&[71, 72, 73])),
         (202, cycle(&[74, 75, 76])),
         (193, cycle(&[77, 78, 79])),
@@ -21507,9 +21516,11 @@ fn farm_routine_b(s: &mut GameState, rot: &mut Rotation) -> Option<u16> {
 
 /// SPEC-0045 909 routine C (entities 31 to 36). The second flag-110 test is dead (line 156).
 fn farm_routine_c(s: &mut GameState, rot: &mut Rotation) -> Option<u16> {
+    // Roberta's three lines come after Tor's three.
+    let r = 3 * (s.hero.selected != 0) as u16;
     let story = [
-        (302, cycle(&[112, 113, 114])),
-        (278, cycle(&[118, 119, 120])),
+        (302, cycle(&[112 + r, 113 + r, 114 + r])),
+        (278, cycle(&[118 + r, 119 + r, 120 + r])),
         (216, cycle(&[124, 125, 126])),
         (202, cycle(&[127, 128, 129])),
         (193, cycle(&[130, 131, 132])),
