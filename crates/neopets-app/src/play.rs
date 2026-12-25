@@ -5565,6 +5565,19 @@ impl Play {
     /// Make the other world current and land on its plane k (teleport landing).
     fn land_in_other(&mut self, k: i32, reverse: bool, upright: bool) -> bool {
         let Some(landing) = self.other.as_ref().and_then(|o| o.landing(k, reverse, upright)) else { return false };
+        self.land_other_at(landing)
+    }
+
+    /// An interior's exit door that names no door of its exterior (1405, 1409, 1419 and 1425 name one at or above the
+    /// exterior's count): the exterior's entry record 0, zero facing +z without one; its activate-world routine then
+    /// puts the hero at the entrance he used (SPEC-0006 Where an interior's own exit door leads).
+    fn land_at_entry(&mut self) -> bool {
+        let Some(o) = self.other.as_ref() else { return false };
+        let landing = o.entries.first().map_or(([0.0; 3], [0.0, 0.0, 1.0]), |&(l, g)| (o.snap(l, 8.0), g));
+        self.land_other_at(landing)
+    }
+
+    fn land_other_at(&mut self, landing: ([f32; 3], [f32; 3])) -> bool {
         if let Some(o) = self.other.take() {
             self.other = Some(std::mem::replace(&mut self.world, o));
         }
@@ -7971,7 +7984,7 @@ impl Play {
                     Some(n) if land => n as i32,
                     _ => e,
                 };
-                if self.land_in_other(e, false, true) {
+                if self.land_in_other(e, false, true) || self.land_at_entry() {
                     self.state.switch_levels(self.world.pack);
                     if let Some(t) = self.interior_t.take() {
                         self.job = Some(Job::ReloadTransition(t));
