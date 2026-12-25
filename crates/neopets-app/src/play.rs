@@ -5746,6 +5746,46 @@ impl Play {
         }
     }
 
+    /// The characters push each other apart (SPEC-0040 Behavior 11, the region characters' branch, and Behavior 14A
+    /// branch 1: after each one's hold on its walk mesh). Everybody's turn comes after all have moved here, not each one's
+    /// own right after his step. Left where they are, though the others are pushed out of them: characters a scene holds,
+    /// and townsfolk who stand (this build places them by hand and gives them no motion of their own).
+    fn bodies_step(&mut self) {
+        if crate::envs::var_os("NEOPETS_NO_BODY_PUSH").is_some() {
+            return;
+        }
+        let pack = self.world.pack;
+        let (pet, carried, ridden) = (self.pet_char, self.player.carried, self.ridden());
+        let mut who = Vec::new();
+        let mut bodies = Vec::new();
+        for (i, c) in self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !c.inactive && c.dying.is_none() && c.hp > 0) {
+            let Some(r) = c.row.filter(|_| Some(c.id) != pet && Some(c.id) != carried && Some(c.id) != ridden && !c.enemy.as_ref().is_some_and(|e| e.is_dead())) else { continue };
+            let solid = c.enemy.as_ref().is_none_or(|e| e.collidable(c.ghost.is_some(), c.anim.clip_state().action))
+                && c.miamouse.is_none()
+                && c.whinny.as_ref().is_none_or(|w| w.mode != neopets_sim::whinny::Mode::Lead)
+                && c.boss.as_ref().is_none_or(|b| !buried(b));
+            if !solid {
+                continue;
+            }
+            let moves = !c.held && c.walker.as_ref().is_some_and(|wk| c.townsfolk.is_none() || wk.last_step > 1e-4);
+            who.push(i);
+            bodies.push(contact::Body { at: c.position, radius: r.radius, height: r.height, moves });
+        }
+        let touched = contact::push_apart(&mut bodies);
+        for ((i, b), _) in who.into_iter().zip(bodies).zip(touched).filter(|x| x.1) {
+            let c = &mut self.characters[i];
+            if let Some(wk) = c.walker.as_mut() {
+                wk.contact |= 128;
+                if b.moves {
+                    wk.body.position[0] = b.at[0];
+                    wk.body.position[2] = b.at[2];
+                    c.position[0] = b.at[0];
+                    c.position[2] = b.at[2];
+                }
+            }
+        }
+    }
+
     /// SPEC-0018 Breakable cylinders against characters, for the region characters and enemies of
     /// the current world (the petpet does not walk the list): the fixed 1.0 by 3.5 body, out to
     /// r + 1.0 (Medium-High in the spec).
@@ -18387,6 +18427,7 @@ impl Play {
         self.mice_step();
         self.with_boss_target(Self::cloud_beast_step);
         self.enemies_step();
+        self.bodies_step();
         self.pending_navmesh_step();
         self.lock_step();
         self.npc_block_step();

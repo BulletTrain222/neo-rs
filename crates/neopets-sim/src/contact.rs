@@ -233,6 +233,41 @@ pub fn upright_cylinder_push(p: Vec3, owner_r: f32, owner_h: f32, base: Vec3, le
     Some(([n[0] * depth, 0.0, n[2] * depth], n))
 }
 
+/// A region character's body in the push between characters: its feet, radius and height, and whether the push moves it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub at: Vec3,
+    pub radius: f32,
+    pub height: f32,
+    pub moves: bool,
+}
+
+/// SPEC-0040 Behavior 11, the region characters' branch: each body that moves, in list order, is pushed level out of every
+/// other body whose centre is under 20 units away, by the whole overlap of the two upright cylinders; two that stand on
+/// one axis stay. The flags say which bodies were touched. Heroes are not in the list: they never push a character here.
+pub fn push_apart(bodies: &mut [Body]) -> Vec<bool> {
+    let mut touched = vec![false; bodies.len()];
+    for i in (0..bodies.len()).filter(|&i| bodies[i].moves).collect::<Vec<_>>() {
+        for j in 0..bodies.len() {
+            let (a, b) = (bodies[i], bodies[j]);
+            if i == j || (0..3).map(|k| (a.at[k] - b.at[k]).powi(2)).sum::<f32>() >= 400.0 {
+                continue;
+            }
+            let (dx, dz) = (a.at[0] - b.at[0], a.at[2] - b.at[2]);
+            let l = dx.hypot(dz);
+            let up = (a.at[1] + 0.5 * a.height - b.at[1] - 0.5 * b.height).abs();
+            let depth = a.radius + b.radius - l;
+            if depth <= 0.0 || up > 0.5 * (a.height + b.height) || l < 1e-4 {
+                continue;
+            }
+            bodies[i].at[0] += dx / l * depth;
+            bodies[i].at[2] += dz / l * depth;
+            (touched[i], touched[j]) = (true, true);
+        }
+    }
+    touched
+}
+
 /// SPEC-0018 Cylinders (kind 3) against the hero for a record whose axis is not upright: contact
 /// is the general branch of the finite cylinder test (`combat::finite_overlap`, the record as
 /// shape A, the owner's upright body, feet `p`, radius `owner_r`, height `owner_h`, as shape B).
@@ -663,6 +698,23 @@ mod landing_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn characters_push_apart() {
+        use super::{Body, push_apart};
+        // Two Bandits (radius 2.0) set 3.0 apart are 4.0 apart after the first one's turn, and the second stays.
+        let body = |x: f32, y: f32, moves: bool| Body { at: [x, y, 0.0], radius: 2.0, height: 5.0, moves };
+        let mut two = [body(0.0, 0.0, true), body(3.0, 0.0, true)];
+        assert_eq!(push_apart(&mut two), [true, true]);
+        assert_eq!((two[0].at, two[1].at), ([-1.0, 0.0, 0.0], [3.0, 0.0, 0.0]));
+        // One that is not moved still pushes and is touched.
+        let mut stands = [body(0.0, 0.0, false), body(3.0, 0.0, true), body(60.0, 0.0, true)];
+        assert_eq!(push_apart(&mut stands), [true, true, false]);
+        assert_eq!((stands[0].at[0], stands[1].at[0]), (0.0, 4.0));
+        // On one axis, or one above the other: no push.
+        let mut same = [body(1.0, 0.0, true), body(1.0, 0.0, true), body(2.0, 9.0, true)];
+        assert_eq!(push_apart(&mut same), [false; 3]);
+    }
+
     #[test]
     fn flat_wall_vectors() {
         // SPEC-0018 wall test vector: N = (0, 0, 1), the plane at z = 10, A extent 20 from x = 0,
