@@ -20179,11 +20179,11 @@ impl Play {
                         }
                     }
                 }
-                neopets_sim::projectile::Event::Summon { key, at, owner } => {
+                neopets_sim::projectile::Event::Summon { key, at, owner, toward } => {
                     self.summon_owner = owner;
                     // SPEC-0029 Behavior 31 source 3: a world-level request at the landing point,
-                    // facing the hero (the shot's forward axis is not kept).
-                    let to = [hero[0] - at[0], 0.0, hero[2] - at[2]];
+                    // facing the way the shot was launched (R-0390).
+                    let to = [toward[0], 0.0, toward[2]];
                     let pack = self.world.pack;
                     self.summon(pack, None, key as i16, at, unit(to), None, false);
                 }

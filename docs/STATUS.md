@@ -2994,6 +2994,7 @@
 - **Confusion (SPEC-0038 outer state 11; December 2026 specs):** the random turn comes before the walking step's own, and the attack choice runs only within the two radii. Unit test `confusion_wanders_then_recovers`.
 - **The hero's swing as enemies see it (SPEC-0038 Melee defence, Behavior 27; December 2026 specs):** the query is on in Tor's attack states 10 and 11 too (no class), Roberta's spins block from every side, a blocked swing plays the blocked cue (not for a kind-2 charge or a grab), and the back-off direction is level. Not checked by ear.
 - **Sight and shot lines (SPEC-0038 Behavior 3, SPEC-0064; December 2026 specs):** the wall type that only stops walkers (6) blocks both. By reading; no picture looked at.
+- **Lobbed summons (SPEC-0064 Seed spawn; December 2026 specs):** the summoned character faces along the shot's launch direction.
 
 ## Verified
 
