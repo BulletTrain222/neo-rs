@@ -29785,6 +29785,7 @@ impl Play {
         s.more_listeners = more;
         self.hero_sounds();
         self.creature_sounds();
+        self.heavy_steps();
         self.emitters();
         self.user_loops_step();
         let finished = std::mem::take(&mut self.sound_finished);
@@ -29977,6 +29978,37 @@ impl Play {
     /// main tables name are held in slots 6 to 24 while referenced; a character whose animation
     /// changes to one with a sound word plays its cue once at its position, or keeps a
     /// keep-alive voice refreshed while that animation stays current.
+    /// The heavy enemies' footsteps (SPEC-0029 Behavior 32): on a new frame of the clip with a footstep bit (0x80, 0x100),
+    /// the camera shakes and the pad rumbles by the row's two classes and the way from the camera.
+    fn heavy_steps(&mut self) {
+        let eye = self.camera().0;
+        let pack = self.world.pack;
+        let mut steps = Vec::new();
+        for c in self.characters.iter_mut() {
+            let Some(r) = c.row.filter(|r| r.step_shake != 0 || r.step_rumble != 0) else { continue };
+            if c.pack != pack || c.inactive {
+                c.step_frame = None;
+                continue;
+            }
+            let now = c.anim.layer0();
+            if now != c.step_frame && c.step_frame.is_some() && c.anim.passed_bits(c.step_frame) & 0x180 != 0 {
+                let d2 = (0..3).map(|k| (c.position[k] - eye[k]).powi(2)).sum::<f32>();
+                steps.push((step_class(r.step_shake, [0.5, 1.0, 1.5]), step_class(r.step_rumble, [0.5, 0.75, 1.0]), d2));
+            }
+            c.step_frame = now;
+        }
+        for (shake, pad, d2) in steps {
+            let s = neopets_sim::rumble::falloff(shake, 10.0, 50.0, d2);
+            if s > 0.0 {
+                self.shake.start_mode(0, 1.0, s);
+            }
+            let m = neopets_sim::rumble::falloff(pad, 1.0, 30.0, d2);
+            if m > 0.0 {
+                self.player.rumble.request(&self.rumble_presets, 0, 1.0, m);
+            }
+        }
+    }
+
     fn creature_sounds(&mut self) {
         use neopets_sim::sound::{Play, SLOTS};
         let mut wanted: Vec<u32> = self.characters.iter().flat_map(|c| c.sound_blocks.iter().copied()).collect();
@@ -30027,11 +30059,20 @@ impl Play {
                 println!("CREATURE ACTION tick {}: {} (id {}) {:?} -> {action} progress {:.2} enemy {:?} at {:.2?} hero {:.2?} sight blockers {:?}", self.ticks, c.name, c.id, c.sound_action, c.anim.clip_state().progress, e, c.position, hero, blockers);
             }
             c.sound_action = Some(action);
+            // SPEC-0005 Cue start frame: a cue starts at its own key of the clip, once per loop (a cue of key 0 at once).
+            // The original can start one twice, on the change by the old clip's key: its bug, not kept.
+            let (key, _, step) = c.anim.layer0_window().unwrap_or((0.0, 0.0, 0.0));
+            let last = if changed { -1.0 } else { c.sound_key };
+            c.sound_key = if changed { -1.0 } else { key };
             let Some(w) = c.anim.sound_word(action) else { continue };
             let (Some(block), Some((cue, keep))) = (crate::character::sound_block(w), crate::character::sound_cue(w)) else { continue };
-            if changed || keep {
+            let from = crate::character::sound_start(w);
+            // (Round a loop's end the keys left to it still count.)
+            let passed = if key >= last { last < from && from <= key } else { from <= key || (last < from && from <= last + step) };
+            let starts = if from == 0.0 { changed } else { !changed && passed };
+            if starts || keep {
                 // NEOPETS_TRACE_CREATURE_SOUNDS: each creature animation sound (diagnostic).
-                if changed && crate::envs::var_os("NEOPETS_TRACE_CREATURE_SOUNDS").is_some() {
+                if starts && crate::envs::var_os("NEOPETS_TRACE_CREATURE_SOUNDS").is_some() {
                     println!("CREATURE tick {}: {} (id {}, type {}) action {action} plays {block}:{cue} keep {keep}", self.ticks, c.name, c.id, c.pet_type);
                 }
                 plays.push((block, cue, keep, c.position, c.id));
@@ -32477,6 +32518,27 @@ pub struct BoxWords {
 }
 
 /// The sim's monster-row values from the disc row (SPEC-0038 Layout section 2).
+/// The strength of a heavy enemy's footstep by its row's class: 0 none, 1 to 3 by `by`, any other 1.0.
+fn step_class(class: u16, by: [f32; 3]) -> f32 {
+    match class {
+        0 => 0.0,
+        1..=3 => by[class as usize - 1],
+        _ => 1.0,
+    }
+}
+
+/// The middle of the box round a body's joints, at the height `y` held between its bottom and top.
+fn joint_middle(joints: &[[f32; 3]], y: f32) -> Option<[f32; 3]> {
+    let (mut lo, mut hi) = (*joints.first()?, *joints.first()?);
+    for j in joints {
+        for k in 0..3 {
+            lo[k] = lo[k].min(j[k]);
+            hi[k] = hi[k].max(j[k]);
+        }
+    }
+    Some([0.5 * (lo[0] + hi[0]), y.clamp(lo[1], hi[1]), 0.5 * (lo[2] + hi[2])])
+}
+
 fn params(r: &neopets_data::monster::Row, t: &neopets_data::monster::Tuning) -> enemy::Params {
     let slot = |s: &neopets_data::monster::AttackSlot| enemy::Slot {
         kind: s.kind,

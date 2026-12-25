@@ -47,6 +47,9 @@ pub struct Row {
     /// The target type T (Alignment, +0x3C; SPEC-0029 Layout 4): 0 none, 1 to 7 the Mote
     /// element classes of the match rule (SPEC-0036 Damage).
     pub target_type: i16,
+    /// The footsteps' camera shake and rumble classes (+0xB8, +0xBA; SPEC-0029 Behavior 32), 0 none.
+    pub step_shake: u16,
+    pub step_rumble: u16,
 }
 
 /// One attack slot k of a row (SPEC-0038 Layout section 2).
@@ -386,6 +389,8 @@ impl MonsterTable {
             ghost,
             voice_set: i16_at(&self.companions, c + 0x14).unwrap_or(-1),
             target_type: i16_at(&self.rows, r + 0x3C)?,
+            step_shake: i16_at(&self.rows, r + 0xB8)? as u16,
+            step_rumble: i16_at(&self.rows, r + 0xBA)? as u16,
             radius: f32_at(&self.rows, r + 0x28)?,
             height: f32_at(&self.rows, r + 0x2C)?,
             hit_points: u16::from_le_bytes(self.rows.get(r + 0x30..r + 0x32)?.try_into().ok()?),

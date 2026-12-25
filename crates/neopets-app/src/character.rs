@@ -730,6 +730,16 @@ impl HeroAnim {
         Some((f.current?, f.record.cursor() as i32))
     }
 
+    /// The frame bits of the main layer's keys passed since `last` (its clip and key then): the keys after it up to the
+    /// current one in the same clip, else the current one alone.
+    pub fn passed_bits(&self, last: Option<(usize, i32)>) -> u32 {
+        let Some(f) = self.families.first() else { return 0 };
+        let Some((c, now)) = self.layer0() else { return 0 };
+        let from = last.filter(|&(k, t)| k == c && t < now).map_or(now, |(_, t)| t + 1);
+        let bits = &f.data.clips[c].frame_bits;
+        (from.max(0)..=now).filter_map(|t| bits.get(t as usize)).fold(0, |a, b| a | b)
+    }
+
     /// Table-B frame bits on the current frame of every family's playing clip, ORed (the
     /// attack window query of SPEC-0005/SPEC-0036, single-frame form).
     pub fn frame_bits(&self) -> u32 {
@@ -956,6 +966,11 @@ pub fn sound_block(w: u32) -> Option<u32> {
     }
 }
 
+/// The key of the clip at which a packed sound word's cue starts (bits 20 to 30; SPEC-0005 Cue start frame).
+pub fn sound_start(w: u32) -> f32 {
+    ((w >> 20) & 0x7FF) as f32
+}
+
 /// The cue of a packed sound word (bits 11 to 19; 511 none) and its keep-alive bit (31).
 pub fn sound_cue(w: u32) -> Option<(i32, bool)> {
     let cue = (w >> 11) & 0x1FF;
@@ -984,6 +999,9 @@ mod sound_word_tests {
         // 0x80002101: index 1, group 1, cue 4, keep-alive: block 351, cue 4.
         assert_eq!(sound_block(0x8000_2101), Some(351));
         assert_eq!(sound_cue(0x8000_2101), Some((4, true)));
+        assert_eq!(sound_start(0x8000_2101), 0.0);
+        // Key 10 beside the same cue.
+        assert_eq!((sound_start(0x00A0_2101), sound_cue(0x00A0_2101)), (10.0, Some((4, false))));
         assert_eq!(sound_block(0x0000_21FF), None);
     }
 }
