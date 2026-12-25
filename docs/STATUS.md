@@ -2984,6 +2984,7 @@
 - **GS pixel formats (groundwork for M3, public hardware documentation only):** `neopets_data::gs::decode` turns linear PSMCT32, PSMCT16, PSMT8, and PSMT4 pixels (with 32- or 16-bit palettes, CSM1 or linear) into straight RGBA8, with GS alpha scaling (0x80 = opaque) and TEXA handling for 16-bit alpha. Size-checked (1..=1024 per side), no panics on short input. Not covered: PSMCT24, GS memory swizzled layouts, mipmaps. Whether the game uses any of these, and how, still needs R-0003.
 - **Viewer test pattern:** a 64Ã—64 4-bit indexed pattern generated in code is decoded through `gs` and shown on a quad, labeled synthetic. `--screenshot <png>` captures the window after 4 s of real time (render pipelines compile asynchronously, so earlier frames show no meshes), and `--hide-hud` starts with the HUD hidden. The HUD uses ASCII separators because Bevy's built-in font lacks `â€¢` and `â€”`.
 - **Clean-room split (M1):** research tooling moved to `../neopets-research/`; `specs/` channel, request list, template, and spec audit added. See docs/CLEAN_ROOM.md.
+- **World packs' own effect groups (SPEC-0034 section 6; December 2026 specs):** packs 906, 1246, 1250 and 1254 hold an effect group of their own; it joins the effect table with new ids at the world's load, with its own pictures, and its standing effects follow the placed records. Unit test in effect.rs. Not compared with the original by eye.
 
 ## Verified
 

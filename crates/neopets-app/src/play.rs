@@ -798,7 +798,12 @@ impl World {
                 };
                 neopets_data::travel::module_payload(&bytes, &chain.chunks).filter(|_| !at.is_empty()).and_then(|m| m.get(at)).map(<[u8]>::to_vec).unwrap_or_default()
             },
-            placed_effects: neopets_data::effect::placed(&bytes, &chain.chunks),
+            // The pack's own standing effects come after its placed records, whose slots the scripts name.
+            placed_effects: {
+                let mut p = neopets_data::effect::placed(&bytes, &chain.chunks);
+                p.extend(neopets_data::effect::pack_standing(&bytes, &chain.chunks, pack));
+                p
+            },
             patches: neopets_data::foliage::patches(&bytes, &chain.chunks),
             lights: neopets_data::light::light_sets(&bytes, &chain.chunks).iter().map(light_record).collect(),
             world_id: world_id(boot, pack),
@@ -4380,8 +4385,23 @@ impl Play {
             let bytes = index.read(disc, neopets_data::effect::RESOURCE)?;
             let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
             let range = neopets_data::effect::table_in_chain(&bytes, &chain.chunks).ok_or("Resource 9 has no effect table")?;
-            let table = neopets_sim::effect::EffectTable::parse(&bytes[range])?;
-            (std::sync::Arc::new(table), std::sync::Arc::new(neopets_data::effect::group_images(&bytes, &chain.chunks)?))
+            let mut table = neopets_sim::effect::EffectTable::parse(&bytes[range])?;
+            let mut images = neopets_data::effect::group_images(&bytes, &chain.chunks)?;
+            // Four world packs hold an effect group of their own, whose definitions stand in the world (SPEC-0034
+            // section 6): they join the table under ids of their own, with the pack's own materials.
+            for pack in neopets_data::effect::PACK_GROUPS {
+                let bytes = index.read(disc, pack)?;
+                let chain = neopets_data::resource::walk_chunks(&bytes, None)?;
+                let Some(range) = neopets_data::effect::table_in_chain(&bytes, &chain.chunks) else { continue };
+                let own = neopets_sim::effect::EffectTable::parse(&bytes[range])?;
+                let mut used: Vec<usize> = own.nodes.iter().filter_map(|n| n.material).collect();
+                used.sort_unstable();
+                used.dedup();
+                let first = images.len();
+                images.extend(neopets_data::effect::some_group_images(&bytes, &chain.chunks, &used)?);
+                table.append(own, |k| neopets_data::effect::pack_effect_id(pack, k), |m| used.binary_search(&m).ok().map(|k| first + k));
+            }
+            (std::sync::Arc::new(table), std::sync::Arc::new(images))
         };
         let dust_ids: Vec<i32> = words(0x0031_50A8, 28)?.into_iter().map(|w| w as i32).collect();
         let magic = neopets_sim::mote::Magic::new(words(neopets_sim::mote::MAGIC_AT, neopets_sim::mote::MAGIC_WORDS)?.into_iter().map(|w| w as i32).collect());

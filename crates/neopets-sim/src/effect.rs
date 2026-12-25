@@ -259,6 +259,17 @@ impl EffectTable {
         Ok(Self { definitions, nodes, a, b, c, children, child_chunks })
     }
 
+    /// Adds a world pack's own effect group (SPEC-0034 section 6, Pack-local effect groups): its definition k gets the
+    /// id `id(k)`, and its nodes' material groups are taken through `material`. Such a group has no child models.
+    pub fn append(&mut self, own: EffectTable, id: impl Fn(usize) -> i32, material: impl Fn(usize) -> Option<usize>) {
+        let (nodes, a, b, c) = (self.nodes.len(), self.a.len(), self.b.len(), self.c.len());
+        self.definitions.extend(own.definitions.into_iter().enumerate().map(|(k, d)| Definition { id: id(k), nodes: d.nodes.iter().map(|n| n + nodes).collect(), ..d }));
+        self.nodes.extend(own.nodes.into_iter().map(|n| Node { a: n.a + a, b: n.b + b, c: n.c + c, material: n.material.and_then(&material), child: -1, ..n }));
+        self.a.extend(own.a);
+        self.b.extend(own.b);
+        self.c.extend(own.c);
+    }
+
     /// The first definition with this id (2.7).
     pub fn find(&self, id: i32) -> Option<usize> {
         self.definitions.iter().position(|d| d.id == id)
@@ -1731,6 +1742,20 @@ mod tests {
     }
 
     /// One child, two nodes, two definitions, one A, one B and one C record.
+    /// A world pack's own group joins the table: new ids, its nodes on its own records, its materials moved.
+    #[test]
+    fn a_packs_group_joins_the_table() {
+        let mut t = table(record_a(0.2, 3, 0.3, false), [1.0; 4]);
+        let (before, own) = (t.clone(), table(record_a(0.2, 3, 0.3, false), [1.0; 4]));
+        t.append(own, |k| 9000 + k as i32, |m| (m == 18).then_some(77));
+        assert_eq!((t.definitions.len(), t.nodes.len(), t.a.len(), t.b.len(), t.c.len()), (2 * before.definitions.len(), 2 * before.nodes.len(), 2 * before.a.len(), 2 * before.b.len(), 2 * before.c.len()));
+        let d = &t.definitions[t.find(9000).unwrap()];
+        let n = &t.nodes[d.nodes[0]];
+        assert_eq!((d.nodes[0], n.a, n.b, n.c, n.material), (before.nodes.len(), before.a.len(), before.b.len(), before.c.len(), Some(77)));
+        // Resource 9's own definitions stay as they were.
+        assert_eq!(t.definitions[..before.definitions.len()], before.definitions[..]);
+    }
+
     #[test]
     fn parses_synthetic_table() {
         let (a_at, b_at, c_at) = (0x20, 0x20 + A_SIZE, 0x20 + A_SIZE + B_SIZE);
