@@ -401,6 +401,12 @@ impl Walker {
         (self.probe_cursor, self.met) = (cursor, met);
         let (t, g) = self.goal(m, w, aside);
         let Some(t) = t else { return Gait::Idle };
+        // A goal off the mesh: the search for the triangle nearest to it overwrites both remembered triangles on every
+        // tick, so the step always counts as a change, one turn of 0.1 (SPEC-0038 Behavior 51 item 6). The triangle the
+        // character stands in is kept all the same (report 224).
+        if !self.latch && t != c {
+            (self.c0, self.t0) = (None, None);
+        }
         let d = hdist(p, g);
         if self.c0 == Some(c) && t == c {
             self.t0 = Some(c);
