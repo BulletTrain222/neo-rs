@@ -2433,8 +2433,15 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             state.set(60, true);
             state.set_level(3, true);
             let mut v = Vec::new();
+            // The fight is over with 293, the mines are free with 58. Between the two (a save after the fight, before the
+            // Mayor's scene) the original asks 58 alone: the opening plays again, the slabs sink and the way out is gone
+            // for good (SPEC-0071 D4.6, "The save trap"). Here the fight counts as won with either flag.
+            let beaten = state.flag(293) || state.flag(58);
+            if !beaten {
+                v.push(reg(1, 1));
+            }
             if !state.flag(58) {
-                v.extend([reg(1, 1), reg(22, 22)]);
+                v.push(reg(22, 22));
             }
             v.push(reg(24, 24));
             v.extend((4..10).map(|t| reg(t, 40)));
@@ -2472,8 +2479,10 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             }
             v.extend((35..=55).map(|obj| Action::InitObjOn { obj, end: false }));
             v.extend((35..=55).map(|host| Action::RegisterAnimTrigger { host, index: 0, routine: 41 }));
+            // Five more loops, whatever the flags are (SPEC-0044 864 Init).
+            v.extend([162, 159, 160, 161, 163].into_iter().flat_map(|obj| [Action::InitObjOn { obj, end: false }, Action::LoopAnim { obj, speed: 1.0 }]));
             let done = state.flag(58);
-            v.extend([15, 16, 93, 94].map(|obj| Action::InitObjOn { obj, end: done }));
+            v.extend([(15, beaten), (16, beaten), (93, done), (94, done)].map(|(obj, end)| Action::InitObjOn { obj, end }));
             v.extend((29..=34).map(|slot| Action::StopEffect { slot }));
             v.extend([(4, 34), (2, 32), (5, 35), (3, 33)].map(|(group, routine)| Action::RegisterInstance { routine, trigger: 0, group }));
             let set = !state.flag(58) as i32;
@@ -10663,11 +10672,14 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // group's sets (a gate that names no C set resets C's load); store B is never created,
         // so its requests (sets 2 and 6) do nothing. A store already holding the set is left.
         (864, 32..=35) if call.state == 1 && call.object => {
+            // With 58 set the freed mines keep set 0, the beasts: the original brings the Dark Ixi of set 1 back at the
+            // first zone entered (SPEC-0071 D4.1).
+            let main = !state.flag(58) as i32;
             let (a, c) = match routine {
-                32 => (1, (!state.flag(288)).then_some(5)),
-                33 => (1, (!state.flag(292)).then_some(8)),
+                32 => (main, (!state.flag(288)).then_some(5)),
+                33 => (main, (!state.flag(292)).then_some(8)),
                 34 => (4, (!state.flag(58)).then_some(3)),
-                _ => (1, (!state.flag(289)).then_some(7)),
+                _ => (main, (!state.flag(289)).then_some(7)),
             };
             if state.word(pack, 10) != a {
                 state.set_word(pack, 10, a);
@@ -10710,7 +10722,15 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             state.set_word(pack, 16, if matches!(call.state, 1 | 2) { w | bit } else { w & !bit });
         }
         // SPEC-0044 864 trigger 1 (the hero inside): stage bit 0, the fight start.
-        (864, 1) if call.object && call.state != 0 => state.set_word(pack, 1, state.word(pack, 1) | 1),
+        (864, 1) if call.object && call.state != 0 => {
+            // The zones ask for their sets on entering only, so where the west and the furnace overlap the west's set can
+            // still be in: the Chieftain's set 4 comes first (SPEC-0071 D4.1 lets a rewrite choose).
+            if state.word(pack, 10) != 4 && state.word(pack, 1) & 1 == 0 {
+                state.set_word(pack, 10, 4);
+                out.actions.extend([Action::LoadRegion { slot: 0, region: None }, Action::LoadRegion { slot: 0, region: Some(869) }]);
+            }
+            state.set_word(pack, 1, state.word(pack, 1) | 1);
+        }
         // Trigger 22 (the story exit; the hero inside, 293 set): cameras 16 and 17, line 3, store
         // C emptied, flags 58 and 288 to 292, value 50 for eW 50 and the load of eW 50 (pack 822).
         (864, 22) if call.object && call.state != 0 && state.flag(293) && state.word(pack, 7) == 0 => {
@@ -10736,7 +10756,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
                 Action::LoadRegion { slot: 2, region: None },
                 Action::LetterBox { on: false, seconds: 1.0, wait: false },
                 Action::ReturnCamera { preset: -1, release: true },
-                Action::FadeIn { seconds: 1.0, wait: true },
+                // Not waited for: the flags and the load come as the picture begins to return (SPEC-0071 D4.5).
+                Action::FadeIn { seconds: 1.0, wait: false },
             ]);
             out.actions.extend([58, 292, 291, 290, 289, 288].map(|flag| Action::SetFlag { flag, on: true }));
             out.actions.push(Action::ReplaceExterior { slot: 50, plane: -1 });
