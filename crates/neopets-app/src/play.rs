@@ -7815,7 +7815,7 @@ impl Play {
     /// ceiling (user report 246).
     fn target_anchor(&self, pack: u32, t: neopets_sim::level::CameraTarget) -> Option<[f32; 3]> {
         match t {
-            neopets_sim::level::CameraTarget::Hero => Some(add(self.player.loco.position(), [0.0, 0.5 * HERO_HEIGHT, 0.0])),
+            neopets_sim::level::CameraTarget::Hero => Some(self.player.loco.position()), // his feet (SPEC-0027)
             neopets_sim::level::CameraTarget::Object(i) => {
                 let w = [&self.world].into_iter().chain(self.other.as_ref()).find(|w| w.pack == pack)?;
                 let o = w.objects.get(i)?.as_ref()?;
@@ -16593,6 +16593,9 @@ impl Play {
         if self.world.ground.as_ref().is_none_or(|g| g.cell_value(p[0], p[2]) < 0) {
             return None;
         }
+        if !self.door_leads(n) {
+            return None;
+        }
         if self.confirm {
             self.confirm = false;
             Some(n)
@@ -16744,6 +16747,9 @@ impl Play {
             return;
         }
         if self.world.ground.as_ref().is_none_or(|g| g.cell_value(p[0], p[2]) < 0) {
+            return;
+        }
+        if !self.door_leads(n) {
             return;
         }
         if self.confirm {
