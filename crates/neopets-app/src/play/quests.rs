@@ -855,6 +855,11 @@ impl Play {
                 }
                 self.event_anim = None;
             }
+            // While the hero holds an item up, the box is its card's (it opens a second in, SPEC-0021 Item showcase): a
+            // line of the level's waits for its end, or the card would take its place unread (a `bought` event's thanks).
+            if self.showcase.is_some() && matches!(self.event_queue.front(), Some(Do::Text(_) | Do::Say { .. } | Do::Line { .. })) {
+                break;
+            }
             let Some(a) = self.event_queue.pop_front() else { break };
             let trace = crate::envs::var_os("NEOPETS_TRACE_EVENTS").is_some();
             // Part 35's blocks: an if keeps the branch that runs, a repeat copies its block out, a meanwhile starts a

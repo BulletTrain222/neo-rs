@@ -375,7 +375,7 @@ pub fn mark_faint(
             _ => m.base_color.alpha() < 0.5,
         };
         if faint {
-            commands.entity(e).insert((FaintCaster, bevy::light::NotShadowCaster));
+            commands.entity(e).try_insert((FaintCaster, bevy::light::NotShadowCaster));
         }
     }
 }
@@ -406,7 +406,7 @@ pub fn heroes_unshadowed(
 ) {
     for e in &added {
         if std::iter::successors(Some(e), |&x| parents.get(x).ok().map(|p| p.parent())).any(|x| roots.contains(x)) {
-            commands.entity(e).insert(bevy::light::NotShadowReceiver);
+            commands.entity(e).try_insert(bevy::light::NotShadowReceiver);
         }
     }
 }
@@ -437,9 +437,9 @@ pub fn sync_casters(
         let character = std::iter::successors(Some(e), |&x| parents.get(x).ok().map(|p| p.parent())).any(|x| roots.contains(x));
         let want_off = characters_only && !character;
         if want_off && !off {
-            commands.entity(e).insert((bevy::light::NotShadowCaster, CasterOff));
+            commands.entity(e).try_insert((bevy::light::NotShadowCaster, CasterOff));
         } else if !want_off && managed && !faint.contains(e) {
-            commands.entity(e).remove::<(bevy::light::NotShadowCaster, CasterOff)>();
+            commands.entity(e).try_remove::<(bevy::light::NotShadowCaster, CasterOff)>();
         }
     }
 }

@@ -110,6 +110,9 @@ impl Veils {
 /// depth draw, and its second layer is hidden; whole again, the parts take their own materials back. In split screen,
 /// in a scene and with any other camera the hero is whole. Ghosts blend by themselves (their level travels with the
 /// skin), so they only get the depth draws.
+///
+/// Another system may take a part away in the same frame (the hero's outfit as it loads, a character that leaves), before
+/// what is asked here is done: every change is one that lets a missing part be.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn fade_figures(
     mut commands: Commands,
@@ -135,10 +138,16 @@ fn fade_figures(
         }
         let Some(material) = veils.of(own, &mut veil_materials) else { return };
         let Ok((mesh, skin)) = shapes.get(part) else { return };
-        let mut e = commands.spawn((Mesh3d(mesh.0.clone()), MeshMaterial3d(material), Transform::IDENTITY, Visibility::Inherited, Veil, bevy::light::NotShadowCaster, ChildOf(part)));
-        if let Some(s) = skin {
-            e.insert((s.clone(), bevy::camera::visibility::NoFrustumCulling));
-        }
+        let (mesh, skin) = (mesh.0.clone(), skin.cloned());
+        commands.queue(move |world: &mut World| {
+            if world.get_entity(part).is_err() {
+                return;
+            }
+            let mut e = world.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, Visibility::Inherited, Veil, bevy::light::NotShadowCaster, ChildOf(part)));
+            if let Some(s) = skin {
+                e.insert((s, bevy::camera::visibility::NoFrustumCulling));
+            }
+        });
     };
     let mut figures: Vec<(Entity, i32)> = Vec::new();
     let camera = &state.play.player.camera;
@@ -179,18 +188,18 @@ fn fade_figures(
         if !on {
             for d in children.iter_descendants(*e) {
                 let Ok((_, _, _, faded)) = parts.get(d) else {
-                    commands.entity(d).despawn();
+                    commands.entity(d).try_despawn();
                     continue;
                 };
                 let Some(f) = faded else { continue };
                 let mut c = commands.entity(d);
-                c.remove::<Faded>();
+                c.try_remove::<Faded>();
                 match (&f.0, &f.1) {
                     (Some(m), _) => {
-                        c.insert(MeshMaterial3d(m.clone()));
+                        c.try_insert(MeshMaterial3d(m.clone()));
                     }
                     (None, Some(m)) => {
-                        c.remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(m.clone()), Visibility::Inherited));
+                        c.try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(m.clone()), Visibility::Inherited));
                     }
                     _ => {}
                 }
@@ -218,11 +227,11 @@ fn fade_figures(
             };
             if faded.is_none() {
                 let mut c = commands.entity(d);
-                c.insert(Faded(standard.map(|m| m.0.clone()), layer.map(|m| m.0.clone())));
+                c.try_insert(Faded(standard.map(|m| m.0.clone()), layer.map(|m| m.0.clone())));
                 if layer.is_some() {
-                    c.remove::<MeshMaterial3d<Pass1Material>>();
+                    c.try_remove::<MeshMaterial3d<Pass1Material>>();
                     if plain.is_none() {
-                        c.insert(Visibility::Hidden);
+                        c.try_insert(Visibility::Hidden);
                     }
                 }
             }
@@ -247,7 +256,7 @@ fn fade_figures(
                 }
             }
             if standard.is_none_or(|m| m.0 != twin) {
-                commands.entity(d).insert(MeshMaterial3d(twin));
+                commands.entity(d).try_insert(MeshMaterial3d(twin));
             }
         }
     }

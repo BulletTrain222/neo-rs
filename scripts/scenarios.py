@@ -1936,6 +1936,12 @@ wait 1.5
 pad SQUARE
 wait 3
 pad SQUARE
+wait 3
+pad SQUARE
+wait 3.5
+pad SQUARE
+wait 3
+pad SQUARE
 wait 1
 np
 god
@@ -1975,6 +1981,10 @@ def village_rebuilt(out):
     nps = re.findall(r'script: (\d+) NP', out)
     if nps[:2] != ['500', '475'] or len(nps) != 3 or int(nps[2]) not in range(575, 636, 10):
         return f"the NeoPoints went {nps}, not 500, 475 (a Red Juppie bought) and 575 (the quest's 100) with any of the bandits' 10s picked up"
+    # A first Red Juppie is held up and told of (SPEC-0050 section 3 step 5): the stall keeper's thanks wait for that.
+    bought, thanks = re.search(r'EVENT 32 of 91000 ran on tick (\d+)', out), re.search(r'TEXT on tick (\d+): Stall keeper: Thank you kindly!', out)
+    if not bought or not thanks or int(thanks[1]) < int(bought[1]) + 120:
+        return f"the stall keeper's thanks came with the item's own card up ({bought and bought[1]}, {thanks and thanks[1]})"
     spawned = re.findall(r'SPAWN 20 wave (\d) enemy (\d)', out)
     if sorted(spawned) != [(w, e) for w in '12' for e in '123']:
         return f'the bandits that came were {spawned}, not three in each of two waves'
