@@ -6137,6 +6137,8 @@ impl Play {
         for o in &mut self.others {
             o.door_confirm = false;
         }
+        // Any area's activation ends a wheel game's own tune (SPEC-0009 Overrides).
+        self.wheel_music = false;
         // The scripts now read and write this world's own level flags (SPEC-0030 row 152).
         self.state.switch_levels(self.world.pack);
         // An Update's per-tick undamageable set belongs to the world that was current.
@@ -6826,6 +6828,7 @@ impl Play {
                     level::set_wheel(pack, &mut self.state, &w);
                     self.display_mask.insert(pack, 2 * w.mask(neopets_sim::wheel::copy_of(pack).shift));
                 }
+                Action::WheelMusic { on } => self.wheel_music = on,
                 Action::WheelSpin => {
                     self.wheel_spin = Some((pack, neopets_sim::wheel::Spin::default()));
                     return Some(Wait::WheelSpin);
@@ -30295,7 +30298,7 @@ impl Play {
     /// forgotten by the sound manager (as ones the driver never started).
     pub fn drop_sounds_of(&mut self, ids: &[usize]) {
         self.sound.requests.retain(|r| match r {
-            neopets_sim::sound::Request::Play { id, .. } | neopets_sim::sound::Request::Set { id, .. } | neopets_sim::sound::Request::Stop { id } => !ids.contains(id),
+            neopets_sim::sound::Request::Play { id, .. } | neopets_sim::sound::Request::Set { id, .. } | neopets_sim::sound::Request::Stop { id } | neopets_sim::sound::Request::Cut { id } => !ids.contains(id),
         });
         self.sound.not_started(ids);
     }
@@ -30747,6 +30750,7 @@ impl Play {
     /// flag; the pause page's one-tick level is trunc(400 x Music gain); the stream gate is closed,
     /// so the stream step is skipped. The default cue volume and the voice update still run.
     pub fn frontend_music(&mut self, bank_override: Option<i32>, pause: bool) {
+        self.wheel_music = false;
         let (music, off, _) = self.music_choice();
         let (key, selector) = music.unwrap_or((-1, 0));
         let row = self.world_keys.1.iter().position(|&v| v as i32 == key).unwrap_or(193);
@@ -30871,13 +30875,18 @@ impl Play {
         // (audio_view `sync_music`), so a change is heard at once, on the pause page too, where
         // this step does not run (user report 342: before, the level was this gain, and a change
         // made on the pause page waited for play to resume).
-        self.music.tick(s.stream, s.stop, r.cap, STREAM_GAIN);
+        let bank = if self.wheel_music { WHEEL_BANK } else if off { MUSIC_OFF } else { r.bank + if flag { 67 } else { 0 } };
+        // The streams wait while the old bank fades out (SPEC-0009 Per-tick controller).
+        if self.bank_music.changing(bank) {
+            self.music.tick(None, false, r.cap, STREAM_GAIN);
+        } else {
+            self.music.tick(s.stream, s.stop, r.cap, STREAM_GAIN);
+        }
         // The default cue volume (trunc(row Scale)) and the mixer levels.
         self.set_cue_levels(r.scale);
         self.music_selection = Some(s);
         // The bank: the row's offset with the flag's +67 (added to negative offsets too).
         self.bank_music.ducked = self.stinger_playing;
-        let bank = if off { MUSIC_OFF } else { r.bank + if flag { 67 } else { 0 } };
         self.bank_music.tick(bank, r.level, self.sound_levels.music());
         self.reverb_step(&r, bank);
         // NEOPETS_TRACE_MUSIC (part 41): the music chosen when it changes (and what chose it), a bank starting, and the
@@ -32573,7 +32582,7 @@ impl Play {
             "{job} | MUSIC (SPEC-0009): {:?}, streams [{:?} at {}/1024, {:?} at {}/1024], bank {:?} at {} (sent {}), E {} register 2 {} G {}",
             self.music_selection.map(|s| (s.bank, s.stream, s.block)),
             ch[0].stream, ch[0].volume, ch[1].stream, ch[1].volume,
-            self.bank_music.playing, self.bank_music.volume, self.bank_music.sent(),
+            self.bank_music.playing, self.bank_music.volume, self.bank_music.sent(127),
             self.intensity.e, self.intensity.register2, self.intensity.excite
         );
         let prompt = match self.message {
@@ -34039,3 +34048,6 @@ pub const STREAM_GAIN: f32 = 0.75;
 /// The bank offset that silences the music (docs/EDITOR-ROADMAP.md part 41's `music off`): a stop row's, with the
 /// 3.6 s fade the disc's stop rows of packs 797, 799, 1082 and 1089 give (SPEC-0009 Transitions).
 pub const MUSIC_OFF: i32 = -3600;
+
+/// The bank offset of a prize wheel game (SPEC-0059 section 2: bank 74).
+const WHEEL_BANK: i32 = 64;

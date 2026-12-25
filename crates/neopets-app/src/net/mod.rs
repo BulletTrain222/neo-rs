@@ -661,7 +661,7 @@ fn kind_of(e: &Event) -> usize {
     match e {
         Event::Sound(Request::Play { .. }) => 0,
         Event::Sound(Request::Set { .. }) => 1,
-        Event::Sound(Request::Stop { .. }) => 2,
+        Event::Sound(Request::Stop { .. } | Request::Cut { .. }) => 2,
         Event::Fx(Op::Add { .. }) => 3,
         Event::Fx(Op::OneShot { .. }) => 4,
         Event::Fx(Op::Update { .. }) => 5,

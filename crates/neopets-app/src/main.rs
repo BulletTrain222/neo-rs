@@ -3210,7 +3210,7 @@ fn step_sim(
                                 }
                             }
                             neopets_sim::sound::Request::Set { id, .. } if netr.placed.contains(&id) => continue,
-                            neopets_sim::sound::Request::Stop { id } => {
+                            neopets_sim::sound::Request::Stop { id } | neopets_sim::sound::Request::Cut { id } => {
                                 netr.placed.remove(&id);
                             }
                             _ => {}

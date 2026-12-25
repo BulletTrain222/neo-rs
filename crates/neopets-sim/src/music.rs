@@ -173,9 +173,16 @@ impl BankMusic {
         *self = Self::default();
     }
 
-    /// The volume sent to the driver: min(127, trunc(V x 127 / 1024)).
-    pub fn sent(&self) -> i32 {
-        (self.volume * 127 / 1024).min(127)
+    /// The master level the driver plays at: min(127, trunc(V x D0 / 1024)), D0 being the bank record's own volume,
+    /// then squared (SPEC-0031 Driver volume, pan and pitch).
+    pub fn sent(&self, own: i32) -> i32 {
+        crate::synth::squared((self.volume * own / 1024).min(127))
+    }
+
+    /// Whether a change to the row's bank is still fading the old one out: the streams wait for it (SPEC-0009 Per-tick
+    /// controller).
+    pub fn changing(&self, bank_offset: i32) -> bool {
+        bank_offset >= 0 && self.volume > 1 && self.playing.is_some_and(|p| p != (bank_offset + 10) as u32)
     }
 }
 
@@ -239,8 +246,9 @@ pub struct Engine {
     pub instruments: std::sync::Arc<crate::synth::Instruments>,
     pub sequencer: crate::sequencer::Sequencer,
     pub synth: crate::synth::Synth,
-    /// The volume sent to the driver (0 to 127).
+    /// The master level, on the driver's curve (0 to 127), and the bank record's own volume.
     pub volume: i32,
+    pub own: i32,
     /// The second core's effect (reverb pair 1 of the music row).
     pub reverb: crate::reverb::Reverb,
     frame: usize,
@@ -248,7 +256,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(instruments: std::sync::Arc<crate::synth::Instruments>, tracks: Vec<crate::sequencer::Track>) -> Self {
-        Self { instruments, sequencer: crate::sequencer::Sequencer::new(tracks), synth: crate::synth::Synth::new(), volume: 0, reverb: Default::default(), frame: 0 }
+        Self { instruments, sequencer: crate::sequencer::Sequencer::new(tracks), synth: crate::synth::Synth::new(), volume: 0, own: 127, reverb: Default::default(), frame: 0 }
     }
 
     /// Render stereo frames into `out` (interleaved, -1 to 1).
@@ -336,10 +344,11 @@ mod tests {
             b.tick(18, 750, 1.0);
         }
         assert_eq!(b.volume, 750);
-        // Level 700 at gain 0.75: V = 525, sent as 65.
+        // Level 700 at gain 0.75: V = 525, 65 before the curve; a bank whose own volume is 120 is a little quieter.
         let mut c = BankMusic { playing: Some(28), volume: 525, ..Default::default() };
         c.tick(18, 700, 0.75);
-        assert_eq!(c.sent(), 65);
+        assert_eq!((c.sent(127), c.sent(120)), (33, 29));
+        assert!(!c.changing(18) && c.changing(56) && !c.changing(-1));
         // A bank change: 100 falls 80, 60, 40, 20, 0, then the new bank starts.
         let mut d = BankMusic { playing: Some(28), volume: 100, ..Default::default() };
         let mut seen = Vec::new();

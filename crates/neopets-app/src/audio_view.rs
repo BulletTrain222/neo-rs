@@ -1,6 +1,6 @@
 //! Sound in the window (SPEC-0009, SPEC-0031): decoded PCM as a Bevy audio source; the music
 //! controller's two stereo-stream channels played as looping voices whose volume follows the
-//! channel volume (1/1024 units, linear); and the bank music, rendered by the sim's engine
+//! channel volume (1/1024 units, on the driver's squared curve); and the bank music, rendered by the sim's engine
 //! (sequencer and synth) into an endless 48 kHz source; the sound blocks' cues through the sim's
 //! cue engine; the stingers and emote clips.
 //!
@@ -99,7 +99,7 @@ pub fn register(app: &mut App) {
 }
 
 /// A sound block for the sim's cue engine: cues, commands and the voices the commands name,
-/// each with its decoded sample. Noise voices (flag 0x8) are left out: noise is not synthesised.
+/// each with its decoded sample (a noise voice, flag 0x8, has none).
 pub fn block_def(number: u32, b: &neopets_data::block::Block) -> neopets_sim::cues::BlockDef {
     use neopets_sim::cues::{BlockDef, Cmd, CueDef};
     use neopets_sim::synth::{Sample, VoiceDef};
@@ -109,10 +109,13 @@ pub fn block_def(number: u32, b: &neopets_data::block::Block) -> neopets_sim::cu
     let voices = b
         .voices
         .iter()
-        .filter(|(_, v)| v.flags & 0x8 == 0)
         .filter_map(|(&off, v)| {
-            let s = b.samples.get(&(v.offset, v.length))?;
-            let sample = samples.entry((v.offset, v.length)).or_insert_with(|| Sample { pcm: Arc::new(s.pcm.clone()), loop_start: s.loop_start }).clone();
+            let sample = if v.flags & neopets_sim::synth::NOISE != 0 {
+                Sample { pcm: Default::default(), loop_start: None }
+            } else {
+                let s = b.samples.get(&(v.offset, v.length))?;
+                samples.entry((v.offset, v.length)).or_insert_with(|| Sample { pcm: Arc::new(s.pcm.clone()), loop_start: s.loop_start }).clone()
+            };
             let def = VoiceDef {
                 priority: v.priority,
                 volume: 0,
@@ -298,6 +301,7 @@ impl EffectsLink {
                     }
                     neopets_sim::sound::Request::Set { id, volume, pan } => e.set(id, volume, pan),
                     neopets_sim::sound::Request::Stop { id } => e.stop(id, false),
+                    neopets_sim::sound::Request::Cut { id } => e.stop(id, true),
                 }
             }
             if let Some((t, n)) = timed {
@@ -386,7 +390,9 @@ pub fn load_bank(archive: &mut crate::Archive, resource: u32) -> Result<Engine, 
     let crate::Archive { disc, index } = archive;
     let bank = neopets_data::bank::Bank::parse(&index.read(disc, resource)?)?;
     let (inst, tracks) = instruments(&bank);
-    Ok(Engine::new(Arc::new(inst), tracks))
+    let mut e = Engine::new(Arc::new(inst), tracks);
+    e.own = (bank.master as i32).min(127);
+    Ok(e)
 }
 
 /// The bank music as an endless audio source: the decoder renders from the shared engine.
@@ -497,7 +503,7 @@ pub fn sync_bank(
     let send = link.sent != Some(values);
     if let Ok(mut slot) = link.engine.lock() {
         if let Some(e) = slot.as_mut() {
-            e.volume = bm.sent();
+            e.volume = bm.sent(e.own);
             // The second core's effect: reverb pair 1 as last sent (SPEC-0009 Reverb).
             let (kind, volume) = p.reverb_sends.sent[0];
             e.reverb.set(kind, volume);
@@ -548,7 +554,7 @@ pub fn sync_music(
         if ch.stream != Some(v.1) {
             commands.entity(e).despawn();
         } else if let Some(mut sink) = sink {
-            sink.set_volume(Volume::Linear(ch.volume as f32 / 1024.0 * scale));
+            sink.set_volume(Volume::Linear(neopets_sim::synth::stream_gain((ch.volume as f32 * scale) as i32)));
         }
     }
     for (k, ch) in channels.iter().enumerate() {
@@ -593,7 +599,7 @@ pub fn sync_music(
         }
         if let MusicLoad::Ready(Some(h)) = load {
             // Once: the stream loops in its own decoder (one copy kept, not two).
-            commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::ONCE.with_volume(Volume::Linear(ch.volume as f32 / 1024.0 * scale)), StreamVoice(k, r)));
+            commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::ONCE.with_volume(Volume::Linear(neopets_sim::synth::stream_gain((ch.volume as f32 * scale) as i32))), StreamVoice(k, r)));
         }
     }
 }
@@ -636,7 +642,7 @@ pub fn sync_stingers(
             neopets_data::audio::vag(&bytes).ok().map(|(pcm, _)| pcms.add(Pcm::from(pcm)))
         });
         if let Some(h) = handle.clone() {
-            let v = p.stinger_volume() as f32 / 1024.0;
+            let v = neopets_sim::synth::stream_gain(p.stinger_volume()) * neopets_sim::synth::CENTRE;
             commands.spawn((AudioPlayer(h), PlaybackSettings::ONCE.with_volume(Volume::Linear(v)), StingerVoice));
             playing = true;
         }
@@ -655,7 +661,7 @@ pub fn sync_stingers(
         });
         let clip = bytes.as_ref().and_then(|b| b.get(start as usize * 2048..((start + len) as usize * 2048).min(b.len())));
         if let Some(Ok((pcm, _))) = clip.map(neopets_data::audio::vag) {
-            let v = p.emote_volume() as f32 / 1024.0;
+            let v = neopets_sim::synth::stream_gain(p.emote_volume()) * neopets_sim::synth::CENTRE;
             commands.spawn((AudioPlayer(pcms.add(Pcm::from(pcm))), PlaybackSettings::ONCE.with_volume(Volume::Linear(v)), StingerVoice));
             playing = true;
         }

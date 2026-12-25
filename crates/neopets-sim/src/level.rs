@@ -360,6 +360,8 @@ pub enum Action {
     WheelSpin,
     WheelResult,
     WheelRound,
+    /// The wheel's own tune on or off (SPEC-0059 section 2: the music override 64, and -1 at the game's end).
+    WheelMusic { on: bool },
     /// One pass of a cycle zone's thread (SPEC-0006 Zone load, Cycle load): the host checks the
     /// trigger and expands it into the reload (when the walk word is 0), the walk check, a
     /// one-tick wait and the next pass, or into the release once the hero has left.
@@ -615,14 +617,14 @@ pub fn wheel_round(pack: u32, s: &mut GameState) -> Vec<Action> {
                 s.set(f[2], true);
             }
             end(s, &mut w);
-            vec![Action::PayCoins { amount: c.payouts[4] }, Action::Message { line: c.five_win }, release_camera()]
+            vec![Action::PayCoins { amount: c.payouts[4] }, Action::Message { line: c.five_win }, Action::WheelMusic { on: false }, release_camera()]
         }
         (_, r) => {
             if let Some(f) = c.flags {
                 s.set(f[0], true);
             }
             end(s, &mut w);
-            vec![Action::Message { line: c.loss[(r as usize).min(4)] }, release_camera()]
+            vec![Action::Message { line: c.loss[(r as usize).min(4)] }, Action::WheelMusic { on: false }, release_camera()]
         }
     }
 }
@@ -14498,7 +14500,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // SPEC-0059 section 2, the 1023 prize wheel (trigger 36, routine 56): context 5 while
         // inside; on Square, the too-poor line below the fee, else hero control and the round
-        // step (the music override is not played).
+        // step.
         (1023 | 1358 | 758, 56) if call.state != 0 => {
             if !call.square {
                 out.prompt = Some(5);
@@ -20563,9 +20565,10 @@ pub fn on_answer(pack: u32, routine: u8, yes: bool, s: &mut GameState) -> Vec<Ac
             let mut v: Vec<Action> = (0..14).flat_map(|k| [Action::WheelLights { even: k % 2 == 0 }, Action::Sleep { ticks: 5 }]).collect();
             v.push(Action::WheelPattern);
             v.extend(wheel_spin());
+            v.insert(0, Action::WheelMusic { on: true });
             v
         }
-        (1023 | 1358 | 758, 60, false) => vec![release_camera()],
+        (1023 | 1358 | 758, 60, false) => vec![Action::WheelMusic { on: false }, release_camera()],
         (1023 | 1358 | 758, 61, true) => {
             let mut w = wheel_of(pack, s);
             w.r += 1;
@@ -20584,7 +20587,7 @@ pub fn on_answer(pack: u32, routine: u8, yes: bool, s: &mut GameState) -> Vec<Ac
             w.g = 0;
             w.r = 0;
             set_wheel(pack, s, &w);
-            vec![Action::PayCoins { amount: c.payouts[r] }, Action::Message { line: c.cash_out[r] }, release_camera()]
+            vec![Action::PayCoins { amount: c.payouts[r] }, Action::Message { line: c.cash_out[r] }, Action::WheelMusic { on: false }, release_camera()]
         }
         // 1148 prompt 43: buy item 42 for 100 Neopoints.
         (1148, 0, true) if s.neopoints >= 100 => {

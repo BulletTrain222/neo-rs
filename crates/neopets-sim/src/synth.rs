@@ -103,10 +103,25 @@ pub fn pan_angle(v: i32) -> i32 {
     if v < 64 { 270 + 90 * v / 64 } else { 90 * (v - 64) / 63 }
 }
 
-/// X of the block form: A = floor(V x 127 / 1024), B = trunc(Vc^2 / 127), D = trunc(Lv^2 / 127),
-/// C the instance level (127).
+/// The driver's level curve (SPEC-0031 Driver volume, pan and pitch): trunc(v^2 / 127).
+pub fn squared(v: i32) -> i32 {
+    v.max(0) * v.max(0) / 127
+}
+
+/// The gain of a clip or a stream channel at request volume V (1,024 = 1.0): X = min(32,766, 258 A) with A the squared
+/// min(127, trunc(V x 127 / 1024)).
+pub fn stream_gain(v: i32) -> f32 {
+    (258 * squared((v.max(0) * 127 / 1024).min(127))).min(32_766) as f32 / 32_768.0
+}
+
+/// A mono clip (a stinger, an emote's line) sits in the centre: its share on each side.
+pub const CENTRE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// X of the block form: A = the squared min(127, floor(V x 127 / 1024)), B = trunc(Vc^2 / 127), D =
+/// trunc(Lv^2 / 127), C the squared instance level (127).
 pub fn block_x(v: i32, vc: i32, lv: i32, c: i32) -> i32 {
-    let a = v.max(0) * 127 / 1024;
+    let a = squared((v.max(0) * 127 / 1024).min(127));
+    let c = squared(c);
     let b = vc * vc / 127;
     let d = lv.max(0) * lv.max(0) / 127;
     (b * 258 * d / 127 * c / 127 * a / 127).min(32_766)
@@ -228,10 +243,41 @@ struct Voice {
     start: u64,
 }
 
+/// The sound chip's noise source (public SPU documentation): a 16-bit shift register stepped at the noise clock (its
+/// high four bits a shift, its low two a step of 4 to 7).
+#[derive(Clone, Copy, Debug, Default)]
+struct Noise {
+    level: u16,
+    timer: i32,
+    clock: i32,
+    /// The noise voice held: its slot and priority (SPEC-0031 One noise voice at a time).
+    held: Option<(usize, u8)>,
+}
+
+impl Noise {
+    fn step(&mut self) {
+        self.timer -= 4 + (self.clock & 3);
+        if self.timer < 0 {
+            let l = self.level;
+            let bit = ((l >> 15) ^ (l >> 12) ^ (l >> 11) ^ (l >> 10) ^ 1) & 1;
+            self.level = l << 1 | bit;
+            for _ in 0..2 {
+                if self.timer < 0 {
+                    self.timer += 0x2_0000 >> (self.clock >> 2);
+                }
+            }
+        }
+    }
+}
+
+/// A voice flag: a noise voice.
+pub const NOISE: u16 = 0x8;
+
 /// The 24 music voices.
 #[derive(Clone, Debug, Default)]
 pub struct Synth {
     voices: Vec<Option<Voice>>,
+    noise: Noise,
     clock: u64,
     /// The last frame's effect input (the voices with flag bit 0).
     send: (i32, i32),
@@ -248,7 +294,7 @@ pub struct ChannelState {
 
 impl Synth {
     pub fn new() -> Self {
-        Self { voices: vec![None; VOICES], clock: 0, send: (0, 0) }
+        Self { voices: vec![None; VOICES], noise: Noise::default(), clock: 0, send: (0, 0) }
     }
 
     /// The voice allocator (range 1): the first free voice, else steal a candidate whose
@@ -301,7 +347,16 @@ impl Synth {
     /// voice's) and the instance bend. Returns whether a voice was taken.
     #[allow(clippy::too_many_arguments)]
     pub fn start_block(&mut self, owner: usize, def: VoiceDef, sample: Sample, v: i32, vc: i32, lv: i32, pan: i32, bend: i32) -> bool {
+        // A noise voice: only one is held at a time, unless the new one's priority is higher.
+        let noise = def.flags & NOISE != 0;
+        if noise && self.noise.held.is_some_and(|(k, p)| p >= def.priority && self.voices[k].as_ref().is_some_and(|v| v.def.flags & NOISE != 0 && !v.env.off())) {
+            return false;
+        }
         let Some(k) = self.allocate(def.priority) else { return false };
+        if noise {
+            self.noise.held = Some((k, def.priority));
+            self.noise.clock = (def.centre as i8 as i32 + bend * 32 / 32_767).clamp(0, 63);
+        }
         let (left, right) = levels(block_x(v, vc, lv, 127), pan + def.pan as i32);
         let base = 60 * 128;
         self.clock += 1;
@@ -418,25 +473,31 @@ impl Synth {
     pub fn frame(&mut self) -> (i32, i32) {
         let (mut l, mut r) = (0i64, 0i64);
         let (mut sl, mut sr) = (0i64, 0i64);
+        self.noise.step();
         for slot in &mut self.voices {
             let Some(v) = slot.as_mut() else { continue };
             if v.env.off() {
                 *slot = None;
                 continue;
             }
+            let noise = v.def.flags & NOISE != 0;
             let sample = &v.sample;
             let pcm = &sample.pcm;
             let i = v.pos as usize;
-            if i >= pcm.len() {
+            if i >= pcm.len() && !noise {
                 *slot = None;
                 continue;
             }
-            let frac = v.pos - i as f64;
-            let next = match pcm.get(i + 1) {
-                Some(&s) => s as f64,
-                None => sample.loop_start.and_then(|ls| pcm.get(ls)).map_or(0.0, |&s| s as f64),
+            let s = if noise {
+                self.noise.level as i16 as i64
+            } else {
+                let frac = v.pos - i as f64;
+                let next = match pcm.get(i + 1) {
+                    Some(&s) => s as f64,
+                    None => sample.loop_start.and_then(|ls| pcm.get(ls)).map_or(0.0, |&s| s as f64),
+                };
+                (pcm[i] as f64 * (1.0 - frac) + next * frac) as i64
             };
-            let s = (pcm[i] as f64 * (1.0 - frac) + next * frac) as i64;
             let e = v.env.level as i64;
             let (vl, vr) = (s * e / 0x8000 * v.left as i64 / 0x4000, s * e / 0x8000 * v.right as i64 / 0x4000);
             if v.def.flags & 0x10 == 0 {
@@ -448,6 +509,9 @@ impl Synth {
                 sr += vr;
             }
             v.env.step();
+            if noise {
+                continue;
+            }
             v.pos += v.step;
             if v.pos >= v.sample.pcm.len() as f64 {
                 match v.sample.loop_start {
@@ -488,6 +552,26 @@ mod tests {
         let x = (113 * 258 * 95 / 127 * 127 / 127 * 127 / 127).min(32_766);
         assert_eq!(x, 21_808);
         assert_eq!(levels(x, 0), (15_419, 15_419));
+        // The levels are squared: V 768, cue 120, voice 110; V 512, cue 100, voice 127 at 45 degrees; a stream at 525.
+        assert_eq!((block_x(768, 120, 110, 127), levels(block_x(768, 120, 110, 127), 0)), (12_191, (8_619, 8_619)));
+        assert_eq!((block_x(512, 100, 127, 127), levels(block_x(512, 100, 127, 127), 45)), (4_912, (1_879, 4_537)));
+        assert_eq!(((stream_gain(525) * 32_768.0) as i32, stream_gain(96)), (8_514, 0.0));
+    }
+
+    /// SPEC-0031 Noise voices: one noise voice at a time, a higher priority let in beside it.
+    #[test]
+    fn a_noise_voice_sounds_alone() {
+        let def = |priority: u8| VoiceDef { priority, volume: 0, centre: 40, fine: 0, pan: 0, low: 0, high: 127, bend: (0, 0), adsr1: 0x00FF, adsr2: 0x1FC0, flags: 8, sample: 0 };
+        let none = || Sample { pcm: Default::default(), loop_start: None };
+        let mut s = Synth::new();
+        assert!(s.start_block(1, def(0), none(), 1024, 127, 127, 0, 0));
+        assert!(!s.start_block(2, def(0), none(), 1024, 127, 127, 0, 0), "a second one of the same priority plays nothing");
+        let heard: Vec<i32> = (0..4_000).map(|_| s.frame().0).collect();
+        assert!(heard.iter().any(|&v| v > 1_000) && heard.iter().any(|&v| v < -1_000), "it hisses");
+        assert!(s.start_block(3, def(101), none(), 1024, 127, 127, 0, 0) && s.active() == 2);
+        s.kill(3);
+        s.kill(1);
+        assert!(s.start_block(4, def(0), none(), 1024, 127, 127, 0, 0), "free again");
     }
 
     #[test]

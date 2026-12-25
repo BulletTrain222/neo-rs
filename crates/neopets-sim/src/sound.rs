@@ -39,6 +39,8 @@ pub enum Request {
     Play { id: usize, block: u32, cue: i32, volume: i32, pan: Option<i32> },
     Set { id: usize, volume: i32, pan: Option<i32> },
     Stop { id: usize },
+    /// Stop instance `id` at once, with none of its stop records.
+    Cut { id: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,10 +367,10 @@ impl SoundManager {
         self.requests.push(Request::Stop { id: v.id });
     }
 
-    /// Stop every voice (SPEC-0009 World-load audio reset).
+    /// Cut every voice, with none of the cues' stop sounds (SPEC-0009 World-load audio reset; SPEC-0031 stop records).
     pub fn stop_all(&mut self) {
         for v in std::mem::take(&mut self.voices) {
-            self.requests.push(Request::Stop { id: v.id });
+            self.requests.push(Request::Cut { id: v.id });
         }
     }
 

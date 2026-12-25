@@ -116,8 +116,8 @@ pub fn kpv_header(b: &[u8]) -> Result<KpvHeader, String> {
 }
 
 /// A stereo stream decoded to interleaved PCM: data from 0x800 in interleave blocks, left then
-/// right, every block to the end of the resource (silent frames give silence), then the trailing
-/// silence trimmed.
+/// right, the header's size of each channel (SPEC-0031 Playable end: what lies after it is not played; silent frames give
+/// silence), then the trailing silence trimmed.
 pub fn kpv(b: &[u8]) -> Result<Pcm, String> {
     let h = kpv_header(b)?;
     let (n, block) = (h.channels.max(1) as usize, h.interleave as usize);
@@ -135,7 +135,8 @@ pub fn kpv(b: &[u8]) -> Result<Pcm, String> {
             }
         }
     }
-    let len = chans.iter().map(Vec::len).min().unwrap_or(0);
+    let own = h.per_channel as usize / 16 * 28;
+    let len = chans.iter().map(Vec::len).min().unwrap_or(0).min(if own > 0 { own } else { usize::MAX });
     let mut samples = Vec::with_capacity(len * n);
     for i in 0..len {
         for ch in &chans {

@@ -543,7 +543,7 @@ pub fn hear(r: neopets_sim::sound::Request, voices: &mut std::collections::HashM
             let (volume, pan) = here(id).unwrap_or((volume, pan));
             Request::Set { id, volume, pan }
         }
-        Request::Stop { id } => {
+        Request::Stop { id } | Request::Cut { id } => {
             voices.remove(&id);
             r
         }
@@ -777,7 +777,8 @@ impl Event {
                 w.i32(*volume);
                 write_pan(w, *pan);
             }
-            Event::Sound(Request::Stop { id }) => {
+            // (A cut goes as a stop: the other side resets its own voices with its own world.)
+            Event::Sound(Request::Stop { id } | Request::Cut { id }) => {
                 w.u8(3);
                 w.u32(*id as u32);
             }
