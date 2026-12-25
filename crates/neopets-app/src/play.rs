@@ -19617,7 +19617,8 @@ impl Play {
             // The sight line between sampled points (half the body heights; R-0015).
             let eye = [p[0], p[1] + 0.5 * row.height, p[2]];
             let at = [hero[0], hero[1] + 0.5 * HERO_HEIGHT, hero[2]];
-            let sight = world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, true));
+            // Walls that only stop walkers (type 6) stop the sight too: only the camera looks past them.
+            let sight = world.ground.as_ref().is_none_or(|g| g.segment_clear(eye, at, false));
             // The strike test: weapon N while event bit 2^(N-1) is set, a cylinder centred on
             // attach frame N-1's anchor along its Z row, against the hero's bone capsules.
             let bits = anim.frame_bits();
@@ -19698,7 +19699,7 @@ impl Play {
                 let b = [to[0], to[1] + 1.5, to[2]];
                 let d = unit([b[0] - a[0], 0.0, b[2] - a[2]]);
                 let side = [-d[2], 0.0, d[0]];
-                [0.0, 1.0, -1.0].iter().all(|&o| world.ground.as_ref().is_none_or(|g| g.segment_clear(add(a, scale(side, o)), add(b, scale(side, o)), true)))
+                [0.0, 1.0, -1.0].iter().all(|&o| world.ground.as_ref().is_none_or(|g| g.segment_clear(add(a, scale(side, o)), add(b, scale(side, o)), false)))
             };
             v.sees = Some(&sees);
             // SPEC-0038 missile defence: the path against any hurt capsule of the enemy (a posed
