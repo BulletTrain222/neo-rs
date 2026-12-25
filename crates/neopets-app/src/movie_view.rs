@@ -59,6 +59,9 @@ struct Current {
     period_ns: u64,
     shown: u32,
     carry_ns: u64,
+    /// The movie has just been opened: the time that took is not played over (SPEC-0008: the clock starts with the first
+    /// decoded frame).
+    fresh: bool,
     skip: neopets_sim::movie::Skip,
     /// The file and its decoder, and the frames decoded so far (None: black screen only).
     stream: Option<(Vec<u8>, bink::Movie)>,
@@ -169,6 +172,7 @@ impl Movies {
                 period_ns: (1e9 / h.fps()) as u64,
                 shown: 0,
                 carry_ns: 0,
+                fresh: true,
                 skip: Default::default(),
                 stream,
                 decoded: 0,
@@ -176,7 +180,9 @@ impl Movies {
             return true;
         }
         let c = self.current.as_mut().unwrap();
-        c.carry_ns += elapsed_ns;
+        if !std::mem::take(&mut c.fresh) {
+            c.carry_ns += elapsed_ns;
+        }
         while c.carry_ns >= c.period_ns {
             c.carry_ns -= c.period_ns;
             c.shown += 1;

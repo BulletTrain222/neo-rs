@@ -3489,6 +3489,10 @@ pub struct Play {
     class20_waits: (i32, i32),
     /// The class 20 creatures a hero swing touched this tick (SPEC-0047 Class 20 item test).
     class20_hits: Vec<u64>,
+    /// Roberta's shot is breaking something: its own cue plays, not the material's.
+    shot_breaks: bool,
+    /// A prize wheel game's own tune (bank 74) is on.
+    wheel_music: bool,
     /// Slots loaded with activate false whose item placements are not spawned (LoadRegionQuiet).
     quiet_slots: std::collections::HashSet<(u32, u8)>,
     /// Slots a scene has borrowed (`Action::BorrowSlot`), with the region each held before: other
@@ -4980,6 +4984,8 @@ impl Play {
             feeding: None,
             class20_waits,
             class20_hits: Vec::new(),
+            shot_breaks: false,
+            wheel_music: false,
             quiet_slots: std::collections::HashSet::new(),
             borrowed: std::collections::HashMap::new(),
             knight_words,
@@ -7804,8 +7810,8 @@ impl Play {
                     }
                 }
                 Action::PlayHeroSound { hero, cue, locator, do_not_restart } => {
-                    // Only for -1 or the selected hero's flag (0, Tor); at the locator or the hero.
-                    if hero == -1 || hero == 0 {
+                    // Only for -1 or the selected hero; at the locator or the hero.
+                    if hero == -1 || hero == self.hero_index as i32 {
                         let at = locator.and_then(|i| self.world.entries.get(i)).map(|e| e.0).unwrap_or(self.player.loco.position());
                         self.sound.play(neopets_sim::sound::VOICE, cue, neopets_sim::sound::Play { emitter: Some(at), do_not_restart, ..Default::default() });
                     }
@@ -8418,8 +8424,9 @@ impl Play {
         let i = self.characters.iter().position(|c| c.id == id)?;
         let c = &self.characters[i];
         let routine = level::proximity_routine(self.talk_script(c), c.entity?)?;
-        let d = if self.talker.is_some_and(|t| t.0 == id) { self.talker?.1 } else { lock_on?.1 };
-        Some((i, d, routine))
+        // The talk distance is measured afresh in 3D (SPEC-0053 3.9): nobody is spoken to a floor above or below.
+        let d = sub_v(c.position, self.player.loco.position());
+        Some((i, (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), routine))
     }
 
     /// The script whose talk routine a character's Square runs: its world's (`script_pack`), except that on a disc
@@ -9046,6 +9053,13 @@ impl Play {
                 // which is in the object's own frame (reproduced). Only objects whose reference
                 // centre is within 150 units are tested (R-0306). The object volumes' triggers are
                 // not built.
+                // SPEC-0047 Class 20 Item test: a shell creature takes the shot, which starts its reaction.
+                let shell = self.characters.iter().find(|c| c.pack == self.world.pack && c.class20.is_some() && !c.inactive && neopets_sim::charm::sphere_meets_body(s.position, s.radius, c.position, 1.175, 3.5)).map(|c| c.id);
+                if let Some(id) = shell {
+                    self.class20_hits.push(id);
+                    self.trace_shot_stop(s.position, "a shell creature");
+                    continue;
+                }
                 let objects = self.shot_objects(Some(s.position), self.world.collis_mask);
                 let contact = objects.iter().find_map(|(i, pose, vols, _)| {
                     let local = rest_point(pose, s.position);
@@ -12483,7 +12497,9 @@ impl Play {
             127..=134 if !tor => (0xA5, Some(6), false),
             _ => (0xA3, Some(7), true),
         };
-        // Swords, wands and shields: both drawn flags set (they stay set after the showcase).
+        // SPEC-0009 Pickup showcase, step 1: the weapon is put away first; the sword's, wand's and shield's own poses draw it
+        // again and leave it out (report 179: the new sword stays in the hand through its box).
+        self.set_weapon_drawn(false);
         if pose == 0xA4 || pose == 0xA6 {
             self.set_weapon_drawn(true);
         }
@@ -15502,7 +15518,13 @@ impl Play {
         });
         let hero = self.player.loco.position();
         let hf = self.player.loco.facing;
-        let idle = matches!(self.player.loco.state, hero_states::STANCE);
+        // SPEC-0047 guide G5: he moves in the walking, jumping and strafing states and in the sneak walk (clip 85); in every
+        // other one (a fight, a climb, a hurt, a script's walk) the petpet waits by him.
+        let idle = match self.player.loco.state {
+            2..=11 | 32 | 43..=46 => false,
+            22 | 39 | 40 => self.player.hero.clip_state().action != 85,
+            _ => true,
+        };
         let counting = !self.dialogue_open;
         let pack = self.world.pack;
         // State 3's camera gates (SPEC-0047 Class 34): the camera and the ground 10 units from the
@@ -15795,12 +15817,15 @@ impl Play {
                 pool.slots
                     .iter()
                     .flatten()
-                    .filter(|it| it.id != neopets_sim::petpet::BAGGUSS)
-                    .map(|it| (it.position, it.token, ((it.position[0] - at[0]).powi(2) + (it.position[1] - at[1]).powi(2) + (it.position[2] - at[2]).powi(2)).sqrt()))
+                    // Food only (SPEC-0047 Class 20): a coin, a Mote or a quest item near it is safe.
+                    .filter(|it| self.items.get(it.id).is_some_and(|i| i.kind == 12))
+                    .map(|it| (it.position, (it.token, it.id), ((it.position[0] - at[0]).powi(2) + (it.position[1] - at[1]).powi(2) + (it.position[2] - at[2]).powi(2)).sqrt()))
                     // SPEC-0047 vector 70: three-dimensional and strict.
                     .filter(|o| o.2 < 25.0)
                     .min_by(|a, b| a.2.total_cmp(&b.2))
-                    .map(|(p, t, _)| (p, t))
+                    // It leaves the Bagguss alone.
+                    .filter(|o| o.1.1 != neopets_sim::petpet::BAGGUSS)
+                    .map(|(p, (t, _), _)| (p, t))
             });
             let world = &self.world;
             let (hero, hero_state) = (self.player.loco.position(), self.player.loco.state);
@@ -15815,6 +15840,7 @@ impl Play {
             }
             let mesh = c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| world.navmeshes.get(m));
             let on_mesh = |p: [f32; 3]| mesh.map_or(true, |m| m.locate_full(p).is_some());
+            let object = object.filter(|o| on_mesh(o.0));
             let v = neopets_sim::petpet::Class20View { position: c.position, object, clip_action: clip.action, clip_done: clip.progress >= 0.99, hit, hero, hero_state };
             let Some(k) = c.class20.as_mut() else { continue };
             let act = k.tick_on(&v, self.class20_waits, &mut self.rng, &on_mesh);
@@ -18699,6 +18725,8 @@ impl Play {
         let (current, other) = (&self.world, self.other.as_ref());
         let rng = &mut self.rng;
         let scene_held = self.held;
+        // SPEC-0056 Greeting, Entry: nobody greets a hero a script holds, walks or animates, nor one who talks.
+        let greets = !self.dialogue_open && !matches!(self.player.loco.state, 33 | 50 | 51 | 52 | 55);
         let trace_tick = self.ticks;
         let stays = &self.stay_homes;
         for c in &mut self.characters {
@@ -18849,7 +18877,7 @@ impl Play {
                 let clip = c.anim.clip_state();
                 let mesh = c.walker.as_ref().and_then(|w| w.mesh).and_then(|m| world.navmeshes.get(m));
                 let arrived = c.walker.as_ref().is_some_and(|w| w.wander_edge(&world.navmeshes));
-                let view = neopets_sim::npc::View { position: c.position, hero, action: clip.action, progress: clip.progress, fidget_entry: c.anim.has(11), wander_fidget: c.anim.has(2), arrived };
+                let view = neopets_sim::npc::View { position: c.position, hero, greets, action: clip.action, progress: clip.progress, fidget_entry: c.anim.has(11), wander_fidget: c.anim.has(2), arrived };
                 // SPEC-0056 Walkers held at a mesh edge: the navigation step's arrival requests idle, over the patrol's
                 // walk request, so a patrol whose point cannot be reached stands where it arrived.
                 // SPEC-0056 Walk speed and movement type: a patrol (id 8) or a wander (id 1) with a
@@ -21559,9 +21587,9 @@ impl Play {
                 self.last_pickup = format!("use of item {id} refused on tick {}", self.ticks);
                 return;
             }
-            // SPEC-0031 cue use table, rows 159 and 160 (correction pass): 160 (0xA0) for 52 to
-            // 55 and the third-effect branch (every id but 145), 159 (0x9F) for 56 and 145.
-            self.cue(if matches!(id, 56 | 145) { 159 } else { 160 });
+            // SPEC-0009 item-use cues: 160 (0xA0) for 51 to 53, 55 to 59 and the cures (every id but 145),
+            // 159 (0x9F) for 54 and 145.
+            self.cue(if matches!(id, 54 | 145) { 159 } else { 160 });
             let left = {
                 let n = self.state.items.entry(id).or_insert(0);
                 *n = n.saturating_sub(1);
@@ -26606,7 +26634,9 @@ impl Play {
         // The gate is passed: the contact routine runs on that entry alone, as a family of the
         // entry's own class (so the shared gate passes it), with the cue the shot always plays.
         self.break_family = Some(e_t);
+        self.shot_breaks = true;
         self.breakable_contact(|w| *w == v);
+        self.shot_breaks = false;
         self.break_family = None;
         self.sound.play(neopets_sim::sound::MAIN, 144, neopets_sim::sound::Play { emitter: Some(v.centre), ..Default::default() });
         true
@@ -26723,7 +26753,7 @@ impl Play {
             if b.state == 1 {
                 broken.push(i);
             } else {
-                cues.push(break_cue(b.material));
+                cues.push((break_cue(b.material), b.position()));
             }
         }
         self.apply(&hooks);
@@ -26743,8 +26773,9 @@ impl Play {
         for i in broken {
             self.break_one(i);
         }
-        for c in cues {
-            self.cue(c);
+        // (Roberta's shot has its own cue, whatever the material.)
+        for (c, at) in cues.into_iter().filter(|_| !self.shot_breaks) {
+            self.sound.play(neopets_sim::sound::MAIN, c, neopets_sim::sound::Play { emitter: Some(at), ..Default::default() });
         }
     }
 
@@ -32493,13 +32524,13 @@ impl Play {
         }
     }
 
-    /// The item screen's two text lines for the selected entry (SPEC-0035 section 14.1); the
-    /// times-obtained count is not kept, so it reads 0.
+    /// The item screen's two text lines for the selected entry (SPEC-0035 section 14.1), with the times-obtained count
+    /// against the limit.
     pub fn item_lines(&self, selected: i32) -> [Vec<u8>; 2] {
         let Ok(id) = u16::try_from(selected) else { return [b" ".to_vec(), b" ".to_vec()] };
         let held = self.state.items.get(&id).copied().unwrap_or(0);
         let name = self.design.item_name(id);
-        let line = neopets_sim::inventory::name_line(name.as_deref(), self.design.carry_limit(id).unwrap_or(0), 0, held);
+        let line = neopets_sim::inventory::name_line(name.as_deref(), self.design.carry_limit(id).unwrap_or(0), self.item_counts.get(&id).copied().unwrap_or(0) as u32, held);
         let desc = if held > 0 { self.design.item_description(id).map(|d| d.into_iter().take(255).collect()).unwrap_or_else(|| b" ".to_vec()) } else { b" ".to_vec() };
         [line, desc]
     }

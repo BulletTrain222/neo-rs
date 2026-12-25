@@ -352,6 +352,8 @@ impl PathWalk {
 pub struct View {
     pub position: Vec3,
     pub hero: Vec3,
+    /// The hero is free to be greeted: not held, walked or animated by a script, and no talk or menu is open.
+    pub greets: bool,
     /// The animation id playing and its clip progress.
     pub action: u32,
     pub progress: f32,
@@ -416,7 +418,7 @@ impl Townsfolk {
         let front = to_hero[0] * facing[0] + to_hero[2] * facing[2];
         // Pre-step: the greeting entry in every mode except 10 to 12 (it repeats each tick the
         // conditions hold, restarting the counter); then mode 0 takes the code.
-        if !matches!(self.mode, 10..=12) && d < GREET_RANGE && front > 0.0 {
+        if !matches!(self.mode, 10..=12) && v.greets && d < GREET_RANGE && front > 0.0 {
             self.mode = 13;
             self.counter = 0;
             self.done = false;
@@ -495,7 +497,7 @@ mod tests {
     }
 
     fn view(hero: Vec3, action: u32, progress: f32) -> View {
-        View { position: [0.0; 3], hero, action, progress, fidget_entry: true, wander_fidget: true, arrived: false }
+        View { position: [0.0; 3], hero, greets: true, action, progress, fidget_entry: true, wander_fidget: true, arrived: false }
     }
 
     #[test]
@@ -513,7 +515,7 @@ mod tests {
         let mut p = [0.0; 3];
         let (mut walked, mut paused) = (0, 0);
         for _ in 0..3000 {
-            let id = t.tick_on(&mut f, View { position: p, hero: far, action: 1, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false }, &mut r, Some(&mesh));
+            let id = t.tick_on(&mut f, View { position: p, hero: far, greets: true, action: 1, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false }, &mut r, Some(&mesh));
             if let Some(d) = t.walk_to {
                 walked += 1;
                 assert_eq!(id, Some(1), "walking asks for the walk id");
@@ -528,7 +530,7 @@ mod tests {
         // Outside every mesh: stands, and never walks.
         let mut t = Townsfolk::new(5, [0.0, 0.0, 1.0]);
         t.wander = Some(Wander::new([500.0, 0.0, 0.0], words));
-        let v = View { position: [500.0, 0.0, 0.0], hero: far, action: 0, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false };
+        let v = View { position: [500.0, 0.0, 0.0], hero: far, greets: true, action: 0, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false };
         assert_eq!(t.tick_on(&mut f, v, &mut r, None), Some(0));
         assert_eq!(t.walk_to, None);
     }
@@ -542,7 +544,7 @@ mod tests {
         t.patrol = Some(Patrol::new(pts, [0, 0, 0, 3, 3, 0, 0, 0]));
         let (mut f, mut r) = ([0.0, 0.0, 1.0], Rng::seeded(1));
         let far = [100.0, 0.0, -100.0];
-        let at = |p: Vec3| View { position: p, hero: far, action: 8, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false };
+        let at = |p: Vec3| View { position: p, hero: far, greets: true, action: 8, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false };
         assert_eq!(t.tick_on(&mut f, at([0.0; 3]), &mut r, Some(&mesh)), Some(8));
         assert_eq!(t.walk_to, Some([0.0, 0.0, 10.0]), "the first target is point 1");
         // Arriving (below 0.5): idle, no walk; three pause ticks, then on to point 2.
@@ -564,7 +566,7 @@ mod tests {
         t.patrol = Some(Patrol::new(vec![[0.0; 3], [0.0, 0.0, 10.0]], [0; 8]));
         let (mut f, mut r) = ([0.0, 0.0, 1.0], Rng::seeded(1));
         let far = [100.0, 0.0, 100.0];
-        let v = View { position: [0.0; 3], hero: far, action: 0, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false };
+        let v = View { position: [0.0; 3], hero: far, greets: true, action: 0, progress: 0.0, fidget_entry: true, wander_fidget: true, arrived: false };
         t.tick(&mut f, v, &mut r);
         assert_eq!(t.mode, 5);
         t.set_code(6);
