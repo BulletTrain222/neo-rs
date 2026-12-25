@@ -1700,6 +1700,12 @@ impl Enemy {
         !self.hero_cloak && !self.p.display_default && !self.visible && (self.state == self.default_state as u32 || (self.state == 21 && clip != 82))
     }
 
+    /// Whether a ghost row waits out of sight, so that its phases stand still (SPEC-0029 Behavior 33 rule 4): the hidden
+    /// test, and for a row not displayed in its default state its own veto (a cloaked hero sees it).
+    pub fn ghost_waits(&self, clip: u32) -> bool {
+        self.hidden(clip) || self.cloaked(clip)
+    }
+
     /// Whether the body takes part in the character push (SPEC-0040 Behavior 11): its collidable
     /// word for the last tick, for a ghost row only while its attack sequencer ran (SPEC-0029
     /// Behavior 33 step 1: in the solid phase too), and not hidden by the hidden test (`clip`

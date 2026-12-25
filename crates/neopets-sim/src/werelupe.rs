@@ -167,6 +167,8 @@ pub struct View<'a> {
     /// The hand point (the boomerang's release and catch point).
     pub hand: Vec3,
     pub ground: &'a dyn Fn(f32, f32) -> f32,
+    /// The hero's body to his blows: every shape of the body list set at the hero's bone 1 (Hero body shape records).
+    pub shapes: &'a [crate::combat::Cylinder],
 }
 
 /// How the host moves the boss (as for Gnarfas: root motion steered, a direct move, or none).
@@ -750,11 +752,11 @@ impl King {
                 b.direction[1] = b.direction[1].max(0.0);
             }
         }
-        // The hit (the hero within 65; a 2.5-radius disc against the hero's body, taken here as
-        // a 1.0 by 3.5 upright cylinder): 5 raw, once per throw.
+        // The hit (the hero within 65; a flat disc of radius 2.5 and length 0.25 against the hero's shapes, its axis
+        // taken as upright, where the original's eases toward it): 5 raw, once per throw.
         if !b.hit && len([v.hero[0] - b.position[0], v.hero[1] - b.position[1], v.hero[2] - b.position[2]]) <= 65.0 {
-            let dy = b.position[1] - v.hero[1];
-            if hdist(b.position, v.hero) <= 2.5 + 1.0 && (-0.125..=3.5 + 0.125).contains(&dy) {
+            let disc = crate::combat::Cylinder { center: b.position, axis: [0.0, 1.0, 0.0], radius: 2.5, length: 0.25 };
+            if v.shapes.iter().any(|s| crate::combat::finite_overlap(&disc, s)) {
                 b.hit = true;
                 a.raw_damage.push(w.boomerang_damage);
             }
@@ -859,6 +861,7 @@ mod tests {
             max_hp: 100,
             hand: [0.0, 2.0, 0.0],
             ground: &flat,
+            shapes: &[],
         }
     }
 

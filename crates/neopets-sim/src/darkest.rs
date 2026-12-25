@@ -109,7 +109,7 @@ pub struct View<'a> {
     pub ground: Option<f32>,
     /// The armed hero shots (point and radius).
     pub shots: &'a [(Vec3, f32)],
-    /// The launch point (her mouth).
+    /// The launch point: her attachment point 0, a hand (SPEC-0029 Behavior 19).
     pub mouth: Vec3,
     pub clip: (u32, bool),
     pub frame_bits: u32,
@@ -425,40 +425,23 @@ impl Faerie {
                 a.anim = Some(6);
                 a.face = Some(0.25);
             }
+            // SPEC-0029 Behavior 18 Burst: 14 and 15 are level states, asked one after the other on every tick.
             1 => {
+                a.anim = Some(6);
+                if (v.level)(14) {
+                    a.levels.extend([(14, false), (10, false)]);
+                    self.enter(7);
+                    self.timer = ticks(w.window);
+                    self.absorbs = 0;
+                    let (p, f) = (v.position, v.facing);
+                    let right = [f[2], 0.0, -f[0]];
+                    a.summons.extend([(f, 4.0), (f, -4.0), (right, 4.0), (right, -4.0)].map(|(d, k)| (true, std::array::from_fn(|n| p[n] + k * d[n]))));
+                }
                 if (v.level)(15) {
                     a.levels.extend([(15, false), (10, false)]);
                     self.stuns = 0;
                     self.hold_flag = false;
                     self.enter(0);
-                    a.anim = Some(6);
-                    return a;
-                }
-                match self.step {
-                    0 => {
-                        a.anim = Some(6);
-                        if (v.level)(14) {
-                            self.step = 1;
-                        }
-                    }
-                    1 => {
-                        a.anim = Some(14);
-                        if ended(14) {
-                            self.step = 2;
-                        }
-                    }
-                    _ => {
-                        a.anim = Some(10);
-                        if ended(10) {
-                            let p = v.position;
-                            a.summons.extend([[4.0, 4.0], [-4.0, 4.0], [4.0, -4.0], [-4.0, -4.0]].map(|[x, z]| (true, [p[0] + x, p[1], p[2] + z])));
-                            a.levels.extend([(14, false), (10, false)]);
-                            self.enter(7);
-                            self.timer = ticks(w.window);
-                            self.absorbs = 0;
-                            self.hold = 0;
-                        }
-                    }
                 }
             }
             // The shove (R-0069): animation 9 not current: request it and nothing else; current
@@ -547,11 +530,23 @@ impl Faerie {
                     }
                 }
             }
+            // SPEC-0029 Behavior 18 Absorb window: the end of the time asks for nothing more on its tick.
             7 => {
-                a.anim = Some(20);
                 self.timer -= 1;
+                if self.timer <= 0 {
+                    self.enter(8);
+                    return a;
+                }
+                a.anim = Some(14);
                 let target = ground + w.hover[self.absorbs.min(2) as usize];
-                a.height = Some(toward([0.0, v.position[1], 0.0], [0.0, target, 0.0], 0.1)[1]);
+                if matches!(self.absorbs, 1 | 2) {
+                    self.hold -= 1;
+                    if self.hold <= 0 {
+                        self.absorbs -= 1;
+                        self.hold = ticks(w.hold);
+                    }
+                }
+                a.height = Some(toward([0.0, v.position[1], 0.0], [0.0, target, 0.0], w.descent)[1]);
                 for (k, &(p, r)) in v.shots.iter().enumerate() {
                     if crate::projectile::sphere_meets_body(p, r, v.position, v.radius, v.height) {
                         a.absorbed.push(k);
@@ -559,31 +554,28 @@ impl Faerie {
                         self.hold = ticks(w.hold);
                     }
                 }
-                if self.hold > 0 {
-                    self.hold -= 1;
-                    if self.hold == 0 && matches!(self.absorbs, 1 | 2) {
-                        self.absorbs -= 1;
-                    }
-                }
                 if self.absorbs >= 3 {
                     self.enter(9);
-                } else if self.timer <= 0 {
-                    self.enter(8);
                 }
             }
-            8 | 9 => {
+            // The time ran out: slowly down, with no animation of its own.
+            8 => {
+                if v.position[1] - ground > w.descent {
+                    a.height = Some(v.position[1] - w.descent);
+                } else {
+                    a.levels.extend([(13, true), (10, true)]);
+                    self.enter(1);
+                }
+            }
+            // Three shots: the fall.
+            9 => {
                 a.anim = Some(20);
-                let step = if self.code == 8 { w.descent } else { 0.1 };
-                let y = (v.position[1] - step).max(ground);
-                a.height = Some(y);
-                if y <= ground {
-                    if self.code == 8 {
-                        a.levels.extend([(13, true), (10, true)]);
-                        self.enter(1);
-                    } else {
-                        a.levels.push((16, true));
-                        self.enter(10);
-                    }
+                if v.position[1] - ground > 0.1 {
+                    a.height = Some(v.position[1] - 0.1);
+                } else {
+                    a.height = Some(ground);
+                    a.levels.push((16, true));
+                    self.enter(10);
                 }
             }
             _ => {
@@ -815,9 +807,9 @@ mod tests {
         let shots = [([0.0, 11.0, 0.0], 0.5)];
         let v = view(&no, &shots, 30.0);
         let a = f.tick(&v, &w, &mut rng);
-        assert_eq!((a.absorbed.clone(), f.absorbs, f.hold), (vec![0], 1, 179));
-        // The hover moves toward 15 above the ground (count 0 when the tick began).
-        assert!((a.height.unwrap() - 10.1).abs() < 1e-5);
+        assert_eq!((a.absorbed.clone(), f.absorbs, f.hold, a.anim), (vec![0], 1, 180, Some(14)));
+        // The hover moves toward 15 above the ground (count 0 when the tick began), 0.05 a tick: 301 to 15.
+        assert!((a.height.unwrap() - 10.05).abs() < 1e-5);
         f.tick(&v, &w, &mut rng);
         f.tick(&v, &w, &mut rng);
         assert_eq!(f.code, 9);
@@ -832,15 +824,23 @@ mod tests {
         let thirteen = |f: u16| f == 13;
         let a = f.tick(&view(&thirteen, &[], 30.0), &w, &mut rng);
         assert_eq!((a.levels.clone(), f.code), (vec![(10, true)], 1));
-        // The window's timeout descends at 0.05.
+        // A count left alone goes 2, 1, 0, 180 ticks each.
+        let mut f = Faerie::default();
+        (f.code, f.timer, f.cooldown, f.absorbs, f.hold) = (7, 3000, 1000, 2, 180);
+        let counts: Vec<u8> = (0..361).map(|_| (f.tick(&view(&no, &[], 30.0), &w, &mut rng), f.absorbs).1).collect();
+        assert_eq!([178, 179, 358, 359, 360].map(|k: usize| counts[k]), [2, 1, 1, 0, 0]);
+        // The window's timeout descends at 0.05, with no animation of its own; at the ground, 13 and 10.
         let mut f = Faerie::default();
         f.code = 7;
         f.timer = 1;
         f.cooldown = 1000;
-        f.tick(&view(&no, &[], 30.0), &w, &mut rng);
-        assert_eq!(f.code, 8);
-        let a = f.tick(&view(&no, &[], 30.0), &w, &mut rng);
-        assert!((a.height.unwrap() - 9.95).abs() < 1e-5);
+        assert_eq!((f.tick(&view(&no, &[], 30.0), &w, &mut rng), f.code), (Act::default(), 8));
+        let mut v = view(&no, &[], 30.0);
+        let a = f.tick(&v, &w, &mut rng);
+        assert!((a.height.unwrap() - 9.95).abs() < 1e-5 && a.anim.is_none());
+        v.position[1] = 0.05;
+        let a = f.tick(&v, &w, &mut rng);
+        assert_eq!((a.levels, a.height, f.code), (vec![(13, true), (10, true)], None, 1));
     }
 
     #[test]
@@ -891,18 +891,16 @@ mod tests {
     fn burst_and_loop_a() {
         let w = words();
         let mut rng = Rng::seeded(4);
-        // The burst waits for 14, plays 14 then 10, summons four at +-4 and opens the window.
+        // The burst waits for level state 14, summons four 4.0 ahead, behind and to each side, and opens the window.
         let mut f = Faerie::default();
         f.code = 1;
         f.cooldown = 1000;
         let fourteen = |f: u16| f == 14;
         let mut v = view(&fourteen, &[], 30.0);
-        f.tick(&v, &w, &mut rng);
-        v.clip = (14, true);
-        f.tick(&v, &w, &mut rng);
-        v.clip = (10, true);
+        v.facing = [1.0, 0.0, 0.0];
         let a = f.tick(&v, &w, &mut rng);
-        assert_eq!((a.summons.len(), f.code, f.timer), (4, 7, 3000));
+        assert_eq!((f.code, f.timer), (7, 3000));
+        assert_eq!(a.summons, [[4.0, 10.0, 0.0], [-4.0, 10.0, 0.0], [0.0, 10.0, -4.0], [0.0, 10.0, 4.0]].map(|p| (true, p)));
         assert!(a.levels.contains(&(14, false)) && a.levels.contains(&(10, false)));
         // Level 15 in the burst: 15 and 10 cleared, the stun count reset, code 0.
         let mut f = Faerie::default();

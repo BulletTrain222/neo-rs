@@ -8920,6 +8920,12 @@ impl Play {
             let hit = self.characters.iter().enumerate().filter(|(_, c)| c.pack == pack && !birds.contains(&c.id) && !c.inactive && c.dying.is_none() && !c.sister.as_ref().is_some_and(|s| s.dead()) && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && c.townsfolk.is_none() && c.row.is_some()).filter(|(_, c)| (c.guards() && armed) || (!c.guards() && !c.unhittable() && c.knight.is_none() && c.boss.is_none() && c.faerie.is_none() && c.king.as_ref().is_none_or(|k| k.hittable()) && c.gelert.as_ref().is_none_or(|g| g.state.hittable()))).find_map(|(i, c)| {
                 let place = placement(c.position, c.facing);
                 let frames = c.anim.bone_frames();
+                // The Plague Serpent, open in its stun only, by its head: within 5.0 and the shot's radius of joint 18
+                // (SPEC-0016 Hero actions).
+                if let Some(f) = frames.get(18).filter(|_| c.serpent.is_some()) {
+                    let head = place.mul(f).t;
+                    return ((0..3).map(|k| (s.position[k] - head[k]).powi(2)).sum::<f32>().sqrt() <= 5.0 + s.radius).then_some(i);
+                }
                 let touches = c.anim.bones().hurt.iter().zip(&frames).any(|(&(base, length, radius), f)| {
                     if length <= 0.0 {
                         return false;
@@ -15578,7 +15584,7 @@ impl Play {
             let (mut attacking, mut hidden) = (false, false);
             if let Some(e) = c.enemy.as_ref() {
                 attacking = e.state == 19 && e.outer == 2 && matches!(e.seq, 0..=3 | 14);
-                hidden = e.state == 14 || (e.state == 8 && e.emerge != 0);
+                hidden = e.ghost_waits(c.anim.clip_state().action);
             }
             if let Some(g) = c.ghost.as_mut() {
                 g.tick(attacking, hidden, rng);
@@ -22467,6 +22473,7 @@ impl Play {
             }
         }
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.king.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
+        let shapes = self.waist_shapes();
         let guarding = self.hero_guarding();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
@@ -22478,23 +22485,21 @@ impl Play {
             let c = &mut self.characters[i];
             let fwd = unit([c.facing[0], 0.0, c.facing[2]]);
             let (anchor, axis) = Self::attach_frame(c, 0).map_or((add(c.position, [0.0, 2.0, 0.0]), fwd), |m| (m.t, unit(m.cols[2])));
-            let p0 = add(anchor, scale(axis, -5.0));
-            let e1 = add(anchor, scale(axis, 2.0));
             let dist3 = (0..3).map(|k| (hero[k] - c.position[k]).powi(2)).sum::<f32>().sqrt();
             // The secondary sweep after a static miss (SPEC-0019 Hit test and blocking step 4):
             // the triangle of the base P0 = A - 1.5 D1, the previous tick's tip P0 + 7.0 D2 and
-            // this tick's tip P0 + 7.0 D1 against the hero's body (the 1.0 by 3.5 upright
-            // cylinder); it reaches 5.5 ahead of the hand where the static cylinder stops at 2.0.
+            // this tick's tip P0 + 7.0 D1 against the hero's body shapes; it reaches 5.5 ahead of the
+            // hand where the static cylinder (radius 2.5, length 7.0, about P0) stops at 2.0.
             let before = self.king_axis.insert(id, axis);
             let base = add(anchor, scale(axis, -1.5));
-            let body = neopets_sim::combat::Cylinder::from_base(hero, [0.0, 1.0, 0.0], 1.0, 3.5);
-            let sweep = || {
+            let blow = neopets_sim::combat::Cylinder { center: base, axis, radius: 2.5, length: 7.0 };
+            let sweep = |body: &neopets_sim::combat::Cylinder| {
                 before.is_some_and(|d2| {
                     let (tip, was) = (add(base, scale(axis, 7.0)), add(base, scale(d2, 7.0)));
-                    tip != was && neopets_sim::combat::swept(base, was, tip, &body)
+                    tip != was && neopets_sim::combat::swept(base, was, tip, body)
                 })
             };
-            let reach = dist3 <= 65.0 && (neopets_sim::gnarfas::segment_distance(p0, e1, hero, add(hero, [0.0, 3.5, 0.0])) <= 2.5 + 1.0 || sweep());
+            let reach = dist3 <= 65.0 && shapes.iter().any(|s| neopets_sim::combat::finite_overlap(&blow, s) || sweep(s));
             let clip = c.anim.clip_state();
             let v = neopets_sim::werelupe::View {
                 position: c.position,
@@ -22528,6 +22533,7 @@ impl Play {
                         .unwrap_or(add(add(c.position, [0.0, 5.0, 0.0]), scale(fwd, 1.1)))
                 },
                 ground: &ground,
+                shapes: &shapes,
             };
             let Some(k) = c.king.as_mut() else { continue };
             let before = k.state;
@@ -23121,7 +23127,8 @@ impl Play {
                 }
             }
             if let Some(rate) = act.face {
-                let to = [hero[0] - c.position[0], 0.0, hero[2] - c.position[2]];
+                let p = act.face_to.unwrap_or(hero);
+                let to = [p[0] - c.position[0], 0.0, p[2] - c.position[2]];
                 c.facing = neopets_sim::hero::steer(c.facing, to, rate);
             }
             if let Some(mut p) = act.place {
@@ -24238,7 +24245,7 @@ impl Play {
                 hero_radius: contact::HERO_RADIUS,
                 ground,
                 shots: &shots,
-                mouth: add(c.position, [0.0, 0.85 * height, 0.0]),
+                mouth: Self::attach_point(c, 0).unwrap_or(add(c.position, [0.0, 0.85 * height, 0.0])),
                 clip: (clip.action, clip.progress >= 0.99),
                 frame_bits: c.anim.frame_bits(),
                 progress,
@@ -24309,7 +24316,9 @@ impl Play {
                 self.effects.update(&table, h, None, &mut self.rng);
             }
             for &(fx, at) in &act.impacts {
-                self.effects.one_shot(&table, fx, at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                // (The deflect's burst is turned her way; its later emitters stay with it here, not with the orb.)
+                let rows = if fx == 4008 { effect_frame(facing) } else { neopets_sim::effect::IDENTITY };
+                self.effects.one_shot(&table, fx, at, rows, &mut self.rng);
             }
             if act.burst {
                 self.burst_start(usize::from(duel), from);
@@ -24433,7 +24442,7 @@ impl Play {
                 facing: c.facing,
                 faerie: faerie.map(|f| f.0),
                 hero,
-                sample: add(c.position, [0.0, 0.75 * height, 0.0]),
+                sample: Self::attach_point(c, 0).unwrap_or(add(c.position, [0.0, 0.75 * height, 0.0])),
                 clip: (clip.action, clip.progress >= 0.99),
                 frame_bits: c.anim.frame_bits(),
                 level2,
@@ -24457,13 +24466,13 @@ impl Play {
             }
             let table = self.effect_table.clone();
             for &(fx, at) in &act.effects {
-                self.effects.one_shot(&table, fx, at, neopets_sim::effect::IDENTITY, &mut self.rng);
+                self.effects.one_shot(&table, fx, at, effect_frame(v.facing), &mut self.rng);
             }
             for &damage in &act.events.hero_damage {
                 self.hero_hit(damage as f32, 0.0, false, hf, "a deflected orb".into());
             }
             if let (true, Some((_, key, slot))) = (act.events.summon, faerie) {
-                if let Some(s) = self.summon(pack, Some(slot), key as i16, hero, hf, None, false) {
+                if let Some(s) = self.summon(pack, Some(slot), key as i16, hero, hf.map(|k| -k), None, false) {
                     self.duel_summons.push(s);
                 }
             }
@@ -25393,6 +25402,31 @@ impl Play {
         let l = self.weapon_reach() + 2.0;
         let p0 = add(w.t, scale(axis, 0.25));
         Some(neopets_sim::combat::Cylinder { center: add(p0, scale(axis, 0.5 * l)), axis, radius: 0.0, length: l })
+    }
+
+    /// The hero as the Werelupe King's blows and boomerang find him (SPEC-0019 Hero body shape records): every shape of
+    /// his body list, whatever its own bone, set at bone 1, so a small bundle round his waist.
+    fn waist_shapes(&self) -> Vec<neopets_sim::combat::Cylinder> {
+        let frames = self.player.hero.bone_frames();
+        let Some(f) = frames.get(1) else { return Vec::new() };
+        let w = placement(self.player.loco.position(), self.player.loco.facing).mul(f);
+        self.player.hero.bones().hurt.iter().filter(|h| h.1 > 0.0).map(|&(base, length, radius)| neopets_sim::combat::Cylinder::from_base(w.apply(base), w.cols[1], radius, length)).collect()
+    }
+
+    /// Where a blow meets a body (SPEC-0040 Behavior 12A; SPEC-0038 Behavior 13 step 7): the middle of its joints, at the
+    /// height `y` of the weapon's middle, held within them.
+    fn contact_spot(c: &Character, y: f32) -> [f32; 3] {
+        let place = placement(c.position, c.facing);
+        let joints: Vec<[f32; 3]> = c.anim.bone_frames().iter().map(|f| place.apply(f.t)).collect();
+        joint_middle(&joints, y).unwrap_or([c.position[0], y, c.position[2]])
+    }
+
+    /// The same on the hero.
+    fn hero_contact_spot(&self, y: f32) -> [f32; 3] {
+        let at = self.player.loco.position();
+        let place = placement(at, self.player.loco.facing);
+        let joints: Vec<[f32; 3]> = self.player.hero.bone_frames().iter().map(|f| place.apply(f.t)).collect();
+        joint_middle(&joints, y).unwrap_or([at[0], at[1] + 1.5, at[2]])
     }
 
     /// The hero's weapon as his swing tests it, whether or not he swings (SPEC-0036 Hit detection step 2).

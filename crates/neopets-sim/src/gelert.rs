@@ -279,6 +279,8 @@ pub struct Act {
     pub rate: f32,
     /// Turn toward the hero at this weight.
     pub face: Option<f32>,
+    /// The point turned to in the hero's place (the rainbow dash's own point).
+    pub face_to: Option<Vec3>,
     /// A locomotion mode toward a target (0 approach, 5 and 6 sideways).
     pub travel: Option<(u8, Vec3)>,
     /// A straight horizontal move this tick (the rainbow dash).
@@ -1144,22 +1146,30 @@ impl Gelert {
             return;
         }
         a.anim = Some(44);
-        a.face = Some(1.0);
         let target = v.rainbow[self.order[k as usize]].unwrap_or(v.position);
+        (a.face, a.face_to) = (Some(1.0), Some(target));
         let step = w.at(0x002D_AD54) as f32 / 60.0;
         let rem = hdist(v.position, target);
-        if rem <= step {
-            a.place = Some([target[0], v.position[1], target[2]]);
+        // The hit test takes the place after the step, on the tick he arrives too (SPEC-0013 4.8).
+        let arrived = rem <= step;
+        let at = if arrived {
+            let at = [target[0], v.position[1], target[2]];
+            a.place = Some(at);
+            at
+        } else {
+            let dir = hdir(v.position, target);
+            let s = [dir[0] * step, 0.0, dir[2] * step];
+            a.step = Some(s);
+            std::array::from_fn(|n| v.position[n] + s[n])
+        };
+        if !self.rainbow_hit && hdist(at, v.hero) < w.at(0x002D_AD58) as f32 {
+            self.rainbow_hit = true;
+            a.hero_damage = Some(w.rainbow_damage);
+        }
+        if arrived {
             self.rainbow_hit = false;
             self.state = State::Rainbow(k + 1);
             self.started = k + 1 < 8;
-        } else {
-            let dir = hdir(v.position, target);
-            a.step = Some([dir[0] * step, 0.0, dir[2] * step]);
-        }
-        if !self.rainbow_hit && hdist(v.position, v.hero) < w.at(0x002D_AD58) as f32 {
-            self.rainbow_hit = true;
-            a.hero_damage = Some(w.rainbow_damage);
         }
     }
 }
