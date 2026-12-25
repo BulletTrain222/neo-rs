@@ -1131,6 +1131,7 @@ impl Enemy {
                 if (v.has)(id) {
                     self.through(id, v, a);
                     self.emerge = 2;
+                    self.ambush = 2;
                 } else {
                     self.set(19, v, rng, a);
                 }
@@ -2550,7 +2551,8 @@ impl Enemy {
             }
             p = [0.5 * (p[0] + v.position[0]), 0.5 * (p[1] + v.position[1]), 0.5 * (p[2] + v.position[2])];
         }
-        if locate(p) { p } else { v.position }
+        // Still off the mesh after ten halvings: the home point (SPEC-0038 Behavior 45).
+        if locate(p) { p } else { self.spawn.home }
     }
 
     /// Outer 12, wait in line (Behavior 45): with the countdown at 1 or more, face the hero,

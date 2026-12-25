@@ -19472,7 +19472,7 @@ impl Play {
                 let e = c.enemy.as_ref()?;
                 let d = sub_v(c.position, hero);
                 let weight = c.row.map_or(0, |_| e.p.weight as i16 as i32);
-                Some((c.id, neopets_sim::attackmgr::Member { agro: e.state == 19 && !e.is_dead(), dist: (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(), movable: e.movable(), weight }))
+                Some((c.id, neopets_sim::attackmgr::Member { agro: e.state == 19 && !e.is_dead(), dist: d[0].hypot(d[2]), movable: e.movable(), weight }))
             })
             .collect();
         self.attack_mgr.run(capacity, &|id| members.get(&id).copied());
