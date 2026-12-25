@@ -12512,12 +12512,12 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // Trigger 4 (entering, 286 clear, 57 set): the hero to locator 14, entity 34's line 90.
         (842, 4) if call.object && call.state == 1 && !state.flag(286) && state.flag(57) => {
             state.set(286, true);
-            out.actions.extend([Action::FadeOut { seconds: FADE, wait: true }, Action::MoveHero { locator: 14 }, Action::FadeIn { seconds: FADE, wait: true }, Action::Message { line: 90 }]);
+            out.actions.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::MoveHero { locator: 14 }, Action::Sleep { ticks: 30 }, Action::FadeIn { seconds: 1.0, wait: true }, Action::Converse { entity: 34, line: 90 }]);
         }
-        // The signs 5 to 8: context 3; with the button line 202 to 205.
+        // The signs 5 to 8: context 3; with the button lines 202, 204, 205 and 203.
         (842, 5) if call.object => {
             if call.square && !state.talking {
-                out.actions.push(Action::Message { line: 202 + call.index - 5 });
+                out.actions.push(Action::Message { line: [202, 204, 205, 203][(call.index as usize).saturating_sub(5) % 4] });
             } else {
                 out.prompt = Some(3);
             }
@@ -13608,13 +13608,13 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             out.actions.extend([
                 Action::HoldHero,
                 Action::WalkHero { locator: 148, wait: true, orient: false },
-                Action::Message { line },
+                Action::Converse { entity: if state.flag(540) { 28 } else { 26 }, line },
+                Action::DeactivateTimer,
                 Action::ReturnCamera { preset: -1, release: true },
                 Action::RewindObj { obj: 6 },
                 Action::RewindObj { obj: 3 },
             ]);
             out.actions.extend((17..=20).map(|id| Action::SetBreakableActive { id, on: true }));
-            out.actions.push(Action::DeactivateTimer);
         }
         // SPEC-0059 section 5, the hint (trigger 13) and its latch (trigger 5; word 22, 1 while the
         // hint is off): the keeper's two lines in turn by 433, 431 and neither.
@@ -20448,8 +20448,8 @@ pub fn on_answer(pack: u32, routine: u8, yes: bool, s: &mut GameState) -> Vec<Ac
                 Action::SetBreakableActive { id: 19, on: true },
                 Action::SetBreakableActive { id: 20, on: true },
                 Action::MoveHero { locator: 150 },
-                Action::ReturnCamera { preset: -1, release: true },
-                Action::FadeIn { seconds: 0.5, wait: true },
+                Action::NormalCamera { distance: 10.0, angle: 0.0, release: true },
+                Action::FadeIn { seconds: 1.0, wait: true },
                 Action::Message { line: 157 },
                 Action::Bits { word: 1, set: 1, clear: 0 },
                 Action::ActivateTimer { start: 0.0, limit: 600.0, up: true },
@@ -20457,7 +20457,7 @@ pub fn on_answer(pack: u32, routine: u8, yes: bool, s: &mut GameState) -> Vec<Ac
         }
         // SPEC-0059 section 6 answers: the offer or the replay prompt (routine 2): yes starts the
         // game, no shows line 61; the quit prompt (routine 90): yes line 213, a fade, the clock
-        // stopped, reset and hidden, object 0 off, 470 cleared, entity 9 released; no line 212.
+        // stopped, reset and hidden, object 0 off, 470 cleared, entity 9 home at locator 11; no line 212.
         (934, 2, true) => find_start(s),
         (934, 2, false) => vec![Action::Talk { line: 61 }],
         (934, 90, true) => {
@@ -24606,10 +24606,10 @@ mod tests {
             s.set_word(758, 3, t.to_bits() as i32);
             on_trigger(758, 14, judge, s).actions
         };
-        assert!(run(&mut s, 100.4).contains(&Action::Message { line: 153 }) && s.flag(431));
-        assert!(run(&mut s, 100.0).contains(&Action::Message { line: 155 }));
-        assert!(run(&mut s, 60.9).contains(&Action::Message { line: 152 }) && s.flag(433));
-        assert!(run(&mut s, 45.99).contains(&Action::Message { line: 151 }) && s.flag(435));
+        assert!(run(&mut s, 100.4).contains(&Action::Converse { entity: 26, line: 153 }) && s.flag(431));
+        assert!(run(&mut s, 100.0).contains(&Action::Converse { entity: 26, line: 155 }));
+        assert!(run(&mut s, 60.9).contains(&Action::Converse { entity: 26, line: 152 }) && s.flag(433));
+        assert!(run(&mut s, 45.99).contains(&Action::Converse { entity: 26, line: 151 }) && s.flag(435));
         assert_eq!(on_talk(758, 26, &mut s), vec![Action::Talk { line: 147 }]);
         // Without the finish the judge does nothing.
         assert!(on_trigger(758, 14, judge, &mut s).actions.is_empty());
