@@ -18606,6 +18606,8 @@ impl Play {
         let forced = self.characters.iter().find(|c| c.pack == pack && c.slot == CLOUD_SLOT && c.cloud.is_some() && c.dying.is_none()).filter(|_| self.characters.iter().any(|o| o.pack == pack && o.slot == CLOUD_SLOT && o.cloud.is_none() && o.dying.is_none())).map(|c| c.id);
         if forced.is_some() {
             self.player.lock = forced;
+        } else if let Some(boss) = self.boss_lock() {
+            self.player.lock = Some(boss);
         }
         self.lock_on_step(&chars, forced.is_some());
         // SPEC-0053 3.9: the target list, with the clear-path test from the hero's chest to the
@@ -18778,6 +18780,31 @@ impl Play {
             return Some(joint(17).filter(|_| !matches!(s.state, S::Move | S::Relocate | S::Arrive)).unwrap_or(c.position));
         }
         Some(Self::attach_point(c, 7).unwrap_or(c.position))
+    }
+
+    /// The boss that makes itself the hero's look target on every tick of its controller (SPEC-0040 Behavior 20 item 5):
+    /// the King, the Black Knight, Gnarfas, the Gelert Assassin, the Juppie out of the ground, the Ixi Chieftain in his
+    /// fight and the Plague Serpent, at any distance.
+    fn boss_lock(&self) -> Option<u64> {
+        use neopets_sim::ixi::State as Ixi;
+        let hero = self.player.loco.position();
+        self.characters
+            .iter()
+            .filter(|c| c.pack == self.world.pack && !c.inactive && !c.held && c.dying.is_none() && c.hp > 0)
+            .filter(|c| {
+                c.king.is_some()
+                    || c.knight.as_ref().is_some_and(|k| !k.defeated())
+                    || c.gnarfas.is_some()
+                    || c.gelert.as_ref().is_some_and(|g| !g.clone)
+                    || c.serpent.is_some()
+                    || c.boss.as_ref().is_some_and(|b| !buried(b))
+                    || c.ixi.as_ref().is_some_and(|x| !matches!(x.state, Ixi::Idle | Ixi::Hold | Ixi::Transition | Ixi::Death { .. }))
+            })
+            .min_by(|a, b| {
+                let d = |c: &Character| (c.position[0] - hero[0]).hypot(c.position[2] - hero[2]);
+                d(a).total_cmp(&d(b))
+            })
+            .map(|c| c.id)
     }
 
     /// Render attachment point n of a character in the world.
