@@ -264,6 +264,8 @@ pub struct View<'a> {
     pub bands: (f32, f32),
     /// The sight line to the hero is clear.
     pub sight: bool,
+    /// Nothing stands between the hero and the hand that seizes him (asked while the grab machine runs).
+    pub grab_path: bool,
     /// The active hero wears the Tattered Cloak (item 126).
     pub cloak: bool,
     /// The enemies this one has spawned that are still alive.
@@ -749,6 +751,8 @@ pub struct Enemy {
     last_seen: Vec3,
     /// The gait index of the last attack-mode walk step (state 17's movement keeps it).
     last_walk: usize,
+    /// The way of a flyer's last gait (its class axis).
+    fly_way: Vec3,
     /// The point of the last forward walking step: the goal a confused enemy keeps walking to.
     walk_goal: Option<Vec3>,
     approach_dir: Vec3,
@@ -899,6 +903,7 @@ impl Enemy {
             search: -1,
             last_seen: [0.0; 3],
             last_walk: 0,
+            fly_way: [0.0, 0.0, 1.0],
             walk_goal: None,
             approach_dir: [0.0; 3],
             approach_timer: 0,
@@ -1018,7 +1023,8 @@ impl Enemy {
                 self.approach_timer = rng.frange(self.p.approach_timer_min, self.p.approach_timer_max) as i32;
             }
             2 | 21 => {
-                if s == 2 && !self.p.display_default {
+                // (One a script has made visible is not hidden again.)
+                if s == 2 && !self.p.display_default && !self.visible {
                     s = 21;
                 }
                 // State 21 runs on its stored values (creation: countdown -1, the origin).
@@ -1604,6 +1610,17 @@ impl Enemy {
         self.dead || (self.state == 16 && self.reanim > 0)
     }
 
+    /// The grab machine holds the hero (its state 2): any hit on it frees him (SPEC-0038 Behavior 37 step 4).
+    pub fn holds(&self) -> bool {
+        self.state == 19 && self.outer == 2 && self.grab == 2
+    }
+
+    /// The held hero met a wall on the way: the hold ends and the recovery clip plays (SPEC-0029 Behavior 23 state 2).
+    pub fn lose_grab(&mut self) {
+        self.grab = 3;
+        self.through = None;
+    }
+
     /// Class state 16 refuses hits (the reanimating enemy lying or rising).
     pub fn lying(&self) -> bool {
         self.state == 16
@@ -1783,9 +1800,12 @@ impl Enemy {
         if self.status(0) {
             return 0.0;
         }
-        let moving = a.go.is_some();
+        // Only the forward and back gaits, not the side steps; in an attack only its approach, and for the slow its
+        // recovery (sequencer states 0 and 3).
+        let attack = (self.state == 19 && self.outer == 2).then_some(self.seq);
+        let moving = matches!(a.go, Some(Go::Toward(_) | Go::Back { .. })) && matches!(attack, None | Some(0));
         let mut s = 1.0;
-        if self.status(3) && (moving || self.outer == 2) {
+        if self.status(3) && (moving || matches!(attack, Some(0 | 3))) {
             s *= 0.5;
         }
         if self.status(5) && moving {
@@ -1851,11 +1871,14 @@ impl Enemy {
     /// attack, so a Death Knight that has charged drifts on until his next attack (SPEC-0038
     /// Behavior 13 Flyers). The missile dodges 138 and 139 (Can Fly 1) or 53 and 54 (Can Fly 2)
     /// stop it.
-    fn fly_step(&self, a: &mut Act) {
+    fn fly_step(&mut self, a: &mut Act) {
         a.anim = a.anim.map(|id| self.shown(id));
         let v = if self.state == 19 { self.p.fly_agro } else { self.p.fly_idle } / 30.0;
         let pushed = matches!(self.seq, 7..=9 | 12) && (self.p.can_fly == 2 || (self.state == 19 && self.outer == 2));
-        let axis = a.anim.and_then(fly_axis).or(pushed.then_some([0.0, 0.0, 1.0]));
+        let gait = a.anim.and_then(fly_axis);
+        self.fly_way = gait.unwrap_or(self.fly_way);
+        // Confused (69), he keeps the way of his last gait.
+        let axis = gait.or((a.anim == Some(69)).then_some(self.fly_way)).or(pushed.then_some([0.0, 0.0, 1.0]));
         let dodge = if self.p.can_fly == 2 { matches!(a.anim, Some(53 | 54)) } else { matches!(a.anim, Some(138 | 139)) };
         a.fly = axis.filter(|_| !dodge).map(|d| d.map(|c| c * v));
     }
@@ -2747,7 +2770,7 @@ impl Enemy {
             7 => {
                 if v.hero_swinging || v.hero_swing.is_some() {
                     self.blocking = true;
-                    if self.block_hit && (v.has)(126) {
+                    if self.block_hit && (v.has)(self.shown(126)) {
                         if self.through(126, v, a) {
                             self.block_hit = false;
                         }
@@ -2926,6 +2949,8 @@ impl Enemy {
             // every gait playing 69, so the enemy keeps walking there and idles on arrival. The attack choice
             // has run as in any fight; touching the hero (the two radii plus 0.25) it runs a second time.
             11 => {
+                // Every tick clears the grounded countdown: a Crokabek on the ground takes off at once.
+                self.retarget = -1;
                 if self.status(6) && hdist(v.position, v.hero) < v.radii + 0.25 {
                     self.choose(v, rng);
                     if self.outer != 11 {
@@ -3120,7 +3145,7 @@ impl Enemy {
         a.rate = Some(s.strike_speed);
         if self.grab == 1 {
             if cos > 0.5 && d < s.range {
-                if !v.hero_stunned && v.sight {
+                if !v.hero_stunned && v.grab_path {
                     a.grab = Some(Grab::Seize);
                     self.grab = 2;
                     self.through(kc, v, a);
@@ -3153,8 +3178,9 @@ impl Enemy {
             return;
         }
         // The recover state requests E without a table test: a missing E plays clip 0 and the
-        // strike state waits for its end (SPEC-0065 Swamp Tentacle slot 2 step 3: s + 65).
-        a.rate = Some(s.recover_speed);
+        // strike state waits for its end (SPEC-0065 Swamp Tentacle slot 2 step 3: s + 65). The
+        // sequencer is still in its state 2, which writes the strike speed.
+        a.rate = Some(s.strike_speed);
         if self.asked(ke, v, a) {
             self.seq = 5;
         }
@@ -3492,6 +3518,7 @@ mod tests {
             hero_blocks: false,
             hero_held: false,
             hero_stunned: false,
+            grab_path: true,
             hero_swing: None,
             hero_swinging: false,
             hero_recover: false,
@@ -3665,22 +3692,22 @@ mod tests {
         assert_eq!([0, 115, 22, 31, 25, 21, 55].map(|id| e.shown(id)), [0, 115, 22, 31, 156, 101, 140]);
         e.state = 19;
         assert_eq!([0, 1, 22].map(|id| e.shown(id)), [141, 141, 22]);
-        let step = |e: &Enemy, id: u32| {
+        let step = |e: &mut Enemy, id: u32| {
             let mut a = Act { anim: Some(id), ..Act::default() };
             e.fly_step(&mut a);
             a.fly
         };
         // Outside the charge states only a gait clip moves him.
-        assert_eq!((step(&e, 22), step(&e, 21)), (None, Some([0.0, 0.0, 0.2])));
+        assert_eq!((step(&mut e, 22), step(&mut e, 21)), (None, Some([0.0, 0.0, 0.2])));
         // After one (the word stays 12): forward on every other clip; the back-off keeps its axis,
         // a missing missile dodge (138) does not stop it, and the ground ids 53 and 54 do.
         (e.seq, e.outer) = (12, 1);
-        assert_eq!([22, 23, 140, 53].map(|id| step(&e, id)), [Some([0.0, 0.0, 0.2]), Some([0.0, 0.0, -0.2]), Some([0.0, 0.0, 0.2]), Some([0.0, 0.0, 0.2])]);
+        assert_eq!([22, 23, 140, 53].map(|id| step(&mut e, id)), [Some([0.0, 0.0, 0.2]), Some([0.0, 0.0, -0.2]), Some([0.0, 0.0, 0.2]), Some([0.0, 0.0, 0.2])]);
         // A Can Fly 1 row only during the attack itself, and not in its dodge.
         e.p.can_fly = 1;
-        assert_eq!(step(&e, 22), None);
+        assert_eq!(step(&mut e, 22), None);
         e.outer = 2;
-        assert_eq!((step(&e, 44), step(&e, 53)), (Some([0.0, 0.0, 0.2]), None));
+        assert_eq!((step(&mut e, 44), step(&mut e, 53)), (Some([0.0, 0.0, 0.2]), None));
         assert_eq!([0, 115, 22, 31].map(|id| e.shown(id)), [141, 142, 155, 132]);
     }
 

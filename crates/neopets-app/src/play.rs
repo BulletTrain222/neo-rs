@@ -2271,6 +2271,12 @@ pub struct Character {
     pub dying: Option<u32>,
     /// The action whose sound word was last seen, and the creature blocks the main table names.
     sound_action: Option<u32>,
+    /// The main layer's key at the last sound step (a cue starts when its own key is passed), and the last footstep
+    /// frame of a heavy enemy.
+    sound_key: f32,
+    step_frame: Option<(usize, i32)>,
+    /// How far its corpse has sunk into the ground.
+    sunk: f32,
     sound_blocks: Vec<u32>,
     /// The character's emote queues (cleared at spawn).
     emotes: neopets_sim::emote::Queues<(u32, u32, u32)>,
@@ -5718,6 +5724,19 @@ impl Play {
         if let Some(m) = Self::attach_frame(holder, k) {
             let d = m.cols[2].map(|v| -v);
             let (rows, at) = enemy::carry_place(d, m.cols[1], m.t);
+            // A wall on the way from the last good place ends the hold there (SPEC-0029 Behavior 23 state 2).
+            let last = self.player.held_at.unwrap_or(at);
+            if !self.world.ground.as_ref().is_none_or(|g| g.segment_clear(last, at, false)) {
+                let id = holder.id;
+                self.player.loco.body.position = last;
+                self.player.loco.body.velocity = [0.0; 3];
+                self.player.loco.state = hero_states::STANCE;
+                self.player.held_at = None;
+                if let Some(e) = self.characters.iter_mut().find(|c| c.id == id).and_then(|c| c.enemy.as_mut()) {
+                    e.lose_grab();
+                }
+                return;
+            }
             self.player.held_at = Some(at);
             self.player.loco.body.position = at;
             let f = rows[2];
@@ -14929,6 +14948,9 @@ impl Play {
                 hp: row.map_or(1, |r| r.hit_points as i32),
                 dying: None,
                 sound_action: None,
+                sound_key: -1.0,
+                step_frame: None,
+                sunk: 0.0,
                 emotes: Default::default(),
                 emote_pose: false,
                 sound_blocks: anim.sound_blocks(),
@@ -15113,6 +15135,9 @@ impl Play {
             hp: row.map_or(1, |r| r.hit_points as i32),
             dying: None,
             sound_action: None,
+            sound_key: -1.0,
+            step_frame: None,
+            sunk: 0.0,
             emotes: Default::default(),
             emote_pose: false,
             sound_blocks: anim.sound_blocks(),
@@ -20077,7 +20102,7 @@ impl Play {
         let (hero_is_held, hero_is_stunned) = (self.player.loco.state == hero_states::HELD, self.player.touched);
         let mut dots = Vec::new();
         for c in self.characters.iter_mut().filter(|c| c.pack == world.pack && !c.held && !c.inactive) {
-            let Character { id, name, enemy: Some(e), walker: Some(wk), anim, row: Some(row), weapons, position, facing, root_step, hp, aims, .. } = c else { continue };
+            let Character { id, name, enemy: Some(e), walker: Some(wk), anim, row: Some(row), weapons, position, facing, root_step, hp, aims, sunk, .. } = c else { continue };
             let p = wk.position();
             // Local co-op: the nearest player's sight in place of player 1's.
             // A player still up first (a downed one is passed over), then the nearest. One hit a moment ago (its hurt
@@ -20104,8 +20129,16 @@ impl Play {
                 if let Some(id) = act.anim {
                     anim.request(id, false);
                 }
-                wk.body.position[1] -= act.sink;
+                anim.set_rate(1.0);
+                // A corpse keeps the motion tick (SPEC-0064 Lying corpse): the death clip's root step, and one that died in
+                // the air falls to the ground, where there is any; the kinds that always fly stay up (their clip 153).
+                if row.can_fly != 2 && world.probe(p[0], p[2], p[1] + 2.5).found {
+                    wk.float = false;
+                    wk.motion_tick(*root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
+                }
+                *sunk += act.sink;
                 *position = wk.position();
+                position[1] -= *sunk;
                 continue;
             }
             // The navmesh pick: the first mesh holding the enemy, of kind 2 (flying) when the
@@ -20180,6 +20213,12 @@ impl Play {
             // A spinning Roberta blocks from every side (SPEC-0038 Behavior 13).
             v.hero_blocks = hero_spins || guarding && hero_facing[0] * wf[0] + hero_facing[1] * wf[1] + hero_facing[2] * wf[2] <= -0.5;
             v.hero_held = hero_is_held;
+            // The grab's path (SPEC-0029 Behavior 23 state 1): from the hero to the grabbing attach point of this frame.
+            v.grab_path = e.outer != 2 || {
+                let k = (1..5).find(|&n| bits & (1 << n) != 0).unwrap_or(0);
+                let hand = anim.bones().attach.get(k).and_then(|&(bone, angles, offset)| Some(place.mul(frames.get(bone?)?).mul(&attach_rotation(offset, angles)).t));
+                hand.map_or(sight, |h| world.ground.as_ref().is_none_or(|g| g.segment_clear(hero, h, false)))
+            };
             v.hero_stunned = hero_is_stunned;
             v.hero_attackable = v.hero_attackable && !hero_is_held;
             // The missile defence: each live hero shot's path from its position to position +
@@ -20208,14 +20247,14 @@ impl Play {
             }
             v.self_id = *id;
             v.wounded = *hp < row.hit_points as i32;
-            // The three sight lines: from 1.5 above the caster to the candidate's aim point, and
-            // two parallel lines 1.0 to each side.
+            // The three sight lines: from 1.5 above the caster and from 1.0 to each side of there, all to the one point
+            // 1.5 above the candidate's feet.
             let sees = |to: [f32; 3]| {
                 let a = [p[0], p[1] + 1.5, p[2]];
                 let b = [to[0], to[1] + 1.5, to[2]];
                 let d = unit([b[0] - a[0], 0.0, b[2] - a[2]]);
                 let side = [-d[2], 0.0, d[0]];
-                [0.0, 1.0, -1.0].iter().all(|&o| world.ground.as_ref().is_none_or(|g| g.segment_clear(add(a, scale(side, o)), add(b, scale(side, o)), false)))
+                [0.0, 1.0, -1.0].iter().all(|&o| world.ground.as_ref().is_none_or(|g| g.segment_clear(add(a, scale(side, o)), b, false)))
             };
             v.sees = Some(&sees);
             // SPEC-0038 missile defence: the path against any hurt capsule of the enemy (a posed
@@ -20225,7 +20264,7 @@ impl Play {
                 .hurt
                 .iter()
                 .zip(&frames)
-                .filter(|(h, _)| h.2 > 0.0)
+                .filter(|(h, _)| h.1 > 0.0)
                 .map(|(&(base, length, radius), f)| {
                     let w = place.mul(f);
                     Cylinder::from_base(w.apply(base), w.cols[1], radius, length)
@@ -20234,8 +20273,9 @@ impl Play {
             if hurt.is_empty() {
                 hurt.push(Cylinder::from_base(p, [0.0, 1.0, 0.0], row.radius, row.height));
             }
+            // (A look-ahead of 0 ticks sees no shot: the Crokabeks.)
             let look = e.p.defence.hold.max(0) as f32;
-            let meets: Vec<bool> = shot_paths.iter().map(|&(s, vel)| hurt.iter().any(|b| neopets_sim::combat::segment_meets(s, add(s, scale(vel, look)), b))).collect();
+            let meets: Vec<bool> = shot_paths.iter().map(|&(s, vel)| look > 0.0 && hurt.iter().any(|b| neopets_sim::combat::segment_meets(s, add(s, scale(vel, look)), b))).collect();
             v.missile_threat = meets.iter().any(|&m| m);
             v.missile_hits = meets.iter().filter(|&&m| m).count() as u8;
             v.missile_last = meets.last().copied().unwrap_or(false);
@@ -20879,7 +20919,10 @@ impl Play {
                     self.player.rumble.request(&self.rumble_presets, 0, 1.0, 0.7);
                 }
                 enemy::Grab::Hold => {}
-                enemy::Grab::Refuse if self.player.loco.state != hero_states::DEAD => self.player.loco.state = hero_states::STANCE,
+                enemy::Grab::Refuse if self.player.loco.state != hero_states::DEAD => {
+                    self.player.loco.state = hero_states::STANCE;
+                    self.player.loco.body.velocity = [0.0; 3];
+                }
                 enemy::Grab::Throw(velocity) if self.player.loco.state != hero_states::DEAD => {
                     self.player.held_at = None;
                     self.knock_hero(velocity);
@@ -27312,6 +27355,8 @@ impl Play {
                 // The carried Miamouse sits in his hands: its body pushing him made him wander (user's report 18).
                 .filter(|c| self.pack_drawn(c.pack) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && Some(c.id) != self.pet_char && Some(c.id) != self.player.carried && Some(c.id) != self.ridden())
                 .filter(|c| c.enemy.as_ref().is_none_or(|e| e.collidable(c.ghost.is_some(), c.anim.clip_state().action)))
+                // A Miamouse, and a Whinny while it is led, push nobody (SPEC-0029 Behaviors 5 and 28).
+                .filter(|c| c.miamouse.is_none() && c.whinny.as_ref().is_none_or(|w| w.mode != neopets_sim::whinny::Mode::Lead))
                 // The Juppie under the ground pushes nobody (SPEC-0015: his body flag is off in the hub and the ends).
                 .filter(|c| c.boss.as_ref().is_none_or(|b| !buried(b)))
                 .filter_map(|c| c.row.map(|r| (c.position, r.radius, r.height, c.id, c.townsfolk.is_some())))
@@ -32579,6 +32624,7 @@ fn enemy_view<'a>(
         hero_blocks: false,
         hero_held: false,
         hero_stunned: false,
+        grab_path: true,
         hero_swing: None,
         hero_swinging: false,
         hero_recover: false,
