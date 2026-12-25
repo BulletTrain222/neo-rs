@@ -1199,7 +1199,7 @@ pub fn on_teleport(pack: u32, door: usize, state: &mut GameState) -> Vec<Action>
                     Action::Bits { word: 13, set: 1, clear: 0 },
                 ]);
             }
-            v.push(Action::ReplaceExterior { slot: 70, plane: -1 });
+            v.push(Action::ReplaceExterior { slot: 70, plane: 0 });
             v
         }
         (934, 0) => vec![Action::Message { line: 207 }],
@@ -13809,10 +13809,10 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // (trigger 2, entering with the body): with 675 clear (and object 2 not yet shown, word
         // 21) the one-shot switch: 675, object 1 off, object 2 on and played, object 0 on, the
         // normal camera.
-        // Callback 7 (trigger 0, entering with the body): movie 50 once, when the hero is not
-        // occupied (else the callback runs again on the next trigger frame).
-        (1130, 7) if call.state == 1 && call.object && !state.movies.contains(&50) && !state.hero.occupied => {
-            out.actions.push(Action::PlayFmv { movie: 50 });
+        // Callback 7 (trigger 0, entering with the body): movie 50 once. It waits until the hero is not occupied, wherever
+        // he is by then: he can come in with a jump.
+        (1130, 7) if call.state == 1 && call.object && !state.movies.contains(&50) => {
+            out.actions.extend([Action::WaitHeroFree, Action::PlayFmv { movie: 50 }]);
         }
         // SPEC-0042 990 handler F (trigger 2, entering): camera 7 (waited), the hero's long
         // fall, 1 s and the normal camera (15.0, 3.14159).
@@ -15651,9 +15651,13 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 for f in [51, 298, 86] {
                     state.set(f, true);
                 }
-                state.queue_movie(47);
                 state.blackboard.insert((2, 78), 2);
-                out.extend([Action::FadeOut { seconds: 0.1, wait: true }, Action::DeactivateEntity { entity: 0 }, Action::ReplaceExterior { slot: 78, plane: -1 }]);
+                out.extend([
+                    Action::FadeOut { seconds: 0.1, wait: true },
+                    Action::DeactivateEntity { entity: 0 },
+                    Action::PlayFmv { movie: 47 },
+                    Action::ReplaceExterior { slot: 78, plane: -1 },
+                ]);
             }
         }
         // SPEC-0044 893 Update: the item-70 watcher (490 set, 491 and 64 clear, five held: 491) and
@@ -17495,10 +17499,6 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
         1077 | 1129 => {
             let v = state.take_message(2, 109);
             let mut out = Vec::new();
-            if v != -1 {
-                // SetToNormalCamera (SPEC-0042 1077 A; the angle is 180.0 read as radians (SPEC-0030 SetToNormalCamera overloads)).
-                out.push(Action::NormalCamera { distance: 10.0, angle: 180.0, release: true });
-            }
             match v {
                 20 => out.push(Action::MoveHero { locator: 0 }),
                 10 => {
@@ -17506,6 +17506,10 @@ pub fn on_activate(pack: u32, state: &mut GameState) -> Vec<Action> {
                     out.extend([Action::MoveHero { locator: 1 }, Action::LongFall, Action::PlayTarget { track: 4, wait: true, end: 0, speed: 1.0, target: CameraTarget::Hero }]);
                 }
                 _ => {}
+            }
+            if v != -1 {
+                // SetToNormalCamera last, behind the drop (SPEC-0042 1077 A; the angle is 180.0 read as radians (SPEC-0030 SetToNormalCamera overloads)).
+                out.push(Action::NormalCamera { distance: 10.0, angle: 180.0, release: true });
             }
             out
         }
