@@ -3518,6 +3518,8 @@ pub struct Play {
     /// SPEC-0054 throw burst: the 5001 and 5002 objects of the main controller and loop A (0) and
     /// of loop B (1).
     burst_fx: [[Option<usize>; 2]; 2],
+    /// Gnarfas's four chain ends: in the ground since their last spark there, and that spark's effect object.
+    chain_fx: [(bool, Option<usize>); 4],
     /// The summoner of the next spawn-by-key request (SPEC-0029 Behavior 31).
     summon_owner: Option<u64>,
     /// The breakables' flying pieces (SPEC-0048 Piece flight).
@@ -4795,6 +4797,7 @@ impl Play {
             faerie_glow: None,
             orb_fx: [[None; 4]; 2],
             burst_fx: [[None; 2]; 2],
+            chain_fx: [(false, None); 4],
             drop_refuse: 0,
             showcase_fx: None,
             drop_panel: None,
@@ -21830,6 +21833,7 @@ impl Play {
         let hero = self.player.loco.position();
         let hf = self.player.loco.facing;
         let ids: Vec<u64> = self.characters.iter().filter(|c| c.pack == pack && c.gnarfas.is_some() && !c.held && !c.inactive).map(|c| c.id).collect();
+        let (guarding, box_open) = (self.hero_guarding(), self.ai_paused());
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let level_flags = self.state.level_flags.clone();
@@ -21887,7 +21891,8 @@ impl Play {
                 hero_hp: self.player.hero_hp,
                 hero_max: self.player.hero_max,
                 hero_busy: busy,
-                hero_blocks: st == 20 && faces,
+                hero_blocks: guarding && faces,
+                box_open,
                 hero_down: matches!(st, 7..=11 | 0x2B..=0x2E),
                 hero_attacking,
                 shot: c.pending_hit.is_none() && c.pending_shot.is_some(),
@@ -21972,7 +21977,26 @@ impl Play {
             if before != after && std::mem::discriminant(&before) != std::mem::discriminant(&after) {
                 self.last_boss = format!("Gnarfas {:?} -> {:?} (hp {}, strikes {}) on tick {}", before, after, c.hp, g.strikes, self.ticks);
             }
-            let tip = act.spark.and_then(|b| c.anim.bone_frames().get(b).map(|f| placement(c.position, c.facing).mul(f).t));
+            // SPEC-0020 Sounds and effects: the spark of a hit at the end of the chain that hit, and one where a chain end
+            // goes into the ground (once, until it has been above it again), 0.625 along the end bone.
+            let tips = {
+                let (frames, place) = (c.anim.bone_frames(), placement(c.position, c.facing));
+                neopets_sim::gnarfas::RUNS.map(|(_, _, last)| {
+                    let m = place.mul(frames.get(last)?);
+                    Some((last, add(m.t, scale(unit(m.cols[1]), 0.625))))
+                })
+            };
+            let mut sparks = Vec::new();
+            for (k, tip) in tips.into_iter().enumerate() {
+                let Some((bone, p)) = tip else { continue };
+                let ground = self.world.ground_at(p[0], p[2], p[1] + 10.0);
+                let below = ground.is_some_and(|g| p[1] < g);
+                let struck = below && !self.chain_fx[k].0;
+                self.chain_fx[k].0 = below || self.chain_fx[k].0 && ground.is_none_or(|g| p[1] <= g);
+                if struck || act.spark == Some(bone) {
+                    sparks.push((k, p));
+                }
+            }
             let from = c.position;
             for &f in &act.set_level {
                 self.state.set_level(f, true);
@@ -21985,9 +22009,15 @@ impl Play {
                 let l = dx.hypot(dz).max(1e-6);
                 [dx / l, 0.0, dz / l]
             };
-            if let Some(p) = tip {
+            for (k, p) in sparks {
                 let table = self.effect_table.clone();
-                self.effects.one_shot(&table, 710, p, neopets_sim::effect::IDENTITY, &mut self.rng);
+                if let Some(h) = self.chain_fx[k].1.take() {
+                    self.effects.stop(&table, h);
+                    self.effects.release(h);
+                }
+                let h = self.effects.add_object(neopets_sim::effect::EffectObject::new(&table, 710, p, neopets_sim::effect::IDENTITY));
+                self.effects.update(&table, h, None, &mut self.rng);
+                self.chain_fx[k].1 = Some(h);
             }
             if let Some((damage, blocked, s)) = act.hero_damage {
                 self.boss_hit(damage as f32, self.gnarfas_words.push * s, blocked, d, "Gnarfas".into());

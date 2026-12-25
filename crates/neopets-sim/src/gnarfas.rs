@@ -152,6 +152,8 @@ pub struct View<'a> {
     pub position: Vec3,
     pub facing: Vec3,
     pub hero: Vec3,
+    /// A dialogue box or a book page is open: he stands in the wait state (SPEC-0020 Phase hub, step 1).
+    pub box_open: bool,
     pub hero_hp: i32,
     pub hero_max: i32,
     /// The hero is down: its action state is 16 (the hold, the knockback and the death gate;
@@ -265,6 +267,8 @@ pub struct Gnarfas {
     /// The melee dodge latch: set by every dodge roll, cleared on a free tick with the hero not
     /// attacking.
     melee_latch: bool,
+    /// He stands in the wait state (a box or page was open on his last tick).
+    waiting: bool,
 }
 
 fn ticks(s: f32) -> i32 {
@@ -292,7 +296,14 @@ impl Gnarfas {
         let whip = draw(rng, w.whip_cooldown);
         let power = draw(rng, w.power_cooldown);
         let rapid = draw(rng, w.rapid_cooldown);
-        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase2: false, rage: false, strikes: 0, whip, rapid, power, butt, jump_timer: ticks(w.jump_time), exhaust: 0, reaction: 0, flip: 0, melee_latch: false }
+        Self { state: State::Idle, dev_attack: None, dev_gap: 0, phase2: false, rage: false, strikes: 0, whip, rapid, power, butt, jump_timer: ticks(w.jump_time), exhaust: 0, reaction: 0, flip: 0, melee_latch: false, waiting: false }
+    }
+
+    /// One tick off each of the timers.
+    fn count_down(&mut self) {
+        for t in [&mut self.whip, &mut self.rapid, &mut self.power, &mut self.butt, &mut self.jump_timer, &mut self.exhaust, &mut self.reaction, &mut self.flip] {
+            *t = (*t - 1).max(0);
+        }
     }
 
     fn free(&self) -> bool {
@@ -317,6 +328,17 @@ impl Gnarfas {
     pub fn tick(&mut self, v: &View, w: &Words, rng: &mut Rng) -> Act {
         self.dev_gap = self.dev_gap.saturating_add(1);
         let mut a = Act::default();
+        // The wait flag: whatever he was doing is cut off (a flinch's damage with it), he stands idle and only the
+        // timers count; on the first tick with the flag clear he is idle, and the choosers run a tick later. His death
+        // goes on.
+        if (v.box_open || self.waiting) && !matches!(self.state, State::Death { .. }) {
+            self.waiting = v.box_open;
+            self.state = State::Idle;
+            self.count_down();
+            a.anim = Some(3);
+            a.travel = Move::Steer { mode: 255, target: v.position, weight: 0.0 };
+            return a;
+        }
         let d = hdist(v.position, v.hero);
         let phase = self.phase2 as usize;
         // Taking damage, before the hub (not in the flinch, death and the attacks).
@@ -327,10 +349,7 @@ impl Gnarfas {
                 self.state = State::Flinch { exhausted: self.state == State::Exhaust, damage };
             }
         }
-        // The timers.
-        for t in [&mut self.whip, &mut self.rapid, &mut self.power, &mut self.butt, &mut self.jump_timer, &mut self.exhaust, &mut self.reaction, &mut self.flip] {
-            *t = (*t - 1).max(0);
-        }
+        self.count_down();
         // The phase hub: event 0, the phase 2 entry, then (free states) the hold, rage, death.
         if !(v.level)(0) && (2 * v.hero_hp < v.hero_max || self.strikes >= 3) {
             a.set_level.push(0);
@@ -710,6 +729,7 @@ mod tests {
             hero_hp: 100,
             hero_max: 100,
             hero_busy: false,
+            box_open: false,
             hero_blocks: false,
             hero_down: false,
             hero_attacking: false,
