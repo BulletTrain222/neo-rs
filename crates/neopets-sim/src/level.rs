@@ -21362,9 +21362,6 @@ pub fn on_talk(pack: u32, routine: u8, state: &mut GameState) -> Vec<Action> {
     if (pack, routine) == (1358, 1) {
         return delivery_talk(state);
     }
-    if (pack, routine) == (1173, 4) {
-        return if state.flag(30) { vec![Action::Talk { line: 1 }] } else { vec![Action::Message { line: 4 }] };
-    }
     if matches!(pack, 1405 | 1407 | 1417 | 1419 | 1425) && routine == 0 {
         return hall_talk(pack, state);
     }
@@ -24244,6 +24241,71 @@ mod tests {
         let shown = (0..5).filter(|_| on_update(934, &mut s, false).contains(&Action::Message { line: 214 })).count();
         assert_eq!(shown, 1);
         assert_eq!(s.word(934, 13), 0);
+    }
+
+    #[test]
+    fn act4_guide_rules() {
+        let at = |index, state, object| TriggerCall { index, state, object, square: false, block: -1 };
+        // 1394 (SPEC-0069 F8.4): a fall during the clock's run-out scene only moves him to the checkpoint; a shot never.
+        let mut s = GameState::default();
+        on_init(1394, &mut s);
+        s.set_word(1394, 4, 1);
+        s.set_word(1394, 21, 15);
+        assert_eq!(on_trigger(1394, 0, at(3, 1, true), &mut s).actions, vec![Action::MoveHero { locator: 15 }, Action::HoldHero]);
+        assert!(on_trigger(1394, 0, at(3, 1, false), &mut s).actions.is_empty());
+        // 1350 (A6.1): one greeting until the hero has been outside the wide circle; 11 and 12 take turns; none after a
+        // round's result.
+        let mut s = GameState::default();
+        s.set(100, true);
+        let greet = |s: &mut GameState| on_trigger(1350, 0, at(0, 1, true), s).actions;
+        assert_eq!(greet(&mut s), vec![Action::Converse { entity: 24, line: 11 }]);
+        assert!(greet(&mut s).is_empty());
+        on_trigger(1350, 1, at(1, 1, true), &mut s);
+        assert_eq!(greet(&mut s), vec![Action::Converse { entity: 24, line: 12 }]);
+        on_trigger(1350, 1, at(1, 1, true), &mut s);
+        s.set_word(1350, 1, -1);
+        assert!(greet(&mut s).is_empty());
+        // 1353 (F3.1, C12.3): after the shrine the statue scene does not play again, and box 7 fills the second place once.
+        let mut s = GameState::default();
+        for f in [104, 353, 694] {
+            s.set(f, true);
+        }
+        on_init(1353, &mut s);
+        assert!(on_update(1353, &mut s, false).is_empty());
+        let boxes = on_trigger(1353, 7, at(7, 1, true), &mut s).actions;
+        assert_eq!(boxes, vec![Action::LoadRegion { slot: 1, region: None }, Action::LoadRegion { slot: 1, region: Some(1355) }]);
+        assert!(on_trigger(1353, 7, at(7, 1, true), &mut s).actions.is_empty());
+    }
+
+    #[test]
+    fn act3_guide_rules() {
+        // 864 (SPEC-0071 D4.6): 293 set and 58 clear (saved between the fight and the Mayor): no opening again, the slabs up.
+        let mut s = GameState::default();
+        s.set(293, true);
+        let v = on_init(864, &mut s);
+        assert!(!v.contains(&Action::RegisterTrigger { index: 1, routine: 1 }));
+        assert!(v.contains(&Action::InitObjOn { obj: 15, end: true }) && v.contains(&Action::InitObjOn { obj: 93, end: false }));
+        // 893: the ridge's Drackonacks are there on arrival, by the teeth traded.
+        for (f394, f395, set) in [(false, false, Some(895)), (true, false, Some(896)), (true, true, Some(897)), (false, true, None)] {
+            let mut s = GameState::default();
+            s.set(394, f394);
+            s.set(395, f395);
+            let v = on_init(893, &mut s);
+            let got = v.iter().find_map(|a| if let Action::LoadRegion { slot: 2, region: Some(r) } = a { Some(*r) } else { None });
+            assert_eq!(got, set);
+        }
+        // The crypts write the way out again as he leaves.
+        for (pack, v) in [(1247, 10), (1248, 20), (1249, 30)] {
+            let mut s = GameState::default();
+            on_teleport(pack, 0, &mut s);
+            assert_eq!(s.blackboard.get(&(2, 147)), Some(&v));
+        }
+        // 753 (A8): with movie 36 seen and 258 clear the lair still starts; once per load.
+        let mut s = GameState::default();
+        s.movies.insert(36);
+        let start = TriggerCall { index: 1, state: 1, object: true, square: false, block: -1 };
+        assert!(!on_trigger(753, 3, start, &mut s).actions.is_empty() && s.level(1) && s.movie_queue.is_empty());
+        assert!(on_trigger(753, 3, start, &mut s).actions.is_empty());
     }
 
     #[test]
