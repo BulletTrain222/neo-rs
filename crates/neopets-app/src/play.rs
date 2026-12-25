@@ -3704,6 +3704,8 @@ pub struct Play {
     /// The flight effect objects (ids 0 and 1) of each projectile slot, with the shot's start
     /// point that tells a new shot in the same slot.
     shot_fx: Vec<Option<([f32; 3], [Option<usize>; 2])>>,
+    /// Each enemy shot's flight ribbon among the swing trails.
+    shot_ribbons: [Option<usize>; neopets_sim::projectile::SLOTS],
     /// Each character's running clip effects: its list index and an effect object per entry.
     clip_fx: HashMap<u64, (Option<usize>, Vec<Option<usize>>)>,
     pub last_fx: String,
@@ -4733,6 +4735,7 @@ impl Play {
             clip_trails: HashMap::new(),
             dust_ids,
             shot_fx: vec![None; neopets_sim::projectile::SLOTS],
+            shot_ribbons: [None; neopets_sim::projectile::SLOTS],
             clip_fx: HashMap::new(),
             last_fx: String::new(),
             save_glow: None,
@@ -9049,6 +9052,10 @@ impl Play {
                     self.effects.update(&table, h, None, &mut self.rng);
                 }
             }
+            // Its flight ribbon (Behavior 9, Flight ribbon): one sample a tick, on one of the twelve trails the swings
+            // share. A shot that landed or is gone lets go of it.
+            let held = if same { self.shot_ribbons[k] } else { None };
+            self.shot_ribbons[k] = shot.and_then(|s| neopets_sim::trail::shot_points(s.position, s.velocity, [0.0, 1.0, 0.0])).and_then(|(a, b)| self.trails.hold(held, neopets_sim::trail::SHOT, a, b));
         }
     }
 
@@ -11681,6 +11688,28 @@ impl Play {
             _ => self.player.r_attack.as_ref().map(|a| a.sub),
         };
         (swinging, sub.filter(|_| swinging).and_then(|s| enemy::swing_class(self.hero_index, s)))
+    }
+
+    /// Enemy shots fly through Roberta in her spin, leap and ring (sub-states 6, 7, 8 and 13; SPEC-0029 Behavior 9).
+    fn shots_pass(&self) -> bool {
+        self.hero_index == 1 && self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 6..=8 | 13))
+    }
+
+    /// The hero is busy for a hit's reaction: Tor's attack sub-states 1 and 10, Roberta's 1 and 9 (SPEC-0036 Taking a hit
+    /// step 5: the code also tests equipment word 2 not 0, and an empty word holds -1, so these always skip it).
+    fn hit_busy(&self) -> bool {
+        match self.hero_index {
+            0 => self.player.attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 10)),
+            _ => self.player.r_attack.as_ref().is_some_and(|a| matches!(a.sub, 1 | 9)),
+        }
+    }
+
+    /// The shield stops something: its bank's cue 0 and the block clip, unless he is busy.
+    fn block_reaction(&mut self) {
+        if !self.hit_busy() {
+            self.sound.play(neopets_sim::sound::SHIELD, 0, neopets_sim::sound::Play::default());
+            self.player.loco.block();
+        }
     }
 
     /// Roberta's spin (sub-states 6 and 7).
@@ -19759,6 +19788,7 @@ impl Play {
             let guard = self.hero_guarding();
             let shield = self.equipment.motes[who][1].map(|m| neopets_sim::mote::element(Some(m)));
             let grounded = self.player.loco.body.gap < 1.0;
+            let skips = self.shots_pass();
             let cool = &mut self.player.area_cool;
             *cool = cool.saturating_sub(1);
             let mut events = Vec::new();
@@ -19780,7 +19810,7 @@ impl Play {
                 }
                 // A reflected shot tests only its owner; spells and lobbed shots no player. Script
                 // launchers' shots (no owner) hit player 2 as they hit player 1.
-                if p.at_owner || matches!(p.s.kind, 2..=8) {
+                if p.at_owner || skips || matches!(p.s.kind, 2..=8) {
                     continue;
                 }
                 if neopets_sim::projectile::sphere_meets_body(p.position, p.s.radius, at, contact::HERO_RADIUS, HERO_HEIGHT) {
@@ -20509,6 +20539,7 @@ impl Play {
                 guard: guarding,
                 shield,
                 poisoned: self.player.statuses.active(neopets_sim::status::POISON),
+                hero_skips: self.shots_pass(),
                 owner_exists: &owner_exists,
                 owner_body: &owner_body,
                 target_body: &owner_body,

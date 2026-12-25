@@ -43,6 +43,17 @@ pub const HELD: Record = grey(32.0, 10.0, 0.0, 1, 2.8, 14);
 /// The two-trail marker's record (0x3704F0): red, the four Werelupe kinds'.
 pub const MARKER: Record = Record { a: [255.0, 0.0, 0.0, 0.0], b: [255.0, 0.0, 0.0, 78.0], c: [255.0, 0.0, 0.0, 0.0], count: 2, cap: 9, d0: 0.02, d1: 0.3, steps: 2, u_step: 0.09, group: 12 };
 
+/// The enemy shots' record (0x3857C0): the pale flight ribbon of every live shot of the pool.
+pub const SHOT: Record = Record { a: [128.0, 128.0, 128.0, 0.0], b: [128.0, 128.0, 128.0, 78.0], c: [128.0, 128.0, 128.0, 0.0], count: 2, cap: 9, d0: 0.02, d1: 0.3, steps: 2, u_step: 0.09, group: 12 };
+
+/// A shot's two ribbon points (SPEC-0029 Behavior 9, Flight ribbon): 0.5 to each side, across its flight; `up` its own
+/// up axis. None for a shot that stands still.
+pub fn shot_points(at: Vec3, velocity: Vec3, up: Vec3) -> Option<(Vec3, Vec3)> {
+    let s = [up[1] * velocity[2] - up[2] * velocity[1], up[2] * velocity[0] - up[0] * velocity[2], up[0] * velocity[1] - up[1] * velocity[0]];
+    let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+    (l > 1e-6).then(|| (std::array::from_fn(|k| at[k] + 0.5 * s[k] / l), std::array::from_fn(|k| at[k] - 0.5 * s[k] / l)))
+}
+
 /// The kind keys that carry the marker: Werelupe Basher, Bone Thrower, Elite and King.
 pub fn marked(key: i32) -> bool {
     matches!(key, 2320..=2322 | 2325)
@@ -247,6 +258,23 @@ mod tests {
         assert!(close(held_points(b, d, 0.9).1, [10.0, 0.0, 6.15]));
         assert!(close(held_points(b, d, 1.5).1, [10.0, 0.0, 6.75]));
         assert!(close(held_points(b, d, 1.5).0, [10.0, 0.0, 5.25]));
+    }
+
+    #[test]
+    fn a_shots_ribbon() {
+        // A shot at (10, 2, 5) flying along z, up the y axis.
+        assert_eq!(shot_points([10.0, 2.0, 5.0], [0.0, 0.0, 2.0], [0.0, 1.0, 0.0]), Some(([10.5, 2.0, 5.0], [9.5, 2.0, 5.0])));
+        assert_eq!(shot_points([10.0, 2.0, 5.0], [0.0; 3], [0.0, 1.0, 0.0]), None);
+        // Alpha 39 at age 1, 78 at age 2, 0 at age 9.
+        let mut t = Trail::new(SHOT, [0.0; 3], [1.0, 0.0, 0.0]);
+        t.samples[0].fade = 1.0;
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            t.appended = true;
+            t.age();
+            seen.push(t.samples[0].colour[3]);
+        }
+        assert!((seen[0] - 39.0).abs() < 1e-3 && (seen[1] - 78.0).abs() < 1e-3 && seen[8].abs() < 1e-3, "{seen:?}");
     }
 
     #[test]

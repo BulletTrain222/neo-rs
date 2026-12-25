@@ -117,6 +117,8 @@ pub struct Env<'a> {
     pub shield: Option<i32>,
     /// The hero holds the poison status (the poison cloud's gate).
     pub poisoned: bool,
+    /// Roberta in her spin, leap or ring (attack sub-states 6, 7, 8 and 13): shots pass through her and fly on.
+    pub hero_skips: bool,
     pub owner_exists: &'a dyn Fn(u64) -> bool,
     /// An owner's body: position, motion-record radius and height.
     pub owner_body: &'a dyn Fn(u64) -> Option<(Vec3, f32, f32)>,
@@ -239,8 +241,17 @@ impl Pool {
         self.slots.iter().take(10).flatten().any(|s| s.at_owner)
     }
 
-    /// Claim the first free slot; a full pool creates nothing.
-    pub fn submit(&mut self, s: Setup) -> bool {
+    /// Claim the first free slot; a full pool creates nothing. Visual kinds 5 to 14 bring their own flight effect (id 0)
+    /// and world-impact effect (id 4), put into the record itself (Behavior 9, Setup record and submit).
+    pub fn submit(&mut self, mut s: Setup) -> bool {
+        if let Some(flight) = match s.visual {
+            5 | 7..=14 => Some(410),
+            6 => Some(900),
+            _ => None,
+        } {
+            s.effects[0] = flight;
+            s.effects[4] = 412;
+        }
         match self.slots.iter_mut().find(|x| x.is_none()) {
             Some(slot) => {
                 *slot = Some(Shot {
@@ -371,7 +382,7 @@ impl Pool {
                             continue;
                         }
                     }
-                } else if sphere_meets_body(p.position, p.s.radius, env.hero, env.hero_radius, env.hero_height) {
+                } else if !env.hero_skips && sphere_meets_body(p.position, p.s.radius, env.hero, env.hero_radius, env.hero_height) {
                     let owner = p.s.owner.and_then(|o| (env.owner_body)(o)).map(|b| b.0);
                     if hero_contact(p, env.hero_facing, env.guard, env.shield, owner, &mut out) {
                         *slot = None;
@@ -410,7 +421,12 @@ impl Pool {
                     let back = len(p.velocity) * ((p.s.lifetime - p.life) as f32).min(5.0);
                     let a = std::array::from_fn(|k| p.position[k] - p.velocity[k] * back);
                     let before = sub(p.position, p.velocity);
-                    if (!p.s.ignore_world && (env.wall)(a, p.position)) || (env.solid)(before, p.position, p.s.radius) {
+                    let wall = !p.s.ignore_world && (env.wall)(a, p.position);
+                    if wall || (env.solid)(before, p.position, p.s.radius) {
+                        // A solid primitive, a block or an object ends it with the ground hit's burst, a wall with none.
+                        if !wall {
+                            effect(p, 4, p.position, &mut out);
+                        }
                         release(p, &mut out);
                         *slot = None;
                         continue;
@@ -611,6 +627,7 @@ mod tests {
             guard: false,
             shield: None,
             poisoned: false,
+            hero_skips: false,
             owner_exists: owner,
             owner_body: &|_| Some(([0.0; 3], 0.5, 3.0)),
             target_body: &|_| None,
@@ -808,6 +825,7 @@ mod tests {
             guard: false,
             shield: None,
             poisoned: false,
+            hero_skips: false,
             owner_exists: &o,
             owner_body: &|_| None,
             target_body: &|_| None,
