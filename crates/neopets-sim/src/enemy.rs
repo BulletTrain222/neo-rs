@@ -3080,8 +3080,10 @@ impl Enemy {
                 let aim = unit([15.0 * v.facing[0], 15.0 * v.facing[1] + 8.0, 15.0 * v.facing[2]]);
                 a.grab = Some(Grab::Throw(aim.map(|c| c * s.throw_speed)));
                 a.strike = Some(Strike { slot: k, damage: 0.0, knockback: 0.0, unblockable: true, force_blocked: false, blocked: false, looped: false });
+                // The throw is a landed hit (SPEC-0038 Behavior 15): clip C goes on at rate 1.0 to its gate, then
+                // the end path; no blocked clip, and the counter for a blocked strike does not open.
                 self.grab = 4;
-                self.seq = 4;
+                self.seq = 3;
             } else if done {
                 self.seq = 5;
             }
@@ -4261,15 +4263,14 @@ mod tests {
         assert_eq!(act.strike.map(|s| s.damage), Some(0.0));
         let Some(Grab::Throw(t)) = act.grab else { panic!("{:?}", act.grab) };
         assert!((len(t) - 17.0).abs() < 1e-3 && (t[1] / len(t) - 8.0 / 17.0).abs() < 1e-3, "{t:?}");
-        // The throw reports the blocked kind: state 4 asks for D at rate 1.0 in place of C, its
-        // gate goes to state 5, and the end path runs on the next tick with no recovery clip.
-        assert_eq!(e.seq, 4);
-        let kd = slot_anim(0, 3);
+        // The throw is a landed hit: C goes on to its gate, and the end path runs on the next tick with no recovery
+        // clip and no blocked clip D.
+        assert_eq!(e.seq, 3);
         v.spawn_bits = 0;
         v.hero_held = false;
         let act = e.tick(&v, &mut rng);
-        assert_eq!((act.anim, act.rate, e.seq), (Some(kd), None, 4));
-        v.clip = Clip { action: kd, progress: 1.0, finished: true };
+        assert_eq!((act.anim, e.seq), (Some(kc), 3));
+        v.clip = Clip { action: kc, progress: 1.0, finished: true };
         e.tick(&v, &mut rng);
         assert_eq!(e.seq, 5);
         let act = e.tick(&v, &mut rng);
