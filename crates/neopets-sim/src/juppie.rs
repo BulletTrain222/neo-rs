@@ -322,7 +322,9 @@ impl Juppie {
             Top::Slam(s) => self.slam(s, v, w, rng, a),
             Top::Spit(s) => self.spit_step(s, v, a),
             Top::Finale => {
-                a.anim = Some(7);
+                // The original asks for action 58, which his table lacks, so his standing loop shows until the
+                // ending scene (SPEC-0015 build guide item 10).
+                a.anim = Some(2);
                 if (v.level)(18) {
                     self.top = Top::Idle;
                 }
@@ -493,7 +495,11 @@ impl Juppie {
     fn slam(&mut self, s: u8, v: &View, w: &Words, rng: &mut Rng, a: &mut Act) {
         match s {
             0 => {
-                a.face = Some(1.0);
+                // He turns to the hero on the request tick only; the approach and the strike keep that line
+                // (SPEC-0015 Head slam sub-step 0).
+                if v.clip.0 != 0x15 {
+                    a.face = Some(1.0);
+                }
                 if Self::play(a, v, 0x15) {
                     self.slam_latch = false;
                     self.once = false;

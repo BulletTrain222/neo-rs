@@ -18755,6 +18755,16 @@ impl Play {
             let orb = self.characters.iter().find(|o| o.pack == c.pack && o.slot == CLOUD_SLOT && o.cloud.is_none() && o.row.is_some_and(|r| r.class == Some(10)));
             return Some(orb.map_or(c.position, |o| add(o.position, [0.0, 0.6, 0.0])));
         }
+        let joint = |n: usize| c.anim.bone_frames().get(n).map(|f| placement(c.position, c.facing).mul(f).t);
+        // SPEC-0015 Per-tick target-point call: the Juppie's mouth and 1.5 up, while he is out of the ground.
+        if c.boss.as_ref().is_some_and(|b| !buried(b)) {
+            return Some(joint(25).map_or(c.position, |p| add(p, [0.0, 1.5, 0.0])));
+        }
+        // SPEC-0016 build guide 2, item 7: the serpent's head, or its own place while it moves.
+        if let Some(s) = c.serpent.as_ref() {
+            use neopets_sim::serpent::State as S;
+            return Some(joint(17).filter(|_| !matches!(s.state, S::Move | S::Relocate | S::Arrive)).unwrap_or(c.position));
+        }
         Some(Self::attach_point(c, 7).unwrap_or(c.position))
     }
 
@@ -27111,6 +27121,8 @@ impl Play {
                 // The carried Miamouse sits in his hands: its body pushing him made him wander (user's report 18).
                 .filter(|c| self.pack_drawn(c.pack) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|e| e.is_dead()) && Some(c.id) != self.pet_char && Some(c.id) != self.player.carried && Some(c.id) != self.ridden())
                 .filter(|c| c.enemy.as_ref().is_none_or(|e| e.collidable(c.ghost.is_some(), c.anim.clip_state().action)))
+                // The Juppie under the ground pushes nobody (SPEC-0015: his body flag is off in the hub and the ends).
+                .filter(|c| c.boss.as_ref().is_none_or(|b| !buried(b)))
                 .filter_map(|c| c.row.map(|r| (c.position, r.radius, r.height, c.id, c.townsfolk.is_some())))
                 .filter(|(q, ..)| (q[0] - hero_at[0]).powi(2) + (q[1] - hero_at[1]).powi(2) + (q[2] - hero_at[2]).powi(2) < 400.0)
                 .collect()
@@ -33015,6 +33027,12 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 /// A segment against an oriented box (origin, three axes, extents along them; the rectangle of
 /// SPEC-0018): the slab test in the box's frame.
+/// The Juppie under the ground: the hub and the two ends (SPEC-0015).
+fn buried(b: &neopets_sim::juppie::Juppie) -> bool {
+    use neopets_sim::juppie::Top;
+    matches!(b.top, Top::Hub { .. } | Top::Finale | Top::Idle)
+}
+
 /// The breakable contact cue by material (SPEC-0036 Hit detection step 6).
 fn break_cue(material: i16) -> i32 {
     match material {
