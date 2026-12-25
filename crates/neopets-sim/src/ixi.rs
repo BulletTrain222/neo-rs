@@ -142,15 +142,16 @@ pub fn charge_candidates(hero: Vec3, f: Vec3, r: f32) -> [Vec3; 3] {
     ]
 }
 
-/// The movement band's choice (0 rush, 1 strafe close, 3 strafe back, 5 orbit; None: keep).
+/// The movement band's choice by locomotion mode (1 rush, 0 strafe close, 3 strafe back, 5 orbit; None: keep). Far away he
+/// runs (clip 26, 20 units a second), from 13 down he strolls (clip 21, 5.67).
 pub fn band(d: f32, w: &Words, current: Option<u8>) -> Option<u8> {
     if d > w.rush {
-        Some(0)
+        Some(1)
     } else if d > w.strafe_close {
-        if d < 13.0 { Some(1) } else { None }
+        if d < 13.0 { Some(0) } else { None }
     } else if d < w.strafe_back {
         Some(3)
-    } else if current == Some(5) || (current == Some(1) && d > 8.0) {
+    } else if current == Some(5) || (current == Some(0) && d > 8.0) {
         None
     } else {
         Some(5)
@@ -196,6 +197,8 @@ pub struct View<'a> {
     /// The hero's melee hit (its damage) and the summed damage of the shots that hit.
     pub melee_hit: Option<i32>,
     pub shot_hit: Option<i32>,
+    /// The melee hit is a power step with a Mote, which goes through his blocks.
+    pub melee_power: bool,
     /// A Mote power-attack object's hit: it reaches the boss only through the shared hero hit
     /// path (SPEC-0014 Hero actions).
     pub object_hit: Option<i32>,
@@ -209,6 +212,8 @@ pub struct View<'a> {
     /// The boss's body touches the hero this tick (the touched flag of its motion record; this
     /// build reads the two bodies' cylinders meeting horizontally).
     pub touching: bool,
+    /// His body has touched anything: the hero or his walk mesh's border (his motion record's touched flag).
+    pub touched: bool,
     pub valid: &'a dyn Fn(Vec3) -> bool,
     pub level: &'a dyn Fn(u16) -> bool,
 }
@@ -235,6 +240,8 @@ pub struct Ixi {
     /// The first damaging hit through the shared hero hit path has been doubled (the shared NPC
     /// take-hit doubles the first one, as the boss is never in agro; SPEC-0014 Hero actions).
     shared_doubled: bool,
+    /// He has taken a hit through the shared path: from then on he counts as an attacking enemy for the combat music.
+    pub fought: bool,
     pub state: State,
     /// The developer menu's attack request (an index into `DEV_ATTACKS`), taken on his next free
     /// tick, before the chooser (this build's own tool, not in the original).
@@ -296,7 +303,7 @@ impl Ixi {
     /// otherwise); mode 0 starts in the dormant hold.
     pub fn new(mode: u8, w: &Words) -> Self {
         let scale = if mode == 0 { w.base_scale } else { 1.0 };
-        Self { shared_doubled: false, state: if mode == 0 { State::Hold } else { State::Idle }, dev_attack: None, dev_gap: 0, mode, stage: 0, scale, lava: [false; 2], cool: [0; 5], hit: false, melee: false, orbit_dir: 0, orbit_timer: 30, retreat: 0.0 }
+        Self { shared_doubled: false, fought: false, state: if mode == 0 { State::Hold } else { State::Idle }, dev_attack: None, dev_gap: 0, mode, stage: 0, scale, lava: [false; 2], cool: [0; 5], hit: false, melee: false, orbit_dir: 0, orbit_timer: 0, retreat: 0.0 }
     }
 
     fn free(&self) -> bool {
@@ -305,6 +312,11 @@ impl Ixi {
 
     fn reacts(&self) -> bool {
         self.free() || matches!(self.state, State::Counter | State::ForwardSwipe | State::WideSwipe | State::Whirl | State::BuckKick) || matches!(self.state, State::Charge(s, _) if !matches!(s, 1 | 5))
+    }
+
+    /// Whether he guards against a swing: in idle, hold, the change of stage and the two blocks (Hurt side).
+    pub fn guarding(&self) -> bool {
+        matches!(self.state, State::Idle | State::Hold | State::Transition | State::BlockMissile | State::BlockMelee)
     }
 
     fn enter(&mut self, s: State) {
@@ -367,12 +379,12 @@ impl Ixi {
         }
         // The shared hero hit path (SPEC-0014 Hero actions): it refuses the boss in idle, hold
         // and the stage transition (invulnerable); the block states guard, so a frontal swing is
-        // blocked there (a side or rear one goes through) and every shot bounces; in every other
+        // blocked there (a side or rear one does nothing) and every shot bounces; in every other
         // state the hit is subtracted again, the first damaging one doubled.
         let mut shared = 0;
         if !matches!(self.state, State::Idle | State::Hold | State::Transition) {
             let guard = matches!(self.state, State::BlockMelee | State::BlockMissile);
-            shared += v.melee_hit.filter(|_| !(guard && in_front)).unwrap_or(0).max(0);
+            shared += v.melee_hit.filter(|_| !guard || v.melee_power).unwrap_or(0).max(0);
             shared += v.shot_hit.filter(|_| !guard).unwrap_or(0).max(0);
             // The power objects ignore the guard (they test the hittable query only).
             shared += v.object_hit.unwrap_or(0).max(0);
@@ -382,6 +394,7 @@ impl Ixi {
             self.shared_doubled = true;
         }
         a.hp_loss = shared;
+        self.fought |= shared > 0;
         // The incoming hits of its own check (none in the hold, the lava or death): a shot's
         // damage replaces a melee hit's in the same tick (Edge cases 2).
         if !matches!(self.state, State::Hold | State::Lava | State::Death) {
@@ -401,7 +414,7 @@ impl Ixi {
             if let Some(m) = band(d, w, if let State::Move(m) = self.state { Some(if m == 6 { 5 } else { m }) } else { None }) {
                 if m == 5 && !matches!(self.state, State::Move(5 | 6)) {
                     self.orbit_dir = rng.range(0, 1) as u8;
-                    self.orbit_timer = 30;
+                    self.orbit_timer = 0;
                 }
                 if !(m == 5 && matches!(self.state, State::Move(5 | 6))) {
                     self.enter(State::Move(if m == 5 { 5 + self.orbit_dir } else { m }));
@@ -490,7 +503,8 @@ impl Ixi {
         }
         let behind = dot(v.facing, hdir(v.position, v.hero)) < -0.5;
         let strafing = matches!(v.hero_state, 0x20 | 0x2B..=0x2E);
-        let next = if v.hero_attacking && d < 6.0 {
+        // The counter pose answers a hero who guards, not one who swings (Attack chooser rule 1).
+        let next = if v.hero_guard && d < 6.0 {
             Some(State::Counter)
         } else if self.cool[CHARGE] == 0 {
             self.retreat = rng.frange(w.retreat.0, w.retreat.1);
@@ -546,7 +560,7 @@ impl Ixi {
                 }
             }
             State::BlockMissile => {
-                a.anim = Some(0x14);
+                a.anim = Some(5);
                 if !v.missile_contact {
                     self.enter(State::Idle);
                 }
@@ -559,7 +573,7 @@ impl Ixi {
                 }
             }
             State::BlockMelee => {
-                a.anim = Some(0x14);
+                a.anim = Some(5);
                 if !v.hero_attacking {
                     self.enter(State::Idle);
                 }
@@ -636,8 +650,9 @@ impl Ixi {
                     0 | 1 => v.hero,
                     3 => [v.position[0] - 2.0 * to_hero[0], v.position[1], v.position[2] - 2.0 * to_hero[2]],
                     _ => {
-                        self.orbit_timer -= 1;
-                        if self.orbit_timer <= 0 {
+                        // Direction flip: only where something has touched his body, and 30 ticks after the last one.
+                        self.orbit_timer = (self.orbit_timer - 1).max(0);
+                        if v.touched && self.orbit_timer <= 0 {
                             self.orbit_timer = 30;
                             self.orbit_dir ^= 1;
                             self.state = State::Move(5 + self.orbit_dir);
@@ -780,6 +795,8 @@ mod tests {
             blocked: false,
             hero_knocked: false,
             touching: false,
+            touched: false,
+            melee_power: false,
             valid,
             level,
         }
@@ -802,9 +819,9 @@ mod tests {
         // The charge candidates: hero at the origin facing +z: (0, 0, R), (R, 0, 0), (-R, 0, 0).
         assert_eq!(charge_candidates([0.0; 3], [0.0, 0.0, 1.0], 12.0), [[0.0, 0.0, 12.0], [12.0, 0.0, 0.0], [-12.0, 0.0, 0.0]]);
         // The movement band: 16 rush, 12 strafe close, 4 strafe back, 14 keep, 9 orbit.
-        assert_eq!([16.0, 12.0, 4.0, 14.0, 9.0].map(|d| band(d, &w, None)), [Some(0), Some(1), Some(3), None, Some(5)]);
-        assert_eq!(band(9.0, &w, Some(1)), None);
-        assert_eq!(band(7.5, &w, Some(1)), Some(5));
+        assert_eq!([16.0, 12.0, 4.0, 14.0, 9.0].map(|d| band(d, &w, None)), [Some(1), Some(0), Some(3), None, Some(5)]);
+        assert_eq!(band(9.0, &w, Some(0)), None);
+        assert_eq!(band(7.5, &w, Some(0)), Some(5));
     }
 
     #[test]

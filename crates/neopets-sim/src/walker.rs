@@ -499,6 +499,17 @@ impl Walker {
         self.last_step = (q[0] - p0[0]).hypot(q[2] - p0[2]);
     }
 
+    /// Put back at the last place on the walk mesh when he has come down more than `by` under it (this build's net for the
+    /// Ixi Chieftain in the Mines, whose floor ends inside his mesh).
+    pub fn rescue(&mut self, by: f32) -> bool {
+        let fell = self.mesh.is_some() && self.position()[1] < self.saved[1] - by;
+        if fell {
+            self.body.position = self.saved;
+            self.body.velocity = [0.0; 3];
+        }
+        fell
+    }
+
     /// SPEC-0056 navmesh confinement: the blocked timer; boundary edges of the current triangle
     /// push the position back to the edge's reach (`respond`); the off-mesh restore puts the
     /// character back at its saved position.

@@ -12779,6 +12779,18 @@ impl Play {
                 }
                 continue;
             }
+            // SPEC-0014 Hurt side: the Ixi Chieftain guards in idle, hold, the change of stage and his two blocks: a swing
+            // from the front is blocked, one from beside or behind does nothing here. His own check still takes the
+            // damage where it counts.
+            let ixi_guard = c.ixi.as_ref().is_some_and(|k| k.guarding()) && !power_hit;
+            if ixi_guard && c.facing[0] * hf[0] + c.facing[1] * hf[1] + c.facing[2] * hf[2] < 0.0 {
+                landed += 1;
+                knight_block = true;
+            }
+            // SPEC-0015: outside his counted stun a swing never lands on the Juppie: no sound, no hit-list entry.
+            if c.boss.as_ref().is_some_and(|b| b.top != neopets_sim::juppie::Top::Slam(2)) {
+                continue;
+            }
             // SPEC-0010 Hurt side: the Cloud Beast and its companion reach the swing only in the
             // reaction state, in the guard stance (Blocking Angle 0): a non-power swing from the
             // front (dot of the facings below 0) is blocked (counted as landed, the block
@@ -12838,7 +12850,7 @@ impl Play {
             // Hero actions); their routines take the hit. A Faerie Sister's and Gnarfas's take
             // the power step at power 1.0 (the attack power table is not used; the Mote adds only
             // its element bonus).
-            let own = c.own_hit_check();
+            let own = c.own_hit_check() || ixi_guard;
             let power = if c.sister.is_some() || c.serpent.is_some() || c.gnarfas.is_some() { 1.0 } else { power };
             // The landing test is made before the cut: a figure above 0 that cuts to 0 lands with 0
             // damage (SPEC-0036 Damage; correction answered 2026-11-28).
@@ -12855,6 +12867,10 @@ impl Play {
             }
             if c.boss.is_some() {
                 self.boss_hits.push((c.id, damage));
+                continue;
+            }
+            if ixi_guard {
+                c.pending_hit = Some(damage);
                 continue;
             }
             hits.push((i, damage, own));
@@ -22100,6 +22116,7 @@ impl Play {
         let (st, guarding_now) = (self.player.loco.state, self.hero_guarding());
         // The wide in-attack test (SPEC-0040 Behavior 18; SPEC-0019, 0054 correction passes).
         let attacking = self.hero_in_attack();
+        let melee_power = self.hero_index == 0 && self.player.attack.as_ref().is_some_and(|a| a.sub == 10) && self.equipment.motes[0][2].is_some();
         for id in ids {
             let Some(i) = self.characters.iter().position(|c| c.id == id) else { continue };
             let level_flags = self.state.level_flags.clone();
@@ -22175,6 +22192,8 @@ impl Play {
                 // SPEC-0014 Run-past body contact (R-0154): the touch latch the hero's push set on
                 // the previous tick (a boss's update runs before the hero's in the original).
                 touching: hero_touch.contains(&c.id),
+                touched: hero_touch.contains(&c.id) || c.walker.as_ref().is_some_and(|wk| wk.contact != 0),
+                melee_power,
                 valid: &valid,
                 level: &level,
             };
@@ -22212,8 +22231,14 @@ impl Play {
             // The boss moves only by its clip's root travel (SPEC-0014 Movement).
             if let Some(wk) = c.walker.as_mut() {
                 wk.facing = c.facing;
-                wk.lock = neopets_sim::ixi::height_lock(c.position[1], hero[1]);
+                // (Only in the first fight, where he must walk off the rim. In the Mines the original's lock let a dash
+                // carry him off the floor while the hero jumped; he stayed under it, out of reach, and the fight could
+                // not be won.)
+                wk.lock = mode0 && neopets_sim::ixi::height_lock(c.position[1], hero[1]);
                 wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
+                if !mode0 {
+                    wk.rescue(3.0);
+                }
                 c.position = wk.position();
             }
             // SPEC-0014 Hero actions (R-0214): stored health is clamped at 0, and a counted hit
@@ -30339,7 +30364,8 @@ impl Play {
             }
         }
         // Intensity: k counts the characters in AI state 19 (agro) that are not dead.
-        let k = self.characters.iter().filter(|c| c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead())).count();
+        // The Ixi Chieftain counts from the first hit he takes to his death (SPEC-0014 Camera and music).
+        let k = self.characters.iter().filter(|c| c.enemy.as_ref().is_some_and(|e| e.state == 19 && !e.is_dead()) || c.ixi.as_ref().is_some_and(|k| k.fought && k.state != neopets_sim::ixi::State::Death)).count();
         self.intensity.tick(k, self.player.hero_hp, self.player.hero_max);
     }
 
