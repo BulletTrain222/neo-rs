@@ -3002,6 +3002,7 @@
 - **735 (SPEC-0071 B2.3, SPEC-0044 735; December 2026 specs):** white fades in the boss scenes, TriggerBaggus on records 1 to 5 (the original's own list points past the five: fixed), scenes 4 and 5 start on any tick of contact, and effect 2 moves with object 2. Not looked at in a picture.
 - **1023, the cloak scene (SPEC-0071 D9.1, SPEC-0045 1023; December 2026 specs):** one scene at a time, its state written by its last action, none on an arrival with the cloak on. The talk that asks for the cloak ends with flag 13. Unit test `cloak_watcher_1023`.
 - **909, 753, 777, 886, 1017 (SPEC-0045, SPEC-0042 1017, SPEC-0071; December 2026 specs):** order of loads, waits and fades as given there. Unit test `module_777_library`; the rest by reading and the existing scenarios.
+- **The arena, 1350 and 1371 (SPEC-0069 A4 to A6; December 2026 specs):** the living of a set are those without a kill mark (a skeleton on its way up again has fallen), each keeps his own word of the greeting table, the round starts with everybody held, and a hero who was down before the round doesn't count as fallen. Unit test `hero_death_callbacks`.
 
 ## Verified
 

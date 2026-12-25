@@ -42,8 +42,8 @@ pub enum GroupOp {
     Deactivate,
     /// The k-th member (only the living ones when `living`) to locator `first` + k, held.
     MoveTo { first: usize, living: bool },
-    /// The k-th member (only the living ones when `living`) plays word `first` + k of the module's
-    /// data table (the disc's, `Scene::module_tables`).
+    /// The k-th member (only the living ones when `living`) plays word `first` + k of the module's data table (the
+    /// disc's, `Scene::module_tables`); k is its own place in the set, so a fallen one's word is left out.
     Anims { first: usize, living: bool, looped: bool },
 }
 
@@ -722,10 +722,14 @@ pub struct GameState {
     /// The current world's breakable states by index (SPEC-0048: 0 disabled, 1 intact and
     /// breakable, 2 broken, 3 intact and not breakable), filled by the host each tick.
     pub breakables: std::collections::BTreeMap<usize, i32>,
-    /// The living characters of each of the current world's slots whose last load has arrived
+    /// The characters still to beat of each of the current world's slots whose last load has arrived
     /// (GetAssetGroupCharacterRange with IsAI_Dead over it), filled by the host each tick; a slot
-    /// that is empty or still loading has no entry.
+    /// that is empty or still loading has no entry. The set's own characters without a kill mark:
+    /// one that was summoned doesn't count, nor one that fell once and got up again (SPEC-0069
+    /// A5.3, A6.4).
     pub slot_alive: std::collections::BTreeMap<u8, usize>,
+    /// The hero who is not selected is down (or lies in his death), filled by the host.
+    pub partner_down: bool,
     /// The current world's entities that took a hit this tick (their hit reaction), filled by
     /// the host before Update.
     pub hit_now: BTreeSet<usize>,
@@ -1375,7 +1379,8 @@ pub fn on_teleport(pack: u32, door: usize, state: &mut GameState) -> Vec<Action>
             vec![Action::EnterInterior { slot: if door == 0 { 176 } else { 182 } }, wait(3.0)]
         }
         (1350, 2) => {
-            state.blackboard.insert((2, 157), 60);
+            // For the arena, not for the district itself (SPEC-0069 A2, A4).
+            state.blackboard.insert((2, 163), 60);
             vec![Action::ReplaceExterior { slot: 163, plane: -1 }, wait(3.0)]
         }
         // SPEC-0041 1371 TP0 (context 13): with flag 100 value 60 for eW 157 and the replacement
@@ -1861,13 +1866,17 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             if !state.flag(345) {
                 v.push(Action::InitObjOn { obj: 8, end: false });
             }
-            v.extend([
-                Action::InitObjOn { obj: 1, end: state.flag(342) },
-                Action::InitObjOn { obj: 2, end: false },
-                Action::InitObjOn { obj: 3, end: false },
-                Action::InitObjOn { obj: 10, end: true },
-                Action::InitObjOn { obj: 9, end: false },
-            ]);
+            // The three gate columns: with 100 set they are not shown (SPEC-0069 A4); one would stand in the ring.
+            if state.flag(100) {
+                v.extend([1, 2, 3].map(|obj| Action::DeactivateObj { obj }));
+            } else {
+                v.extend([
+                    Action::InitObjOn { obj: 1, end: state.flag(342) },
+                    Action::InitObjOn { obj: 2, end: false },
+                    Action::InitObjOn { obj: 3, end: false },
+                ]);
+            }
+            v.extend([Action::InitObjOn { obj: 10, end: true }, Action::InitObjOn { obj: 9, end: false }]);
             v
         }
         // SPEC-0042 1350 Init: with flag 100 T0 (0) and S1 (1); S2 (2), S3 (3 to 5); thread A
@@ -13106,10 +13115,23 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         }
         // SPEC-0042 1350 T0 (trigger 0, entering): entity 24's line: 4 with 600, else 5 to 9 by
         // the first of 599 to 595, else 11.
-        (1350, 0) if call.object && call.state == 1 => {
-            let line = if state.flag(600) { 4 } else { [(599, 5), (598, 6), (597, 7), (596, 8), (595, 9)].into_iter().find(|&(f, _)| state.flag(f)).map_or(11, |(_, l)| l) };
+        // Once: word 20 latches, trigger 1 (radius 100, entered from outside) opens the latch again, and a round's result
+        // read in this visit keeps him silent (SPEC-0069 A6.1). 9 and 10, 11 and 12 take turns (word 21).
+        (1350, 0) if call.object && call.state == 1 && state.word(pack, 20) == 0 && state.word(pack, 1) == 0 => {
+            state.set_word(pack, 20, 1);
+            let line = if state.flag(600) {
+                4
+            } else if let Some((_, l)) = [(599, 5), (598, 6), (597, 7), (596, 8)].into_iter().find(|&(f, _)| state.flag(f)) {
+                l
+            } else {
+                let turn = state.word(pack, 21);
+                state.set_word(pack, 21, 1 - turn);
+                let base = if state.flag(595) { 9 } else { 11 };
+                base + turn as u16
+            };
             out.actions.push(Action::Converse { entity: 24, line });
         }
+        (1350, 1) if call.object && call.state == 1 => state.set_word(pack, 20, 0),
         // S2 (trigger 2): value 10 for eW 157 and the load of eW 161, 3 s (here on entry).
         (1350, 2) if call.object && call.state == 1 => {
             state.blackboard.insert((2, 157), 10);
@@ -16360,6 +16382,8 @@ pub fn on_update(pack: u32, state: &mut GameState, dialog: bool) -> Vec<Action> 
                 state.blackboard.insert((1, 157), -1);
                 out.extend([
                     Action::HoldHero,
+                    // The fighters are held before anything else (SPEC-0069 A6.4).
+                    Action::SlotGroup { region, op: GroupOp::Grab },
                     Action::Equip { on: false },
                     Action::FadeColour { out: true, colour: white, seconds: 0.7, wait: true },
                     Action::MoveHero { locator: 14 },
@@ -17048,12 +17072,14 @@ pub fn on_hero_death(pack: u32, hero: usize, s: &mut GameState) -> Option<(bool,
         // (swap mode 3); the second loops the death clip and marks the round lost (word 6).
         1371 if s.word(pack, 4) == 1 => {
             let other = 1 - hero.min(1);
-            let v = if s.word(pack, 60 + other as u8) == 0 {
+            // A partner who was already down before the round counts as down: in the original such a round cannot be lost
+            // (SPEC-0069 A6.5).
+            let v = if s.word(pack, 60 + other as u8) == 0 && !s.partner_down {
                 s.set_word(pack, 60 + hero.min(1) as u8, 1);
                 vec![Action::SwitchHero { hero: other as i32, effects: true, flash: true }, Action::SwapMode { mode: 3 }]
             } else {
                 s.set_word(pack, 6, 1);
-                vec![Action::HeroAnim { anim: 34, wait: false }]
+                vec![Action::HeroLoop { anim: 34, seconds: 1000.0, control: false }]
             };
             busy(s, true, v)
         }
@@ -24129,9 +24155,15 @@ mod tests {
         assert!(flag && v.contains(&Action::SwitchHero { hero: 1, effects: true, flash: true }));
         s.set_word(1371, 250, 0);
         let (_, v) = on_hero_death(1371, 1, &mut s).unwrap();
-        assert!(v.contains(&Action::HeroAnim { anim: 34, wait: false }));
+        assert!(v.contains(&Action::HeroLoop { anim: 34, seconds: 1000.0, control: false }));
         assert!(on_update(1371, &mut s, false).contains(&Action::ReplaceExterior { slot: 157, plane: 0 }));
         assert!(s.flag(595) && s.blackboard.get(&(1, 157)) == Some(&-1));
+        // The partner already down before the round: the first death loses it (SPEC-0069 A6.5, an original bug fixed).
+        let mut s = GameState { partner_down: true, ..GameState::default() };
+        s.blackboard.insert((2, 157), 20);
+        on_init(1371, &mut s);
+        on_hero_death(1371, 0, &mut s).unwrap();
+        assert_eq!(s.word(1371, 6), 1);
         // 1394: flag 0 and the checkpoint respawn; a second death while it runs starts nothing.
         let mut s = GameState::default();
         let init = on_init(1394, &mut s);

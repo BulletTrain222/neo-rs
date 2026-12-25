@@ -7207,13 +7207,14 @@ impl Play {
                 Action::SlotGroup { region, op } => {
                     let entities: Vec<usize> = (0..64).filter_map(|n| self.entity_of(pack, region, n)).collect();
                     let mut k = 0;
-                    for e in entities {
+                    for (own, e) in entities.into_iter().enumerate() {
                         let one = match op {
                             level::GroupOp::Grab => Action::GrabEntity { entity: e },
                             level::GroupOp::Release => Action::ReleaseEntity { entity: e },
                             level::GroupOp::Deactivate => Action::DeactivateEntity { entity: e },
                             level::GroupOp::MoveTo { first, living } => {
-                                let alive = self.characters.iter().any(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|x| x.is_dead()));
+                                // The living: those without a kill mark (SPEC-0069 A6.4).
+                                let alive = !self.killed.contains(&(pack, e)) && self.characters.iter().any(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|x| x.is_dead()));
                                 if living && !alive {
                                     continue;
                                 }
@@ -7224,8 +7225,7 @@ impl Play {
                                 if living && !self.characters.iter().any(|c| c.pack == pack && c.entity == Some(e) && !c.inactive && c.dying.is_none() && c.hp > 0 && !c.enemy.as_ref().is_some_and(|x| x.is_dead())) {
                                     continue;
                                 }
-                                k += 1;
-                                let at = 4 * (first + k - 1);
+                                let at = 4 * (first + own);
                                 let Some(anim) = self.world.module_tables.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) else { continue };
                                 Action::EntityAnim { entity: e, anim, looped, wait: false, free: false }
                             }
@@ -17720,12 +17720,20 @@ impl Play {
             }
         }
         self.state.breakables = self.world.breakables.iter().enumerate().map(|(i, b)| (i, b.state)).collect();
+        // Only the set's own characters count, by their kill marks (SPEC-0069 A5.3, A6.4): a summoned one doesn't hold a
+        // wave, and a skeleton that fell and got up again has fallen.
+        let summoned: std::collections::HashSet<u64> = self.reserves.iter().filter_map(|r| r.bound).collect();
+        let fallen = |c: &Character| {
+            let bit = if matches!(c.slot, EMBEDDED_SLOT | REBIND_SLOT) { self.embedded_mark(pack, c.ordinal) } else { c.entity.and_then(|e| u16::try_from(e).ok()).filter(|&b| b < 256) };
+            summoned.contains(&c.id) || c.entity.is_some_and(|e| self.killed.contains(&(pack, e))) || bit.is_some_and(|b| self.kill_live.contains(&(pack, b)))
+        };
         self.state.slot_alive = self
             .slot_arrived
             .iter()
             .filter(|(p, _)| *p == pack)
-            .map(|&(_, slot)| (slot, self.characters.iter().filter(|c| c.pack == pack && c.slot == slot && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|x| x.is_dead()) && c.hp > 0).count()))
+            .map(|&(_, slot)| (slot, self.characters.iter().filter(|c| c.pack == pack && c.slot == slot && c.dying.is_none() && !c.enemy.as_ref().is_some_and(|x| x.is_dead()) && c.hp > 0 && !fallen(c)).count()))
             .collect();
+        self.state.partner_down = self.parked.as_ref().is_some_and(|p| p.hp <= 0 || p.down);
         self.state.animating = self.world.object_anims.iter().enumerate().filter(|(_, a)| a.animating()).map(|(i, _)| i).collect();
         // Dead characters disappear when their countdown ends (the Plague Serpent's never runs).
         for c in self.characters.iter_mut().filter(|c| c.serpent.is_none()) {
