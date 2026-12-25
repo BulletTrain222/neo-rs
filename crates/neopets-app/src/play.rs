@@ -11890,12 +11890,14 @@ impl Play {
     /// SPEC-0048 Start mode and reset: after the group set-up and before Init, every entry whose
     /// persistent broken bit is set takes its start mode: 1 disabled, 2 intact with no drop,
     /// anything else intact. So a switch-group chain broken to a later stage comes back with
-    /// those stages intact (the set-up had disabled them).
+    /// those stages intact (the set-up had disabled them). In the original: two stages of a chain then stand in one
+    /// place, and 1171's cleared clogs can be cleared again. Here a chain's later stages stay out until their turn.
     fn revive_broken(&mut self) {
         let pack = self.world.pack;
         let Some(row) = self.broken_sets.get(&pack).copied() else { return };
-        for b in &mut self.world.breakables {
-            if (0..128).contains(&b.script) && neopets_sim::save::bit_get(&row, b.script as usize) {
+        let later: std::collections::HashSet<usize> = self.world.groups.iter().filter(|g| g.kind == 4).flat_map(|g| g.breakables.iter().skip(1)).filter_map(|&m| usize::try_from(m).ok()).collect();
+        for (i, b) in self.world.breakables.iter_mut().enumerate() {
+            if !later.contains(&i) && (0..128).contains(&b.script) && neopets_sim::save::bit_get(&row, b.script as usize) {
                 match b.start_mode {
                     1 => b.state = 0,
                     2 => {

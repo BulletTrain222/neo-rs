@@ -3452,12 +3452,13 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
         // (DisableVillagerSocialize has no effect: the villager pair is never formed on disc).
         906 => vec![reg(2, 2), reg(0, 0), reg(1, 1), Action::LoadRegion { slot: 0, region: Some(907) }],
         // SPEC-0037 837 Init: with 636 clear object 0 at its start, breakable 3 disabled and masks
-        // 1, else masks 2.
+        // 1, else masks 2. (Breakable 3 is out with 636 as well: in the original the broken wall stands again, whole,
+        // on every later visit.)
         837 => {
             let m = if state.flag(636) { 2 } else { 1 };
-            let mut v = Vec::new();
+            let mut v = vec![Action::SetBreakableActive { id: 3, on: false }];
             if m == 1 {
-                v.extend([Action::InitObjOn { obj: 0, end: false }, Action::SetBreakableActive { id: 3, on: false }]);
+                v.push(Action::InitObjOn { obj: 0, end: false });
             }
             v.extend([Action::CollisMask { mask: m }, Action::DisplayMask { mask: m }]);
             v
@@ -3872,8 +3873,9 @@ pub fn on_init(pack: u32, state: &mut GameState) -> Vec<Action> {
             v.extend([11, 13, 15].map(|obj| Action::AddAnimObjSound { obj, cue: 7, a: 0.5, b: 1.0 }));
             v.extend([reg(5, 5), reg(6, 6), reg(7, 7), reg(29, 29), reg(30, 29), reg(31, 29), reg(32, 29), reg(0, 0), reg(1, 1)]);
             for (flag, id) in (637..=641).zip([23, 26, 29, 32, 35]) {
+                // All three stages of a cleared clog (the original leaves the later two standing).
                 if state.flag(flag) {
-                    v.push(Action::SetBreakableActive { id, on: false });
+                    v.extend((id..id + 3).map(|id| Action::SetBreakableActive { id, on: false }));
                 }
             }
             v.push(Action::RegisterGroupType { kind: 12 });
@@ -21807,7 +21809,7 @@ mod tests {
         assert!(on_update(837, &mut s, false).is_empty());
         s.set(636, false);
         s.set(636, true);
-        assert_eq!(on_init(837, &mut s), vec![Action::CollisMask { mask: 2 }, Action::DisplayMask { mask: 2 }]);
+        assert_eq!(on_init(837, &mut s), vec![Action::SetBreakableActive { id: 3, on: false }, Action::CollisMask { mask: 2 }, Action::DisplayMask { mask: 2 }]);
     }
 
     #[test]
