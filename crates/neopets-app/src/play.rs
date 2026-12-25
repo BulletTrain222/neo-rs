@@ -3001,6 +3001,8 @@ pub struct Player {
     /// voice (local co-op, not player 1, whose are `Play::foot_frame` and `last_state`).
     pub foot_frame: Option<(usize, i32)>,
     pub last_state: u8,
+    /// The tick of its last landing cue.
+    pub landed_at: u64,
     /// This player's carry of the optional co-op difficulty's damage bonus (whole points only
     /// reach the health; the fractions add up here).
     pub damage_carry: neopets_sim::difficulty::Carry,
@@ -4559,6 +4561,7 @@ impl Play {
                 autopilot: None,
                 foot_frame: None,
                 last_state: 1,
+                landed_at: 0,
                 damage_carry: Default::default(),
                 cloak_off: None,
                 talkers: Default::default(),
@@ -10589,11 +10592,12 @@ impl Play {
         }
         match step.leave {
             Some(true) => {
-                // The jump off: -0.5 times the facing, +2.0 up, and the 30-tick cooldown.
+                // The jump off: -0.5 times the facing and +2.0 up for this tick, then the jump the stick chose, and
+                // the 30-tick cooldown.
                 let f = self.player.loco.facing;
                 self.player.ladder = None;
                 self.player.grab_cooldown = neopets_sim::ladder::COOLDOWN;
-                self.player.loco.jump_off([-neopets_sim::ladder::JUMP_BACK * f[0], neopets_sim::ladder::JUMP_UP, -neopets_sim::ladder::JUMP_BACK * f[2]]);
+                self.player.loco.jump_off([-neopets_sim::ladder::JUMP_BACK * f[0], neopets_sim::ladder::JUMP_UP, -neopets_sim::ladder::JUMP_BACK * f[2]], input.side.hypot(input.forward));
                 self.trace_edge("ladder jump", l.rail, 0);
             }
             Some(false) => {
@@ -10823,9 +10827,9 @@ impl Play {
     /// running (3, 4) toward its outward normal requests the running jump (state 10) unless its
     /// type is 1 or 6; standing or slow walking toward it, or standing with the back to it, drops
     /// into a hang (state 37) unless its type is 3 or 6. Reports whether state 37 was entered.
+    /// A record it refuses may be a low ledge to hop onto (states 2 to 4).
     /// Not kept: the ground-object kind gates (the hero is taken as on no ground object), the
-    /// edge offer's boosted jump, the camera side-offset event and states 5 and 6 (not entered in
-    /// this build).
+    /// camera side-offset event and states 5 and 6 (not entered in this build).
     fn drop_check(&mut self) -> bool {
         use neopets_sim::ledge::{self, Ledge};
         // A user's world with no ground of the disc has only its climbing pieces' records (part 46).
@@ -10866,23 +10870,34 @@ impl Play {
             if state == 1 && self.drop_refuse > 0 {
                 continue;
             }
-            let Some(negative) = e.drop_gates(hero, v, f, contact::HERO_RADIUS, state) else { continue };
-            let accepted = negative || {
+            let accepted = e.drop_gates(hero, v, f, contact::HERO_RADIUS, state).is_some_and(|negative| negative || {
                 let g0 = self.world.ground_at(hero[0], hero[2], hero[1] + 8.0).unwrap_or(ground::MISS);
                 let p = e.drop_probe();
                 let hit = self.world.probe(p[0], p[2], hero[1] + 6.0);
                 ledge::drop_rule(g0, hit.found.then_some((hit.height, hit.kind)))
-            };
+            });
             if !accepted {
+                // The automatic hop (Behaviors 13A and 49, the edge offer): walking or running into a ledge 0.25 to 4.25
+                // high he goes up it by himself, but not from deadly ground.
+                if (2..=4).contains(&state) {
+                    let here = self.world.probe(hero[0], hero[2], hero[1] + 2.5);
+                    let (heading, moved) = (self.player.loco.target, self.player.loco.last_step);
+                    if let Some(d) = e.accepts(hero, f, heading, v, moved, contact::HERO_RADIUS, state).filter(|_| here.found && here.kind != Some(2)) {
+                        self.player.loco.edge_hop(d);
+                        self.trace_edge("edge hop", state as usize, 0);
+                        return false;
+                    }
+                }
                 continue;
             }
             let toward = e.face[0] * f[0] + e.face[2] * f[2] > 0.0;
-            // SPEC-0033 Behavior 49 hand-off to state 10: only when the hero's ground record's
-            // surface code is neither 1 (grass) nor 6 (stone) (the resolved reading; not the kind
-            // word of Behavior 4A.1). The fallen 1174 column is stone, so walking along it no
-            // longer jumps off its side (user's report 86).
-            let surface = self.world.probe(hero[0], hero[2], hero[1] + 2.5).surface;
-            if toward && (3..=4).contains(&state) && !matches!(surface, Some(1 | 6)) && !matches!(e.kind, 1 | 6) {
+            // SPEC-0033 Behavior 49 hand-off to state 10: only when the patch under him is not of kind 1 or 6 (the
+            // slow patches of Behavior 4A.1; its surface doesn't matter, so he jumps off grass and stone too). In 1174
+            // his ground must not be grass or stone either, this build's own rule: walking along the fallen stone column
+            // there he kept jumping off its side (user's report 86).
+            let here = self.world.probe(hero[0], hero[2], hero[1] + 2.5);
+            let slow = matches!(here.kind, Some(1 | 6)) || (self.world.pack == 1174 && matches!(here.surface, Some(1 | 6)));
+            if toward && (3..=4).contains(&state) && !slow && !matches!(e.kind, 1 | 6) {
                 self.player.loco.edge_jump();
                 if crate::envs::var_os("NEOPETS_TRACE_BLOCK").is_some() {
                     let k = self.world.probe(hero[0], hero[2], hero[1] + 2.5);
@@ -17641,6 +17656,7 @@ impl Play {
         // SPEC-0033 Behaviors 10 and 50: a patch of kind 17 or 18 is a bounce pad (report 422).
         self.player.loco.bounce_patch = matches!(kind, Some(17 | 18));
         let arriving = self.player.loco.state == hero_states::ARRIVAL;
+        self.player.loco.clip_bits = self.player.hero.frame_bits();
         self.player.loco.update(&input, forward, left, self.player.hero.clip_state());
         self.plunge_sound();
         // SPEC-0040 state 59: music stinger 0 plays when the arrival clip ends (the death effect
@@ -18811,10 +18827,12 @@ impl Play {
         // of the target list when it is a candidate; else, for Tor, toward the nearest intact
         // breakable ahead (dot above 0.5) within his reach of 12.0. Roberta never turns toward a
         // breakable; her forced aim point (aim mode) is not built here.
-        if !attacking {
+        let tor = self.hero_index == 0;
+        // Tor's plunge turns him too (SPEC-0033 Behavior 50; not a strafe jump's).
+        let plunging = tor && (7..=11).contains(&self.player.loco.state) && matches!(self.player.loco.phase, 8 | 9);
+        if !attacking && !plunging {
             return;
         }
-        let tor = self.hero_index == 0;
         // Roberta's leap (sub-state 8) clears the auto-facing flag every tick and her landing
         // (13) does its own turn, so the attack turn does not run there; the forced id is Tor's
         // only (SPEC-0040 Behavior 20 item 7, SPEC-0036 Leap).
@@ -25226,8 +25244,12 @@ impl Play {
 
     /// SPEC-0033 Behavior 50 (R-0209): the plunge's sound, taken from the hero's step: Tor's
     /// weapon-slot cue 10 (the jump attack) at his body position, with the restart guard, so
-    /// it starts once a plunge while it still sounds. Nothing on an unloaded weapon slot.
+    /// it starts once a plunge while it still sounds. Nothing on an unloaded weapon slot. Its start is voice cue 10.
     fn plunge_sound(&mut self) {
+        if std::mem::take(&mut self.player.loco.plunge_voice) {
+            let at = self.remote_running().then(|| self.player.loco.position());
+            self.sound.play(neopets_sim::sound::VOICE, 10, neopets_sim::sound::Play { emitter: at, ..Default::default() });
+        }
         if std::mem::take(&mut self.player.loco.plunge_sound) && self.hero_index == 0 {
             let at = self.player.loco.position();
             self.sound.play(neopets_sim::sound::WEAPON, 10, neopets_sim::sound::Play { emitter: Some(at), owner: Some(HERO_SOUND_OWNER), do_not_restart: true, ..Default::default() });
@@ -28383,8 +28405,9 @@ impl Play {
         }
         let force = if swings || self.player.attack.is_some() { self.attack_step(&mv, repeat) } else { false };
         let clip = self.player.hero.clip_state();
+        self.player.loco.clip_bits = self.player.hero.frame_bits();
         self.player.loco.update(&mv, forward, left, clip);
-        self.player.loco.plunge_sound = false;
+        (self.player.loco.plunge_sound, self.player.loco.plunge_voice) = (false, false);
         self.held_step();
         let id = self.player.loco.action();
         self.player.hero.request(id, force);
@@ -28714,6 +28737,7 @@ impl Play {
             };
             let air_before = self.player.loco.air_sub;
             let clip = self.player.hero.clip_state();
+            self.player.loco.clip_bits = self.player.hero.frame_bits();
             self.player.loco.update(&input, forward, left, clip);
             // The level's hazards hurt it too, on its own visit records (found by the multiplayer sweep: only player 1
             // was hurt); a kill or a move puts it beside player 1 after its step, as deadly ground does.
@@ -29940,19 +29964,30 @@ impl Play {
                 self.effects.one_shot(&table, id, at, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
         }
-        // Landing: the hero leaves a jump or fall state onto the ground. The strafe jumps 43 to 46
-        // are jumps too: they share Behavior 50's landing phases, whose footstep cue plays
-        // (SPEC-0033 section 11), and without them here every tick of one was a new take-off,
-        // so the jump voice started again each time it ended (user report 431).
-        let airborne = |s: u8| (hero_states::JUMP..=hero_states::JUMP_RUN).contains(&s) || matches!(s, 11 | 12 | 43..=46) || s == hero_states::LONG_FALL;
-        // A strafe jump's moving landing (phase 7) returns to strafe state 32 while still up to
-        // 1.0 above the ground, and its footstep cue plays on that tick (SPEC-0033 Behavior 50).
-        let strafe_landing = (43..=46).contains(&self.last_state) && state == 32;
-        if airborne(self.last_state) && !airborne(state) && (grounded || strafe_landing) {
+        // The landing cue and dust, on the tick a landing begins: the first of clip 68 or 118, or the moving landing's
+        // one (SPEC-0033 Behavior 50; SPEC-0031 Landings; SPEC-0034 3.16 Hero landing dust, its own map). A long fall's
+        // landing (state 48) has neither. (Not twice within 20 ticks: a joiner's own steps can be run again.)
+        if std::mem::take(&mut self.player.loco.landed) && self.ticks >= self.player.landed_at + 20 {
+            self.player.landed_at = self.ticks;
             if let Some(c) = code.and_then(landing_cue) {
-                self.sound.play(snd::MAIN, c, Play { emitter: Some(p), ..Default::default() });
+                let emitter = self.remote_running().then_some(p);
+                self.sound.play(snd::MAIN, c, Play { emitter, ..Default::default() });
+            }
+            let entry = match code {
+                Some(c @ 0..=3) => Some(c as usize + 1),
+                Some(c @ 4..=7) => Some(c as usize),
+                Some(8 | 11) => Some(8),
+                Some(9) => Some(9),
+                _ => None,
+            };
+            if let Some(&id) = entry.and_then(|e| self.dust_ids.get(e)).filter(|&&id| id >= 0) {
+                let table = self.effect_table.clone();
+                self.effects.one_shot(&table, id, p, neopets_sim::effect::IDENTITY, &mut self.rng);
             }
         }
+        // The strafe jumps 43 to 46 are jumps too: without them here every tick of one was a new take-off, so the jump
+        // voice started again each time it ended (user report 431).
+        let airborne = |s: u8| (hero_states::JUMP..=hero_states::JUMP_RUN).contains(&s) || matches!(s, 11 | 12 | 43..=46) || s == hero_states::LONG_FALL;
         // Jump take-off: voice cue 10 (an online player's, hosting, from where it is).
         let remote = self.remote_running();
         if !airborne(self.last_state) && ((hero_states::JUMP..=hero_states::JUMP_RUN).contains(&state) || (43..=46).contains(&state)) {

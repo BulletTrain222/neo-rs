@@ -154,6 +154,7 @@ const AIR_CAP: f32 = 9.0;
 /// Hero animation ids (SPEC-0033 Behaviors 9A and 50).
 const ANIM_JUMP_STILL: u32 = 70;
 const ANIM_JUMP_MOVE: u32 = 76;
+const ANIM_JUMP_BOOST: u32 = 133;
 const ANIM_FALL_STILL: u32 = 67;
 const ANIM_FALL_MOVE: u32 = 78;
 const ANIM_SOFT_LAND: u32 = 68;
@@ -247,6 +248,16 @@ pub struct ClipState {
     pub action: u32,
     pub progress: f32,
     pub finished: bool,
+}
+
+/// The jump chooser's stick part (SPEC-0033 Behavior 50 item 3): the jump state for the stick length `m`.
+fn jump_state(m: f32) -> u8 {
+    match m {
+        m if m == 0.0 => 7,
+        m if m < 0.3 => 8,
+        m if m < 0.6 => 9,
+        _ => 10,
+    }
 }
 
 /// Speed value v: the stick length, capped at 1.0 (SPEC-0033 Behavior 2).
@@ -370,8 +381,22 @@ pub struct Locomotion {
     /// The plunge asked for its sound this tick (descending within 12.0 of the ground; the host
     /// takes it: weapon-slot cue 10 at the hero, with the restart guard).
     pub plunge_sound: bool,
+    /// The plunge began this tick (the host takes it: voice cue 10).
+    pub plunge_voice: bool,
     /// Vertical speed kept through the next jump take-off (the class 20 launch's one-tick hold).
     pub launch_bonus: f32,
+    /// The automatic hop onto a low ledge (SPEC-0033 Behaviors 13A, 49 and 50): the boost height of the next launch.
+    boost: Option<f32>,
+    /// The frame bits of the clips now playing (the host sets them each tick; bit 0x40 lets the stick cut a landing).
+    pub clip_bits: u32,
+    /// A landing clip was asked for (or the moving landing ran) this tick: the host takes it for the landing cue and dust.
+    pub landed: bool,
+    /// The motion this tick of the moving object the hero stands on (SPEC-0033 Behavior 50, launch).
+    pub platform_step: Vec3,
+    /// The world step of the last travel step (+0x120), for the ledge tests' look-ahead.
+    pub last_step: Vec3,
+    /// The mash detector of the get-up (Behavior 9B item 3): ticks since each face button's last press, and ticks left of it.
+    mash: ([u32; 3], u32),
     air_used: bool,
     air_armed: bool,
     air_hold: u32,
@@ -483,7 +508,14 @@ impl Locomotion {
             right_x: 128,
             air_sub: 0,
             plunge_sound: false,
+            plunge_voice: false,
             launch_bonus: 0.0,
+            boost: None,
+            clip_bits: 0,
+            landed: false,
+            platform_step: [0.0; 3],
+            last_step: [0.0; 3],
+            mash: ([99; 3], 0),
             air_used: false,
             air_armed: false,
             air_hold: 0,
@@ -765,14 +797,12 @@ impl Locomotion {
         self.body.velocity = velocity;
     }
 
-    /// The ladder's jump off (Behavior 13): a jump state falling with the given velocity.
-    pub fn jump_off(&mut self, velocity: Vec3) {
-        self.enter_air(JUMP);
-        self.phase = 2;
+    /// The ladder's jump off (Behavior 13): the jump state the stick's length `m` chooses, with the given velocity for
+    /// this one tick (the no-gravity flag is still set); the next tick runs the ordinary launch.
+    pub fn jump_off(&mut self, velocity: Vec3, m: f32) {
+        self.enter_air(jump_state(m));
         self.request = ANIM_JUMP_STILL;
         self.body.velocity = velocity;
-        self.body.no_gravity = false;
-        self.body.gain = GAIN_FALL;
     }
 
     /// SPEC-0047 Class 20 state 1: the creature launches the hero: 8.0 added to the vertical
@@ -960,6 +990,7 @@ impl Locomotion {
         self.l2_held = input.l2;
         let v = speed_value(input);
         self.rate = self.status_scale;
+        self.mash_step([input.jump, input.attack, input.square]);
         if v > 0.0 {
             let l = v.max(f32::MIN_POSITIVE);
             let (x, z) = (input.side / l, input.forward / l);
@@ -1089,25 +1120,40 @@ impl Locomotion {
                 return;
             }
             let m = (input.side * input.side + input.forward * input.forward).sqrt();
-            self.enter_air(match m {
-                m if m == 0.0 => 7,
-                m if m < 0.3 => 8,
-                m if m < 0.6 => 9,
-                _ => 10,
-            });
+            self.enter_air(jump_state(m));
         }
         self.air_attack(input);
         self.air(v > 0.0, clip);
     }
 
-    /// SPEC-0033 Behavior 9B, steps 1, 2 and 4 (no moving object; the mash speed-up is not
-    /// covered): gains by vertical velocity in the air, the landing at a gap of 1.0 or less with
-    /// the vertical velocity at most 0, then 137 to progress 0.99.
+    /// SPEC-0033 Behavior 9B item 3: a face button pressed twice within 15 ticks hurries the get-up for the next 15
+    /// (Cross, Circle and Square here; Triangle, the quick item, is not among the hero's own buttons).
+    fn mash_step(&mut self, pressed: [bool; 3]) {
+        let (since, left) = &mut self.mash;
+        *left = left.saturating_sub(1);
+        for (t, p) in since.iter_mut().zip(pressed) {
+            *t = (*t + 1).min(99);
+            if p {
+                if *t <= 15 {
+                    *left = 15;
+                }
+                *t = 0;
+            }
+        }
+    }
+
+    /// SPEC-0033 Behavior 9B, steps 1 to 4 (no moving object): gains by vertical velocity in the air, the landing at a
+    /// gap of 1.0 or less or with the floor-contact flag, the vertical velocity at most 0, then 137 to progress 0.99, at
+    /// 1.5 times its speed while a face button is mashed. Not built, this build's choice: a wall touched on the way down
+    /// lands him too in the original, in mid-air.
     fn long_fall(&mut self, clip: ClipState) {
         let vy = self.body.velocity[1];
-        if clip.action == ANIM_LONG_LAND || (self.body.gap <= LAND_GAP && vy <= 0.0) {
+        if clip.action == ANIM_LONG_LAND || ((self.body.gap <= LAND_GAP || self.body.floor) && vy <= 0.0) {
             self.body.gain = 1.0;
             self.request = ANIM_LONG_LAND;
+            if self.mash.1 > 0 {
+                self.rate = 1.5;
+            }
             if clip.action == ANIM_LONG_LAND && clip.progress >= 0.99 {
                 self.state = STANCE;
             }
@@ -1127,6 +1173,14 @@ impl Locomotion {
     /// position and facing.
     pub fn edge_jump(&mut self) {
         self.enter_air(JUMP_RUN);
+        self.boost = None;
+    }
+
+    /// The automatic hop onto a low ledge `d` above the feet (Behavior 49, the edge offer): the running jump with a
+    /// launch just high enough.
+    pub fn edge_hop(&mut self, d: f32) {
+        self.enter_air(JUMP_RUN);
+        self.boost = Some(d + 0.75);
     }
 
     /// The state setter's entry to the jump states: launch pending.
@@ -1168,6 +1222,7 @@ impl Locomotion {
 
     fn plunge_start(&mut self) {
         (self.phase, self.air_used, self.air_armed, self.air_sub) = (8, true, false, 12);
+        self.plunge_voice = true;
         self.set_horizontal([0.0; 3]);
     }
 
@@ -1301,9 +1356,17 @@ impl Locomotion {
                 self.phase = 1;
                 return;
             }
-            let s = jump_speed(self.state);
+            let mut s = jump_speed(self.state);
             let f = self.facing;
-            let up = LAUNCH + std::mem::take(&mut self.launch_bonus);
+            let mut up = LAUNCH + std::mem::take(&mut self.launch_bonus);
+            let boost = self.boost.take();
+            if let Some(h) = boost {
+                up = (32.0 * ((h + 0.25) / 32.0).sqrt()).min(LAUNCH);
+                s *= up / LAUNCH;
+            }
+            (self.body.no_gravity, self.body.no_snap) = (false, false);
+            // A moving object under him adds its own motion (as a velocity).
+            let ride = self.platform_step;
             if self.bounce_patch {
                 // Behavior 50, Launch: on ground of kind 17 or 18 the velocity is kept (the
                 // bounce's lift and push, Behavior 10 step 5) and the launch adds to it.
@@ -1312,7 +1375,15 @@ impl Locomotion {
             } else {
                 self.body.velocity = [f[0] * s, up, f[2] * s];
             }
-            (self.phase, self.request) = if s > 0.01 { (1, ANIM_JUMP_MOVE) } else { (0, ANIM_JUMP_STILL) };
+            self.body.velocity[0] += ride[0] * 30.0;
+            self.body.velocity[2] += ride[2] * 30.0;
+            (self.phase, self.request) = if boost.is_some() {
+                (1, ANIM_JUMP_BOOST)
+            } else if s > 0.01 {
+                (1, ANIM_JUMP_MOVE)
+            } else {
+                (0, ANIM_JUMP_STILL)
+            };
             return;
         }
         // Air steering in phases 0 to 5: drag, then the stick push below the speed cap. Strafe jumps
@@ -1378,6 +1449,7 @@ impl Locomotion {
                 }
             }
             6 => {
+                self.landed |= self.request != ANIM_SOFT_LAND;
                 self.request = ANIM_SOFT_LAND;
                 if gap <= 0.1 {
                     self.set_horizontal([0.0; 3]);
@@ -1389,10 +1461,12 @@ impl Locomotion {
             7 => {
                 // Moving landing: the state field becomes 4 directly with request 4 (a strafe jump
                 // writes state 32).
+                self.landed = true;
                 self.set_horizontal([0.0; 3]);
                 self.state = if (43..=46).contains(&self.state) { STRAFE } else { RUN };
             }
             10 => {
+                self.landed |= self.request != ANIM_HARD_LAND;
                 self.request = ANIM_HARD_LAND;
                 if gap <= 0.1 {
                     self.set_horizontal([0.0; 3]);
@@ -1401,16 +1475,25 @@ impl Locomotion {
                     }
                 }
                 self.body.gain = 1.0;
-                if playing(ANIM_HARD_LAND) && clip.progress >= 0.99 {
+                // The clip's window: the stick cuts the rest of the landing short.
+                if playing(ANIM_HARD_LAND) && stick && self.clip_bits & 0x40 != 0 {
+                    (self.state, self.request, self.phase) = (RUN, 4, -1);
+                    self.body.no_gravity = false;
+                } else if playing(ANIM_HARD_LAND) && clip.progress >= 0.99 {
                     self.state = STANCE;
                     self.body.no_gravity = false;
                 }
             }
             _ => {}
         }
-        // Clip tails: 76 goes to 78 when it ends, 70 to 67.
+        // The boosted jump's own way out: its window with the stick forward runs on.
+        if playing(ANIM_JUMP_BOOST) && !clip.finished && stick && self.clip_bits & 0x40 != 0 && dot(self.target, self.facing) > 0.0 && self.airborne() {
+            (self.state, self.request, self.phase) = (RUN, 4, -1);
+            return;
+        }
+        // Clip tails: 76 and 133 go to 78 when they end, 70 to 67.
         if (0..=5).contains(&self.phase) && clip.finished {
-            if playing(ANIM_JUMP_MOVE) {
+            if playing(ANIM_JUMP_MOVE) || playing(ANIM_JUMP_BOOST) {
                 self.request = ANIM_FALL_MOVE;
             } else if playing(ANIM_JUMP_STILL) {
                 self.request = ANIM_FALL_STILL;
@@ -1488,6 +1571,7 @@ impl Locomotion {
         for k in 0..3 {
             self.body.position[k] += d[k];
         }
+        self.last_step = d;
         // Hero Haste in a jump: the flight's speed, kept as the same velocity so the air rules are unchanged.
         if self.haste > 1.0 && self.airborne() {
             let v = self.body.velocity;

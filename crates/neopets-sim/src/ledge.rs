@@ -118,9 +118,15 @@ impl Edge {
     }
 
     /// The edge acceptance test (Behavior 37) with no bypass, for a hero at `pos` with its
-    /// forward row (also taken as the locomotion direction), velocity `v`, radius `r` and
-    /// action state `state`. The carried motion and the force are taken as zero.
-    pub fn accepts(&self, pos: Vec3, forward: Vec3, v: Vec3, r: f32, state: u8) -> bool {
+    /// forward row, the stick's `heading`, velocity `v`, the last travel step `moved`, radius `r` and action state
+    /// `state`: the edge's height above the feet when it passes. The force is taken as zero.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accepts(&self, pos: Vec3, forward: Vec3, heading: Vec3, v: Vec3, moved: Vec3, r: f32, state: u8) -> Option<f32> {
+        self.accept_gates(pos, forward, heading, v, moved, r, state).then(|| self.h(pos) - pos[1])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accept_gates(&self, pos: Vec3, forward: Vec3, heading: Vec3, v: Vec3, moved: Vec3, r: f32, state: u8) -> bool {
         // 1. Type.
         if self.kind == 3 || self.kind == 6 {
             return false;
@@ -153,11 +159,11 @@ impl Edge {
             return false;
         }
         // 7. Facing.
-        if dot(forward, n) >= -0.5 {
+        if dot(forward, n) >= -0.5 || dot(heading, n) >= -0.5 {
             return false;
         }
-        // 8. Look-ahead: five ticks of the velocity.
-        let q: Vec3 = std::array::from_fn(|k| p[k] + 5.0 * v[k] / 30.0);
+        // 8. Look-ahead: the last travel step and five ticks of the velocity.
+        let q: Vec3 = std::array::from_fn(|k| p[k] + moved[k] + 5.0 * v[k] / 30.0);
         let c = plane(self.face, q);
         if c.abs() >= 0.5 * r && (c <= 0.0 || c >= a) {
             return false;
@@ -716,13 +722,19 @@ mod tests {
         // Facing the wall from 1.0 out, the top 9.75 - 7 = 2.75 above the feet.
         let into = [-1.0, 0.0, 0.0];
         // Moving into it (the look-ahead c 1.0 - 0.5 is inside 0.5r); at rest c = a rejects.
-        assert!(e.accepts([1.0, 7.0, 2.0], into, [-3.0, 0.0, 0.0], 1.25, 7));
-        assert!(!e.accepts([1.0, 7.0, 2.0], into, [0.0; 3], 1.25, 7));
+        let ok = |e: &Edge, p: Vec3, f: Vec3, h: Vec3, v: Vec3, m: Vec3| e.accepts(p, f, h, v, m, 1.25, 7);
+        let z = [0.0; 3];
+        assert!(ok(&e, [1.0, 7.0, 2.0], into, into, [-3.0, 0.0, 0.0], z).is_some_and(|d| (d - 2.5).abs() < 0.3));
+        assert!(ok(&e, [1.0, 7.0, 2.0], into, into, z, z).is_none());
+        // A walking step into it is enough; with the stick another way it is not.
+        assert!(ok(&e, [1.0, 7.0, 2.0], into, into, z, [-0.1, 0.0, 0.0]).is_some());
+        assert!(ok(&e, [1.0, 7.0, 2.0], into, [0.0, 0.0, 1.0], z, [-0.1, 0.0, 0.0]).is_none());
         // Facing along it, past its end, too far below, a type-3 edge: rejected.
-        assert!(!e.accepts([1.0, 7.0, 2.0], [0.0, 0.0, 1.0], [0.0; 3], 1.25, 7));
-        assert!(!e.accepts([1.0, 7.0, 5.0], into, [0.0; 3], 1.25, 7));
-        assert!(!e.accepts([1.0, 5.0, 2.0], into, [0.0; 3], 1.25, 7));
-        assert!(!Edge { kind: 3, ..e }.accepts([1.0, 7.0, 2.0], into, [0.0; 3], 1.25, 7));
+        let step = [-0.1, 0.0, 0.0];
+        assert!(ok(&e, [1.0, 7.0, 2.0], [0.0, 0.0, 1.0], into, z, step).is_none());
+        assert!(ok(&e, [1.0, 7.0, 5.0], into, into, z, step).is_none());
+        assert!(ok(&e, [1.0, 5.0, 2.0], into, into, z, step).is_none());
+        assert!(ok(&Edge { kind: 3, ..e }, [1.0, 7.0, 2.0], into, into, z, step).is_none());
     }
 
     #[test]
