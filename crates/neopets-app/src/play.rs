@@ -12897,9 +12897,11 @@ impl Play {
         self.bolts_step();
     }
 
-    /// SPEC-0029 2a, the obstacles: the solid upright cylinders, each active movable block and each other character
-    /// of the world's active list that is not hidden and not emerging (a dead one counts). Not built: the grid entries
-    /// of type 1 or 3 (the spec names no reader for them here).
+    /// SPEC-0029 2a, the obstacles: the solid upright cylinders, each active movable block and each enemy that waits in
+    /// sight in state 8, or left that state without waking (its ambush word is still 0; a dead one counts). Nobody
+    /// else: in a fight enemies walk straight on and only the push of their bodies keeps them apart, and townsfolk are
+    /// never obstacles (the December 2026 correction; before, everyone was listed). Not built: the grid entries of type
+    /// 1 or 3 (the spec names no reader for them here).
     fn avoid_step(&mut self) {
         use neopets_sim::walker::{OBSTACLE_LENGTH, OBSTACLE_RADIUS, Obstacle};
         let pack = self.world.pack;
@@ -12916,14 +12918,13 @@ impl Play {
         // The character source is the world's active character list (SPEC-0029 2a; R-0279 answered, High): every
         // present character of every loaded region of the current world, whichever region it was spawned in, the
         // walker itself skipped by its own id. The three world buffers' own regions of the other worlds are not
-        // added here (their characters stand in their own worlds). The only other exclusions are a nonzero emerge
-        // sub-state and the hidden test: no dead-character test, and no exemption for a state-9 follower and the
-        // character it follows (R-0304 (c) answered, SPEC-0029 2a; this build exempted the pair after report 230).
+        // added here (their characters stand in their own worlds). The word that lets one in is 0 only from entering
+        // state 8 to waking; there is no dead-character test.
         let people: Vec<(u8, Obstacle)> = self
             .characters
             .iter()
             .filter(|c| c.pack == pack && !c.inactive)
-            .filter(|c| !c.enemy.as_ref().is_some_and(|e| e.emerge != 0 || e.hidden(c.anim.clip_state().action)))
+            .filter(|c| c.enemy.as_ref().is_some_and(|e| e.ambush == 0 && !e.hidden(c.anim.clip_state().action)))
             .map(|c| (c.slot, Obstacle { point: c.position, radius: OBSTACLE_RADIUS, length: OBSTACLE_LENGTH, owner: c.walker.as_ref().map_or(0, |w| w.avoid_id), both_lanes: false }))
             .collect();
         list.extend(people.into_iter().map(|p| p.1));
@@ -19799,7 +19800,16 @@ impl Play {
                         e.arrive(&mut act);
                     }
                 }
-                Some(enemy::Go::Facing(t)) => wk.steer_to(t, 0.3),
+                Some(enemy::Go::Back { to, hero: from }) => {
+                    if wk.gait_step(&world.navmeshes, to, hero, neopets_sim::walker::Turn::Back(from.then_some(hero))) == neopets_sim::walker::Gait::Idle {
+                        e.arrive(&mut act);
+                    }
+                }
+                Some(enemy::Go::Side { to, right }) => {
+                    if wk.gait_step(&world.navmeshes, to, hero, neopets_sim::walker::Turn::Side { right, was: wk.facing }) == neopets_sim::walker::Gait::Idle {
+                        e.arrive(&mut act);
+                    }
+                }
                 None => {}
             }
             if let Some(id) = act.anim {
@@ -19878,7 +19888,7 @@ impl Play {
             // the root step asked for and the step made (diagnostic; scripts/stuck.py groups them).
             if e.state == 19 && crate::envs::var("NEOPETS_TRACE_STUCK").is_ok_and(|n| name.contains(n.as_str())) {
                 let q = wk.position();
-                println!("STUCK {} {} at {:.3} {:.3} {:.3} asked {:.3} made {:.3} anim {:?} outer {} inner {} seq {} hero {:.1} face {:.2} {:.2} go {} | {}", self.ticks, *id, q[0], q[1], q[2], step[0].hypot(step[2]), (q[0] - p[0]).hypot(q[2] - p[2]), anim.clip_state().action, e.outer, e.inner, e.seq, (hero[0] - q[0]).hypot(hero[2] - q[2]), wk.facing[0], wk.facing[2], match act.go { Some(enemy::Go::Toward(_)) => "toward", Some(enemy::Go::Facing(_)) => "facing", None => "none" }, wk.debug());
+                println!("STUCK {} {} at {:.3} {:.3} {:.3} asked {:.3} made {:.3} anim {:?} outer {} inner {} seq {} hero {:.1} face {:.2} {:.2} go {} | {}", self.ticks, *id, q[0], q[1], q[2], step[0].hypot(step[2]), (q[0] - p[0]).hypot(q[2] - p[2]), anim.clip_state().action, e.outer, e.inner, e.seq, (hero[0] - q[0]).hypot(hero[2] - q[2]), wk.facing[0], wk.facing[2], match act.go { Some(enemy::Go::Toward(_)) => "toward", Some(enemy::Go::Back { .. }) => "back", Some(enemy::Go::Side { .. }) => "side", None => "none" }, wk.debug());
                 if wk.fresh_block() && (q[0] - p[0]).hypot(q[2] - p[2]) < 0.1 * step[0].hypot(step[2]) {
                     if let Some((m, t)) = wk.mesh.and_then(|m| world.navmeshes.get(m)).zip(wk.triangle()) {
                         println!("HELD {} {} from {:.4} {:.4} step {:.3} {:.3} {:.3} facing {:.3} {:.3} triangle {:?} neighbours {:?}", self.ticks, *id, p[0], p[2], step[0], step[1], step[2], wk.facing[0], wk.facing[2], m.triangles.get(t).map(|t| t.map(|v| [v[0], v[2]])), m.neighbours.get(t));

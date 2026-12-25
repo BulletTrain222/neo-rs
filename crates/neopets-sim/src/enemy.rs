@@ -365,9 +365,12 @@ impl Clip {
 pub enum Go {
     /// A forward gait: navigate toward the point (the move direction steers the facing).
     Toward(Vec3),
-    /// A back or side gait: the clip's own root travel carries the enemy while it faces the
-    /// hero (R-0015).
-    Facing(Vec3),
+    /// A back gait: the same walking step toward the point, the facing opposite to its direction (SPEC-0038
+    /// Behavior 51 item 6). `hero`: a step away from the hero, which never turns its back to him.
+    Back { to: Vec3, hero: bool },
+    /// A side gait toward the point, the facing across its direction: `right` for modes 5 and 9, else 6 and 10
+    /// (Behavior 51 item 7, circling).
+    Side { to: Vec3, right: bool },
 }
 
 /// A missile slot's spawn event fired: spawner for slot k from emit point n, with the shot
@@ -1286,12 +1289,16 @@ impl Enemy {
         }]
     }
 
-    fn walk(&mut self, n: usize, to: Vec3, v: &View, a: &mut Act) {
+    fn walk(&mut self, n: usize, to: Vec3, a: &mut Act) {
         if self.state == 19 {
             self.last_walk = n;
         }
         a.anim = Some(self.gait(n));
-        a.go = Some(if matches!(n, 3 | 5 | 6) { Go::Facing(v.hero) } else { Go::Toward(to) });
+        a.go = Some(match n {
+            3 => Go::Back { to, hero: true },
+            5 | 6 => Go::Side { to, right: n == 5 },
+            _ => Go::Toward(to),
+        });
         if !matches!(n, 3 | 5 | 6) {
             self.walk_goal = Some(to);
         }
@@ -2374,7 +2381,7 @@ impl Enemy {
                     let n = self.last_walk;
                     if n == 3 {
                         a.anim = Some(self.gait(3));
-                        a.go = Some(Go::Facing([2.0 * v.position[0] - at[0], v.position[1], 2.0 * v.position[2] - at[2]]));
+                        a.go = Some(Go::Back { to: at, hero: false });
                     } else {
                         let n = if matches!(n, 5 | 6) { 0 } else { n };
                         a.anim = Some(self.gait(n));
@@ -2775,10 +2782,10 @@ impl Enemy {
                 match self.inner {
                     0 => {
                         let g = if self.route && d > 2.0 * rmax { 2 } else { 0 };
-                        self.walk(g, v.hero, v, a);
+                        self.walk(g, v.hero, a);
                     }
                     1 => self.hold_anim(22, self.hold_turn(), v, a),
-                    _ => self.walk(3, sub(v.hero, dir.map(|c| c * (rmax + 2.0))), v, a),
+                    _ => self.walk(3, sub(v.hero, dir.map(|c| c * (rmax + 2.0))), a),
                 }
             }
             3 => {
@@ -2788,7 +2795,7 @@ impl Enemy {
                     // No route: gait 0 and steer to the hero as in outer 1; inner 4 when the
                     // stored goal is within 1.0, otherwise the inner state is left unchanged
                     // (SPEC-0038 outer 3, corrected 2026-11-09).
-                    self.walk(0, v.hero, v, a);
+                    self.walk(0, v.hero, a);
                     if near_waypoint {
                         self.inner = 4;
                     }
@@ -2811,9 +2818,9 @@ impl Enemy {
                         // (0x84; 0x88 for a flyer): an effective 1 - 0.75 (1 - w) (SPEC-0038
                         // outer 3 inner 4).
                         4 => self.hold_anim(25, 1.0 - 0.75 * (1.0 - self.hold_turn()), v, a),
-                        3 => self.walk(0, v.hero, v, a),
-                        5 => self.walk(3, sub(v.hero, dir.map(|c| c * dmax)), v, a),
-                        _ => self.walk(2, sub(v.hero, dir.map(|c| c * (tmax + 2.0))), v, a),
+                        3 => self.walk(0, v.hero, a),
+                        5 => self.walk(3, sub(v.hero, dir.map(|c| c * dmax)), a),
+                        _ => self.walk(2, sub(v.hero, dir.map(|c| c * (tmax + 2.0))), a),
                     }
                 }
             }
@@ -2832,7 +2839,7 @@ impl Enemy {
                         a.anim = Some(self.idle(false, v, rng));
                         false
                     } else {
-                        self.walk(2, pt, v, a);
+                        self.walk(2, pt, a);
                         if v.goal_on_mesh {
                             self.counter = 0;
                             true
@@ -2956,15 +2963,15 @@ impl Enemy {
             }
         }
         match self.inner {
-            7 => self.walk(0, v.hero, v, a),
+            7 => self.walk(0, v.hero, a),
             8 | 9 => {
                 let side = unit([-dir[2], 0.0, dir[0]]);
                 let s = if self.inner == 8 { -2.0 } else { 2.0 };
                 let g = if self.inner == 8 { 6 } else { 5 };
-                self.walk(g, along(v.position, side, s), v, a);
+                self.walk(g, along(v.position, side, s), a);
             }
             10 => self.hold_anim(31, self.hold_turn(), v, a),
-            _ => self.walk(3, sub(v.hero, dir.map(|c| c * smax)), v, a),
+            _ => self.walk(3, sub(v.hero, dir.map(|c| c * smax)), a),
         }
     }
 
@@ -3132,7 +3139,7 @@ impl Enemy {
                     }
                 };
                 if s.kind == MELEE && d > s.range {
-                    self.walk(0, v.hero, v, a);
+                    self.walk(0, v.hero, a);
                     if !v.hero_on_mesh {
                         face_test(self, a);
                     }
@@ -3307,7 +3314,7 @@ impl Enemy {
             }
             13 => {
                 if d > s.range {
-                    self.walk(0, v.hero, v, a);
+                    self.walk(0, v.hero, a);
                 } else {
                     self.seq = 14;
                     self.loop_count = 60;
@@ -4399,7 +4406,7 @@ mod tests {
         e.hold = 50;
         let mut a = Act::default();
         e.strafe(10.0, [0.0, 0.0, 1.0], &v, &mut rng, &mut a);
-        assert_eq!(a.go, Some(Go::Facing([0.0, 0.0, 10.0])));
+        assert_eq!(a.go, Some(Go::Side { to: [2.0, 0.0, 0.0], right: false }));
         assert_eq!(a.anim, Some(30));
         e.inner = 10;
         e.hold = 1;

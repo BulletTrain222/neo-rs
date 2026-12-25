@@ -126,6 +126,16 @@ pub enum Gait {
     Idle,
 }
 
+/// How the facing follows the steered direction: along it, away from it (a back gait; with the hero's place, never
+/// with the back to him) or across it (a side gait; `was` is the facing the step began with).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Turn {
+    #[default]
+    Forward,
+    Back(Option<Vec3>),
+    Side { right: bool, was: Vec3 },
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Walker {
     /// The body: position, velocity and the physics of SPEC-0040 Behavior 14A.
@@ -175,6 +185,9 @@ pub struct Walker {
     /// Locomotion modes 3, 4 and 8 steer toward minus the direction (SPEC-0029 Behavior 2,
     /// Steering by mode); set by the caller for the step.
     pub reverse: bool,
+    /// The back and side gaits of a fight (SPEC-0038 Behavior 51 items 6 and 7): what the steered direction does to
+    /// the facing. Set for one navigation step by `gait_step`.
+    pub turn: Turn,
     saved: Vec3,
     id: u32,
 }
@@ -213,6 +226,7 @@ impl Walker {
             edge_guard: true,
             float: false,
             reverse: false,
+            turn: Turn::Forward,
             saved: position,
             id,
             avoid: Default::default(),
@@ -265,6 +279,27 @@ impl Walker {
     /// Steering toward a point with a weight.
     pub fn steer_to(&mut self, target: Vec3, w: f32) {
         let d = dir(self.position(), target);
+        match self.turn {
+            Turn::Forward => {}
+            // A retreat point off the mesh can lie on the hero's side of the enemy (the nearest triangle's middle):
+            // the original then turns its back and walks backward at the hero. This build keeps the face to him.
+            Turn::Back(hero) => {
+                let away = d.map(|v| -v);
+                let to = hero.map_or(away, |h| {
+                    let h = dir(self.position(), h);
+                    if d[0] * h[0] + d[2] * h[2] > 0.0 { h } else { away }
+                });
+                self.facing = steer(self.facing, to, w);
+                return;
+            }
+            // Across the steered direction, at 0.1, or at once when that is within 0.9 of the facing the tick began with.
+            Turn::Side { right, was } => {
+                let to = if right { [d[2], 0.0, -d[0]] } else { [-d[2], 0.0, d[0]] };
+                let near = was[0] * to[0] + was[2] * to[2] > 0.9 * d[0].hypot(d[2]);
+                self.facing = steer(self.facing, to, if near { 1.0 } else { 0.1 });
+                return;
+            }
+        }
         self.facing = steer(self.facing, if self.reverse { d.map(|v| -v) } else { d }, w);
     }
 
@@ -371,6 +406,7 @@ impl Walker {
             self.t0 = Some(c);
             if d < 0.25 || self.fresh_block() {
                 self.arrived = true;
+                self.turn = Turn::Forward;
                 self.steer_to(hero, 0.1);
                 return Gait::Idle;
             }
@@ -402,6 +438,18 @@ impl Walker {
             self.steer_to(g, 0.1);
         }
         Gait::Move
+    }
+
+    /// The navigation step of a back gait or a side gait: the same route, latch and arrival as `nav_step`, the facing
+    /// opposite to or across the steered direction (SPEC-0038 Behavior 51 items 6 and 7; SPEC-0040 8a).
+    pub fn gait_step(&mut self, meshes: &[NavMesh], w: Vec3, hero: Vec3, turn: Turn) -> Gait {
+        self.turn = match turn {
+            Turn::Side { right, .. } => Turn::Side { right, was: self.facing },
+            t => t,
+        };
+        let g = self.nav_step(meshes, w, hero);
+        self.turn = Turn::Forward;
+        g
     }
 
     /// Set a new walk target (the plain setter): the arrival flag is cleared.
@@ -773,6 +821,30 @@ mod tests {
         assert_eq!((probe_locate(&m, None, &mut c, off), c), (Probe::Later, Some(50)));
         // The cached triangle holds it: the cursor is left as it was.
         assert_eq!((probe_locate(&m, Some(75), &mut c, at(75)), c), (Probe::On, Some(50)));
+    }
+
+    /// SPEC-0038 Behavior 51 item 6's vectors: one triangle whose way out is the edge on z = 0, radius 3.0, the pair of
+    /// triangles and the edge point K unchanged since the last tick.
+    #[test]
+    fn side_and_back_gaits_turn_by_the_edge_point() {
+        let k = [3.634, 0.0, 0.0];
+        let turned = |at: Vec3, facing: Vec3, turn: Turn, w: f32, times: usize| {
+            let mut wk = Walker::new(at, facing, 3.0, 0.3, 1);
+            wk.turn = turn;
+            (0..times).for_each(|_| wk.steer_to(k, w));
+            wk.facing
+        };
+        let x = [1.0, 0.0, 0.0];
+        let side = Turn::Side { right: false, was: x };
+        let f = turned([2.0, 0.0, 3.0], x, side, 0.3, 2);
+        assert!((f[0] - 0.9957).abs() < 1e-3 && (f[2] - 0.0922).abs() < 1e-3, "{f:?}");
+        let f = turned([2.5, 0.0, 3.0], x, side, 0.3, 1);
+        assert!((f[0] - 0.935).abs() < 1e-3 && (f[2] - 0.353).abs() < 1e-3, "snaps: {f:?}");
+        let f = turned([2.0, 0.0, 3.0], [0.0, 0.0, 1.0], Turn::Back(Some([2.0, 0.0, 13.0])), 0.1, 2);
+        assert!((f[0] + 0.0922).abs() < 1e-3 && (f[2] - 0.9957).abs() < 1e-3, "{f:?}");
+        // The point on the hero's side of the walker: the face stays to the hero.
+        let f = turned([2.0, 0.0, -3.0], [0.0, 0.0, 1.0], Turn::Back(Some([2.0, 0.0, 13.0])), 0.1, 2);
+        assert!((f[2] - 1.0).abs() < 1e-5, "{f:?}");
     }
 
     #[test]
