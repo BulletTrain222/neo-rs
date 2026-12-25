@@ -3036,6 +3036,7 @@
 - **Atmosphere crossfade (SPEC-0046; December 2026 specs):** the stored eye is written on every frame, not only outside a fade. Unit test in atmosphere.rs.
 - **The find game (SPEC-0045 934; December 2026 specs):** flag 470 is set behind the fade and the clock, the catch looks at the clock before anything else, a quit puts the child back at locator 11, line 92 gives its item once a load. Original bugs fixed: a save during the game left it on for good, and rewards could be given out of turn. Unit test `module_934_find_game_and_lines`.
 - **758 (SPEC-0045; December 2026 specs):** the result line is said by the keeper, the four signs say lines 202, 204, 205 and 203, and leaving the wheel gives the normal camera back. Unit test `time_trial_ladder`.
+- **842's scenes (SPEC-0045; December 2026 specs):** the opening fades through white, the walks after the raid start together, and the thanks scene opens and closes as given. Unit tests of level.rs.
 
 ## Verified
 

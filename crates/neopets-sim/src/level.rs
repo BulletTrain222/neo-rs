@@ -7018,16 +7018,16 @@ fn opening_842() -> Vec<Action> {
     let mut v = vec![Action::HoldHero];
     v.extend(props_842(Some(53)));
     v.extend([
-        Action::FadeOut { seconds: 1.0, wait: true },
+        Action::FadeColour { out: true, colour: [255; 3], seconds: 1.0, wait: true },
         Action::Sleep { ticks: 60 },
-        Action::FadeIn { seconds: 2.0, wait: false },
+        Action::FadeColour { out: false, colour: [255; 3], seconds: 2.0, wait: false },
         Action::LetterBox { on: true, seconds: 1.5, wait: false },
         cam_842(5, true, 0.5),
         Action::Sleep { ticks: 120 },
         Action::FadeOut { seconds: 1.0, wait: true },
         Action::ReturnCamera { preset: -1, release: true },
-        Action::LetterBox { on: false, seconds: 1.0, wait: false },
-        Action::FadeIn { seconds: 0.5, wait: false },
+        Action::LetterBox { on: false, seconds: 0.0, wait: false },
+        Action::FadeIn { seconds: 0.5, wait: true },
     ]);
     v
 }
@@ -7060,8 +7060,8 @@ fn raid_won_842() -> Vec<Action> {
         Action::ReleaseEntity { entity: 12 },
         Action::ReleaseEntity { entity: 13 },
         // Both walks go to entity 12, so the second replaces the first (the module's own calls).
-        Action::WalkEntity { entity: 12, locator: 6, wait: false, orient: false, stop: 1.1, free: false },
-        Action::WalkEntity { entity: 12, locator: 7, wait: false, orient: false, stop: 1.1, free: false },
+        Action::WalkEntity { entity: 12, locator: 6, wait: false, orient: true, stop: 1.1, free: false },
+        Action::WalkEntity { entity: 12, locator: 7, wait: false, orient: true, stop: 1.1, free: false },
         Action::Sleep { ticks: 120 },
         Action::LetterBox { on: false, seconds: 1.0, wait: false },
         Action::SetFlag { flag: 54, on: true },
@@ -7159,7 +7159,7 @@ fn thanks_842() -> Vec<Action> {
     let mut v = greeting_842(false, 69, 5);
     let looped = |entity, anim| Action::EntityAnim { entity, anim, looped: true, wait: false, free: false };
     v.extend([(36, 109), (37, 109), (38, 108), (39, 109), (40, 108)].map(|(e, a)| looped(e, a)));
-    v.extend([Action::MoveHero { locator: 15 }, cam_842(22, false, 0.3333), Action::WalkHero { locator: 16, wait: true, orient: true }, cam_842(23, true, 1.0)]);
+    v.extend([Action::FadeIn { seconds: 1.0, wait: false }, Action::MoveHero { locator: 15 }, cam_842(22, false, 0.3333), Action::WalkHero { locator: 16, wait: true, orient: true }, cam_842(23, true, 1.0)]);
     for (entity, ticks) in [(36, 20), (37, 5), (38, 12), (39, 24), (40, 0)] {
         v.push(Action::ReleaseEntity { entity });
         if ticks > 0 {
@@ -7196,7 +7196,7 @@ fn thanks_842() -> Vec<Action> {
         Action::Sleep { ticks: 1 },
     ]);
     v.extend([(36, 19), (37, 17), (38, 18), (39, 21), (40, 22), (35, 19)].map(|(entity, locator)| Action::WalkEntity { entity, locator, wait: false, orient: false, stop: 1.2, free: false }));
-    v.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: false, seconds: 1.0, wait: false }]);
+    v.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::LetterBox { on: false, seconds: 0.0, wait: false }]);
     v.extend(slot_842(6));
     v.extend([Action::ReturnCamera { preset: -1, release: true }, Action::FadeIn { seconds: 1.0, wait: false }, Action::SetFlag { flag: 59, on: true }]);
     v
@@ -12476,8 +12476,9 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // Trigger 0 (entering, 54 clear): line 197.
         (842, 0) if call.object && call.state == 1 && !state.flag(54) => out.actions.extend([Action::HoldHero, Action::Message { line: 197 }, Action::ReturnCamera { preset: -1, release: true }]),
         // Trigger 3 (54 set, 199 clear): entity 19's conversation, lines 206 to 212 on cameras 16
-        // and 17 in turn; then 199. (A trigger starts nothing while its own scene runs.)
-        (842, 3) if call.object && call.state != 0 && state.flag(54) && !state.flag(199) => {
+        // and 17 in turn; then 199. (A trigger starts nothing while its own scene runs; nor, unlike the original, while
+        // the raid's end still holds the hero.)
+        (842, 3) if call.object && call.state != 0 && state.flag(54) && !state.flag(199) && !state.hero.held => {
             out.actions.extend([
                 Action::HoldHero,
                 Action::FadeOut { seconds: 1.0, wait: true },
