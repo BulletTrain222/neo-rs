@@ -2208,6 +2208,10 @@ pub enum Goal {
     PointAt([f32; 3]),
 }
 
+/// The fade-out of a replaced exterior's load, and the fades into and out of an interior, in frames (SPEC-0026).
+const REPLACE_FADE: u32 = 6;
+const INTERIOR_FADE: u32 = 18;
+
 /// A world load that a door started (SPEC-0006 default door rule), serviced by the loader.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Job {
@@ -3407,7 +3411,9 @@ pub struct Play {
     pub boss_info: Vec<String>,
     /// SPEC-0026 flag B: armed by an exterior replacement load; counts non-busy passes and at 6
     /// fades the screen in over 5 frames from black.
-    fade_in_after_load: Option<u32>,
+    fade_in_after_load: Option<(u32, u32)>,
+    /// A door's or a script's load in its fade-out (`start_job`): the frames left and the fade's colour.
+    job_gate: Option<(u32, [u8; 3])>,
     /// SPEC-0044 864 thread 9: the next bubble object (0 to 20) and the pause in ticks.
     bubble_cursor: usize,
     bubble_pause: i32,
@@ -4899,6 +4905,7 @@ impl Play {
             last_boss: String::new(),
             boss_info: Vec::new(),
             fade_in_after_load: None,
+            job_gate: None,
             bubble_cursor: 0,
             bubble_pause: 0,
             fuses: Vec::new(),
@@ -6388,7 +6395,7 @@ impl Play {
             match a {
                 Action::EnterInterior { slot } if self.world.buffer == Buffer::Exterior => {
                     if let Some(&pack) = self.boot.areas.packs.get(slot) {
-                        self.job = Some(Job::EnterInterior(pack));
+                        self.start_job(Job::EnterInterior(pack));
                         self.last_door = format!("script: entering slot {slot} (pack {pack}) as an interior");
                     }
                 }
@@ -6412,6 +6419,7 @@ impl Play {
                     }
                     self.last_door = format!("script: left the interior to {}, reloading slot {slot}", self.world.pack);
                     self.activated();
+                    self.dark_arrival();
                 }
                 // SPEC-0030 rows 18, 22 and 63 on the current world's movable blocks (an index
                 // out of range does nothing).
@@ -7294,7 +7302,7 @@ impl Play {
                         // A load handed off after a movie arrives with no fade (SPEC-0026 flag B
                         // is not armed; SPEC-0067 section 2 step 4).
                         self.replace_after_movie = !self.state.movie_queue.is_empty();
-                        self.job = Some(Job::Replace(p, plane, false));
+                        self.start_job(Job::Replace(p, plane, false));
                         self.last_door = format!("script: replacing the exterior with slot {slot} (pack {p}), plane {plane}");
                     }
                 }
@@ -7941,6 +7949,58 @@ impl Play {
         (moved, forward, up, focal)
     }
 
+    /// A door's or a script's load, asked for now (SPEC-0026 Loading screen and transition fades; R-0346): the fade-out
+    /// starts with it, 6 frames for a replaced exterior and 0.3 s into an interior, and the world comes in behind it
+    /// (`job_ready`). No fade for a load after a movie, nor where the screen is already covered.
+    fn start_job(&mut self, job: Job) {
+        let covered = self.fade.alpha >= 128.0 && !self.fade.moving();
+        let (n, colour) = match job {
+            Job::Replace(..) if self.replace_after_movie => (0, [0; 3]),
+            Job::Replace(..) => (REPLACE_FADE, self.load_colour),
+            Job::EnterInterior(_) => (INTERIOR_FADE, [0; 3]),
+            // (Its kind is known only once it has been loaded.)
+            Job::FromExterior { pack, .. } if self.kinds.get(&pack) != Some(&Kind::Transition) => (INTERIOR_FADE, [0; 3]),
+            _ => (0, [0; 3]),
+        };
+        self.job = Some(job);
+        self.job_gate = None;
+        if n > 0 && !covered && !self.net_follow {
+            let at = self.fade.alpha;
+            self.fade.out(colour, n);
+            self.fade.alpha = at;
+            self.job_gate = Some((n + 1, colour));
+        }
+    }
+
+    /// Whether the job's world may come in: its fade-out is over.
+    pub fn job_ready(&self) -> bool {
+        self.job_gate.is_none()
+    }
+
+    /// Whether the game stands still for a load: a replaced exterior's blocks everything from the end of its fade-out
+    /// (SPEC-0026 Area loading step 4). Online the others play on, so there only the heroes are held.
+    pub fn load_blocks(&self) -> bool {
+        matches!(self.job, Some(Job::Replace(..))) && self.job_ready() && !self.replace_after_movie && self.state.movie_queue.is_empty() && !self.net_follow && !self.coop_remote
+    }
+
+    /// Out of an interior (SPEC-0026 Leave interior): dark at once, then the rule for idle passes and 0.3 s of fade-in.
+    fn dark_arrival(&mut self) {
+        if !self.net_follow {
+            self.fade = neopets_sim::scene::Fade { colour: [0; 3], alpha: 128.0, target: 128.0, step: 0.0 };
+            self.fade_in_after_load = Some((1, INTERIOR_FADE));
+        }
+    }
+
+    /// Whether door `n` of the current world leads anywhere: 986's door 1 and 989's door 0 name a door that their resident
+    /// transition, 705, doesn't have; the original shows "Enter" there and does nothing.
+    fn door_leads(&self, n: usize) -> bool {
+        let e = self.world.arrivals.get(n as i32);
+        match (self.door_target(), self.other.as_ref()) {
+            (Some(d), Some(o)) if self.world.buffer == Buffer::Exterior && o.pack == d && o.kind == Kind::Transition => usize::try_from(e).is_ok_and(|e| e < o.planes.len()),
+            _ => true,
+        }
+    }
+
     /// SPEC-0006 Doors, default rule, for door n of the current world (already confirmed).
     fn default_door(&mut self, n: usize) {
         let e = self.world.arrivals.get(n as i32);
@@ -7961,10 +8021,10 @@ impl Play {
                         format!("door {n}: transition {d} has no door {e}")
                     }
                 } else if !self.boot.paired(self.world.pack, d) {
-                    self.job = Some(Job::FromExterior { pack: d, plane: e, reverse });
+                    self.start_job(Job::FromExterior { pack: d, plane: e, reverse });
                     format!("door {n}: loading {d} to enter it")
                 } else {
-                    self.job = Some(Job::Replace(d, e, true));
+                    self.start_job(Job::Replace(d, e, true));
                     format!("door {n}: replacing the exterior with {d}, arriving at door {e}")
                 }
             }
@@ -7989,6 +8049,7 @@ impl Play {
                     if let Some(t) = self.interior_t.take() {
                         self.job = Some(Job::ReloadTransition(t));
                     }
+                    self.dark_arrival();
                     format!("door {n}: left the interior to its exterior's door {e}")
                 } else {
                     format!("door {n}: no exterior resident to leave to")
@@ -15579,7 +15640,7 @@ impl Play {
     /// replacement's fade-out before its load is under way (flag A). The boundary wait (condition 1) isn't modelled.
     pub fn spinner_shown(&self) -> bool {
         let loading = self.job.is_some() || self.wanted.is_some() || !self.region_wanted.is_empty() || self.loads_out > 0;
-        let flag_a = self.load_trip_fading();
+        let flag_a = self.load_trip_fading() || (self.job_gate.is_some() && matches!(self.job, Some(Job::Replace(..))));
         (loading && self.fade.alpha > 100.0) || flag_a
     }
 
@@ -15591,9 +15652,10 @@ impl Play {
     }
 
     /// Finish a door job with its loaded world (SPEC-0006 Interior entry steps, exterior
-    /// replacement and the post-load rule). Fades are not drawn.
+    /// replacement and the post-load rule).
     pub fn finish_job(&mut self, world: World) {
         let Some(job) = self.job.take() else { return };
+        self.job_gate = None;
         self.kinds.insert(world.pack, world.kind);
         self.state.reload_module(world.pack);
         match job {
@@ -15604,6 +15666,9 @@ impl Play {
                 let landed = self.land_in_other(plane, reverse, false);
                 self.last_door = format!("landed in transition {} at its door {plane}: {landed}", self.world.pack);
                 self.activated();
+                if self.fade.alpha >= 128.0 {
+                    self.fade_in_after_load = Some((1, INTERIOR_FADE));
+                }
             }
             Job::FromExterior { .. } | Job::EnterInterior(_) => {
                 // T is released and its pack remembered; E stays resident as the other world.
@@ -15624,6 +15689,9 @@ impl Play {
                 // R-0287; report 163).
                 self.last_door = format!("entered interior {} at entry record 0", self.world.pack);
                 self.activated();
+                if self.fade.alpha > 0.0 {
+                    self.fade_in_after_load = Some((1, INTERIOR_FADE));
+                }
             }
             Job::Replace(_, plane, all) => {
                 self.world_audio_reset();
@@ -15662,7 +15730,7 @@ impl Play {
                 // SPEC-0026 flag B: the post-load fade-in (the knight's defeat faded out to the
                 // return to 986 and nothing faded back in: a black screen); not after a movie.
                 if !std::mem::take(&mut self.replace_after_movie) {
-                    self.fade_in_after_load = Some(0);
+                    self.fade_in_after_load = Some((0, 5));
                 }
             }
             Job::ReturnTransition(_) => {
@@ -16696,6 +16764,9 @@ impl Play {
     /// (ground step with the world swap search, root travel, constraint, gravity, contacts,
     /// integrator), then the animation pass, which stores the next root step.
     pub fn tick(&mut self, input: &HeroInput, pad: CameraPad) {
+        if self.load_blocks() {
+            return;
+        }
         // No longer following the host (left, removed, or gone apart): the characters' own
         // steps choose their clips again.
         if self.net_pinned && !self.net_follow {
@@ -16825,6 +16896,12 @@ impl Play {
             self.bars_owner = None;
         }
         self.fade.update();
+        if let Some((left, colour)) = self.job_gate {
+            self.job_gate = (left > 1).then_some((left - 1, colour));
+            if left <= 1 {
+                self.fade = neopets_sim::scene::Fade { colour, alpha: 128.0, target: 128.0, step: 0.0 };
+            }
+        }
         // SPEC-0055: the game-state pass runs the timers before the world update; while the
         // game-over page is up the world is frozen and only the page's exit test runs.
         if self.death.page.is_some() {
@@ -17036,7 +17113,7 @@ impl Play {
         self.button_square = input.square;
         self.player.square_held = input.square_held;
         // A level's `control off` (part 34) holds him as GrabHeroControl does, until `control on` or he leaves.
-        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() || self.house_trip.is_some() {
+        if self.held || self.world.user_lock || self.world.puzzles.holding.is_some() || self.cut.is_some_and(|c| c.state == 1) || self.fade.moving() || self.house_trip.is_some() || matches!(self.job, Some(Job::Replace(..) | Job::EnterInterior(_) | Job::FromExterior { .. })) {
             input = HeroInput::default();
         }
         if let Some((t, face, last)) = self.hero_walk {
@@ -17760,15 +17837,15 @@ impl Play {
         self.zone_step();
         // SPEC-0026 flag B (six-pass rule): a pass with no load in progress counts, a busy pass
         // resets the count; at 6 the screen fades in over 5 frames from black.
-        if let Some(n) = self.fade_in_after_load {
+        if let Some((n, frames)) = self.fade_in_after_load {
             let busy = self.job.is_some() || self.wanted.is_some() || !self.region_wanted.is_empty() || self.loads_out > 0;
             let n = if busy { 0 } else { n + 1 };
             if n >= 6 {
                 self.fade_in_after_load = None;
                 // The load colour of a replacement load (SPEC-0041 1382: white), else black.
-                self.fade.fade_in(std::mem::take(&mut self.load_colour), 5);
+                self.fade.fade_in(std::mem::take(&mut self.load_colour), frames);
             } else {
-                self.fade_in_after_load = Some(n);
+                self.fade_in_after_load = Some((n, frames));
             }
         }
         self.stream_step();

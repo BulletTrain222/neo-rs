@@ -496,6 +496,8 @@ struct Streamer {
     #[allow(clippy::type_complexity)]
     results: std::sync::Mutex<std::sync::mpsc::Receiver<(u32, bool, Result<(play::World, Option<neopets_data::model::ModelData>), String>)>>,
     in_flight: std::collections::HashSet<u32>,
+    /// The door job's world, read and waiting for the job's fade-out.
+    job_world: Option<play::World>,
     scenes: std::collections::HashMap<u32, neopets_data::model::ModelData>,
     regions: std::sync::mpsc::Sender<(u32, u8, u32, bool)>,
     #[allow(clippy::type_complexity)]
@@ -598,6 +600,7 @@ impl Streamer {
             results: std::sync::Mutex::new(results),
             in_flight: Default::default(),
             scenes: Default::default(),
+            job_world: None,
             regions,
             region_results: std::sync::Mutex::new(region_results),
             regions_out: 0,
@@ -615,7 +618,7 @@ impl Streamer {
                 let _ = self.requests.send((pack, transitions, any, false));
             }
         }
-        if let Some(pack) = p.job_pack() {
+        if let Some(pack) = p.job_pack().filter(|&k| self.job_world.as_ref().is_none_or(|w| w.pack != k)) {
             if self.in_flight.insert(pack) {
                 let _ = self.requests.send((pack, transitions, any, true));
             }
@@ -655,12 +658,23 @@ impl Streamer {
                     }
                     // A load of the job's pack finishes the job, whichever request read it.
                     if p.job_pack() == Some(pack) {
-                        p.finish_job(world);
+                        self.job_world = Some(world);
                     } else {
                         p.install(world);
                     }
                 }
                 Err(e) => log.push(format!("load of {pack} failed: {e}")),
+            }
+        }
+        // The job's world comes in once the job's fade-out is over.
+        if let Some(world) = self.job_world.take() {
+            if p.job_pack() != Some(world.pack) {
+                p.install(world);
+            } else if p.job_ready() {
+                log.push(format!("made current on tick {}", p.ticks));
+                p.finish_job(world);
+            } else {
+                self.job_world = Some(world);
             }
         }
         log
@@ -10520,6 +10534,13 @@ fn play_trace(
         // Loads go through the same background loader as the window; the trace does not wait.
         for line in streamer.pump(&mut play) {
             println!("      {line}");
+        }
+        // A replaced exterior's load holds the game: no tick passes until the world is there.
+        while play.load_blocks() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            for line in streamer.pump(&mut play) {
+                println!("      {line}");
+            }
         }
         if let Some((line, at)) = play.message {
             if at == play.ticks {
