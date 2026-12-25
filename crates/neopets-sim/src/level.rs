@@ -5600,8 +5600,7 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
         state.set_word(P, 2, 1);
         state.queue_movie(78);
         let mut v = vec![
-            Action::FadeOut { seconds: FADE, wait: true },
-            Action::FadeOut { seconds: 0.0, wait: true },
+            Action::FadeOut { seconds: 0.2, wait: true },
             Action::MoveHero { locator: 3 },
             // SetToNormalCamera (SPEC-0039 1432 entry sequence: (10.0, 3.14, flag 0)).
             Action::NormalCamera { distance: 10.0, angle: std::f32::consts::PI, release: false },
@@ -5613,7 +5612,7 @@ fn fight_1432(state: &mut GameState) -> Vec<Action> {
         v.push(Action::SwitchHero { hero: 0, effects: true, flash: true });
         v.extend((18..=25).map(|slot| Action::StartEffect { slot, camera: false }));
         v.extend([
-            Action::FadeIn { seconds: FADE, wait: true },
+            Action::FadeIn { seconds: 1.0, wait: true },
             Action::ReturnCamera { preset: -1, release: true },
             Action::Equip { on: true },
             Action::ActivateTimer { start: 180.0, limit: 0.0, up: false },
@@ -6725,6 +6724,13 @@ fn stage_1174(s: &mut GameState) -> Vec<Action> {
         return v;
     }
     let lvl4 = |on: bool| Action::LevelState { flag: 4, on };
+    // The barrier of section 0 burst and gone, section 1 not entered yet: line 0 once (SPEC-0070 E10.5).
+    if has(17) && !has(18) {
+        set(s, 18);
+        if !has(6) {
+            v.push(Action::Message { line: 0 });
+        }
+    }
     if has(8) && !has(9) {
         set(s, 9);
         s.set_word(p, 2, 1);
@@ -10970,7 +10976,8 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
             }
         }
         // SPEC-0044 1174 the two-hit barrier (object word 0 only): hit 2 breaks it, any other wobbles.
-        (1174, 38) if !call.object && call.state != 0 => {
+        // (One that comes while the hit still shakes it is wasted: SPEC-0070 E10.5.)
+        (1174, 38) if !call.object && call.state != 0 && !state.animating.contains(&13) => {
             let hits = state.word(pack, 173) + 1;
             state.set_word(pack, 173, hits);
             let sound = |cue| Action::PlaySound { cue, locator: Some(1) };
@@ -12340,7 +12347,7 @@ pub fn on_trigger(pack: u32, routine: u8, call: TriggerCall, state: &mut GameSta
         // follow the movie).
         (1300, 45) if call.object && call.state == 1 && state.flag(367) && !state.flag(368) && state.word(pack, 45) == 0 => {
             state.set_word(pack, 45, 1);
-            out.actions.extend([Action::FadeOut { seconds: FADE, wait: true }, Action::PlayFmv { movie: 83 }, Action::SetFlag { flag: 368, on: true }]);
+            out.actions.extend([Action::FadeOut { seconds: 1.0, wait: true }, Action::PlayFmv { movie: 83 }, Action::SetFlag { flag: 368, on: true }]);
         }
         // Routine 38 (triggers 6 to 9, entering, 94 set and 367 clear): 6: set 17; 7: 20; 8: 19
         // with 421; 9: 18 with 417 (region 1301 + j into slot 0).
