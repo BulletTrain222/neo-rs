@@ -11250,8 +11250,9 @@ impl Play {
                     .king
                     .as_ref()
                     .and_then(|k| k.boomerang)
-                    .map(|b| b.position)
-                    .or_else(|| c.knight.as_ref().filter(|k| k.sword.sub < 5).map(|k| k.sword.position));
+                    .map(|b| b.position);
+                // The flying sword lies along its blade's direction and rolls about it (SPEC-0012 Flying sword).
+                let sword = c.knight.as_ref().filter(|k| k.sword.sub < 5).map(|k| k.sword);
                 let boomerang = c.king.as_ref().and_then(|k| k.boomerang);
                 let frame = match slot {
                     // SPEC-0019 Boomerang flight: the frame is rebuilt each tick from the flight
@@ -11279,6 +11280,15 @@ impl Play {
                         let x = std::array::from_fn(|i| cs * x0[i] + sn * y0[i]);
                         let y = std::array::from_fn(|i| -sn * x0[i] + cs * y0[i]);
                         neopets_data::anim::Affine { cols: [x, y, f], t: b.position }
+                    }),
+                    0 if sword.is_some() => sword.map(|s| {
+                        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                        let q = s.axis;
+                        let side = unit(cross(q, if q[1].abs() > 0.99 { [1.0, 0.0, 0.0] } else { UP }));
+                        let t = unit(cross(side, q));
+                        let (sn, cs) = s.roll.sin_cos();
+                        let third = unit(cross(q, std::array::from_fn(|i| cs * t[i] + sn * side[i])));
+                        neopets_data::anim::Affine { cols: [q, unit(cross(third, q)), third], t: s.position }
                     }),
                     0 if thrown.is_some() => Self::character_attach(c, 0).map(|w| {
                         let (sn, cs) = (0.6 * (self.ticks % 10_000) as f32).sin_cos();
@@ -22063,11 +22073,10 @@ impl Play {
                 Cylinder::from_base(w.apply(base), w.cols[1], radius, length)
             })
             .collect();
-        // The hero body cylinder (SPEC-0012, R-0097): radius 1.0, length W + 2.0 by the weapon
-        // equipped (3.5 with none).
-        let body_len = self.weapon_reach() + 2.0;
-        let body = Cylinder { center: add(hero, [0.0, 0.5 * body_len, 0.0]), axis: UP, radius: 1.0, length: body_len };
-        let shots: Vec<([f32; 3], f32)> = self.player.hero_shots.iter().map(|s| (s.position, s.radius)).collect();
+        // The weapon as the hero's swing tests it, and its last axis (SPEC-0012 What touches a part).
+        let blade = self.hero_blade();
+        let hero_window = self.player.hero.frame_bits() & 1 != 0;
+        let shots: Vec<([f32; 3], f32, [f32; 3])> = self.player.hero_shots.iter().map(|s| (s.position, s.radius, s.dir.map(|x| x * s.speed / 60.0 * 200.0))).collect();
         // The hero's damage query for the knight (argument 1.0), rounded down. D is the step
         // factor of the hero's attack sub-state on this tick (SPEC-0012 G15; the user's choice of
         // 2026-12-07 after first leaving it at 1): Tor's finisher and plunge double, his sub-states
@@ -22107,30 +22116,53 @@ impl Play {
                 let weapon = Cylinder { center: w.t, axis: w.cols[2], radius, length };
                 caps.iter().any(|cap| neopets_sim::combat::finite_overlap(&weapon, cap))
             });
-            // The weak points: (joint, radius, length) by part, the selectors 37, 34, 24, 9, 4 and
-            // 7 in the order left knee, right knee, left under-arm, right under-arm, back, neck
-            // (SPEC-0012 Open question 21); the cylinder runs from the joint along the frame's
-            // second basis vector.
+            // The weak points: (joint, radius, length) by part (SPEC-0012 Weak-point test); the cylinder runs
+            // from the joint along the frame's second basis vector. The under-arms are the arms on their own
+            // sides (joint 9 on +X, his left): a hero beside an arm hurts that arm. The knees are tested from the
+            // front alike, and each keeps the joint its glow slot lies on.
             let part_shape = |k: usize| -> Option<Cylinder> {
                 let (bone, radius, length) = match k {
                     kn::LEFT_KNEE => (37, 1.5, 2.0),
                     kn::RIGHT_KNEE => (34, 1.5, 2.0),
-                    kn::LEFT_ARM => (24, 2.0, 2.5),
-                    kn::RIGHT_ARM => (9, 2.0, 2.5),
+                    kn::LEFT_ARM => (9, 2.0, 2.5),
+                    kn::RIGHT_ARM => (24, 2.0, 2.5),
                     kn::BACK => (0x04, 1.5, 2.0),
                     _ => (0x07, 2.5, 2.0),
                 };
                 let m = place.mul(frames.get(bone)?);
                 Some(Cylinder::from_base(m.t, unit(m.cols[1]), radius, length))
             };
-            let part_hit = |k: usize| part_shape(k).is_some_and(|cyl| neopets_sim::combat::overlap(&body, &cyl));
-            let part_shot = |k: usize| part_shape(k).is_some_and(|cyl| shots.iter().any(|&(p, r)| (0..3).map(|j| (p[j] - cyl.center[j]).powi(2)).sum::<f32>().sqrt() < 5.0 + r));
+            let part_hit = |k: usize| blade.is_some_and(|b| part_shape(k).is_some_and(|cyl| b.touches(&cyl)));
+            // A shot: within 60 degrees of the part's own direction as seen from him, and within 5.0 of the joint.
+            let kf = unit([c.facing[0], 0.0, c.facing[2]]);
+            let part_shot = |k: usize| {
+                let axis = match k {
+                    kn::LEFT_KNEE | kn::RIGHT_KNEE => kf,
+                    kn::LEFT_ARM => [kf[2], 0.0, -kf[0]],
+                    kn::RIGHT_ARM => [-kf[2], 0.0, kf[0]],
+                    _ => kf.map(|x| -x),
+                };
+                let cyl = part_shape(k)?;
+                let joint = add(cyl.center, scale(cyl.axis, -0.5 * cyl.length));
+                shots.iter().position(|&(p, r, _)| {
+                    let d = unit([p[0] - c.position[0], 0.0, p[2] - c.position[2]]);
+                    d[0] * axis[0] + d[2] * axis[2] >= 0.5 && len_v(sub_v(p, joint)) < 5.0 + r
+                })
+            };
             let r = c.row.map_or(1.5, |r| r.radius);
             let height = c.row.map_or(6.0, |r| r.height);
-            let shot_overlap = shots.first().is_some_and(|&(p, sr)| neopets_sim::gnarfas::segment_distance(c.position, add(c.position, [0.0, height, 0.0]), p, p) <= r + sr);
+            // The first shot's straight path over its next 200 ticks against his body.
+            let trunk = Cylinder { center: add(c.position, [0.0, 0.5 * height, 0.0]), axis: UP, radius: r, length: height };
+            let shot_overlap = shots.first().is_some_and(|&(p, _, path)| neopets_sim::combat::segment_meets(p, add(p, path), &trunk));
+            let shot_distance = shots.last().map_or(0.0, |&(p, ..)| len_v(sub_v(p, c.position)));
             let hd = (hero[0] - c.position[0]).hypot(hero[2] - c.position[2]);
-            let fwd = unit([c.facing[0], 0.0, c.facing[2]]);
-            let sword_hit = |p: [f32; 3]| neopets_sim::gnarfas::segment_distance(hero, add(hero, [0.0, 3.5, 0.0]), p, p) <= 2.0;
+            let fwd = kf;
+            // The flying sword: radius 0.75, length 8.0, centred on its point along its blade.
+            let sword_hit = |p: [f32; 3], axis: [f32; 3]| {
+                let sword = Cylinder { center: p, axis, radius: 0.75, length: 8.0 };
+                caps.iter().any(|cap| neopets_sim::combat::finite_overlap(&sword, cap))
+            };
+            let wall = |p: [f32; 3], q: [f32; 3]| world.ground.as_ref().is_some_and(|g| g.frames_at(p[0], p[2]).into_iter().any(|f| f.crossed_by(p, q)));
             let own_mesh = neopets_sim::nav::closest(&world.navmeshes, c.position, 1);
             // SPEC-0012 (A walk mesh): at controller start a knight with no walk mesh takes the
             // one that contains its position; the shared edge step then keeps it on that mesh.
@@ -22159,8 +22191,10 @@ impl Play {
                 hero_attack: attacking,
                 hero_guard: guarding,
                 hero_strike: striking,
+                hero_window,
                 shots: !shots.is_empty(),
                 shot_overlap,
+                shot_distance,
                 weapons,
                 frame_bits: bits,
                 clip: (clip.action, clip.progress >= 0.99),
@@ -22178,8 +22212,8 @@ impl Play {
                 // Attachment point 0, the hand grip: the sword's attach and return point
                 // (SPEC-0012 Bone table and attachment points).
                 hand: Self::attach_point(c, 0).unwrap_or(add(add(c.position, [0.0, 3.0, 0.0]), scale(fwd, 1.1))),
-                return_point: Self::attach_point(c, 0).unwrap_or(add(c.position, [0.0, 3.0, 0.0])),
                 sword_hit: &sword_hit,
+                wall: &wall,
                 level: &level,
                 on_mesh: &on_mesh,
             };
@@ -22218,10 +22252,12 @@ impl Play {
                     c.anim.request(a, clip.action == a);
                 }
             }
+            let to_hero = [hero[0] - c.position[0], 0.0, hero[2] - c.position[2]];
             if let Some(rate) = act.face {
-                let to = [hero[0] - c.position[0], 0.0, hero[2] - c.position[2]];
-                let to = if rate < 0.0 { [-to[0], 0.0, -to[2]] } else { to };
-                c.facing = neopets_sim::hero::steer(c.facing, to, rate.abs());
+                c.facing = neopets_sim::hero::steer(c.facing, to_hero, rate);
+            }
+            if let Some(dir) = act.turn {
+                c.facing = neopets_sim::hero::steer(c.facing, dir, 0.05);
             }
             if let Some((mode, target)) = act.travel {
                 let m = [target[0] - c.position[0], 0.0, target[2] - c.position[2]];
@@ -22231,12 +22267,16 @@ impl Play {
                         6 => [-m[2], 0.0, m[0]],
                         _ => m,
                     };
-                    c.facing = neopets_sim::hero::steer(c.facing, dir, 0.1);
+                    // G7: the approach turns by 0.3 a tick, the orbit by 0.1.
+                    c.facing = neopets_sim::hero::steer(c.facing, dir, if mode == 0 { 0.3 } else { 0.1 });
                 }
             }
+            // The swings of the hand stop short of a hero within the two motion radii (G7).
+            let stop = act.stop_short && len_v(sub_v(hero, c.position)) <= r + neopets_sim::contact::HERO_RADIUS;
             if let Some(wk) = c.walker.as_mut() {
                 wk.facing = c.facing;
-                wk.motion_tick(c.root_step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
+                let step = if stop { [0.0, c.root_step[1], 0.0] } else { c.root_step };
+                wk.motion_tick(step, &world.navmeshes, |x, z, cl| world.walker_ground(x, z, cl));
                 c.position = wk.position();
             }
             let was = c.hp;
@@ -22260,8 +22300,11 @@ impl Play {
             for &f in &act.clear_level {
                 self.state.set_level(f, false);
             }
-            if act.consume_shot && !self.player.hero_shots.is_empty() {
-                self.player.hero_shots.remove(0);
+            if let Some(n) = act.consume_shot.filter(|&n| n < self.player.hero_shots.len()) {
+                self.player.hero_shots.remove(n);
+            }
+            if let Some((p, axis)) = act.sword_breaks {
+                self.sword_break(p, axis, from);
             }
             if let Some(p) = spark {
                 let table = self.effect_table.clone();
@@ -22275,11 +22318,28 @@ impl Play {
                 };
                 if self.boss_hit(damage as f32, 0.0, false, d, "the Black Knight".into()) {
                     if let Some(kv) = knock {
-                        self.player.loco.body.velocity = kv;
+                        self.knock_hero(kv);
                     }
                 }
             }
         }
+    }
+
+    /// SPEC-0012 World-volume pass: the Black Knight's homing sword breaks what its blade touches. (The original takes the
+    /// line across the cross-guard for the blade here.)
+    fn sword_break(&mut self, at: [f32; 3], axis: [f32; 3], knight: [f32; 3]) {
+        use neopets_sim::combat::{Cylinder, finite_overlap};
+        let sword = Cylinder { center: at, axis, radius: 0.75, length: 8.0 };
+        let (a, b) = (add(at, scale(axis, -4.0)), add(at, scale(axis, 4.0)));
+        self.break_family = Some(7);
+        self.break_from = Some(knight);
+        self.breakable_contact_inner(|v| match v.kind {
+            3 => finite_overlap(&sword, &Cylinder::from_base(v.centre, unit(v.axis), v.radius, v.height)),
+            4 | 7 => segment_box(a, b, v.centre, v.axes, v.extents),
+            _ => false,
+        });
+        self.break_from = None;
+        self.break_family = None;
     }
 
     /// SPEC-0013 per tick for the Gelert Assassins of the current world (the boss and its
@@ -24694,6 +24754,16 @@ impl Play {
         let l = self.weapon_reach() + 2.0;
         let p0 = add(w.t, scale(axis, 0.25));
         Some(neopets_sim::combat::Cylinder { center: add(p0, scale(axis, 0.5 * l)), axis, radius: 0.0, length: l })
+    }
+
+    /// The hero's weapon as his swing tests it, whether or not he swings (SPEC-0036 Hit detection step 2).
+    fn hero_blade(&self) -> Option<Blade> {
+        let place = placement(self.player.loco.position(), self.player.loco.facing);
+        let frames = self.player.hero.bone_frames();
+        let &(Some(bone), angles, offset) = self.player.hero.bones().attach.first()? else { return None };
+        let w = place.mul(frames.get(bone)?).mul(&attach_rotation(offset, angles));
+        let axis = unit(w.cols[2]);
+        Some(Blade { p0: add(w.t, scale(axis, 0.25)), axis, last: self.player.last_axis, length: self.weapon_reach() + 2.0 })
     }
 
     fn weapon_segment(&self) -> Option<neopets_sim::combat::Cylinder> {
@@ -31671,6 +31741,10 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+fn len_v(a: [f32; 3]) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
 fn sub_v(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -32670,6 +32744,28 @@ fn volume_meets_segment(v: &neopets_data::world::Volume, a: [f32; 3], b: [f32; 3
         }
         4 | 7 => segment_box(a, b, v.centre, v.axes, v.extents.map(|e| e + r)),
         _ => false,
+    }
+}
+
+/// The hero's weapon: its base point, its axis now and on the last tick of the swing, its length.
+#[derive(Clone, Copy)]
+struct Blade {
+    p0: [f32; 3],
+    axis: [f32; 3],
+    last: Option<[f32; 3]>,
+    length: f32,
+}
+
+impl Blade {
+    /// The weapon's cylinder (radius 1.0) or its sweep since the last tick meets `target`.
+    fn touches(&self, target: &neopets_sim::combat::Cylinder) -> bool {
+        let tip = |axis| add(self.p0, scale(axis, self.length));
+        let weapon = neopets_sim::combat::Cylinder { center: add(self.p0, scale(self.axis, 0.5 * self.length)), axis: self.axis, radius: 1.0, length: self.length };
+        neopets_sim::combat::finite_overlap(&weapon, target)
+            || self.last.is_some_and(|last| {
+                let (now, was) = (tip(self.axis), tip(last));
+                now != was && neopets_sim::combat::swept(self.p0, was, now, target)
+            })
     }
 }
 

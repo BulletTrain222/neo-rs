@@ -202,23 +202,22 @@ pub struct Sword {
     pub returned: bool,
     pub step: f32,
     pub rate: f32,
-    pub path: f32,
+    /// The roll about the blade, and the blade's direction (the homing flight's too).
+    pub roll: f32,
+    pub axis: Vec3,
     pub count: i32,
-    pub height: f32,
-    lift: f32,
-    /// The homing flight's direction, taken on its first tick, and the distance flown.
-    aim: Vec3,
+    /// The distance flown in the homing flight.
     flown: f32,
 }
 
 impl Default for Sword {
     fn default() -> Self {
-        Self { sub: 5, position: [0.0; 3], angle: 0.0, bounce: 0.0, bounce_up: true, latch: false, returned: false, step: 0.0, rate: 0.0, path: 0.0, count: 0, height: 0.0, lift: 0.0, aim: [0.0; 3], flown: 0.0 }
+        Self { sub: 5, position: [0.0; 3], angle: 0.0, bounce: 0.0, bounce_up: true, latch: false, returned: false, step: 0.0, rate: 0.0, roll: 0.0, axis: [0.0, 0.0, 1.0], count: 0, flown: 0.0 }
     }
 }
 
-/// A homing sword that has flown this far without touching the hero turns back (this build's
-/// guard: the original's scene wall boxes stop it, and that test is not built for the sword).
+/// A homing sword that has flown this far without touching the hero or a wall turns back (this
+/// build's guard).
 const HOMING_REACH: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -240,6 +239,7 @@ pub enum State {
     HighSwing(u8),
     FloorStrike(u8),
     Spin(u8),
+    /// The standing turns, by the side the hero is on: his left (15 of the spec) and his right (16).
     TurnToward,
     TurnAway,
     Approach,
@@ -266,9 +266,13 @@ pub struct View<'a> {
     /// The strike-active predicate (SPEC-0012 G9): Tor in action state 13 with sub-state 11 or
     /// 12, or in action state 7 in air phase 8 or 9; Roberta in state 13 with sub-state 5 or 12.
     pub hero_strike: bool,
-    /// Roberta's shot slots: any active; the first active one overlaps the knight.
+    /// The hero's weapon window is open (event bit 0x1 of the hero's frame).
+    pub hero_window: bool,
+    /// Roberta's shot slots: any active; the first active one's path over its next 200 ticks meets the
+    /// knight's body; the last active one's distance from him.
     pub shots: bool,
     pub shot_overlap: bool,
+    pub shot_distance: f32,
     /// The monster weapon test of weapons 1 to 5 this tick.
     pub weapons: [bool; 5],
     pub frame_bits: u32,
@@ -279,10 +283,10 @@ pub struct View<'a> {
     /// The body contact and walk-mesh edge-contact flags.
     pub contact: bool,
     pub edge: bool,
-    /// The weak-point test of a part: the hero's body cylinder touches it (melee).
+    /// The weak-point test of a part: the hero's weapon touches it.
     pub part_hit: &'a dyn Fn(usize) -> bool,
-    /// The weak-point test of a part by an armed hero shot (tested whatever the gate).
-    pub part_shot: &'a dyn Fn(usize) -> bool,
+    /// The first armed hero shot that touches a part (tested whatever the gate).
+    pub part_shot: &'a dyn Fn(usize) -> Option<usize>,
     /// The hero's damage query for the knight (argument 1.0), rounded down.
     pub hero_damage: i32,
     /// The high swing's second measure (below 10.0 to swing).
@@ -291,9 +295,10 @@ pub struct View<'a> {
     /// and return points.
     pub ground: Option<f32>,
     pub hand: Vec3,
-    pub return_point: Vec3,
-    /// The flying sword's cylinder touches the hero at this point.
-    pub sword_hit: &'a dyn Fn(Vec3) -> bool,
+    /// The flying sword's cylinder (its point, its blade's direction) touches the hero.
+    pub sword_hit: &'a dyn Fn(Vec3, Vec3) -> bool,
+    /// A wall of the level stands between the two points.
+    pub wall: &'a dyn Fn(Vec3, Vec3) -> bool,
     pub level: &'a dyn Fn(u16) -> bool,
     /// The point lies on a triangle of the knight's own walk mesh (the orbit's side goal).
     pub on_mesh: &'a dyn Fn(Vec3) -> bool,
@@ -302,8 +307,12 @@ pub struct View<'a> {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Act {
     pub anim: Option<u32>,
-    /// Turn toward the hero at this weight (negative: away).
+    /// Turn toward the hero at this weight.
     pub face: Option<f32>,
+    /// Turn toward this direction at weight 0.05 (the standing turns).
+    pub turn: Option<Vec3>,
+    /// He does not walk into a hero who stands this near (the two swings of the hand).
+    pub stop_short: bool,
     pub travel: Option<(u8, Vec3)>,
     /// A hit on the hero (unreduced) with its knock-back velocity.
     pub hero_damage: Option<(i32, Option<Vec3>)>,
@@ -312,9 +321,12 @@ pub struct Act {
     pub clear_level: Vec<u16>,
     /// A weak-point hit: the part (effect 305 at its frame).
     pub part_effect: Option<usize>,
-    pub consume_shot: bool,
+    /// The hero's shot used up by that hit.
+    pub consume_shot: Option<usize>,
     /// The flying sword's position while it flies.
     pub sword: Option<Vec3>,
+    /// The homing sword (its point, its blade's direction): it breaks what it touches.
+    pub sword_breaks: Option<(Vec3, Vec3)>,
 }
 
 /// The attacks the developer menu can ask for (this build's own tool, not in the original), by
@@ -353,6 +365,8 @@ pub struct Knight {
     parry: i32,
     deflect: i32,
     latch: bool,
+    /// The weapon has hurt a weak point and the gate has not closed since: one swing hurts once.
+    part_latch: bool,
     lit: [bool; 6],
     pub glow: [Glow; 6],
     pub sword: Sword,
@@ -402,10 +416,11 @@ impl Knight {
             hit: false,
             fresh: false,
             orbit_side: 0,
-            orbit_timer: 30,
+            orbit_timer: 0,
             parry: 0,
             deflect: 0,
             latch: false,
+            part_latch: false,
             lit: [false; 6],
             glow: [Glow::default(); 6],
             sword: Sword::default(),
@@ -609,19 +624,20 @@ impl Knight {
 
     fn movement(&mut self, v: &View, w: &Words, d: f32, to_hero: Vec3, rng: &mut Rng) {
         let cos = to_hero[0] * v.facing[0] + to_hero[2] * v.facing[2];
-        let right = [-v.facing[2], 0.0, v.facing[0]];
+        // His side axis (unit(up x facing)): +X when he faces +Z.
+        let side = [v.facing[2], 0.0, -v.facing[0]];
         match self.state {
             State::Idle => {
                 if cos < w.turn_threshold.to_radians().cos() {
-                    let on_right = to_hero[0] * right[0] + to_hero[2] * right[2] > 0.0;
-                    self.state = if on_right { State::TurnToward } else { State::TurnAway };
+                    let on_side = to_hero[0] * side[0] + to_hero[2] * side[2] > 0.0;
+                    self.state = if on_side { State::TurnToward } else { State::TurnAway };
                 } else if !v.hero_on_mesh {
                 } else if d > w.close {
                     self.state = State::Approach;
                 } else if d <= w.orbit {
                     self.state = State::Orbit;
                     self.orbit_side = rng.range(0, 1) as u8;
-                    self.orbit_timer = 30;
+                    self.orbit_timer = 0;
                 }
             }
             State::TurnToward | State::TurnAway => {
@@ -649,6 +665,10 @@ impl Knight {
         if self.stun < 1 {
             return true;
         }
+        // The hit's reaction plays to its end before the stun clip is asked for again.
+        if v.clip.0 == reaction && !v.clip.1 {
+            a.anim = Some(reaction);
+        }
         if before {
             self.stun -= 1;
         }
@@ -662,33 +682,40 @@ impl Knight {
         // (below -0.25); the under-arms, striking and on that arm's side (the side axis is +X
         // when the knight faces +Z: the left arm above 0.25, the right below -0.25), with the
         // arm's part above 0; the neck, striking and behind. A passing gate exposes the knight
-        // for the tick; an armed shot is tested whatever the gate.
+        // for the tick.
         let dir = hdir(v.position, v.hero);
         let f = {
             let l = v.facing[0].hypot(v.facing[2]).max(1e-6);
             [v.facing[0] / l, 0.0, v.facing[2] / l]
         };
         let (front, side) = (dir[0] * f[0] + dir[2] * f[2], dir[0] * f[2] - dir[2] * f[0]);
-        let gate = |k: usize, parts: &[i32; 6]| match k {
+        self.exposed = parts.iter().any(|&k| match k {
             LEFT_KNEE | RIGHT_KNEE => v.hero_attack && front > 0.25,
             BACK => v.hero_attack && front < -0.25,
             NECK => v.hero_strike && front < -0.25,
-            LEFT_ARM => v.hero_strike && side > 0.25 && parts[k] > 0,
-            _ => v.hero_strike && side < -0.25 && parts[k] > 0,
-        };
-        let open: Vec<bool> = parts.iter().map(|&k| gate(k, &self.parts)).collect();
-        self.exposed = open.iter().any(|&o| o);
-        // The armed-shot exception (G9, correction pass; Medium): while any hero shot slot is
-        // armed the part test runs whatever the gate says, and its first step is the hero's
-        // weapon volume, so a weapon touching the part hurts it even when the hero is not
-        // swinging.
-        for (n, &k) in parts.iter().enumerate() {
-            if self.parts[k] > 0 && (((open[n] || v.shots) && (v.part_hit)(k)) || (v.part_shot)(k)) {
-                self.parts[k] = if self.parts[k] < v.hero_damage { 0 } else { self.parts[k] - v.hero_damage };
-                self.hit = true;
+            LEFT_ARM => v.hero_strike && side > 0.25 && self.parts[k] > 0,
+            _ => v.hero_strike && side < -0.25 && self.parts[k] > 0,
+        });
+        // Steps 6 and 7: the weapon hurts while its window is open and the part latch clear, and any
+        // armed shot by itself, each once. Both of a pair are tested on the tick with no look at the latch
+        // between them, so a swing that reaches both costs both.
+        if !self.exposed && !v.shots {
+            self.part_latch = false;
+        }
+        let swing = !self.part_latch && (self.exposed && v.hero_window || v.shots);
+        for &k in parts {
+            if self.parts[k] <= 0 {
+                continue;
+            }
+            let by_weapon = swing && (v.part_hit)(k);
+            // A shot takes one part.
+            let by_shot = if by_weapon || a.consume_shot.is_some() { None } else { (v.part_shot)(k) };
+            if by_weapon || by_shot.is_some() {
+                self.parts[k] = (self.parts[k] - v.hero_damage).max(0);
+                a.consume_shot = a.consume_shot.or(by_shot);
+                self.part_latch |= by_weapon;
                 a.part_effect = Some(k);
                 a.anim = Some(reaction);
-                break;
             }
         }
         if !before {
@@ -727,24 +754,33 @@ impl Knight {
                     self.state = State::Idle;
                 }
             }
-            State::Deflect(t, strike) => {
-                let t = t - 1;
-                match strike {
-                    Some(n) => {
-                        a.anim = Some(n);
-                        self.state = if ended(n) { if t <= 0 { State::Idle } else { State::Deflect(t, None) } } else { State::Deflect(t, strike) };
+            // The stance (G10): with a shot armed and near he strikes at it, 10 or 11 by chance; 10 plays
+            // out and ends the state, 11 is asked for again or dropped on the next tick.
+            State::Deflect(t, Some(_)) => {
+                a.anim = Some(10);
+                self.state = if ended(10) { State::Idle } else { State::Deflect(t - 1, Some(10)) };
+            }
+            State::Deflect(t, None) => {
+                a.anim = Some(9);
+                self.state = if t < 1 || !v.shots {
+                    State::Idle
+                } else if v.shot_distance < 10.0 && rng.range(0, 1) == 0 {
+                    a.anim = Some(10);
+                    self.fresh = true;
+                    State::Deflect(t - 1, Some(10))
+                } else {
+                    if v.shot_distance < 10.0 {
+                        a.anim = Some(11);
                     }
-                    None => {
-                        a.anim = Some(9);
-                        self.state = if t <= 0 { State::Idle } else if v.hero_attack || v.shots { State::Deflect(t, Some(if rng.range(0, 1) == 0 { 10 } else { 11 })) } else { State::Deflect(t, None) };
-                    }
-                }
+                    State::Deflect(t - 1, None)
+                };
             }
             State::Kick => {
                 a.anim = Some(17);
                 if window(17, 4) && !self.hit {
                     self.hit = true;
                     a.hero_damage = Some((w.kick_damage, Some(knock(v.facing, w.knock))));
+                    self.phase = 0;
                 }
                 if ended(17) {
                     self.state = State::Idle;
@@ -752,6 +788,7 @@ impl Knight {
             }
             State::SlowSwing { blocked: b } | State::AngrySwing { blocked: b } => {
                 let slow = matches!(self.state, State::SlowSwing { .. });
+                a.stop_short = true;
                 let (swing, recovery, damage) = if slow { (15, 16, w.slow_damage) } else { (18, 19, w.angry_damage) };
                 if slow {
                     a.face = Some(0.25);
@@ -812,6 +849,7 @@ impl Knight {
                     3 => {
                         a.anim = Some(29);
                         if ended(29) {
+                            self.part_latch = false;
                             self.stun = ticks(w.charge_stun);
                             4
                         } else {
@@ -1028,13 +1066,13 @@ impl Knight {
                     a.sword = self.sword_tick(v, w, a);
                 }
             }
-            State::TurnToward => {
-                a.anim = Some(7);
-                a.face = Some(0.05);
-            }
-            State::TurnAway => {
-                a.anim = Some(6);
-                a.face = Some(-0.05);
+            // Both turns end facing the hero (G7): toward the side he stands on while he is behind.
+            State::TurnToward | State::TurnAway => {
+                let toward = self.state == State::TurnToward;
+                a.anim = Some(if toward { 7 } else { 6 });
+                let k = if toward { 1.0 } else { -1.0 };
+                let behind = to_hero[0] * v.facing[0] + to_hero[2] * v.facing[2] < 0.0;
+                a.turn = Some(if behind { [k * v.facing[2], 0.0, -k * v.facing[0]] } else { to_hero });
             }
             State::Approach => a.travel = Some((0, v.hero)),
             State::Orbit => {
@@ -1058,30 +1096,32 @@ impl Knight {
         }
     }
 
-    /// One sub-state of the flying sword (it runs in the spin after its spin-up).
+    /// One sub-state of the flying sword (it runs in the spin after its spin-up; SPEC-0012 Flying sword).
     fn sword_tick(&mut self, v: &View, w: &Words, a: &mut Act) -> Option<Vec3> {
         let s = &mut self.sword;
         let step = w.sword_speed / 60.0;
+        let f = {
+            let l = v.facing[0].hypot(v.facing[2]).max(1e-6);
+            [v.facing[0] / l, 0.0, v.facing[2] / l]
+        };
         match s.sub {
             0 => {
-                s.position = v.hand;
-                s.sub = 1;
-                s.lift = 1.0;
+                *s = Sword { sub: 1, position: v.hand, axis: f, ..Sword::default() };
                 Some(s.position)
             }
             1 => {
-                // The launch: the shared resets, the sword turning upward until its vertical
-                // direction component falls below the threshold (taken as a 0.05 drop per tick).
+                // The launch: the shared resets, level along his facing to the point 3.0 before him and 5.0 up.
                 s.count = 0;
                 s.step = w.spin_step;
                 s.rate = 0.0;
-                s.path = 0.0;
-                s.position[1] += 0.2;
-                s.lift -= 0.05;
-                if s.lift < w.launch_threshold {
+                s.roll = 0.0;
+                s.axis = f;
+                let point = [v.position[0] + 3.0 * f[0], v.position[1] + 5.0, v.position[2] + 3.0 * f[2]];
+                let (p, gap) = toward(s.position, point, w.launch_threshold);
+                s.position = p;
+                if gap < w.launch_threshold {
                     s.sub = 2;
                     s.angle = 0.0;
-                    s.height = s.position[1];
                 }
                 Some(s.position)
             }
@@ -1099,65 +1139,71 @@ impl Knight {
                         s.bounce_up = true;
                     }
                 }
+                let (sn, cs) = s.angle.sin_cos();
                 s.angle += s.step;
-                s.path += s.rate;
-                if s.count > 0 {
-                    let target = (v.ground.unwrap_or(v.position[1]) + 2.0).max(w.min_height);
-                    s.height = toward([0.0, s.height, 0.0], [0.0, target, 0.0], 0.05).0[1];
-                }
-                let f = v.facing;
-                let r = [-f[2], 0.0, f[0]];
-                let dir = [s.angle.cos() * r[0] + s.angle.sin() * f[0], s.bounce, s.angle.cos() * r[2] + s.angle.sin() * f[2]];
-                let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-6);
-                s.position = [v.position[0] + 3.0 * dir[0] / l, if s.count > 0 { s.height } else { v.position[1] + 3.0 * dir[1] / l + 2.0 }, v.position[2] + 3.0 * dir[2] / l];
+                // His side axis is (f.z, 0, -f.x), +X when he faces +Z.
+                let q = [f[0] * cs + f[2] * sn, s.bounce, f[2] * cs - f[0] * sn];
+                let l = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt().max(1e-6);
+                s.axis = q.map(|x| x / l);
+                let was = s.position[1];
+                s.position[0] = v.position[0] + 3.0 * s.axis[0];
+                s.position[2] = v.position[2] + 3.0 * s.axis[2];
+                s.roll += s.rate;
                 let target = (v.ground.unwrap_or(v.position[1]) + 2.0).max(w.min_height);
-                let on_target = (s.height - target).abs() <= 0.05;
+                if (was - target).abs() <= 0.05 {
+                    s.position[1] = target;
+                } else if s.count > 0 {
+                    s.position[1] = toward([0.0, was, 0.0], [0.0, target, 0.0], 0.05).0[1];
+                }
+                let on_target = (s.position[1] - target).abs() <= 0.05;
                 if s.angle >= std::f32::consts::TAU {
                     if (s.count < w.revolutions || !on_target) && s.count < 14 {
                         s.count += 1;
                         s.angle -= std::f32::consts::TAU;
                         s.latch = false;
-                        return Some(s.position);
-                    }
-                    if s.count >= w.revolutions {
-                        // G-197 (answered 2026-11-28): the homing flight is a straight line toward
-                        // where the hero is on this tick, with no later steering.
-                        let to = [v.hero[0] - s.position[0], v.hero[1] + 1.5 - s.position[1], v.hero[2] - s.position[2]];
+                    } else {
+                        // The homing flight is a straight line from here to where the hero's feet are on this tick.
+                        let to = [v.hero[0] - s.position[0], v.hero[1] - was, v.hero[2] - s.position[2]];
                         let l = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt().max(1e-6);
-                        s.aim = [to[0] / l, to[1] / l, to[2] / l];
+                        s.axis = to.map(|x| x / l);
                         s.flown = 0.0;
+                        s.latch = false;
                         s.sub = 3;
                     }
                 }
-                if !s.latch && (v.sword_hit)(s.position) {
+                if !s.latch && (v.sword_hit)(s.position, s.axis) {
                     s.latch = true;
                     // An orbit hit's knockback scales by 5.0, not the charge's 20.0 (SPEC-0012 damage
                     // table, corrected 2026-11-09).
-                    a.hero_damage = Some((w.sword_damage, Some(knock(v.facing, ORBIT_KNOCK))));
+                    a.hero_damage = Some((w.sword_damage, Some(knock(f, ORBIT_KNOCK))));
                 }
                 Some(s.position)
             }
             3 => {
-                s.position = [s.position[0] + s.aim[0] * step, s.position[1] + s.aim[1] * step, s.position[2] + s.aim[2] * step];
+                s.position = std::array::from_fn(|k| s.position[k] + s.axis[k] * step);
+                s.roll += s.rate;
                 s.flown += step;
-                if (v.sword_hit)(s.position) {
-                    if !s.latch {
-                        a.hero_damage = Some((w.sword_damage, None));
-                    }
+                a.sword_breaks = Some((s.position, s.axis));
+                // The hit does not look at the latch; then the wall before the blade.
+                if (v.sword_hit)(s.position, s.axis) {
+                    a.hero_damage = Some((w.sword_damage, None));
                     s.latch = true;
                     s.sub = 4;
-                } else if s.flown > HOMING_REACH {
+                } else if (v.wall)(s.position, std::array::from_fn(|k| s.position[k] + 6.0 * s.axis[k])) || s.flown > HOMING_REACH {
                     s.sub = 4;
                 }
                 Some(s.position)
             }
             4 => {
-                let (p, gap) = toward(s.position, v.return_point, step);
-                // Arrived when the gap is not larger than one step (corrected 2026-11-09).
+                let (p, gap) = toward(s.position, v.hand, step);
+                s.roll += s.rate;
+                if gap > 1e-6 {
+                    s.axis = std::array::from_fn(|k| (s.position[k] - v.hand[k]) / gap);
+                }
+                // Arrived when the gap is not larger than one step (corrected 2026-11-09); in the hand on the next tick.
                 if gap <= step {
                     s.returned = true;
                     s.sub = 5;
-                    s.position = v.hand;
                 } else {
                     s.position = p;
                 }
@@ -1196,7 +1242,7 @@ mod tests {
         // needs both at 0) and keeps level state 10 set.
         let w = words();
         let mut rng = crate::rng::Rng::seeded(1);
-        let (no, miss, nosword): (&dyn Fn(u16) -> bool, &dyn Fn(usize) -> bool, &dyn Fn(Vec3) -> bool) = (&|_| false, &|_| false, &|_| false);
+        let (no, miss, nosword): (&dyn Fn(u16) -> bool, &dyn Fn(usize) -> bool, &dyn Fn(Vec3, Vec3) -> bool) = (&|_| false, &|_| false, &|_, _| false);
         let mut k = Knight::new(&w);
         k.counter = false;
         k.parts[RIGHT_ARM] = 0;
@@ -1214,7 +1260,7 @@ mod tests {
         assert_eq!((k.state, a.clear_level), (State::HighSwing(5), vec![10]));
     }
 
-    fn view<'a>(level: &'a dyn Fn(u16) -> bool, part: &'a dyn Fn(usize) -> bool, sword: &'a dyn Fn(Vec3) -> bool, d: f32) -> View<'a> {
+    fn view<'a>(level: &'a dyn Fn(u16) -> bool, part: &'a dyn Fn(usize) -> bool, sword: &'a dyn Fn(Vec3, Vec3) -> bool, d: f32) -> View<'a> {
         View {
             position: [0.0; 3],
             facing: [0.0, 0.0, 1.0],
@@ -1224,8 +1270,10 @@ mod tests {
             hero_attack: false,
             hero_guard: false,
             hero_strike: false,
+            hero_window: true,
             shots: false,
             shot_overlap: false,
+            shot_distance: 0.0,
             weapons: [false; 5],
             frame_bits: 0,
             clip: (0, false),
@@ -1234,13 +1282,13 @@ mod tests {
             contact: false,
             edge: false,
             part_hit: part,
-            part_shot: &|_| false,
+            part_shot: &|_| None,
             hero_damage: 12,
             second_measure: 5.0,
             ground: Some(0.0),
             hand: [0.0, 2.0, 1.0],
-            return_point: [0.0, 2.0, 1.0],
             sword_hit: sword,
+            wall: &|_, _| false,
             level,
             on_mesh: &|_| true,
         }
@@ -1274,7 +1322,7 @@ mod tests {
         let mut rng = Rng::seeded(1);
         let no = |_: u16| false;
         let miss = |_: usize| false;
-        let nosword = |_: Vec3| false;
+        let nosword = |_: Vec3, _: Vec3| false;
         // The first ready tick: the counter flag is cleared; a slow swing at 9.9 in phase 0.
         let mut k = Knight::new(&w);
         k.counter = false;
@@ -1329,7 +1377,7 @@ mod tests {
         let mut rng = Rng::seeded(2);
         let no = |_: u16| false;
         let miss = |_: usize| false;
-        let nosword = |_: Vec3| false;
+        let nosword = |_: Vec3, _: Vec3| false;
         // The run: contact without edge: the impact (20 at any distance); edge: the stun start.
         let mut k = Knight::new(&w);
         k.counter = false;
@@ -1394,7 +1442,7 @@ mod tests {
         let mut rng = Rng::seeded(3);
         let no = |_: u16| false;
         let miss = |_: usize| false;
-        let nosword = |_: Vec3| false;
+        let nosword = |_: Vec3, _: Vec3| false;
         // Parry: accumulator 0 never passes and grows by 50.
         let mut k = Knight::new(&w);
         k.counter = false;
@@ -1436,7 +1484,7 @@ mod tests {
         let mut rng = Rng::seeded(4);
         let no = |_: u16| false;
         let miss = |_: usize| false;
-        let nosword = |_: Vec3| false;
+        let nosword = |_: Vec3, _: Vec3| false;
         // The spin-up's end resets the sword; the wait runs it through attach, launch and the
         // orbit; homing starts at the 10th full turn (on target), then the return sets the flag.
         let mut k = Knight::new(&w);
@@ -1463,7 +1511,7 @@ mod tests {
         assert!(!k.sword.returned && k.sword.sub == 3);
         // A homing sword that touches the hero hits for 15 and returns; within 1.25 of the
         // return point it sets the flag.
-        let touch = |_: Vec3| true;
+        let touch = |_: Vec3, _: Vec3| true;
         let a = k.tick(&view(&no, &miss, &touch, 30.0), &w, &mut rng);
         assert_eq!((a.hero_damage.map(|h| h.0), k.sword.sub), (Some(15), 4));
         for _ in 0..200 {
@@ -1484,7 +1532,7 @@ mod tests {
         let mut rng = Rng::seeded(1);
         let no = |_: u16| false;
         let miss = |_: usize| false;
-        let nosword = |_: Vec3| false;
+        let nosword = |_: Vec3, _: Vec3| false;
         for (k, want) in [(0, State::Kick), (3, State::Charge(0)), (6, State::Spin(0))] {
             let mut x = Knight::new(&w);
             x.counter = false;
